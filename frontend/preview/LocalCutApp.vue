@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import CutScrubber from '../src/CutScrubber.vue'
-import { editSpans, editToSource, sourceToEdit } from '../src/editTimeline'
-import { SequencePreview, type SequencePreviewState } from '../src/sequencePreview'
+import { editSpans, editToSource } from '../src/editTimeline'
+import { SequencePreview, type SequencePreviewPlayer, type SequencePreviewState } from '../src/sequencePreview'
 import { topicTime } from '../src/topics'
 import { WebVttError, webVttToSrt } from '../src/webVtt'
 import LocalDraftPanel from './LocalDraftPanel.vue'
@@ -176,8 +176,26 @@ const {
 } = useMp4Export()
 const mp4Minutes = maxLocalMp4Ms / 60_000
 let playAttempt = 0
+let sourcePlayPermitted = false
 let editStart = 0, editEnd = 0
-const finishedAt = ref<number | null>(null)
+const positionMs = ref(0)
+const cutPlayer = computed<SequencePreviewPlayer | null>(() => {
+  const video = player.value
+  if (!video) return null
+  return {
+    get currentTime() { return video.currentTime },
+    set currentTime(seconds: number) { video.currentTime = seconds },
+    get playbackRate() { return video.playbackRate },
+    get paused() { return video.paused },
+    get seeking() { return video.seeking },
+    get ended() { return video.ended },
+    play: () => video.play(),
+    pause: () => {
+      // A cancelled cut can finish starting after source playback takes over the shared element.
+      if (video !== player.value || !sourcePlayPermitted) video.pause()
+    },
+  }
+})
 const ready = computed(() => durationMs.value > 0)
 
 const cues = computed(() => subtitles.value?.cues ?? [])
@@ -199,9 +217,6 @@ const total = computed(() => spans.value.at(-1)?.editEndMs ?? 0)
 const cutSrt = computed(() => !subtitles.value || !total.value ? '' : editMode.value === 'manual'
   ? localSrtForParts(cues.value, parts.value) : localCutSrt(cues.value, kept.value, durationMs.value))
 const canRenderMp4 = computed(() => mp4Supported && total.value > 0 && total.value <= maxLocalMp4Ms)
-const positionMs = computed(() => finishedAt.value ?? (sequence.value
-  ? Math.min(total.value, editStart + sequence.value.played_ms)
-  : sourceToEdit(parts.value, sourceMs.value)))
 const outsideCount = computed(() => ready.value ? cues.value.filter(cue => cue.start_ms >= durationMs.value).length : 0)
 const clippedCount = computed(() => ready.value
   ? cues.value.filter(cue => cue.start_ms < durationMs.value && cue.end_ms > durationMs.value).length : 0)
@@ -230,11 +245,16 @@ watch([query, page], () => { if (cueList.value) cueList.value.scrollTop = 0 }, {
 const preview = new SequencePreview((state, reason) => {
   sequence.value = state
   if (!state && player.value) player.value.muted = false
-  if (reason === 'finished') {
-    finishedAt.value = editEnd
+  if (state) positionMs.value = Math.min(total.value, editStart + state.played_ms)
+  else if (reason === 'finished') {
+    positionMs.value = editEnd
     previewStatus.value = editEnd < total.value ? 'more' : 'finished'
   } else if (reason === 'failed') playbackIssue.value = true
 })
+watch(parts, (next, previous) => {
+  if (next.length !== previous.length || next.some((part, index) =>
+    part.start_ms !== previous[index]!.start_ms || part.end_ms !== previous[index]!.end_ms)) positionMs.value = 0
+}, { flush: 'sync' })
 watch(includeAudio, value => {
   if (sequence.value && player.value) player.value.muted = !value
   exportStatus.value = null
@@ -267,10 +287,12 @@ function selectedFile(event: Event) {
 function stopPlayback() {
   cancelCaptionFrame()
   playAttempt++
+  sourcePlayPermitted = false
+  const editing = cutPlayer.value
+  if (sequence.value && editing && !editing.paused) preview.timeUpdate(editing)
   preview.cancel()
   player.value?.pause()
   sourcePlaying.value = false
-  finishedAt.value = null
   previewStatus.value = null
 }
 function chooseEditMode(mode: EditMode) {
@@ -298,6 +320,7 @@ function removeVideo() {
   if (media.value) URL.revokeObjectURL(media.value.url)
   media.value = null
   durationMs.value = sourceMs.value = sourceAspect.value = captionMs.value = 0
+  positionMs.value = 0
   monitorMode.value = 'source'
   manualRanges.value = []
   kept.value = new Set()
@@ -476,14 +499,24 @@ function cancelCaptionFrame() {
   captionFrame = null
 }
 function onMedia(event: Event) {
-  const video = currentMedia(event)
-  if (!video) return
+  const video = currentMedia(event), editing = cutPlayer.value
+  if (!video || !editing) return
   switch (event.type) {
-    case 'seeking': preview.seeking(video); break
-    case 'seeked': preview.seeked(video); break
-    case 'pause': preview.pause(video); break
-    case 'ended': preview.ended(video); break
-    default: preview.timeUpdate(video)
+    case 'seeking': preview.seeking(editing); break
+    case 'seeked': preview.seeked(editing); break
+    case 'pause':
+      if (video.paused) sourcePlayPermitted = false
+      preview.pause(editing)
+      break
+    case 'ended':
+      if (video.ended) sourcePlayPermitted = false
+      preview.ended(editing)
+      break
+    case 'playing':
+      if (!sequence.value && !sourcePlayPermitted) { video.pause(); break }
+      preview.timeUpdate(editing)
+      break
+    default: preview.timeUpdate(editing)
   }
   readPosition(video)
   scheduleCaptionFrame()
@@ -501,9 +534,9 @@ function seekSource(ms: number, mode: MonitorMode = 'source') {
 }
 function seekCut(ms: number) {
   const position = editToSource(parts.value, ms)
-  if (!position) return
+  if (!position || !ready.value || !player.value) return
   seekSource(position.sourceMs, 'cut')
-  if (!playbackIssue.value && ms === total.value) finishedAt.value = ms
+  if (!playbackIssue.value) positionMs.value = ms
 }
 function seekCue(cue: LocalCue) {
   seekSource(cue.start_ms)
@@ -512,36 +545,39 @@ function seekCue(cue: LocalCue) {
 async function playSource() {
   const video = player.value
   if (!video || !ready.value) return
-  if (sourcePlaying.value && !sequence.value) { stopPlayback(); return }
+  if (sourcePlayPermitted) { stopPlayback(); return }
   stopPlayback()
   monitorMode.value = 'source'
   video.muted = false
   playbackIssue.value = false
   const attempt = playAttempt
+  sourcePlayPermitted = true
   try {
     if (video.ended || sourceMs.value >= durationMs.value) video.currentTime = 0
     await video.play()
+    if (attempt !== playAttempt && (video !== player.value || !sourcePlayPermitted && !sequence.value)) video.pause()
   } catch {
-    if (attempt === playAttempt) playbackIssue.value = true
+    if (attempt === playAttempt) { sourcePlayPermitted = false; playbackIssue.value = true }
   }
 }
 function playCut() {
-  const video = player.value
-  if (!video || !ready.value || !total.value) return
+  const video = player.value, editing = cutPlayer.value
+  if (!video || !editing || !ready.value || !total.value) return
   if (sequence.value) { stopPlayback(); return }
-  const start = positionMs.value !== null && positionMs.value < total.value ? positionMs.value : 0
+  const start = positionMs.value < total.value ? positionMs.value : 0
   const position = editToSource(parts.value, start)
   if (!position) return
   const group = parts.value.slice(position.partIndex, position.partIndex + 12)
   playAttempt++
+  sourcePlayPermitted = false
   editStart = start
   editEnd = spans.value[position.partIndex + group.length - 1]!.editEndMs
   monitorMode.value = 'cut'
-  finishedAt.value = null
+  positionMs.value = start
   previewStatus.value = null
   playbackIssue.value = false
   video.muted = !includeAudio.value
-  void preview.start(video, { id: 'local-cut', parkInsideEnd: true, parts: [
+  void preview.start(editing, { id: 'local-cut', parkInsideEnd: true, parts: [
     { start_ms: position.sourceMs, end_ms: group[0]!.end_ms }, ...group.slice(1),
   ] })
 }
@@ -583,6 +619,7 @@ function restoreDraft() {
     exportStatus.value = null
     manualFormRevision.value++
     seekSource(edit.sourceMs)
+    positionMs.value = 0
   })
 }
 function downloadOtio() {
