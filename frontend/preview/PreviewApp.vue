@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import CutScrubber from '../src/CutScrubber.vue'
-import { editSpans, editToSource, sourceToEdit } from '../src/editTimeline'
+import { editSpans, editToSource } from '../src/editTimeline'
 import { SequencePreview, type SequencePreviewPart, type SequencePreviewState } from '../src/sequencePreview'
 import { topicTime } from '../src/topics'
 import { demoCandidates, demoDurationMs, demoLines, demoPoster, demoVideo, type DemoCandidate, type DemoLineId } from './demoFixture'
@@ -42,7 +42,8 @@ const {
   feedback: mp4Feedback, start: startMp4, cancel: cancelMp4,
 } = useMp4Export()
 const draftTimeline = ref(0)
-const playbackStart = ref(0), attainedEnd = ref(false)
+const positionMs = ref(0)
+let playbackStart = 0
 let playbackAttempt = 0
 const parts = computed(() => {
   const result: SequencePreviewPart[] = []
@@ -56,15 +57,13 @@ const parts = computed(() => {
 })
 const spans = computed(() => editSpans(parts.value))
 const total = computed(() => spans.value.at(-1)?.editEndMs ?? 0)
-const positionMs = computed(() => attainedEnd.value ? total.value : sequence.value
-  ? Math.min(total.value, playbackStart.value + sequence.value.played_ms)
-  : sourceToEdit(parts.value, sourceMs.value))
 const evidenceLine = computed(() => demoLines.find(line => line.id === candidate.value.evidenceId)!)
 const touched = computed(() => demoLines.some(line => kept.value.has(line.id) !== candidate.value.lineIds.includes(line.id)))
 const activeLine = computed(() => demoLines.find(line => sourceMs.value >= line.start_ms && sourceMs.value < line.end_ms)?.id)
 const preview = new SequencePreview((state, reason) => {
   sequence.value = state
-  if (reason === 'finished') { attainedEnd.value = true; feedback.value = { type: 'finished' } }
+  if (state) positionMs.value = Math.min(total.value, playbackStart + state.played_ms)
+  else if (reason === 'finished') { positionMs.value = total.value; feedback.value = { type: 'finished' } }
   else if (reason === 'failed') { mediaError.value = 'failedCut' }
 })
 
@@ -87,7 +86,6 @@ function stopPlayback() {
   preview.cancel()
   player.value?.pause()
   sourcePlaying.value = false
-  attainedEnd.value = false
 }
 function seekSource(ms: number) {
   stopPlayback()
@@ -97,10 +95,11 @@ function seekSource(ms: number) {
   player.value.currentTime = sourceMs.value / 1000
 }
 function seekCut(ms: number) {
+  if (!ready.value || !player.value) return
   const position = editToSource(parts.value, ms)
   if (!position) return
   seekSource(position.sourceMs)
-  attainedEnd.value = ms === total.value
+  positionMs.value = ms
 }
 function locateEvidence() {
   seekSource(evidenceLine.value.start_ms)
@@ -122,12 +121,13 @@ async function playCut() {
   const video = player.value
   if (!ready.value || !video || !total.value) return
   if (sequence.value) { stopPlayback(); return }
-  const start = positionMs.value === null || positionMs.value >= total.value ? 0 : positionMs.value
+  const start = positionMs.value >= total.value ? 0 : positionMs.value
   const from = editToSource(parts.value, start)
   if (!from) return
   const remaining = parts.value.slice(from.partIndex)
-  playbackStart.value = start
-  attainedEnd.value = false
+  playbackAttempt++
+  playbackStart = start
+  positionMs.value = start
   mediaError.value = null
   feedback.value = null
   await preview.start(video, { id: 'static-cut', parkInsideEnd: true, parts: [
@@ -157,6 +157,7 @@ function tryAgain() {
 }
 function resetPreview() {
   seekSource(0)
+  positionMs.value = 0
   draftTimeline.value++
 }
 const keptKey = computed(() => lineIds.value.join(','))
@@ -167,6 +168,7 @@ watch([caseId, keptKey], ([nextCase], [previousCase]) => {
     feedback.value = { type: 'opened', candidate: candidate.value }
   } else {
     stopPlayback()
+    positionMs.value = 0
     feedback.value = null
   }
 }, { flush: 'sync' })
