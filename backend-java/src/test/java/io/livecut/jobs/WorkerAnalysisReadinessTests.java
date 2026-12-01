@@ -11,6 +11,19 @@ import static io.livecut.jobs.WorkerModels.*;
 
 class WorkerAnalysisReadinessTests {
     private static final ObjectMapper JSON=new ObjectMapper();
+    @Test void testDatabaseGuardAcceptsCiAndAllocatedPortsButRejectsOtherDatabases(){
+        for(String url:List.of(
+            "jdbc:mysql://127.0.0.1:3306/livecut_test?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC",
+            "jdbc:mysql://127.0.0.1:13316/livecut_test","jdbc:mysql://localhost:49123/livecut_test"))
+            assertTrue(WorkerAnalysisReadinessIntegrationTests.dedicatedTestDatabase(url),url);
+        for(String url:List.of("jdbc:mysql://127.0.0.1:3306/livecut_dev","jdbc:mysql://db.example:3306/livecut_test",
+            "jdbc:mysql://localhost.example:3306/livecut_test","jdbc:mysql://127.0.0.1/livecut_test",
+            "jdbc:mysql://127.0.0.1:0/livecut_test","jdbc:mysql://127.0.0.1:65536/livecut_test",
+            "jdbc:mysql://user:password@127.0.0.1:3306/livecut_test","jdbc:mysql://127.0.0.1:3306/livecut_test#other",
+            "jdbc:mysql://127.0.0.1:3306/livecut_test/other","jdbc:postgresql://127.0.0.1:3306/livecut_test"))
+            assertFalse(WorkerAnalysisReadinessIntegrationTests.dedicatedTestDatabase(url),url);
+        assertFalse(WorkerAnalysisReadinessIntegrationTests.dedicatedTestDatabase(null));
+    }
     @Test void missingAndExplicitUnknownHaveTheSameMeaning(){
         var unknown=new AnalysisReadiness("UNKNOWN","UNKNOWN","UNKNOWN");
         assertEquals(unknown,WorkerAnalysisReadiness.normalize(null));

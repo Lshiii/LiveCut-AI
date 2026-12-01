@@ -2,6 +2,7 @@ package io.livecut.jobs;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static io.livecut.jobs.WorkerModels.*;
+import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -29,8 +30,17 @@ class WorkerAnalysisReadinessIntegrationTests {
     private WorkerCapacityService workers;
     private final List<String> ownWorkers=new ArrayList<>(),ownJobs=new ArrayList<>(),ownVideos=new ArrayList<>();
     private record Agent(String id,String session) {}
+    static boolean dedicatedTestDatabase(String url){
+        if(url==null||!url.startsWith("jdbc:mysql://"))return false;
+        try{
+            URI database=URI.create(url.substring(5));
+            return ("127.0.0.1".equals(database.getHost())||"localhost".equalsIgnoreCase(database.getHost()))
+                &&database.getPort()>0&&database.getPort()<=65535&&"/livecut_test".equals(database.getRawPath())
+                &&database.getRawUserInfo()==null&&database.getRawFragment()==null;
+        }catch(IllegalArgumentException invalid){return false;}
+    }
     @BeforeAll void start(){
-        assertTrue(System.getenv("LIVECUT_DB_URL").matches("jdbc:mysql://(?:127\\.0\\.0\\.1|localhost):(?:13316|13306)/livecut_test(?:\\?.*)?"),"Only an independent local test database is permitted");
+        assertTrue(dedicatedTestDatabase(System.getenv("LIVECUT_DB_URL")),"Only an independent local test database is permitted");
         context=new SpringApplicationBuilder(LivecutBackendApplication.class).web(WebApplicationType.NONE).run(
             "--livecut.storage.root="+storage,"--livecut.worker.api-key=readiness-test-only",
             "--livecut.jobs.scan-enabled=false","--livecut.uploads.scan-enabled=false","--livecut.events.scan-enabled=false",
