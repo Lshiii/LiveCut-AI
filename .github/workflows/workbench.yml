@@ -13,7 +13,9 @@ on:
       - 'scripts/package-workbench.ps1'
       - 'scripts/run-workbench.ps1'
       - 'scripts/demo-workbench.py'
+      - 'scripts/start-workbench.py'
       - 'scripts/tests/compose-workbench-smoke.py'
+      - 'scripts/tests/start-workbench-tests.py'
       - 'worker-python/src/**'
       - 'pyproject.toml'
       - 'uv.lock'
@@ -30,7 +32,9 @@ on:
       - 'scripts/package-workbench.ps1'
       - 'scripts/run-workbench.ps1'
       - 'scripts/demo-workbench.py'
+      - 'scripts/start-workbench.py'
       - 'scripts/tests/compose-workbench-smoke.py'
+      - 'scripts/tests/start-workbench-tests.py'
       - 'worker-python/src/**'
       - 'pyproject.toml'
       - 'uv.lock'
@@ -93,20 +97,19 @@ jobs:
       LIVECUT_WORKBENCH_PORT: '18181'
     steps:
       - uses: actions/checkout@v7.0.1
+      - name: Verify launcher initialization and local-only status probes
+        run: python3 scripts/tests/start-workbench-tests.py
       - name: Prepare isolated synthetic credentials
         run: |
-          cat > "$RUNNER_TEMP/livecut-workbench-ci.env" <<'ENV'
-          LIVECUT_DB_PASSWORD=livecut-ci-workbench-db
-          LIVECUT_DB_ROOT_PASSWORD=livecut-ci-workbench-root
-          LIVECUT_WORKER_API_KEY=livecut-ci-workbench-worker-only
-          DASHSCOPE_API_KEY=
+          python3 scripts/start-workbench.py --init --env-file "$RUNNER_TEMP/livecut-workbench-ci.env"
+          cat >> "$RUNNER_TEMP/livecut-workbench-ci.env" <<'ENV'
           LIVECUT_TEXT_API_STYLE=openai
           LIVECUT_TEXT_BASE_URL=https://planner.invalid/v1
           LIVECUT_TEXT_API_KEY=livecut-ci-placeholder-never-dispatched
           ENV
       - name: Install FFmpeg
         run: bash .github/scripts/install-ffmpeg.sh
-      - name: Verify silent SRT import, transcript reuse and workbench persistence
+      - name: Start with the launcher and verify silent SRT import, reuse and persistence
         run: |
           python3 scripts/tests/compose-workbench-smoke.py --env-file "$RUNNER_TEMP/livecut-workbench-ci.env"
       - name: Inspect workbench on failure

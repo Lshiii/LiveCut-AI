@@ -3,8 +3,10 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path, PurePosixPath
@@ -61,8 +63,36 @@ def api_client(port):
     return request, json_request
 
 
-def command(args, *, capture=True, timeout=60):
-    return subprocess.run(args, check=True, stdout=subprocess.PIPE if capture else None, timeout=timeout).stdout
+def command(args, *, capture=True, timeout=60, env=None):
+    return subprocess.run(args, check=True, stdout=subprocess.PIPE if capture else None, timeout=timeout, env=env).stdout
+
+
+def cold_configuration(configured):
+    """Only the copied disposable CI configuration loses optional model credentials."""
+    lines = []
+    for line in configured.decode("utf-8").splitlines():
+        key = line.partition("=")[0].strip()
+        provider = key.startswith(("LIVECUT_TEXT_", "LIVECUT_AGENT_VISUAL_", "LIVECUT_CLIP_REVIEW_"))
+        if key == "DASHSCOPE_API_KEY" or provider and key.endswith("_API_KEY"):
+            line = key + "="
+        elif key == "LIVECUT_TEXT_FALLBACKS_JSON":
+            line = key + "=[]"
+        lines.append(line)
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def launcher(config, environment, port, *, check=False, text="CONFIGURED"):
+    args = [sys.executable, str(Path(__file__).resolve().parents[1] / "start-workbench.py"),
+            "--env-file", str(config.resolve()), "--check" if check else "--no-browser"]
+    lines = command(args, env=environment, timeout=90 if check else 650).decode("utf-8").splitlines()
+    if check:
+        assert "Workbench configuration is valid." in " ".join(lines), "Launcher --check did not verify the configuration"
+        assert not any(line.startswith("Workbench:") for line in lines), "Read-only check must not report starting a workbench"
+    else:
+        summary = [f"Workbench: http://127.0.0.1:{port}/", f"Text analysis: {text}", "Automatic transcription: MISSING"]
+        assert all(line in lines for line in summary), "Launcher did not report the expected verified URL and readiness"
+        print("\n".join(summary), flush=True)
+    return lines
 
 
 def fixture_video():
@@ -99,19 +129,21 @@ def check_packaged_ui(request, health):
     assert javascript and "javascript" in headers.get_content_type(), "Packaged entry asset is empty or misrouted"
 
 
-def check_startup(api):
+def check_startup(api, *, text="CONFIGURED"):
     def registered():
         snapshot = api("/api/executors")
-        worker = next((row for row in snapshot["workers"] if row["worker_id"] == WORKER_ID), None)
-        if worker and worker["status"] == "ONLINE" and {"MEDIA", "ASR", "SEGMENT"}.issubset(worker["stage_types"]):
-            return snapshot["analysis_readiness"]
+        worker = next((row for row in snapshot.get("workers", []) if row["worker_id"] == WORKER_ID), None)
+        readiness = snapshot.get("analysis_readiness") or {}
+        if (worker and worker["status"] == "ONLINE" and {"MEDIA", "ASR", "SEGMENT"}.issubset(worker["stage_types"])
+                and readiness.get("asr") == "MISSING" and readiness.get("text") == text):
+            return readiness
 
     readiness = wait_for(registered, "the analysis Worker to register and publish readiness")
-    assert readiness["asr"] == "MISSING" and readiness["text"] == "CONFIGURED", readiness
+    assert readiness["asr"] == "MISSING" and readiness["text"] == text, readiness
     return readiness
 
 
-def service_topology(compose, port):
+def service_topology(compose, port, *, text_configured=True):
     services = ("mysql", "workbench", "worker", "source-import")
     ids = {service: compose("ps", "-q", service).decode().strip() for service in services}
     assert all(ids.values()), "Every default service must be running"
@@ -132,7 +164,7 @@ def service_topology(compose, port):
     for service in services:
         environment = dict(item.split("=", 1) for item in inspection[service]["Config"]["Env"])
         assert not environment.get("DASHSCOPE_API_KEY"), service
-        assert bool(environment.get("LIVECUT_TEXT_API_KEY")) == (service == "worker"), service
+        assert bool(environment.get("LIVECUT_TEXT_API_KEY")) == (service == "worker" and text_configured), service
 
     def named_volume(service, destination):
         mounts = [m for m in inspection[service]["Mounts"] if m["Destination"] == destination]
@@ -217,21 +249,51 @@ def prepare_silent_stages(compose, api, asset, job):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--compose-file", default="infra/compose.workbench.yml")
+    parser.add_argument("--compose-file", default="infra/compose.workbench.yml",
+                        help="Must be the standard workbench Compose file used by the launcher.")
     parser.add_argument("--env-file", required=True)
     parser.add_argument("--project", default="livecut-workbench-ci")
     parser.add_argument("--port", type=int, default=18181)
     args = parser.parse_args()
-    compose_args = ["docker", "compose", "--env-file", args.env_file, "-f", args.compose_file, "-p", args.project]
+    compose_file = Path(__file__).resolve().parents[2] / "infra" / "compose.workbench.yml"
+    if Path(args.compose_file).resolve() != compose_file:
+        parser.error("Launcher smoke requires infra/compose.workbench.yml.")
+    env_file = Path(args.env_file).resolve()
+    original_configuration = env_file.read_bytes()
+    environment = {key: value for key, value in os.environ.items()
+                   if not key.upper().startswith(("LIVECUT_", "DASHSCOPE_"))}
+    environment.update(COMPOSE_PROJECT_NAME=args.project, LIVECUT_WORKBENCH_PORT=str(args.port))
+    compose_args = ["docker", "compose", "--env-file", str(env_file), "-f", str(compose_file), "-p", args.project]
 
     def compose(*arguments, capture=True, timeout=60):
-        return command([*compose_args, *arguments], capture=capture, timeout=timeout)
+        return command([*compose_args, *arguments], capture=capture, timeout=timeout, env=environment)
 
     request, api = api_client(args.port)
-    compose("up", "--build", "--wait", "--wait-timeout", "150", capture=False, timeout=650)
-    check_packaged_ui(request, api)
-    readiness = check_startup(api)
-    old_ids, volumes = service_topology(compose, args.port)
+    with tempfile.TemporaryDirectory(prefix="livecut-cold-workbench-") as directory:
+        cold_file = Path(directory) / "cold.env"
+        cold_file.write_bytes(cold_configuration(original_configuration))
+        before_check = compose("ps", "--all", "-q")
+        launcher(cold_file, environment, args.port, check=True)
+        assert compose("ps", "--all", "-q") == before_check, "Launcher --check changed the disposable containers"
+        launcher(cold_file, environment, args.port, text="MISSING")
+        cold_readiness = check_startup(api, text="MISSING")
+        check_packaged_ui(request, api)
+        cold_ids, cold_volumes = service_topology(compose, args.port, text_configured=False)
+        cold_image = command(["docker", "inspect", "--format", "{{.Image}}", cold_ids["worker"]]).strip()
+        assert not api("/api/videos")["items"] and not api("/api/jobs")["items"], "Cold startup must not seed synthetic jobs"
+        assert env_file.read_bytes() == original_configuration, "Launcher changed the supplied configured env file"
+        # A user reruns the launcher after editing the same settings file; the image build stays cached.
+        cold_file.write_bytes(original_configuration)
+        launcher(cold_file, environment, args.port)
+        check_packaged_ui(request, api)
+        readiness = check_startup(api)
+        old_ids, volumes = service_topology(compose, args.port)
+        assert command(["docker", "inspect", "--format", "{{.Image}}", old_ids["worker"]]).strip() == cold_image
+        assert cold_volumes == volumes and cold_ids["worker"] != old_ids["worker"]
+        assert all(cold_ids[name] == old_ids[name] for name in cold_ids if name != "worker"), "Only model Worker configuration should restart"
+        configured_check = launcher(cold_file, environment, args.port, check=True)
+        assert not any(line.startswith("Text analysis:") for line in configured_check), "--check must not start provider probes"
+        assert compose("ps", "--all", "-q") and service_topology(compose, args.port)[0] == old_ids
     assert not api("/api/videos")["items"] and not api("/api/jobs")["items"], "Expected clean isolated CI volumes"
     check_idle_source_import(compose, api)
 
@@ -279,9 +341,11 @@ def main():
     assert full == film and prefix == film[:64]
     assert headers["Content-Range"] == f"bytes 0-63/{len(film)}"
     print(json.dumps({"silent_srt_import": "SUCCEEDED", "silent_resume": "SUCCEEDED",
-                      "source_import": "idle", "startup_readiness": readiness,
+                      "source_import": "idle", "cold_startup_readiness": cold_readiness, "startup_readiness": readiness,
+                      "launcher_check": "READ_ONLY", "cold_then_configured_image_unchanged": True,
                       "reservations": BUDGET, "persistent_volume_count": len(volumes),
                       "verified_video_sha256": sha256(full), "containers_recreated": True}))
+    assert env_file.read_bytes() == original_configuration, "Smoke must leave the supplied env file unchanged"
 
 
 if __name__ == "__main__":

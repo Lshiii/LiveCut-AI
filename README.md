@@ -194,21 +194,29 @@ uv run --frozen --no-sync python scripts/demo-workbench.py --jar $jar
 
 ### 用 Docker 处理自己的视频
 
-准备 Git、带 Compose 的 Docker（Linux 容器模式）和可用的文本模型。首次构建会拉取镜像和依赖。
+安装 Git、Python 3.11 或更新版本，以及带 Compose 的 Docker。Windows 上使用 Docker Desktop 的 Linux 容器模式。首次构建会下载镜像和依赖。
 
 ```sh
 git clone https://github.com/Lshiii/LiveCut-AI.git
 cd LiveCut-AI
-cp infra/.env.workbench.example .env.workbench
+python scripts/start-workbench.py
 ```
 
-编辑仓库根目录下的 `.env.workbench`，分别生成数据库应用密码、数据库管理员密码和 Worker 口令。使用自动转写时填写 `DASHSCOPE_API_KEY`，默认文本模型也用这个 Key。使用已有字幕时，可以只配置独立的文本模型，视觉服务可按需开启。 [环境变量示例](infra/.env.workbench.example)
+启动器只在 `.env.workbench` 尚不存在时创建它，并分别生成数据库应用密码、数据库管理员密码和 Worker 口令。服务就绪后默认打开 `http://127.0.0.1:18181/`。可以先打开工作台，再配置分析所需的模型密钥。端口占用时，在 `.env.workbench` 中修改 `LIVECUT_WORKBENCH_PORT`。
+
+- `--init` 只准备配置文件，无需启动 Docker。
+- `--check` 读取已有配置并检查 Docker 和 Compose，不启动容器。
+- `--no-browser` 启动后在终端查看地址。`--env-file PATH` 使用指定配置文件。
+
+用默认文本模型或自动语音转写时，在 `.env.workbench` 中填写 `DASHSCOPE_API_KEY`。有匹配的 SRT 或 WebVTT 时，可以只配置独立文本模型，然后在「转写来源」选「已有字幕」。保存配置后，在同一目录重跑启动命令。启动器显示的 `Text analysis` 和 `Automatic transcription` 来自本机配置。实际分析任务会按所选方式请求模型。 [环境变量示例](infra/.env.workbench.example)
+
+手动启动时，将 `infra/.env.workbench.example` 复制到仓库根目录下的 `.env.workbench`，为两个数据库账户和 Worker 分别设置随机口令，再运行下面的命令。
 
 ```sh
 docker compose --env-file .env.workbench -f infra/compose.workbench.yml up --build --wait
 ```
 
-启动后打开工作台，上传 MP4 或从公开链接导入，再依次创建分析、查找片段、确认并导出。默认端口是 18181，占用时可在 `.env.workbench` 修改 `LIVECUT_WORKBENCH_PORT`。这套容器包含转写、文本与视觉核验、MP4 和字幕文件导出。需要本地 OCR 或烧录中文字幕时，可使用后面的原生开发环境。 [打开工作台](http://127.0.0.1:18181/) · [第一次分析与导出](#图文使用指南)
+工作台支持上传 MP4 或从公开链接导入，再创建分析、核对候选和导出。视觉核验可按需配置。本地 OCR 和烧录中文字幕可以使用后面的原生开发环境。想用内置素材直接体验剪辑流程，可以打开免密钥 Docker 演示。 [打开工作台](http://127.0.0.1:18181/) · [第一次分析与导出](#图文使用指南) · [内置素材演示](#用-docker-启动)
 
 用 `docker compose --env-file .env.workbench -f infra/compose.workbench.yml logs -f` 查看日志。用下方命令停止服务时，Docker 卷会保留素材、任务和成片。下次在同一个仓库目录执行启动命令即可接着使用。
 
