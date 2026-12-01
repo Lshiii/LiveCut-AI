@@ -133,7 +133,7 @@ docker compose -f docker-demo.compose.json up --build --wait
 
 登录 GitHub，打开 [Docker 演示下载](https://github.com/Lshiii/LiveCut-AI/actions/workflows/demo-download.yml)，从一次成功运行的 **Summary** 页面下载 `livecut-docker-demo-linux-amd64`。制品保留 14 天。
 
-预制包适用于 Linux/amd64 容器引擎，包括 Windows x64 上使用 Linux 容器模式的 Docker Desktop，以及 x64 Linux 上的 Docker。解压后，在含有 `compose.json` 的目录执行。
+预制包适用于 Linux/amd64 容器引擎，包括 Windows x64 上使用 Linux 容器模式的 Docker Desktop，以及 x64 Linux 上的 Docker。Windows 解压后，在含有 `compose.json` 的目录用 PowerShell 运行 `.\Start-Demo.ps1`，即可加载镜像并自动打开试剪任务。也可在解压目录直接运行以下 Docker 命令。
 
 ```sh
 docker image load -i livecut-demo-image.tar.gz

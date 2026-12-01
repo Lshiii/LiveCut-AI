@@ -6,7 +6,9 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/demo-download.yml'
+      - 'infra/Start-Demo.ps1'
       - 'infra/docker-demo-download.md'
+      - 'scripts/demo-image-inventory.py'
 
 permissions:
   contents: read
@@ -78,8 +80,16 @@ jobs:
           docker compose -f "$bundle/compose.json" config --quiet
           docker image save "$DEMO_IMAGE" | gzip -n -1 > "$bundle/livecut-demo-image.tar.gz"
           cp infra/docker-demo-download.md "$bundle/README.md"
+          cp infra/Start-Demo.ps1 "$bundle/Start-Demo.ps1"
+          cp scripts/demo-image-inventory.py "$bundle/demo-image-inventory.py"
           cd "$bundle"
-          sha256sum README.md build.json compose.json livecut-demo-image.tar.gz > SHA256SUMS
+          docker run --rm -i --pull never --read-only --network none --entrypoint /app/.venv/bin/python "$DEMO_IMAGE" - \
+            < demo-image-inventory.py > dependency-inventory.json
+          jq -e '
+            .schema_version == 1 and .data_kind == "demo_image_dependency_inventory" and
+            (.dpkg_packages | length > 0) and (.python.distributions | length > 0) and
+            (.boot_jar.dependencies | length > 0)' dependency-inventory.json > /dev/null
+          sha256sum README.md Start-Demo.ps1 build.json compose.json demo-image-inventory.py dependency-inventory.json livecut-demo-image.tar.gz > SHA256SUMS
       - name: Upload the Docker demo
         id: bundle
         uses: actions/upload-artifact@v7.0.2
@@ -103,7 +113,7 @@ jobs:
         with:
           artifact-ids: ${{ needs.build.outputs.artifact_id }}
           path: ${{ runner.temp }}/${{ env.BUNDLE_NAME }}/
-      - name: Verify checksums, load the image, and check runtime isolation
+      - name: Verify checksums and declared runtime isolation before startup
         working-directory: ${{ runner.temp }}/${{ env.BUNDLE_NAME }}
         run: |
           sha256sum --check --strict SHA256SUMS
@@ -112,22 +122,40 @@ jobs:
             echo "The verification runner already has $tag loaded." >&2
             exit 1
           fi
-          docker image load -i livecut-demo-image.tar.gz
-          expected="$(jq -er --arg sha "$GITHUB_SHA" --arg tag "$tag" '
-            select(.source_commit == $sha and .image == $tag and .platform == "linux/amd64")
-            | [.image_id, .platform, .source_commit] | join(" ")' build.json)"
-          actual="$(docker image inspect "$tag" --format '{{.Id}} {{.Os}}/{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}}')"
-          test "$actual" = "$expected"
           docker compose config --format json | jq -e --arg tag "$tag" '
             (.services.demo | .image == $tag and .platform == "linux/amd64" and
               (has("build") | not) and .pull_policy == "never" and .read_only and
               (.ports | length == 1) and .ports[0].host_ip == "127.0.0.1") and
             (.services.mysql | (.ports // [] | length == 0) and
               (.tmpfs | index("/var/lib/mysql") != null)) and .networks.database.internal'
-      - name: Open the loaded demo and verify seeded candidates
+      - name: Start the unloaded demo with the bundled launcher and verify its image
         working-directory: ${{ runner.temp }}/${{ env.BUNDLE_NAME }}
         run: |
-          docker compose up --no-build --wait --wait-timeout 150
+          launch_output="$(pwsh -NoLogo -NoProfile -File ./Start-Demo.ps1 -NoBrowser)"
+          printf '%s\n' "$launch_output"
+          base="http://127.0.0.1:$LIVECUT_DEMO_HOST_PORT"
+          path="$(docker compose exec -T demo cat /tmp/livecut-demo-ready)"
+          grep -Fx "Open the demo: $base$path" <<< "$launch_output"
+          tag="livecut-ai-demo:git-${GITHUB_SHA}"
+          expected="$(jq -er --arg sha "$GITHUB_SHA" --arg tag "$tag" '
+            select(.source_commit == $sha and .image == $tag and .platform == "linux/amd64")
+            | [.image_id, .platform, .source_commit] | join(" ")' build.json)"
+          actual="$(docker image inspect "$tag" --format '{{.Id}} {{.Os}}/{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}}')"
+          test "$actual" = "$expected"
+      - name: Reproduce the inventory from the loaded image without networking
+        working-directory: ${{ runner.temp }}/${{ env.BUNDLE_NAME }}
+        run: |
+          tag="livecut-ai-demo:git-${GITHUB_SHA}"
+          generated="$RUNNER_TEMP/dependency-inventory-regenerated.json"
+          docker run --rm -i --pull never --read-only --network none --entrypoint /app/.venv/bin/python "$tag" - \
+            < demo-image-inventory.py > "$generated"
+          expected="$(sha256sum dependency-inventory.json | cut -d ' ' -f 1)"
+          actual="$(sha256sum "$generated" | cut -d ' ' -f 1)"
+          test "$actual" = "$expected"
+          printf 'Reproduced dependency inventory SHA-256: %s\n' "$actual"
+      - name: Verify seeded candidates through the published loopback port
+        working-directory: ${{ runner.temp }}/${{ env.BUNDLE_NAME }}
+        run: |
           base="http://127.0.0.1:$LIVECUT_DEMO_HOST_PORT"
           path="$(docker compose exec -T demo cat /tmp/livecut-demo-ready)"
           job="$(python3 -c 'from uuid import UUID; import sys; assert sys.argv[1].startswith("/?job="); print(UUID(sys.argv[1][6:]))' "$path")"
@@ -145,6 +173,7 @@ jobs:
           BUNDLE_URL: ${{ needs.build.outputs.artifact_url }}
         run: |
           printf '[Download the verified Linux x64 Docker demo](%s)\n\n' "$BUNDLE_URL" >> "$GITHUB_STEP_SUMMARY"
+          printf 'The bundle includes a dependency inventory reproduced from the loaded image without networking.\n\n' >> "$GITHUB_STEP_SUMMARY"
           printf 'Source commit: `%s`. See README.md inside the ZIP for setup.\n' "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
       - name: Remove the demo containers and networks
         if: always()

@@ -68,7 +68,7 @@ Open the workbench and select **演示素材-缓存课程.mp4** in the library. 
 
 Sign in to GitHub, open [Docker demo downloads](https://github.com/Lshiii/LiveCut-AI/actions/workflows/demo-download.yml), and download `livecut-docker-demo-linux-amd64` from the **Summary** page of a successful run. Artifacts expire after 14 days.
 
-The package works with a Linux/amd64 container engine, including Docker Desktop in Linux container mode on Windows x64 and Docker on x64 Linux. Extract the bundle and run these commands from the folder containing `compose.json`.
+The package works with a Linux/amd64 container engine, including Docker Desktop in Linux container mode on Windows x64 and Docker on x64 Linux. On Windows, extract the bundle and run `.\Start-Demo.ps1` in PowerShell from the folder containing `compose.json`. It loads the image and opens the prepared editing job. You can also run these Docker commands directly from the same folder.
 
 ```sh
 docker image load -i livecut-demo-image.tar.gz
