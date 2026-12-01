@@ -9,6 +9,8 @@ import io.livecut.video.VideoAssetResponse;
 public final class UploadModels {
     private UploadModels() {}
 
+    public record Capabilities(@JsonProperty("max_video_bytes") long maxVideoBytes) {}
+
     public record Part(@JsonProperty("index") int index,
                        @JsonProperty("size_bytes") long sizeBytes, String sha256) {}
 

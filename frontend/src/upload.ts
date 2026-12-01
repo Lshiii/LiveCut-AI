@@ -1,6 +1,7 @@
 import type { VideoAsset } from './api'
 
-export const MAX_UPLOAD_BYTES = 1_073_741_824
+export const LEGACY_MAX_UPLOAD_BYTES = 1_073_741_824
+export const MAX_UPLOAD_BYTES = 2_147_483_648
 const HASH = /^[a-f0-9]{64}$/
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
 const STATUSES = new Set(['UPLOADING', 'MERGING', 'COMPLETED', 'FAILED', 'EXPIRED'])
@@ -11,13 +12,19 @@ export interface UploadSnapshot extends UploadIdentity {
   received_bytes: number; state_version: number; expires_at: string
   video_id: string | null; video: VideoAsset | null; error_code: string | null
 }
-export type UploadPhase = 'idle' | 'hashing' | 'checking' | 'uploading' | 'merging' | 'paused' | 'completed' | 'error' | 'discarding'
+export type UploadPhase = 'idle' | 'preflight' | 'hashing' | 'checking' | 'uploading' | 'merging' | 'paused' | 'completed' | 'error' | 'discarding'
 export interface UploadState {
   phase: UploadPhase; filename: string; size: number; hashedBytes: number; snapshot: UploadSnapshot | null
-  resumedParts: number; retryAttempt: number; error: string; storageAvailable: boolean
+  resumedParts: number; retryAttempt: number; error: string; storageAvailable: boolean; maxVideoBytes: number | null
 }
 interface ResumeRecord { key: string; uploadId?: string }
-interface StorageLike { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void }
+interface StorageLike {
+  readonly length?: number
+  key?(index: number): string | null
+  getItem(key: string): string | null
+  setItem(key: string, value: string): void
+  removeItem(key: string): void
+}
 export interface UploadDependencies {
   hashFile(file: File, signal: AbortSignal, progress: (bytes: number) => void): Promise<string>
   hashPart(blob: Blob): Promise<string>
@@ -39,8 +46,20 @@ function integer(value: unknown, min: number, max = Number.MAX_SAFE_INTEGER): va
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= min && value <= max
 }
 function invalid(): never { throw new UploadError('INVALID_SERVER_RESPONSE') }
+const UPLOAD_STORAGE_PREFIX = 'livecut-upload-v1:'
 export function uploadStorageKey(identity: UploadIdentity) {
-  return 'livecut-upload-v1:' + JSON.stringify([identity.original_filename, identity.size_bytes, identity.content_hash])
+  return UPLOAD_STORAGE_PREFIX + JSON.stringify([identity.original_filename, identity.size_bytes, identity.content_hash])
+}
+export function parseUploadCapabilities(raw: unknown): number {
+  if (!object(raw) || Object.keys(raw).length !== 1 || !Object.hasOwn(raw, 'max_video_bytes')
+    || !integer(raw.max_video_bytes, 0, MAX_UPLOAD_BYTES)) invalid()
+  return raw.max_video_bytes
+}
+export function formatUploadLimit(size: number): string {
+  if (size && size % 1_073_741_824 === 0) return `${size / 1_073_741_824} GiB`
+  if (size && size % 1_048_576 === 0) return `${size / 1_048_576} MiB`
+  if (size && size % 1024 === 0) return `${size / 1024} KiB`
+  return `${size} 字节`
 }
 export function validateUploadFile(file: Pick<File, 'name' | 'size'>) {
   const base = file.name.replaceAll('\\', '/').split('/').at(-1) ?? ''
@@ -98,10 +117,14 @@ export function newestUploadSnapshot(current: UploadSnapshot | null, incoming: U
   }
   return incoming
 }
-export function uploadErrorText(error: unknown) {
+export function uploadErrorText(error: unknown, maxVideoBytes: number | null = null) {
   const code = error instanceof UploadError ? error.code : 'UPLOAD_CLIENT_ERROR'
   const messages: Record<string, string> = {
-    INVALID_UPLOAD_FILE: '请选择非空 MP4 视频，大小不超过 1 GiB。',
+    INVALID_UPLOAD_FILE: '请选择非空 MP4 视频，单个文件最多 2 GiB。',
+    UPLOAD_LIMIT_UNAVAILABLE: '暂时无法核对视频上传上限，请稍后重试。已保存的上传仍可核对进度。',
+    UPLOAD_FILE_EXCEEDS_LIMIT: maxVideoBytes === 0 ? '当前配置不接受新的视频上传，已保存的上传仍可续传。'
+      : `视频超过当前单文件上限${maxVideoBytes === null ? '' : ` ${formatUploadLimit(maxVideoBytes)}`}。`,
+    VIDEO_TOO_LARGE: '视频超过服务端当前的单文件上限。重新选择时会核对最新上限。',
     INVALID_SERVER_RESPONSE: '上传服务返回了不完整或不匹配的数据。续传记录已保留。',
     NETWORK_UNAVAILABLE: '网络暂时不可用。已保留续传进度，恢复网络后可继续。',
     REQUEST_TIMEOUT: '上传请求超时。进度已保留，继续时会重新核对服务端状态。',
@@ -130,8 +153,10 @@ export function uploadSleep(milliseconds: number, signal: AbortSignal): Promise<
   })
 }
 export class ResumableUploader {
-  state: UploadState = { phase: 'idle', filename: '', size: 0, hashedBytes: 0, snapshot: null, resumedParts: 0, retryAttempt: 0, error: '', storageAvailable: true }
+  state: UploadState = { phase: 'idle', filename: '', size: 0, hashedBytes: 0, snapshot: null, resumedParts: 0, retryAttempt: 0, error: '', storageAvailable: true, maxVideoBytes: null }
   private controller: AbortController | null = null
+  private limitController: AbortController | null = null
+  private beforePreflight: UploadState | null = null
   private epoch = 0
   private destroyed = false
   private file: File | null = null
@@ -149,7 +174,7 @@ export class ResumableUploader {
     this.fetcher = dependencies.fetch ?? ((input, init) => fetch(input, init))
     this.sleep = dependencies.sleep ?? uploadSleep
   }
-  get busy() { return ['hashing', 'checking', 'uploading', 'merging', 'discarding'].includes(this.state.phase) }
+  get busy() { return ['preflight', 'hashing', 'checking', 'uploading', 'merging', 'discarding'].includes(this.state.phase) }
   get canResume() { return this.file !== null && ['paused', 'error'].includes(this.state.phase) }
   private emit(patch: Partial<UploadState>) {
     this.state = { ...this.state, ...patch }
@@ -157,23 +182,62 @@ export class ResumableUploader {
   }
   private active(epoch: number, signal: AbortSignal) { return !this.destroyed && this.epoch === epoch && !signal.aborted }
   private check(epoch: number, signal: AbortSignal) { if (!this.active(epoch, signal)) throw new UploadPaused() }
+  private restorePreflight() {
+    const previous = this.beforePreflight
+    this.beforePreflight = null
+    if (previous) this.emit({ ...previous, maxVideoBytes: this.state.maxVideoBytes, storageAvailable: this.state.storageAvailable })
+  }
   pause() {
     if (this.destroyed || !this.busy) return
     this.epoch++; this.controller?.abort(); this.controller = null
+    if (this.beforePreflight) { this.restorePreflight(); return }
     this.emit({ phase: 'paused', retryAttempt: 0, error: '' })
   }
-  destroy() { this.destroyed = true; this.epoch++; this.controller?.abort(); this.controller = null; this.file = null }
+  destroy() {
+    this.destroyed = true; this.epoch++; this.controller?.abort(); this.limitController?.abort()
+    this.controller = null; this.limitController = null; this.beforePreflight = null; this.file = null
+  }
+  private async readUploadLimit(signal: AbortSignal): Promise<number | null> {
+    try { return parseUploadCapabilities(await this.request('/api/uploads/capabilities', {}, signal)) }
+    catch (error) {
+      // Older Java servers can interpret the capability path's last segment as an upload ID.
+      return error instanceof UploadError && (error.status === 404 || error.status === 400 && error.code === 'INVALID_UPLOAD_ID')
+        ? LEGACY_MAX_UPLOAD_BYTES : null
+    }
+  }
+  async checkLimit() {
+    if (this.destroyed || this.busy || this.limitController) return
+    const controller = new AbortController(), epoch = this.epoch
+    this.limitController = controller
+    try {
+      const maxVideoBytes = await this.readUploadLimit(controller.signal)
+      if (this.active(epoch, controller.signal)) this.emit({ maxVideoBytes })
+    } finally { if (this.limitController === controller) this.limitController = null }
+  }
+  private admissionError() {
+    return new UploadError(this.state.maxVideoBytes === null ? 'UPLOAD_LIMIT_UNAVAILABLE' : 'UPLOAD_FILE_EXCEEDS_LIMIT')
+  }
   async resume() { if (this.file) return this.start(this.file) }
   async start(file: File): Promise<VideoAsset | null> {
     if (this.destroyed) return null
     if (this.busy) throw new UploadError('UPLOAD_BUSY')
     const filename = validateUploadFile(file)
+    this.limitController?.abort()
     const epoch = ++this.epoch, controller = new AbortController(), signal = controller.signal
     this.controller = controller
-    if (this.file !== file) { this.identity = null; this.record = null }
-    this.file = file
-    this.emit({ phase: 'hashing', filename, size: file.size, hashedBytes: 0, snapshot: null, resumedParts: 0, retryAttempt: 0, error: '' })
+    this.beforePreflight = this.state
+    this.emit({ phase: 'preflight', filename, size: file.size, hashedBytes: 0, snapshot: null, resumedParts: 0, retryAttempt: 0, error: '' })
     try {
+      const maxVideoBytes = await this.readUploadLimit(signal)
+      this.check(epoch, signal)
+      this.emit({ maxVideoBytes })
+      const allowNew = maxVideoBytes !== null && file.size <= maxVideoBytes
+      if (!allowNew && !this.hasPossibleReceipt(filename, file.size)) throw this.admissionError()
+      this.check(epoch, signal)
+      this.beforePreflight = null
+      if (this.file !== file) { this.identity = null; this.record = null }
+      this.file = file
+      this.emit({ phase: 'hashing' })
       const hash = await this.dependencies.hashFile(file, signal, bytes => {
         if (this.active(epoch, signal)) this.emit({ hashedBytes: Math.min(file.size, Math.max(0, bytes)) })
       })
@@ -181,7 +245,7 @@ export class ResumableUploader {
       if (!HASH.test(hash)) throw new UploadError('FILE_HASH_FAILED')
       const identity = { original_filename: filename, size_bytes: file.size, content_hash: hash }
       this.identity = identity; this.emit({ phase: 'checking', hashedBytes: file.size })
-      let snapshot = await this.resolve(identity, epoch, signal)
+      let snapshot = await this.resolve(identity, epoch, signal, allowNew)
       this.check(epoch, signal)
       this.emit({ resumedParts: snapshot.received_parts.length })
       if (snapshot.status === 'UPLOADING') {
@@ -204,9 +268,39 @@ export class ResumableUploader {
       this.forget(identity); this.emit({ phase: 'completed', snapshot, retryAttempt: 0 })
       return snapshot.video
     } catch (error) {
-      if (this.active(epoch, signal)) this.emit({ phase: 'error', error: uploadErrorText(error), retryAttempt: 0 })
+      if (this.active(epoch, signal)) {
+        if (this.beforePreflight) { this.restorePreflight(); throw error }
+        this.emit({ phase: 'error', error: uploadErrorText(error, this.state.maxVideoBytes), retryAttempt: 0 })
+      }
       return null
     } finally { if (this.controller === controller) this.controller = null }
+  }
+  private parseRecord(value: string): ResumeRecord {
+    try {
+      const parsed: unknown = JSON.parse(value)
+      if (!object(parsed) || typeof parsed.key !== 'string' || !UUID.test(parsed.key)
+          || !(parsed.uploadId === undefined || (typeof parsed.uploadId === 'string' && UUID.test(parsed.uploadId)))) throw new Error()
+      return parsed as unknown as ResumeRecord
+    } catch { throw new UploadError('UPLOAD_LOCAL_STATE_INVALID') }
+  }
+  private hasPossibleReceipt(filename: string, size: number) {
+    // The durable v1 key already contains the normalized name, size and full SHA-256.
+    // Only matching name/size receipts justify hashing before we can verify exact identity.
+    const prefix = UPLOAD_STORAGE_PREFIX + JSON.stringify([filename, size]).slice(0, -1) + ','
+    const matches = (key: string) => key.startsWith(prefix) && /^"[a-f0-9]{64}"\]$/.test(key.slice(prefix.length))
+    if ([...this.records.keys()].some(matches)) return true
+    try {
+      const storage = this.dependencies.storage
+      if (!storage?.key || storage.length === undefined) return false
+      for (let i = 0, length = storage.length; i < length; i++) {
+        const key = storage.key(i)
+        if (!key || !matches(key)) continue
+        const raw = storage.getItem(key)
+        if (!raw) continue
+        try { this.parseRecord(raw); return true } catch { /* An invalid record cannot justify reading the file. */ }
+      }
+    } catch { this.emit({ storageAvailable: false }) }
+    return false
   }
   private readRecord(identity: UploadIdentity): ResumeRecord | null {
     const key = uploadStorageKey(identity), memory = this.records.get(key)
@@ -215,12 +309,8 @@ export class ResumableUploader {
     try { value = this.dependencies.storage?.getItem(key) ?? null }
     catch { this.emit({ storageAvailable: false }) }
     if (!value) return null
-    try {
-      const parsed = JSON.parse(value)
-      if (!object(parsed) || typeof parsed.key !== 'string' || !UUID.test(parsed.key)
-          || !(parsed.uploadId === undefined || (typeof parsed.uploadId === 'string' && UUID.test(parsed.uploadId)))) throw new Error()
-      const record = parsed as unknown as ResumeRecord; this.records.set(key, record); return record
-    } catch { throw new UploadError('UPLOAD_LOCAL_STATE_INVALID') }
+    const record = this.parseRecord(value)
+    this.records.set(key, record); return record
   }
   private remember(identity: UploadIdentity, record: ResumeRecord) {
     this.record = record; const key = uploadStorageKey(identity); this.records.set(key, record)
@@ -237,7 +327,7 @@ export class ResumableUploader {
     const newest = newestUploadSnapshot(this.state.snapshot, snapshot)
     this.emit({ snapshot: newest }); return newest
   }
-  private async resolve(identity: UploadIdentity, epoch: number, signal: AbortSignal, allowExpiredRestart = true): Promise<UploadSnapshot> {
+  private async resolve(identity: UploadIdentity, epoch: number, signal: AbortSignal, allowNew: boolean, allowExpiredRestart = true): Promise<UploadSnapshot> {
     let record = this.readRecord(identity)
     if (record?.uploadId) {
       this.record = record
@@ -247,7 +337,10 @@ export class ResumableUploader {
       } catch (error) { if (!(error instanceof UploadError) || error.code !== 'UPLOAD_EXPIRED') throw error }
       this.forget(identity); record = null; this.emit({ snapshot: null })
     }
-    if (!record) record = { key: (this.dependencies.randomUUID ?? (() => crypto.randomUUID()))() }
+    if (!record) {
+      if (!allowNew) throw this.admissionError()
+      record = { key: (this.dependencies.randomUUID ?? (() => crypto.randomUUID()))() }
+    }
     this.remember(identity, record) // Persist before POST; a lost response can reuse this exact key.
     let snapshot: UploadSnapshot | null = null
     try {
@@ -259,7 +352,7 @@ export class ResumableUploader {
     }
     if (snapshot === null || (snapshot.status === 'EXPIRED' && allowExpiredRestart)) {
       this.forget(identity); this.emit({ snapshot: null })
-      return this.resolve(identity, epoch, signal, false)
+      return this.resolve(identity, epoch, signal, allowNew, false)
     }
     this.remember(identity, { ...record, uploadId: snapshot.id })
     return snapshot
@@ -350,8 +443,13 @@ export class ResumableUploader {
       // An initialization acknowledgement may be lost. Recover its original
       // receipt before abandoning it, rather than leaving a reserved session.
       if (record && !record.uploadId) {
-        const snapshot = await this.resolve(identity, epoch, controller.signal)
-        record = { ...record, uploadId: snapshot.id }
+        try {
+          const snapshot = await this.resolve(identity, epoch, controller.signal, false, false)
+          record = { ...record, uploadId: snapshot.id }
+        } catch (error) {
+          if (!(error instanceof UploadError) || error.code !== 'UPLOAD_EXPIRED') throw error
+          record = null
+        }
       }
       if (record?.uploadId) {
         try { await this.retry(() => this.request(`/api/uploads/${record!.uploadId}`, { method: 'DELETE' }, controller.signal), epoch, controller.signal) }

@@ -16,7 +16,7 @@ The demo uses a synthetic lesson and fixed candidates. The browser seeks to the 
 | --- | --- |
 | Cut a video you already have | Open an MP4, MOV, or WebM. Select subtitle cues or pick up a LiveCut OTIO timeline, then refine and export the cut. [Open the local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) |
 | See the full review and export workflow | Open the workbench with a built-in sample and a ready-to-review plan. [Run the Docker demo](#run-with-docker) |
-| Use AI to find moments in your own video | Start the workbench with Docker Compose, upload an MP4, then transcribe it or supply an SRT or WebVTT file before describing the cut. [Set up the full workbench](docs/quickstart.en.md) |
+| Use AI to find moments in your own video | Start the Docker workbench and use resumable upload for a local MP4 up to 2 GiB. Transcribe it or supply an SRT or WebVTT file before describing the cut. [Set up the full workbench](docs/quickstart.en.md) |
 
 ## What you can do
 

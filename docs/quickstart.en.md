@@ -36,7 +36,7 @@ To start with Compose directly, copy `infra/.env.workbench.example` to `.env.wor
 docker compose --env-file .env.workbench -f infra/compose.workbench.yml up --build --wait
 ```
 
-The Docker setup supports clip analysis, optional vision, MP4 exports, and separate caption files. For local OCR and Chinese subtitle burn-in, use the native setup below. [Open the workbench](http://127.0.0.1:18181/) · [Export your first clip](#export-your-first-clip)
+The Docker workbench supports resumable uploads for local MP4 files up to **2 GiB** by default. After closing the page, select the same original file to resume. The Docker setup supports clip analysis, optional vision, MP4 exports, and separate caption files. For local OCR and Chinese subtitle burn-in, use the native setup below. [Open the workbench](http://127.0.0.1:18181/) · [Export your first clip](#export-your-first-clip)
 
 Use `docker compose --env-file .env.workbench -f infra/compose.workbench.yml logs -f` to see startup or job logs. The following command stops the stack and keeps your videos, jobs, and exports in Docker volumes for the next start.
 

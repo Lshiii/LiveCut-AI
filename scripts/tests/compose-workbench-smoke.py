@@ -278,6 +278,7 @@ def main():
         launcher(cold_file, environment, args.port, text="MISSING")
         cold_readiness = check_startup(api, text="MISSING")
         check_packaged_ui(request, api)
+        assert api("/api/uploads/capabilities") == {"max_video_bytes": 2 * 1024 ** 3}
         cold_ids, cold_volumes = service_topology(compose, args.port, text_configured=False)
         cold_image = command(["docker", "inspect", "--format", "{{.Image}}", cold_ids["worker"]]).strip()
         assert not api("/api/videos")["items"] and not api("/api/jobs")["items"], "Cold startup must not seed synthetic jobs"
@@ -324,6 +325,7 @@ def main():
     assert restored_volumes == volumes and all(new_ids[name] != old_ids[name] for name in old_ids)
     assert check_startup(api) == readiness
     check_packaged_ui(request, api)
+    assert api("/api/uploads/capabilities") == {"max_video_bytes": 2 * 1024 ** 3}
 
     videos = api("/api/videos")["items"]
     assert len(videos) == 1 and videos[0]["id"] == asset["id"]

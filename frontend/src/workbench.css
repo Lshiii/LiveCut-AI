@@ -107,7 +107,7 @@
 .workbench-shell .workspace-messages .message { margin: 0 0 8px; font-size: 13px; padding: 8px 12px; }
 .upload-host { background: var(--workspace-surface); padding: 0 20px; max-height: 140px; overflow: auto; }
 .upload-host:has(.source-import-expanded) { max-height: min(420px, 40dvh); }
-.upload-host > .upload-hint { display: none; }
+.upload-host > .upload-hint { margin: 0; padding: 3px 0 8px; color: var(--workspace-muted); font-size: 12px; line-height: 17px; }
 .upload-host .upload-panel { margin: 0 0 12px; padding: 12px 16px; }
 .upload-host .upload-panel h2 { font-size: 14px; }
 .upload-host .upload-meter { margin-top: 12px; }

@@ -63,6 +63,7 @@ import javax.sql.DataSource;
 class UploadApiIntegrationTests {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final int CHUNK = 16;
+    private static final long TWO_GIB = 2147483648L;
     private static final Faults FAULTS = new Faults();
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private final Set<String> owned = new LinkedHashSet<>();
@@ -145,6 +146,76 @@ class UploadApiIntegrationTests {
                 .POST(HttpRequest.BodyPublishers.ofString("{\"original_filename\":\"x.mp4\",\"size_bytes\":1.5,\"content_hash\":\"" + "a".repeat(64) + "\"}"))
                 .build(), HttpResponse.BodyHandlers.ofByteArray());
         assertEquals(400, wrongTypes.statusCode(), text(wrongTypes));
+    }
+
+    @Test
+    void resumableUploadAdmitsExactlyTwoGibibytesWithoutChangingLegacyStorageLimit() throws Exception {
+        String hash = hash(UUID.randomUUID().toString().getBytes(StandardCharsets.US_ASCII));
+        assertEquals(1365L, capabilities());
+        error(initialize("legacy-"+UUID.randomUUID(), "large.mp4", 1073741825L, hash), 413, "VIDEO_TOO_LARGE");
+        context.close();
+        startContext(8388608, 3L * TWO_GIB, "--livecut.uploads.max-video-bytes=" + TWO_GIB);
+        try {
+            assertEquals(TWO_GIB, capabilities());
+            assertEquals(1073741824L, context.getBean(VideoConfiguration.StorageProperties.class).maxVideoBytes());
+            String key = "large-" + UUID.randomUUID();
+            var exact = initialize(key, "large.mp4", TWO_GIB, hash);
+            assertEquals(201, exact.statusCode(), text(exact));
+            JsonNode upload = remember(exact);
+            assertEquals(TWO_GIB, upload.path("size_bytes").asLong());
+            assertEquals(256, upload.path("total_parts").asInt());
+            assertEquals(3L*TWO_GIB, jdbc().queryForObject(
+                    "SELECT reservation_bytes FROM upload_session WHERE id=?", Long.class, upload.path("id").asText()));
+            assertEquals(TWO_GIB, capabilities());
+            error(initialize("large-"+UUID.randomUUID(), "large.mp4", TWO_GIB + 1L, hash), 413, "VIDEO_TOO_LARGE");
+
+            String videoId = jdbc().queryForObject(
+                    "SELECT video_id FROM upload_session WHERE id=?", String.class, upload.path("id").asText());
+            jdbc().update("INSERT INTO video_asset (id,content_hash,source_key,original_filename,size_bytes,media_validation_status) "
+                    + "VALUES (?,?,?,?,?,'HEADER_CHECKED')", videoId, hash, "videos/"+videoId+".mp4", "large.mp4", TWO_GIB);
+            var registered = request("GET", "/api/videos/" + videoId, null, null);
+            assertEquals(200, registered.statusCode(), text(registered));
+            assertEquals(TWO_GIB, json(registered).path("size_bytes").asLong());
+            var beyond = assertThrows(org.springframework.dao.DataAccessException.class, () -> jdbc().update(
+                    "UPDATE video_asset SET size_bytes=? WHERE id=?", TWO_GIB + 1L, videoId));
+            assertEquals(3819, assertInstanceOf(java.sql.SQLException.class, beyond.getMostSpecificCause()).getErrorCode());
+        } finally {
+            restart();
+        }
+    }
+
+    @Test
+    void admittedSessionsRetainOriginalPartsAndIdempotentKeysAcrossLowerLimits() throws Exception {
+        byte[] bytes = mp4(81);
+        String key = "admitted-"+UUID.randomUUID();
+        String hash = hash(bytes);
+        var initialized = initialize(key, "resume.mp4", bytes.length, hash);
+        assertEquals(201, initialized.statusCode(), text(initialized));
+        String id = remember(initialized).path("id").asText();
+        byte[] first = part(bytes, 0);
+        assertEquals(200, sendPart(id, 0, first, hash(first)).statusCode());
+        context.close();
+        startContext(CHUNK * 2, 7, "--livecut.uploads.max-video-bytes=24", "--livecut.uploads.max-parts=1");
+        try {
+            assertEquals(2L, capabilities());
+            error(initialize("new-"+UUID.randomUUID(), "resume.mp4", bytes.length, hash), 413, "VIDEO_TOO_LARGE");
+            error(initialize(key, "resume.mp4", bytes.length, "f".repeat(64)), 409, "IDEMPOTENCY_CONFLICT");
+            var replay = initialize(key, "resume.mp4", bytes.length, hash);
+            assertEquals(201, replay.statusCode(), text(replay));
+            JsonNode receipt = json(replay);
+            assertEquals(id, receipt.path("id").asText());
+            assertEquals(CHUNK, receipt.path("chunk_size").asInt());
+            assertEquals(6, receipt.path("total_parts").asInt());
+            assertEquals(CHUNK, receipt.path("received_bytes").asLong());
+            assertEquals(receipt, get(id));
+            uploadAll(id, bytes);
+            var completed = request("POST", "/api/uploads/" + id + "/complete", null, null);
+            assertTrue(completed.statusCode()==200||completed.statusCode()==202, text(completed));
+            assertEquals(bytes.length, awaitCompleted(id).path("video").path("size_bytes").asLong());
+            assertEquals("COMPLETED",json(initialize(key, "resume.mp4", bytes.length, hash)).path("status").asText());
+        } finally {
+            restart();
+        }
     }
 
     @Test
@@ -503,19 +574,32 @@ class UploadApiIntegrationTests {
     }
 
     private void startContext() {
+        startContext(CHUNK, 4096);
+    }
+    private void startContext(int chunk, long reserved, String... extra) {
         // Command-line properties override application.properties and the local
         // development environment, keeping the port, quota and files isolated.
-        context = new SpringApplicationBuilder(LivecutBackendApplication.class, FixtureConfiguration.class).run(
+        var args = new ArrayList<>(List.of(
                 "--server.port=0", "--server.address=127.0.0.1", "--livecut.storage.root=" + storageRoot,
-                "--livecut.uploads.chunk-size=" + CHUNK, "--livecut.uploads.scan-enabled=false",
-                "--livecut.uploads.max-active=8", "--livecut.uploads.max-reserved-bytes=4096",
+                "--livecut.uploads.chunk-size=" + chunk, "--livecut.uploads.scan-enabled=false",
+                "--livecut.uploads.max-active=8", "--livecut.uploads.max-reserved-bytes=" + reserved,
                 "--livecut.uploads.lease-seconds=30", "--livecut.uploads.ttl-seconds=86400",
                 "--livecut.jobs.scan-enabled=false", "--livecut.workers.require-registration=false", "--spring.main.banner-mode=off",
-                "--logging.level.root=WARN");
+                "--logging.level.root=WARN"));
+        args.addAll(List.of(extra));
+        context = new SpringApplicationBuilder(LivecutBackendApplication.class, FixtureConfiguration.class).run(args.toArray(String[]::new));
         base = URI.create("http://127.0.0.1:" + context.getEnvironment().getProperty("local.server.port"));
     }
     private void restart() { context.close(); startContext(); }
     private JdbcTemplate jdbc() { return context.getBean(JdbcTemplate.class); }
+    private long capabilities() throws Exception {
+        var response = request("GET", "/api/uploads/capabilities", null, null);
+        assertEquals(200, response.statusCode(), text(response));
+        JsonNode data = json(response);
+        assertEquals(Set.of("max_video_bytes"), data.propertyNames());
+        assertTrue(data.path("max_video_bytes").isIntegralNumber());
+        return data.path("max_video_bytes").asLong();
+    }
     private String newUpload(byte[] bytes) throws Exception {
         var response = initialize("upload-" + UUID.randomUUID(), "sample.mp4", bytes.length, hash(bytes));
         assertEquals(201, response.statusCode(), text(response));

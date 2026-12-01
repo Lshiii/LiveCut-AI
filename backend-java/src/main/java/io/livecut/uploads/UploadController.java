@@ -24,6 +24,9 @@ public class UploadController {
 
     public UploadController(UploadService uploads) { this.uploads = uploads; }
 
+    @GetMapping("/capabilities")
+    public UploadModels.Capabilities capabilities() { return uploads.capabilities(); }
+
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<UploadModels.Snapshot> create(@RequestBody JsonNode input,
             @RequestHeader(value = "Idempotency-Key", required = false) String key) {

@@ -1,15 +1,15 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { sha256 } from 'hash-wasm'
 import type { VideoAsset } from './api'
 import { hashFileInWorker } from './fileHash'
-import { ResumableUploader, uploadErrorText, validateUploadFile, type UploadState } from './upload'
+import { formatUploadLimit, ResumableUploader, uploadErrorText, validateUploadFile, type UploadState } from './upload'
 
 const props = defineProps<{ canStart: () => boolean }>()
 const emit = defineEmits<{ busy: [value: boolean]; started: []; complete: [video: VideoAsset] }>()
-const input = ref<HTMLInputElement | null>(null), selected = ref<File | null>(null), localError = ref('')
+const input = ref<HTMLInputElement | null>(null), localError = ref('')
 const completedDismissed = ref(false)
-const view = ref<UploadState>({ phase: 'idle', filename: '', size: 0, hashedBytes: 0, snapshot: null, resumedParts: 0, retryAttempt: 0, error: '', storageAvailable: true })
+const view = ref<UploadState>({ phase: 'idle', filename: '', size: 0, hashedBytes: 0, snapshot: null, resumedParts: 0, retryAttempt: 0, error: '', storageAvailable: true, maxVideoBytes: null })
 let stopped = false, lastBusy = false
 let storage: Storage | null = null
 try { storage = window.localStorage } catch { /* This page can still pause; refreshing may lose its receipt. */ }
@@ -20,41 +20,46 @@ const uploader = new ResumableUploader(value => {
   const next = uploader.busy
   if (next !== lastBusy) { lastBusy = next; emit('busy', next) }
 }, { storage, hashFile: hashFileInWorker, hashPart: async blob => sha256(new Uint8Array(await blob.arrayBuffer())) })
-const labels: Record<string, string> = { idle: '选择视频', hashing: '校验文件', checking: '核对续传', uploading: '上传分片', merging: '后台合并', paused: '已暂停', completed: '上传完成', error: '上传未完成', discarding: '清理上传' }
-const busy = computed(() => ['hashing', 'checking', 'uploading', 'merging', 'discarding'].includes(view.value.phase))
-const canContinue = computed(() => selected.value !== null && ['paused', 'error'].includes(view.value.phase) && view.value.snapshot?.status !== 'FAILED')
+const labels: Record<string, string> = { idle: '选择视频', preflight: '核对上传上限', hashing: '校验文件', checking: '核对续传', uploading: '上传分片', merging: '后台合并', paused: '已暂停', completed: '上传完成', error: '上传未完成', discarding: '清理上传' }
+const busy = computed(() => ['preflight', 'hashing', 'checking', 'uploading', 'merging', 'discarding'].includes(view.value.phase))
+const canContinue = computed(() => ['paused', 'error'].includes(view.value.phase) && uploader.canResume && view.value.snapshot?.status !== 'FAILED')
 const percent = computed(() => Math.min(100, Math.round((view.value.snapshot?.received_bytes ?? view.value.hashedBytes) / Math.max(1, view.value.size) * 100)))
 function bytes(value: number) { return value < 1024 * 1024 ? `${(value / 1024).toFixed(1)} KiB` : `${(value / 1024 / 1024).toFixed(1)} MiB` }
 function chooseFile() { if (!busy.value && props.canStart()) input.value?.click() }
 defineExpose({ chooseFile, uploadFile: run })
-async function run(file: File) {
+async function run(file?: File) {
   if (busy.value || !props.canStart() || stopped) return
   localError.value = ''
   try {
-    validateUploadFile(file); selected.value = file; emit('started')
-    const video = await uploader.start(file)
+    if (file) validateUploadFile(file)
+    emit('started')
+    const video = await (file ? uploader.start(file) : uploader.resume())
     if (!stopped && video) emit('complete', video)
-  } catch (error) { if (!stopped) localError.value = uploadErrorText(error) }
+  } catch (error) { if (!stopped) localError.value = uploadErrorText(error, view.value.maxVideoBytes) }
 }
 function change(event: Event) {
   const element = event.target as HTMLInputElement, file = element.files?.[0]
   element.value = ''
   if (file) void run(file)
 }
-function resume() { if (selected.value) void run(selected.value) }
+function resume() { void run() }
 function dismissCompleted() { if (view.value.phase === 'completed') completedDismissed.value = true }
 async function discard() {
   if (stopped || !props.canStart()) return
   localError.value = ''
   await uploader.discard()
-  if (!stopped && view.value.phase === 'idle') selected.value = null
 }
+onMounted(() => { void uploader.checkLimit() })
 onBeforeUnmount(() => { stopped = true; uploader.destroy() })
 </script>
 
 <template>
   <input ref="input" class="visually-hidden" type="file" accept=".mp4,video/mp4" aria-label="上传 MP4 视频" @change="change">
-  <p v-if="view.phase === 'idle' && !localError" class="upload-hint">支持分片上传与暂停。刷新后重新选择同一原文件，可核对已保存进度并继续。</p>
+  <p v-if="view.phase === 'idle' && !localError && view.maxVideoBytes !== null" class="upload-hint">
+    <template v-if="view.maxVideoBytes === 0">当前配置不接受新的视频上传。</template>
+    <template v-else>新上传单个 MP4 上限 {{ formatUploadLimit(view.maxVideoBytes) }}。</template>
+    重新选择同一原文件可续传。
+  </p>
   <p v-if="localError" class="message error" role="alert">{{ localError }}</p>
   <section v-if="view.phase === 'completed' && !completedDismissed" class="upload-completed" role="status" aria-label="视频上传完成">
     <span class="upload-completed-label">✓ 视频已保存</span>
@@ -66,7 +71,8 @@ onBeforeUnmount(() => { stopped = true; uploader.destroy() })
     <div class="upload-panel-top"><div class="upload-file"><span class="eyebrow">VIDEO UPLOAD</span><h2>{{ view.filename }}</h2></div><span class="status" :class="view.phase === 'error' ? 'failed' : 'running'">{{ labels[view.phase] }}</span></div>
     <div class="upload-meter"><progress :value="percent" max="100" :aria-label="view.snapshot ? '已确认上传进度' : '文件校验进度'"></progress><b>{{ percent }}%</b></div>
     <div class="upload-facts"><span>{{ view.snapshot ? '服务端已确认' : '文件已校验' }} {{ bytes(view.snapshot?.received_bytes ?? view.hashedBytes) }} / {{ bytes(view.size) }}</span><span v-if="view.snapshot">{{ view.snapshot.received_parts.length }} / {{ view.snapshot.total_parts }} 个分片</span></div>
-    <p v-if="view.phase === 'hashing'" class="upload-description">先核对原文件内容，避免把不同视频续接在同一份上传中。</p>
+    <p v-if="view.phase === 'preflight'" class="upload-description" role="status">正在核对单文件上传上限。</p>
+    <p v-else-if="view.phase === 'hashing'" class="upload-description">先核对原文件内容，避免把不同视频续接在同一份上传中。</p>
     <p v-else-if="view.phase === 'checking'" class="upload-description">正在查询已保存进度。网络异常时会保留续传记录。</p>
     <p v-else-if="view.phase === 'merging'" class="upload-description" role="status">分片已收齐，服务器正在校验并合并。完成后才可创建分析任务。</p>
     <p v-else-if="view.phase === 'paused' && view.snapshot?.status === 'MERGING'" class="upload-description">已暂停等待；服务器仍会继续合并。点击继续可查询完成结果。</p>

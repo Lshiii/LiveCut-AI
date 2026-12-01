@@ -27,7 +27,6 @@ import jakarta.annotation.PreDestroy;
 import io.livecut.video.VideoApiException;
 import io.livecut.video.VideoAsset;
 import io.livecut.video.VideoAssetResponse;
-import io.livecut.video.VideoConfiguration;
 import io.livecut.video.VideoRepository;
 import io.livecut.video.VideoStorage;
 import org.slf4j.Logger;
@@ -46,6 +45,8 @@ import tools.jackson.databind.JsonNode;
 @Service
 public class UploadService {
     private static final Logger LOG = LoggerFactory.getLogger(UploadService.class);
+    private static final long MAX_RESUMABLE_VIDEO_BYTES = 2147483648L;
+    private static final long RESERVATION_MULTIPLIER = 3L;
     private static final Set<String> CREATE_FIELDS = Set.of("original_filename", "size_bytes", "content_hash");
     private static final Set<String> CLEANABLE = Set.of("COMPLETED", "FAILED", "EXPIRED");
     private static final RowMapper<UploadModels.Part> PART = (row, index) ->
@@ -78,7 +79,8 @@ public class UploadService {
     private final ScheduledExecutorService scanner;
 
     public UploadService(JdbcTemplate jdbc, PlatformTransactionManager manager, UploadStorage storage,
-                         VideoRepository videos, VideoConfiguration.StorageProperties videoProperties,
+                         VideoRepository videos,
+                         @Value("${livecut.uploads.max-video-bytes:${livecut.storage.max-video-bytes:1073741824}}") long maxVideoBytes,
                          @Value("${livecut.uploads.chunk-size:8388608}") int chunkSize,
                          @Value("${livecut.uploads.max-parts:4096}") int maxParts,
                          @Value("${livecut.uploads.ttl-seconds:86400}") int ttlSeconds,
@@ -90,13 +92,14 @@ public class UploadService {
                          @Value("${livecut.uploads.max-merge-attempts:3}") int maxMergeAttempts,
                          @Value("${livecut.uploads.scan-enabled:true}") boolean scanEnabled,
                          @Value("${livecut.uploads.scan-delay-ms:1000}") long scanDelayMs) {
-        if (chunkSize < 16 || chunkSize > 8388608 || maxParts < 1 || maxParts > 4096
+        if (maxVideoBytes < 1 || maxVideoBytes > MAX_RESUMABLE_VIDEO_BYTES
+                || chunkSize < 16 || chunkSize > 8388608 || maxParts < 1 || maxParts > 4096
                 || ttlSeconds < 1 || ttlSeconds > 604800 || leaseSeconds < 1 || leaseSeconds > 3600
                 || maxActive < 1 || maxActive > 128 || maxReservedBytes < 1 || receiveSlots < 1 || receiveSlots > 32
                 || mergeSlots < 1 || mergeSlots > 4 || maxMergeAttempts < 1 || maxMergeAttempts > 10
                 || scanDelayMs < 100 || scanDelayMs > 60000) throw new IllegalArgumentException("Invalid bounded upload configuration");
         this.jdbc = jdbc; this.storage = storage; this.videos = videos;
-        this.maxVideoBytes = videoProperties.maxVideoBytes();
+        this.maxVideoBytes = maxVideoBytes;
         this.chunkSize = chunkSize; this.maxParts = maxParts; this.ttlSeconds = ttlSeconds;
         this.leaseSeconds = leaseSeconds; this.maxActive = maxActive; this.maxReservedBytes = maxReservedBytes;
         this.maxMergeAttempts = maxMergeAttempts; this.scanEnabled = scanEnabled; this.scanDelayMs = scanDelayMs;
@@ -106,6 +109,11 @@ public class UploadService {
         mergeWorkers = new ThreadPoolExecutor(mergeSlots, mergeSlots, 0, TimeUnit.MILLISECONDS,
                 new SynchronousQueue<>(), threads("livecut-upload-merge"), new ThreadPoolExecutor.AbortPolicy());
         scanner = Executors.newSingleThreadScheduledExecutor(threads("livecut-upload-scan"));
+    }
+
+    public UploadModels.Capabilities capabilities() {
+        long partLimit = (long) chunkSize * maxParts;
+        return new UploadModels.Capabilities(Math.min(maxVideoBytes, Math.min(partLimit, maxReservedBytes / RESERVATION_MULTIPLIER)));
     }
 
     @PostConstruct void start() {
@@ -125,10 +133,7 @@ public class UploadService {
         if (!filename.toLowerCase(Locale.ROOT).endsWith(".mp4")) throw new VideoApiException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_VIDEO", "Only MP4 uploads are supported");
         long size = sizeNode.longValue();
         if (size <= 0) throw bad("EMPTY_VIDEO", "Select a nonempty MP4 file");
-        if (size > maxVideoBytes || size > 1073741824L) throw new VideoApiException(HttpStatus.PAYLOAD_TOO_LARGE, "VIDEO_TOO_LARGE", "Video exceeds the configured upload size limit");
         String hash = validHash(hashNode.stringValue(), "INVALID_CONTENT_HASH");
-        int count = (int) ((size + chunkSize - 1) / chunkSize);
-        if (count > maxParts) throw bad("UPLOAD_TOO_MANY_PARTS", "File requires more than the supported part count");
         String requestHash = sha256(filename + "\n" + size + "\n" + hash);
         UploadModels.Snapshot result = tx.execute(status -> {
             capacityLock();
@@ -138,8 +143,12 @@ public class UploadService {
                 if (!session.requestHash().equals(requestHash)) throw conflict("IDEMPOTENCY_CONFLICT", "This key belongs to different upload input");
                 return snapshot(expireIfNeeded(session));
             }
+            if (size > maxVideoBytes) throw new VideoApiException(HttpStatus.PAYLOAD_TOO_LARGE,
+                    "VIDEO_TOO_LARGE", "Video exceeds the configured resumable upload size limit");
+            long count = (size + chunkSize - 1) / chunkSize;
+            if (count > maxParts) throw bad("UPLOAD_TOO_MANY_PARTS", "File requires more than the supported part count");
             var capacity = jdbc.queryForMap("SELECT active_sessions,reserved_bytes FROM upload_capacity WHERE id=1");
-            long reservation = Math.multiplyExact(size, 3L);
+            long reservation = Math.multiplyExact(size, RESERVATION_MULTIPLIER);
             if (((Number) capacity.get("active_sessions")).intValue() >= maxActive
                     || reservation > maxReservedBytes - ((Number) capacity.get("reserved_bytes")).longValue()) {
                 throw new VideoApiException(HttpStatus.TOO_MANY_REQUESTS, "UPLOAD_CAPACITY_EXCEEDED", "Temporary upload capacity is currently reserved");
@@ -147,7 +156,7 @@ public class UploadService {
             String id = UUID.randomUUID().toString(), videoId = UUID.randomUUID().toString();
             Instant expires = now().plusSeconds(ttlSeconds);
             jdbc.update("INSERT INTO upload_session (id,request_key,request_hash,video_id,original_filename,size_bytes,content_hash,chunk_size,total_parts,status,expires_at,reservation_bytes) VALUES (?,?,?,?,?,?,?,?,?,'UPLOADING',?,?)",
-                    id, key, requestHash, videoId, filename, size, hash, chunkSize, count, Timestamp.from(expires), reservation);
+                    id, key, requestHash, videoId, filename, size, hash, chunkSize, Math.toIntExact(count), Timestamp.from(expires), reservation);
             jdbc.update("UPDATE upload_capacity SET active_sessions=active_sessions+1,reserved_bytes=reserved_bytes+? WHERE id=1", reservation);
             return snapshot(session(id, true));
         });
