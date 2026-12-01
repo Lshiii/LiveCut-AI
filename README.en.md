@@ -14,7 +14,7 @@ The demo uses a synthetic lesson and fixed candidates. The browser seeks to the 
 
 | What you want to do | Where to start |
 | --- | --- |
-| Cut an MP4 you already have | Mark ranges or select subtitle cues. Export MP4, SRT, or OTIO in your browser. [Open the local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) |
+| Cut a video you already have | Open an MP4, MOV, or WebM, then mark ranges or select subtitle cues. Export MP4, SRT, or OTIO in your browser. [Open the local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) |
 | See the full review and export workflow | Open the workbench with a built-in sample and a ready-to-review plan. [Run the Docker demo](#run-with-docker) |
 | Use AI to find moments in your own video | Start the workbench with Docker Compose, upload an MP4, then transcribe it or supply an SRT or WebVTT file before describing the cut. [Set up the full workbench](docs/quickstart.en.md) |
 
@@ -38,17 +38,17 @@ For further editing, click **Download timeline ZIP**. Extract `livecut-demo.otio
 
 ### Edit your own video in the browser
 
-Choose a browser-playable MP4. In **By time** mode, mark an in point and an out point with the source playhead or type the timecodes. Click **Add range** for each part you want to keep. The editor joins ranges in source order and merges adjacent or overlapping ranges. Your media stays in the browser. [Open the local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en)
+Choose an MP4, MOV, or WebM your browser can play. In **By time** mode, mark an in point and an out point with the source playhead or type the timecodes. Click **Add range** for each part you want to keep. The editor joins ranges in source order and merges adjacent or overlapping ranges. Your media stays in the browser. [Open the local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en)
 
-Add a UTF-8 SRT or WebVTT file up to 1 MiB to search and keep cues in **By subtitles** mode. The browser converts WebVTT to plain SRT for the edit. Each mode keeps its own selection while the page is open. When you replace the source video, choose the subtitles for the new video.
+Add a UTF-8 SRT or WebVTT file up to 1 MiB to search and keep cues in **By subtitles** mode. The browser converts WebVTT to plain SRT for the edit. Each mode keeps its own selection while the page is open. If a replacement file fails to load, the current source and edits remain available. Once a replacement loads, choose the subtitles for the new video.
 
-To resume later, click **Download draft** and keep the JSON alongside the source MP4. When you return, choose the source and open the draft, then click **Apply draft**. The JSON includes both selections, any imported subtitle text, the playhead, and audio options. The browser checks the full SHA-256 of the chosen video, so you can restore from a renamed copy of the same file.
+To resume later, click **Download draft** and keep the JSON alongside the source video. When you return, choose the source and open the draft, then click **Apply draft**. The JSON includes both selections, any imported subtitle text, the playhead, and audio options. The browser checks the full SHA-256 of the chosen video, so you can restore from a renamed copy of the same file.
 
 For offline use, open the local editor while online and click **Prepare offline use** at the bottom of the page. When the editor is ready, you can close it and reopen the same address offline in the same browser. Choose your source video and draft again to resume.
 
 Click **Render MP4** to export up to three minutes of selected footage in a browser that supports H.264 encoding. Keeping the original audio requires AAC encoding support. Uncheck **Keep audio** to export a silent video. **Download cut SRT** trims subtitles to the kept ranges and retimes them for playback alongside the MP4.
 
-For further editing, download the OTIO file, keep it beside the original MP4, and open it in an editor that supports OpenTimelineIO. The full workbench provides automatic transcription, natural-language clip search, and subtitle burn-in. [Set up the full workbench](docs/quickstart.en.md)
+For further editing, download the OTIO file, keep it beside the original video, and open it in an editor that supports OpenTimelineIO. The full workbench provides automatic transcription, natural-language clip search, and subtitle burn-in. [Set up the full workbench](docs/quickstart.en.md)
 
 ### Run with Docker
 

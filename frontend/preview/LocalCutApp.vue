@@ -11,6 +11,7 @@ import LocalOfflinePanel from './LocalOfflinePanel.vue'
 import { localOtio } from './demoOtio'
 import { LocalSrtError, localCaptionTimeMs, localCutParts, localCutSrt, localSrtForParts, maxSrtBytes, maxSrtCues, parseLocalSrt, type LocalCue } from './localCut'
 import { maxLocalMp4Ms, prepareLocalMp4 } from './localMp4'
+import { localVideoMime } from './localVideo'
 import { manualCutParts, type ManualCutEntry } from './manualCut'
 import { useLocalBrowserDraft } from './useLocalBrowserDraft'
 import { downloadBlob, useMp4Export } from './useMp4Export'
@@ -21,23 +22,25 @@ const copy = {
   'zh-CN': {
     local: '本地剪辑', title: '试剪自己的视频', language: '显示语言', back: '返回演示样例',
     notices: '第三方许可', mediabunny: 'Mediabunny 源码',
-    intro: '选择本机 MP4，标记想保留的片段。也可以导入字幕，按句选段。',
+    intro: '打开本机视频，标记想保留的片段。也可以导入字幕，按句选段。',
     privacy: '素材在此页面内处理。下载草稿可保留选段，下次重新选择原片即可恢复。',
-    files: '本地素材', mp4: 'MP4 视频', srt: 'SRT 或 WebVTT 字幕（可选）', choose: '选择文件', replace: '更换文件',
-    noVideo: '选择可在浏览器播放的 MP4。', noSrt: 'UTF-8 编码，最大 1 MiB。WebVTT 在本机转为 SRT。',
-    loadingVideo: '正在读取视频信息…', loadingSrt: '正在读取字幕…',
-    invalidVideo: '请选择 MP4 视频。', unreadableVideo: '浏览器无法读取这个 MP4，请选择另一个视频。',
+    files: '本地素材', video: '视频（MP4、MOV、WebM）', srt: 'SRT 或 WebVTT 字幕（可选）', choose: '选择文件', replace: '更换文件',
+    noVideo: '请选择浏览器可播放的视频。', noSrt: 'UTF-8 编码，最大 1 MiB。WebVTT 在本机转为 SRT。',
+    loadingVideo: '正在读取视频信息…', checkingVideo: (name: string) => `正在检查 ${name} 是否可播放…`,
+    cancelVideo: '取消检查视频', loadingSrt: '正在读取字幕…',
+    invalidVideo: '请选择 MP4、MOV 或 WebM 视频。', unreadableVideo: '浏览器无法播放所选视频。请试试其他文件。',
+    keptVideo: '当前原片和选段仍可使用。',
     SRT_WRONG_TYPE: '请选择 .srt 或 .vtt 字幕文件。', SRT_READ_ERROR: '字幕无法读取，请确认文件使用 UTF-8 编码。',
     SRT_TOO_LARGE: '字幕不能超过 1 MiB。', SRT_EMPTY: '文件中没有字幕条目。',
     SRT_TOO_MANY_CUES: '字幕不能超过 3,000 条。', invalidVtt: '请检查 WebVTT 文件头和字幕时间码。',
     badCue: (block: number) => `第 ${block} 个字幕条目的格式或时间不正确。`,
-    monitor: '视频监看', chooseVideo: '选择 MP4 后可以预览原片。', source: '原片', cut: '成片',
+    monitor: '视频监看', chooseVideo: '选择视频后可以预览原片。', source: '原片', cut: '成片',
     playSource: '播放原片', pauseSource: '暂停原片', sourcePosition: '原片播放位置',
     playCut: '预览成片', pauseCut: '暂停成片', failedPlayback: '暂时无法播放，请调整播放位置后重试。',
     showSubtitles: '显示字幕',
     editMethod: '剪辑方式', byTime: '按时间', bySubtitles: '按字幕',
     transcript: '原片字幕', search: '搜索字幕', noMatches: '没有匹配的字幕。',
-    chooseSrt: '选择字幕文件后可以按句定位和选段。', needVideo: '选择 MP4 后可以定位和保留字幕。',
+    chooseSrt: '选择字幕文件后可以按句定位和选段。', needVideo: '选择视频后可以定位和保留字幕。',
     count: (kept: number, total: number) => `保留 ${kept} / ${total} 条`,
     outside: (n: number) => `${n} 条字幕的起点在视频结尾之后，无法保留。`,
     clipped: (n: number) => `${n} 条字幕跨过视频结尾，剪辑会在视频结尾处截断。`,
@@ -59,35 +62,37 @@ const copy = {
     mp4VideoError: '当前浏览器无法解码原片或编码 H.264。可以下载 OTIO，在支持该格式的剪辑器中生成 MP4。',
     mp4AudioError: '当前浏览器无法处理此音频或编码 AAC。取消勾选「保留音频」可生成无声 MP4。',
     mp4CutError: '无法导出这些区间，请检查剪点并重试。',
-    mp4SourceError: '无法读取原片，请重新选择 MP4。',
+    mp4SourceError: '无法读取原片，请重新选择视频。',
     mp4Failed: 'MP4 生成失败，可以重试或下载 OTIO 时间线。',
     downloadSrt: '下载成片 SRT', srtHandoff: '成片 SRT 使用剪辑后的时间轴。',
     noCutSrt: '导入字幕后，可以下载所选区间内的成片 SRT。',
     emptyCutSrt: '保留区间内没有可导出的字幕。',
-    handoff: '将时间线与原 MP4 放在同一目录，在支持 OpenTimelineIO 的剪辑器中打开。如需重新链接，选择原 MP4。',
+    handoff: '将时间线与原片放在同一目录，在支持 OpenTimelineIO 的剪辑器中打开。如需重新链接，选择原片。',
     downloaded: '已发起 OTIO 下载。', failedDownload: '时间线生成失败，请核对原片名称和所选区间。',
     downloadedSrt: '已发起成片 SRT 下载。', failedSrtDownload: '成片 SRT 下载失败，请重试。',
   },
   en: {
     local: 'Local editing', title: 'Cut your own video', language: 'Display language', back: 'Back to sample',
     notices: 'Third-party notices', mediabunny: 'Mediabunny source',
-    intro: 'Choose an MP4 and mark the parts you want to keep. Add a subtitle file to cut by subtitle.',
+    intro: 'Open a local video and mark the parts you want to keep. Add a subtitle file to cut by subtitle.',
     privacy: 'Media stays in this tab. Download a draft to resume after reselecting the source video.',
-    files: 'Local media', mp4: 'MP4 video', srt: 'SRT or WebVTT subtitles (optional)', choose: 'Choose file', replace: 'Replace file',
-    noVideo: 'Choose an MP4 your browser can play.', noSrt: 'UTF-8 encoded, up to 1 MiB. WebVTT converts to SRT in your browser.',
-    loadingVideo: 'Reading video information…', loadingSrt: 'Reading subtitles…',
-    invalidVideo: 'Choose an MP4 video.', unreadableVideo: 'Your browser could not read this MP4. Choose another video.',
+    files: 'Local media', video: 'Video (MP4, MOV, WebM)', srt: 'SRT or WebVTT subtitles (optional)', choose: 'Choose file', replace: 'Replace file',
+    noVideo: 'Choose a video your browser can play.', noSrt: 'UTF-8 encoded, up to 1 MiB. WebVTT converts to SRT in your browser.',
+    loadingVideo: 'Reading video information…', checkingVideo: (name: string) => `Checking whether ${name} can play…`,
+    cancelVideo: 'Cancel video check', loadingSrt: 'Reading subtitles…',
+    invalidVideo: 'Choose an MP4, MOV, or WebM video.', unreadableVideo: 'Your browser could not play the selected video. Try another file.',
+    keptVideo: 'Your current video and cuts are still open.',
     SRT_WRONG_TYPE: 'Choose an .srt or .vtt subtitle file.', SRT_READ_ERROR: 'The subtitles could not be read. Check that the file is encoded in UTF-8.',
     SRT_TOO_LARGE: 'The subtitles must be 1 MiB or smaller.', SRT_EMPTY: 'The file has no subtitle cues.',
     SRT_TOO_MANY_CUES: 'The file must contain at most 3,000 subtitle cues.', invalidVtt: 'Check the WEBVTT header and subtitle timestamps.',
     badCue: (block: number) => `Subtitle block ${block} has an invalid format or time range.`,
-    monitor: 'Video monitor', chooseVideo: 'Choose an MP4 to preview it here.', source: 'Source', cut: 'Cut',
+    monitor: 'Video monitor', chooseVideo: 'Choose a video to preview it here.', source: 'Source', cut: 'Cut',
     playSource: 'Play source', pauseSource: 'Pause source', sourcePosition: 'Source playback position',
     playCut: 'Preview cut', pauseCut: 'Pause cut', failedPlayback: 'Playback failed. Seek to another position and try again.',
     showSubtitles: 'Show subtitles',
     editMethod: 'Cut by', byTime: 'By time', bySubtitles: 'By subtitles',
     transcript: 'Source subtitles', search: 'Search subtitles', noMatches: 'No matching subtitles.',
-    chooseSrt: 'Choose a subtitle file to seek and select by subtitle.', needVideo: 'Choose an MP4 to seek and keep subtitles.',
+    chooseSrt: 'Choose a subtitle file to seek and select by subtitle.', needVideo: 'Choose a video to seek and keep subtitles.',
     count: (kept: number, total: number) => `Kept ${kept} of ${total}`,
     outside: (n: number) => `Subtitles starting at or after the video ends: ${n}. These cannot be kept.`,
     clipped: (n: number) => `Subtitles spanning the end of the video: ${n}. Their cuts end with the video.`,
@@ -109,12 +114,12 @@ const copy = {
     mp4VideoError: 'This browser cannot decode the source video or encode H.264. Download OTIO to render in a compatible editor.',
     mp4AudioError: 'This browser cannot process the audio or encode AAC. Uncheck Keep audio to render a silent MP4.',
     mp4CutError: 'These intervals could not be exported. Check the cut points and try again.',
-    mp4SourceError: 'The source video could not be read. Choose the MP4 again.',
+    mp4SourceError: 'The source video could not be read. Choose the video again.',
     mp4Failed: 'The MP4 could not be rendered. Try again or download the OTIO timeline.',
     downloadSrt: 'Download cut SRT', srtHandoff: 'The cut SRT follows the edited timeline.',
     noCutSrt: 'Add subtitles to download a cut SRT for the selected ranges.',
     emptyCutSrt: 'The selected ranges have no subtitles to export.',
-    handoff: 'Put the timeline beside the original MP4 and open it in an editor that supports OpenTimelineIO. Relink the MP4 if prompted.',
+    handoff: 'Put the timeline beside the original video and open it in an editor that supports OpenTimelineIO. Relink the video if prompted.',
     downloaded: 'OTIO download requested.', failedDownload: 'The timeline could not be generated. Check the source filename and selected intervals.',
     downloadedSrt: 'Cut SRT download requested.', failedSrtDownload: 'The cut SRT could not be downloaded. Try again.',
   },
@@ -139,6 +144,8 @@ const locale = ref<Locale>(requestedLocale === 'en' || requestedLocale === 'zh-C
 const t = computed(() => copy[locale.value])
 const sampleUrl = computed(() => './?' + new URLSearchParams({ lang: locale.value, case: 'short' }))
 const media = shallowRef<Media | null>(null)
+const videoInput = ref<HTMLInputElement | null>(null)
+const pendingVideo = shallowRef<{ filename: string; controller: AbortController } | null>(null)
 const subtitles = shallowRef<Subtitles | null>(null)
 const srtIssue = shallowRef<SrtIssue | null>(null)
 const srtMessage = computed(() => {
@@ -297,17 +304,61 @@ function removeVideo() {
   playbackIssue.value = false
   exportStatus.value = null
 }
-function chooseVideo(event: Event) {
+function videoDuration(video: HTMLVideoElement) {
+  const ms = Math.floor(video.duration * 1000)
+  return Number.isSafeInteger(ms) && ms > 0 && video.videoHeight > 0 && video.videoWidth > 0 ? ms : 0
+}
+function checkVideoPlayback(url: string, signal: AbortSignal): Promise<boolean> {
+  return new Promise(resolve => {
+    const probe = document.createElement('video')
+    probe.preload = 'auto'
+    probe.muted = true
+    probe.playsInline = true
+    const timeout = window.setTimeout(failed, 15_000)
+    function finish(playable: boolean) {
+      window.clearTimeout(timeout)
+      probe.removeEventListener('loadeddata', decoded)
+      probe.removeEventListener('error', failed)
+      signal.removeEventListener('abort', failed)
+      probe.removeAttribute('src')
+      probe.load()
+      resolve(playable)
+    }
+    function failed() { finish(false) }
+    function decoded() { finish(probe.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && videoDuration(probe) > 0) }
+    probe.addEventListener('loadeddata', decoded)
+    probe.addEventListener('error', failed)
+    signal.addEventListener('abort', failed, { once: true })
+    if (signal.aborted) { failed(); return }
+    probe.src = url
+    probe.load()
+  })
+}
+function cancelVideoRead(restoreFocus = false) {
+  const pending = pendingVideo.value
+  pendingVideo.value = null
+  pending?.controller.abort()
+  if (restoreFocus) videoInput.value?.focus()
+}
+async function chooseVideo(event: Event) {
   const file = selectedFile(event)
   if (!file) return
+  cancelVideoRead()
   videoIssue.value = null
-  if (!file.size || !/\.mp4$/i.test(file.name)) {
+  const mime = localVideoMime(file.name)
+  if (!file.size || !mime) {
     videoIssue.value = 'invalidVideo'
     return
   }
+  const pending = { filename: file.name, controller: new AbortController() }
+  const replacing = media.value !== null
+  pendingVideo.value = pending
+  let url = ''
   try {
-    const url = URL.createObjectURL(file)
-    const replacing = media.value !== null
+    url = URL.createObjectURL(file.type === mime ? file : file.slice(0, file.size, mime))
+    const playable = await checkVideoPlayback(url, pending.controller.signal)
+    if (pendingVideo.value !== pending) return
+    if (!playable) { videoIssue.value = 'unreadableVideo'; return }
     removeVideo()
     if (replacing) {
       fileRead++
@@ -320,7 +371,13 @@ function chooseVideo(event: Event) {
       editMode.value = 'manual'
     }
     media.value = { file, url }
-  } catch { videoIssue.value = 'unreadableVideo' }
+    url = ''
+  } catch {
+    if (pendingVideo.value === pending) videoIssue.value = 'unreadableVideo'
+  } finally {
+    if (url) URL.revokeObjectURL(url)
+    if (pendingVideo.value === pending) pendingVideo.value = null
+  }
 }
 async function chooseSrt(event: Event) {
   const file = selectedFile(event)
@@ -373,8 +430,8 @@ function currentMedia(event: Event) {
 function videoMetadata(event: Event) {
   const video = currentMedia(event)
   if (!video) return
-  const ms = Math.floor(video.duration * 1000)
-  if (!Number.isSafeInteger(ms) || ms <= 0 || !video.videoHeight || !video.videoWidth) {
+  const ms = videoDuration(video)
+  if (!ms) {
     videoFailed(event)
     return
   }
@@ -532,7 +589,7 @@ function downloadOtio() {
   if (!media.value || !total.value) return
   try {
     const filename = media.value.file.name
-    const title = filename.slice(0, -4).trim() || t.value.defaultTimeline
+    const title = filename.slice(0, filename.lastIndexOf('.')).trim() || t.value.defaultTimeline
     const json = localOtio(parts.value, title, { filename, durationMs: durationMs.value, includeAudio: includeAudio.value })
     downloadBlob(new Blob([json], { type: 'application/json;charset=utf-8' }), 'livecut-timeline.otio')
     exportStatus.value = 'downloaded'
@@ -553,6 +610,7 @@ onMounted(() => {
   if (mp4Supported) void prepareLocalMp4().catch(() => {})
 })
 onBeforeUnmount(() => {
+  cancelVideoRead()
   fileRead++
   removeVideo()
 })
@@ -579,17 +637,19 @@ onBeforeUnmount(() => {
 
       <section class="preview-panel local-files" :aria-label="t.files">
         <div class="local-file">
-          <label class="local-file-label" for="local-video">{{ t.mp4 }}</label>
+          <label class="local-file-label" for="local-video">{{ t.video }}</label>
           <div class="local-picker">
             <span class="preview-button" aria-hidden="true">{{ media ? t.replace : t.choose }}</span>
-            <input id="local-video" class="local-file-input" type="file" accept=".mp4,video/mp4"
-              aria-describedby="local-video-status" @change="chooseVideo">
+            <input id="local-video" ref="videoInput" class="local-file-input" type="file" accept=".mp4,.mov,.webm,video/mp4,video/quicktime,video/webm"
+              aria-describedby="local-video-status" @change="chooseVideo" @cancel="cancelVideoRead()">
           </div>
           <p id="local-video-status" class="local-file-status" role="status">
             <template v-if="media"><strong>{{ media.file.name }}</strong><span v-if="!ready">{{ t.loadingVideo }}</span></template>
-            <template v-else>{{ t.noVideo }}</template>
+            <template v-else-if="!pendingVideo">{{ t.noVideo }}</template>
+            <span v-if="pendingVideo" class="local-video-check">{{ t.checkingVideo(pendingVideo.filename) }}</span>
           </p>
-          <p v-if="videoIssue" class="local-error" role="alert">{{ t[videoIssue] }}</p>
+          <button v-if="pendingVideo" type="button" class="preview-button local-cancel-video" @click="cancelVideoRead(true)">{{ t.cancelVideo }}</button>
+          <p v-if="videoIssue" class="local-error" role="alert">{{ t[videoIssue] }} <template v-if="media">{{ t.keptVideo }}</template></p>
         </div>
         <div class="local-file">
           <label class="local-file-label" for="local-subtitles">{{ t.srt }}</label>

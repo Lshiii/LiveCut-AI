@@ -1,6 +1,7 @@
 import { editSpans } from '../src/editTimeline.ts'
 import type { SequencePreviewPart } from '../src/sequencePreview.ts'
 import { demoDurationMs, demoMediaFilename } from './demoFixture.ts'
+import { localVideoMime } from './localVideo.ts'
 
 function time(value: number) {
   return { OTIO_SCHEMA: 'RationalTime.1', value, rate: 1000 }
@@ -46,11 +47,11 @@ export function demoOtio(parts: readonly SequencePreviewPart[], title: string): 
   return serializeOtio(parts, title, { filename: demoMediaFilename, durationMs: demoDurationMs, includeAudio: false }, 'demo')
 }
 
-/** Reference the selected MP4 by its original basename so it can sit beside the downloaded timeline. */
+/** Reference the selected video by its original basename beside the downloaded timeline. */
 export function localOtio(parts: readonly SequencePreviewPart[], title: string, source: OtioSource): string {
   const { filename, durationMs, includeAudio } = source
-  if (typeof filename !== 'string' || filename.length <= 4 || !/\.mp4$/i.test(filename)
-    || /[/\\:\p{Cc}\uD800-\uDFFF]/u.test(filename)) throw new TypeError('A single MP4 filename is required.')
+  if (typeof filename !== 'string' || filename.lastIndexOf('.') < 1 || !localVideoMime(filename)
+    || /[/\\:\p{Cc}\uD800-\uDFFF]/u.test(filename)) throw new TypeError('A single local video filename is required.')
   if (!Number.isSafeInteger(durationMs) || durationMs <= 0) throw new RangeError('Invalid local media duration.')
   if (typeof includeAudio !== 'boolean') throw new TypeError('An audio-track selection is required.')
   return serializeOtio(parts, title, source, 'local')

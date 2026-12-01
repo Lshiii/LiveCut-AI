@@ -1,6 +1,7 @@
 import type { CanvasSink, Output, VideoSample, VideoSampleSource } from 'mediabunny'
 import { editSpans, type EditSpan } from '../src/editTimeline'
 import type { SequencePreviewPart } from '../src/sequencePreview'
+import { webmTailContainsEnd } from './localVideo'
 
 export const maxLocalMp4Ms = 180_000
 
@@ -104,7 +105,7 @@ export async function renderLocalMp4(
 
     const [media, { writeLocalMp4Audio }] = await loadModules()
     signal.throwIfAborted()
-    const input = new media.Input({ formats: [media.MP4], source: new media.BlobSource(file) })
+    const input = new media.Input({ formats: [media.MP4, media.QTFF, media.WEBM], source: new media.BlobSource(file) })
     let output: Output | undefined
     let cleanup: Promise<void> | undefined
     stop = () => {
@@ -120,7 +121,7 @@ export async function renderLocalMp4(
       videoTrack = await input.getPrimaryVideoTrack()
     } catch (error) {
       if (!(error instanceof media.UnsupportedInputFormatError)) throw error
-      throw new LocalMp4Error('MP4_UNSUPPORTED_VIDEO', 'This file is not a supported MP4 video.', { cause: error })
+      throw new LocalMp4Error('MP4_UNSUPPORTED_VIDEO', 'This file is not a supported MP4, MOV or WebM video.', { cause: error })
     }
     if (!videoTrack || !await videoTrack.canDecode()) {
       throw new LocalMp4Error('MP4_UNSUPPORTED_VIDEO', 'This browser cannot decode the source video track.')
@@ -130,7 +131,11 @@ export async function renderLocalMp4(
       videoTrack.getDisplayWidth(), videoTrack.getDisplayHeight(), input.computeDuration(),
       includeAudio ? input.getPrimaryAudioTrack() : null,
     ])
-    if (!Number.isFinite(duration) || last.end_ms > duration * 1000 + 1e-6) {
+    let declaredWebmTail = false
+    if (Number.isFinite(duration) && last.end_ms > duration * 1000 + 1e-6 && await input.getFormat() === media.WEBM) {
+      declaredWebmTail = webmTailContainsEnd(last.end_ms, duration, await input.getDurationFromMetadata())
+    }
+    if (!Number.isFinite(duration) || last.end_ms > duration * 1000 + 1e-6 && !declaredWebmTail) {
       throw new LocalMp4Error('MP4_INVALID_CUT', 'A retained range exceeds the media duration.')
     }
     const size = outputSize(width, height)

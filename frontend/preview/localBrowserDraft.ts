@@ -1,6 +1,7 @@
 import { MAX_DRAFT_DOWNLOAD_BYTES } from '../src/browserDrafts.ts'
 import type { SequencePreviewPart } from '../src/sequencePreview.ts'
 import { maxSrtCues, parseLocalSrt, type LocalCue } from './localCut.ts'
+import { localVideoMime } from './localVideo.ts'
 import { manualCutRange } from './manualCut.ts'
 
 export interface LocalDraftEdit {
@@ -34,8 +35,9 @@ function integer(value: unknown, minimum: number): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= minimum
 }
 
-function filename(value: unknown, extension: '.mp4' | '.srt'): value is string {
-  return typeof value === 'string' && value.toLowerCase().endsWith(extension) && !/[/\\\p{Cc}\p{Surrogate}]/u.test(value)
+function filename(value: unknown, extension: 'video' | '.srt'): value is string {
+  return typeof value === 'string' && (extension === 'video' ? localVideoMime(value) !== null : value.toLowerCase().endsWith(extension))
+    && !/[/\\\p{Cc}\p{Surrogate}]/u.test(value)
 }
 
 function invalidDraft(): never { throw new TypeError('Invalid local browser draft.') }
@@ -49,7 +51,7 @@ function checkDraftSize(text: string) {
 function parseDraft(value: unknown): ParsedLocalBrowserDraft {
   if (!exact(value, ['kind', 'version', 'source', 'edit']) || value.kind !== 'livecut-local-cut' || value.version !== 1) invalidDraft()
   const { source, edit } = value
-  if (!exact(source, ['filename', 'sizeBytes', 'sha256', 'durationMs']) || !filename(source.filename, '.mp4')
+  if (!exact(source, ['filename', 'sizeBytes', 'sha256', 'durationMs']) || !filename(source.filename, 'video')
     || !integer(source.sizeBytes, 1) || !integer(source.durationMs, 1)
     || typeof source.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(source.sha256)) invalidDraft()
   const duration = source.durationMs
@@ -96,7 +98,7 @@ function parseDraft(value: unknown): ParsedLocalBrowserDraft {
   }
 }
 
-/** Serialize the edit and source identity only. The MP4 stays with the user. */
+/** Serialize the edit and source identity only. The original media stays with the user. */
 export function encodeLocalBrowserDraft(source: LocalBrowserDraft['source'], edit: LocalDraftEdit): string {
   if (edit.ranges.length > maxLocalDraftRanges) invalidDraft()
   const ranges = edit.ranges.map(({ start_ms, end_ms }) => ({ start_ms, end_ms }))
@@ -111,7 +113,7 @@ export function decodeLocalBrowserDraft(text: string): ParsedLocalBrowserDraft {
   return parseDraft(JSON.parse(text) as unknown)
 }
 
-/** Revalidate both editable selections against the verified MP4's local media clock. */
+/** Revalidate both editable selections against the verified source's local media clock. */
 export function draftFitsDuration(parsed: ParsedLocalBrowserDraft, durationMs: number): boolean {
   if (!integer(durationMs, 1)) return false
   const { ranges, kept } = parsed.draft.edit

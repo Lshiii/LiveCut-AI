@@ -45,6 +45,20 @@ test('portable local drafts preserve editable ranges, subtitle text and preferen
   assert.deepEqual(empty.draft.edit.ranges, edit.ranges)
 })
 
+test('MOV and WebM drafts retain the exact original identity and the existing version-one edit shape', () => {
+  for (const filename of ['手机录制 #100%.MOV', 'Screen capture 😀.WebM']) {
+    const original = { ...source, filename }
+    const text = encodeLocalBrowserDraft(original, edit)
+    const parsed = decodeLocalBrowserDraft(text)
+    assert.deepEqual(parsed.draft.source, original)
+    assert.equal(parsed.draft.version, 1)
+    assert.deepEqual(parsed.draft.edit, { ...edit, kept: [1, 2] })
+    assert.equal(parsed.draft.edit.subtitles?.filename, '原句.SRT')
+    assert.equal(encodeLocalBrowserDraft(parsed.draft.source, parsed.draft.edit), text)
+    assert.equal(draftFitsDuration(parsed, source.durationMs), true)
+  }
+})
+
 test('draft validation rejects unexpected fields, malformed source identities and invalid editable state', () => {
   for (const bad of [
     { ...fixture(), version: 2 }, { ...fixture(), kind: 'caption' }, { ...fixture(), rawMp4: 'bytes' },

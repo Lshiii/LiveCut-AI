@@ -35,6 +35,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.local-video-check { flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; }
+.local-cancel-video { justify-self: start; }
 .local-picker { position: relative; grid-column: 2; grid-row: 1 / span 2; }
 .local-picker .preview-button { display: inline-grid; place-items: center; }
 .local-picker:hover .preview-button { border-color: var(--preview-green); color: var(--preview-green); }

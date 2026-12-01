@@ -80,7 +80,7 @@ test('local OTIO rejects invalid media and cuts against the selected source dura
   const parts = [{ start_ms: 0, end_ms: 1000 }]
   const source = { filename: 'source.mp4', durationMs: 1000, includeAudio: false }
   const invalidFilenames = [
-    'not-mp4.mov', 'source.mp4.exe', '.mp4', '../source.mp4', 'dir/source.mp4', 'dir\\source.mp4',
+    'source.mkv', 'source.mp4.exe', '.mp4', '.mov', '.webm', '../source.mp4', 'dir/source.mp4', 'dir\\source.mp4',
     'C:source.mp4', 'https://example.test/source.mp4', 'bad\u0000.mp4', 'bad\n.mp4', 'bad\u009f.mp4', 'bad\uD800.mp4',
   ]
   for (const filename of invalidFilenames) {
@@ -96,4 +96,19 @@ test('local OTIO rejects invalid media and cuts against the selected source dura
   ]
   for (const cuts of invalidCuts) assert.throws(() => localOtio(cuts, 'Local trial', source), RangeError)
   assert.throws(() => localOtio(parts, ' ', source), TypeError)
+})
+
+test('local MOV and WebM OTIO reference original filenames and source milliseconds without renaming to MP4', () => {
+  for (const filename of ['手机素材 😀 #100%.MOV', 'Screen recording.WebM']) {
+    const timeline = JSON.parse(localOtio([{ start_ms: 107, end_ms: 1234 }], 'Local source', {
+      filename, durationMs: 2000, includeAudio: true,
+    }))
+    for (const track of timeline.tracks.children) {
+      const clip = track.children[0]
+      assert.deepEqual(clip.source_range, range(107, 1127))
+      assert.equal(clip.media_reference.name, filename)
+      assert.equal(clip.media_reference.target_url, './' + encodeURIComponent(filename))
+      assert.deepEqual(clip.media_reference.available_range, range(0, 2000))
+    }
+  }
 })
