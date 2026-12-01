@@ -2,6 +2,7 @@ package io.livecut.jobs;
 
 import java.time.Instant;
 import java.util.List;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 /** Internal sessions are credentials for registration, never part of public views. */
@@ -24,7 +25,13 @@ public final class WorkerModels {
     public record Receipt(String outcome, @JsonProperty("worker_id") String workerId,
                           @JsonProperty("session_id") String sessionId,
                           @JsonProperty("heartbeat_timeout_seconds") int heartbeatTimeoutSeconds,
-                          @JsonProperty("last_seen_at") Instant lastSeenAt) {}
+                          @JsonProperty("last_seen_at") Instant lastSeenAt) {
+        @JsonProperty("session_ready_supported")
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public Boolean sessionReadySupported() {
+            return "REGISTERED".equals(outcome) ? Boolean.TRUE : null;
+        }
+    }
     public record WorkerView(@JsonProperty("worker_id") String workerId, String status,
                              @JsonProperty("stage_types") List<String> stageTypes, int slots,
                              @JsonProperty("busy_slots") int busySlots,

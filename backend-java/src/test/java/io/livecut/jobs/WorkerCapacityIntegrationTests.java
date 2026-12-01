@@ -159,6 +159,38 @@ class WorkerCapacityIntegrationTests {
         Fixture waiting = running.equals(a.job()) ? b : a; Agent waitingAgent = running.equals(a.job()) ? second : first;
         assertEquals("CLAIMED", claim(waiting, waitingAgent).outcome());
     }
+    @Test void readySkipsSaturatedResourcesBeforeLimitWithoutChangingDurableClaimReceipts() {
+        Fixture running = fixture("MEDIA");
+        Agent current = agent(List.of("MEDIA"), 1, null);
+        Agent waiting = agent(List.of("MEDIA", "TIMELINE"), 1, null);
+        assertEquals("CLAIMED", claim(running, current).outcome());
+
+        for (int i = 0; i < 20; i++) fixture("MEDIA");
+        Fixture timeline = fixture("TIMELINE");
+        // The oldest rows share the occupied FFmpeg slot. A one-row query must
+        // still discover the later stage that can run without that resource.
+        assertEquals(20, jobs.ready("MEDIA", 20).size(), "Anonymous compatibility reads retain their old view");
+        var ready = jobs.ready("MEDIA", 20, null, waiting.id(), waiting.session());
+        for (var candidate : ready) {
+            assertEquals("NO_CAPACITY", claim(new Fixture(candidate.jobId(), candidate.id()), waiting).outcome());
+        }
+        assertEquals(0, ready.size(), "With FFmpeg full, a scheduler drain must issue zero doomed claims");
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM stage_claim_request WHERE worker_id=?", Integer.class, waiting.id()));
+        assertEquals(timeline.stage(), jobs.ready(null, 1, null, waiting.id(), waiting.session()).getFirst().id());
+
+        var blocked = jobs.ready("MEDIA", 20).getFirst();
+        Fixture pending = new Fixture(blocked.jobId(), blocked.id());
+        String key = UUID.randomUUID().toString();
+        assertEquals("NO_CAPACITY", claim(pending, waiting, key).outcome());
+        assertEquals("CLAIMED", claim(timeline, waiting).outcome());
+        jobs.cancel(running.job());
+        assertTrue(jobs.ready(null, 20, null, waiting.id(), waiting.session()).isEmpty(),
+            "Free global capacity cannot override this worker's full slot");
+        jobs.cancel(timeline.job());
+        assertEquals(20, jobs.ready("MEDIA", 20, null, waiting.id(), waiting.session()).size());
+        assertEquals("NO_CAPACITY", claim(pending, waiting, key).outcome(), "A negative receipt stays immutable");
+        assertEquals("CLAIMED", claim(pending, waiting).outcome());
+    }
     @Test void idempotentClaimReplaysLeaseWithoutConsumingAnotherSlot() {
         Fixture fixture = fixture("MEDIA"); Agent agent = agent(List.of("MEDIA"), 1, null); String request = UUID.randomUUID().toString();
         ClaimResult first = claim(fixture, agent, request), replay = claim(fixture, agent, request);
@@ -204,6 +236,12 @@ class WorkerCapacityIntegrationTests {
             HttpResponse<String> denied = http.send(HttpRequest.newBuilder(URI.create(base + "/internal/workers/" + endpoint)).header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString("{}")).build(), HttpResponse.BodyHandlers.ofString());
             assertEquals(401, denied.statusCode());
         }
+        HttpResponse<String> registration = http.send(HttpRequest.newBuilder(URI.create(base + "/internal/workers/register"))
+            .header("Content-Type", "application/json").header("X-Worker-Key", KEY)
+            .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(new Registration(agent.id(), agent.session(), List.of("MEDIA"), 1, null))))
+            .build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, registration.statusCode());
+        assertEquals(Boolean.TRUE, JSON.readTree(registration.body()).path("session_ready_supported").booleanValue());
         HttpResponse<String> response = http.send(HttpRequest.newBuilder(URI.create(base + "/api/executors")).GET().build(), HttpResponse.BodyHandlers.ofString());
         assertEquals(200, response.statusCode()); assertEquals("no-store", response.headers().firstValue("Cache-Control").orElseThrow());
         assertFalse(response.body().contains(agent.session())); assertFalse(response.body().contains("session_id")); assertFalse(response.body().contains("run_token"));
@@ -212,6 +250,7 @@ class WorkerCapacityIntegrationTests {
         HttpResponse<String> accepted = http.send(HttpRequest.newBuilder(URI.create(base + "/internal/workers/heartbeat")).header("Content-Type", "application/json").header("X-Worker-Key", KEY)
             .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(session(agent)))).build(), HttpResponse.BodyHandlers.ofString());
         assertEquals(200, accepted.statusCode());
+        assertFalse(JSON.readTree(accepted.body()).has("session_ready_supported"));
     }
     private static List<String> concurrent(Callable<String> a, Callable<String> b) throws Exception {
         CountDownLatch start = new CountDownLatch(1);

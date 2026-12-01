@@ -275,6 +275,7 @@ public class JobService {
         String targetJob = jobId == null ? null : uuid(jobId, "INVALID_JOB_ID");
         if((workerId==null)!=(sessionId==null))throw bad("INVALID_ARGUMENT","Worker and session are required together");
         WorkerCapacityService.ReadyCapabilities capabilities=workerId==null?null:workers.readyCapabilities(workerId,sessionId,targetJob);
+        if(capabilities!=null&&(capabilities.types().isEmpty()||stageType!=null&&!capabilities.types().contains(stageType)))return List.of();
         if(capabilities!=null&&targetJob==null)targetJob=capabilities.target();
         String predicate = stageType == null ? "" : " AND s.stage_type=?";
         List<Object> parameters = new ArrayList<>();

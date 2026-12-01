@@ -269,6 +269,31 @@ def test_non_evidence_sessions_never_depend_on_speech_capability(tmp_path, monke
     assert "supported_protocol_versions" not in client.registrations[0][3]
 
 
+def test_protocol_one_worker_uses_scoped_ready_only_while_server_advertises_it(tmp_path):
+    class SingleCapability(ProtocolClient):
+        advertise_session_ready = True
+
+        def register_worker(self, *args, **kwargs):
+            receipt = super().register_worker(*args, **kwargs)
+            if self.advertise_session_ready:
+                receipt["session_ready_supported"] = True
+            return receipt
+
+    client = SingleCapability(versioned=False)
+    client.idle = True
+    runner = worker(tmp_path, client, [])
+    assert runner.run_once(stage_type="MEDIA") == "idle"
+    registration = client.registrations[0]
+    assert "supported_protocol_versions" not in registration[3]
+    assert client.ready_calls == [{"stage_type": "MEDIA", "limit": 20, "worker_id": registration[0],
+                                   "session_id": registration[1]}]
+    client.ready_calls.clear()
+    client.advertise_session_ready = False
+    assert runner.run_once(stage_type="MEDIA") == "idle"
+    assert client.ready_calls == [{"stage_type": "MEDIA", "limit": 20}]
+    assert client.bootstraps == 0
+
+
 def test_one_process_can_switch_declared_stage_sessions_without_reusing_the_wrong_protocol(tmp_path, monkeypatch):
     monkeypatch.setenv("LIVECUT_AGENT_VISUAL_API_KEY", "synthetic-key")
     monkeypatch.setenv("LIVECUT_AGENT_VISUAL_BASE_URL", "https://visual.invalid/v1")

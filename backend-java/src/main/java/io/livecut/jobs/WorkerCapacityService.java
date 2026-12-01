@@ -169,15 +169,26 @@ public class WorkerCapacityService {
     }
 
     private boolean online(Instance worker, Instant now) { return worker.accepting() && worker.seen().plusSeconds(timeout).isAfter(now); }
-    /** A read-only hint for SQL filtering; claim repeats the authoritative check under capacity locks. */
+    /** Advisory snapshot of what could run now. Claim still checks capacity under its locks. */
     ReadyCapabilities readyCapabilities(String workerId,String sessionId,String requestedJob){
         String id=identifier(workerId),session=uuid(sessionId);
         List<Instance> rows=jdbc.query("SELECT * FROM worker_instance WHERE worker_id=?",ROW,id);
         Instance worker=rows.isEmpty()?null:rows.getFirst();
         if(worker==null)throw conflict("WORKER_NOT_REGISTERED","Worker is not registered");
-        if(!worker.session().equals(session)||!online(worker,now()))throw expired();
+        Instant observedAt = now();
+        if(!worker.session().equals(session)||!online(worker,observedAt))throw expired();
         if(requestedJob!=null&&worker.target()!=null&&!requestedJob.equals(worker.target()))throw conflict("WORKER_TARGET_MISMATCH","Worker is scoped to another analysis job");
-        return new ReadyCapabilities(worker.types(),worker.protocols(),worker.target());
+        List<Occupancy> occupancy = occupancy(observedAt);
+        if (busy(id, occupancy) >= worker.slots()) {
+            return new ReadyCapabilities(List.of(), worker.protocols(), worker.target());
+        }
+        Set<String> saturated = new HashSet<>();
+        limits.forEach((resource, limit) -> {
+            if (resourceBusy(resource, occupancy) >= limit) saturated.add(resource);
+        });
+        List<String> available = worker.types().stream()
+                .filter(type -> Collections.disjoint(resources(type), saturated)).toList();
+        return new ReadyCapabilities(available, worker.protocols(), worker.target());
     }
     private static List<Integer> protocols(List<Integer> values){
         if(values==null||values.isEmpty()||values.size()>9||new HashSet<>(values).size()!=values.size()||values.stream().anyMatch(value->value==null||value<1||value>9))throw bad("INVALID_WORKER","Worker protocol versions are invalid");

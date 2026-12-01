@@ -403,6 +403,7 @@ class StageWorker:
         self.session_id: str | None = None
         self._protocol_versions: tuple[int, ...] | None = None
         self._evidence_protocol_versions: tuple[int, ...] | None = None
+        self._session_ready_supported = False
         self._presence_error: WorkerClientError | None = None
         self._presence_deadline: float | None = None
         self._presence_lock = threading.RLock()
@@ -734,6 +735,7 @@ class StageWorker:
             return
         receipt, started, registration_deadline = registration
         self.session_id = session_id
+        self._session_ready_supported = receipt.get("session_ready_supported") is True
         with self._presence_lock:
             self._presence_deadline = started + receipt["heartbeat_timeout_seconds"]
         finished = threading.Event()
@@ -773,6 +775,7 @@ class StageWorker:
                     self._presence_epoch += 1
                     self._presence_deadline = None
                     self.session_id = None
+                    self._session_ready_supported = False
                 raise WorkerError("WORKER_HEARTBEAT_NOT_STOPPED")
             # A failed unregister leaves presence to expire; it cannot replace
             # the original computation/protocol exception or release its lease.
@@ -792,6 +795,7 @@ class StageWorker:
             except WorkerClientError:
                 pass
             self.session_id = None
+            self._session_ready_supported = False
             with self._presence_lock:
                 self._presence_epoch += 1
                 self._presence_deadline = None
@@ -912,7 +916,7 @@ class StageWorker:
                     query_stage = query_stages[query_index]
                     query_index += 1
                     ready_options = dict(target)
-                    if self.registry_enabled and self._protocol_versions != (1,):
+                    if self.registry_enabled and (self._session_ready_supported or self._protocol_versions != (1,)):
                         ready_options.update(worker_id=self.worker_id, session_id=self.session_id)
                     ready = self.client.ready(stage_type=query_stage, limit=page_size, **ready_options)
                     candidates = ready.get("items")
