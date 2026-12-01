@@ -3,6 +3,7 @@
 import re
 
 UPLOADED_SRT_PROTOCOL = 12
+SILENT_SRT_PROTOCOL = 13
 UPLOADED_SRT_SOURCE = "uploaded_srt_v1"
 UPLOADED_SRT_MODEL = "uploaded-srt-v1"
 UPLOADED_SRT_CUES = "imported_subtitle_cues"
@@ -18,7 +19,7 @@ def srt_claim_matches(config: dict, stage: str, protocol: int) -> bool:
     if has_cues != (protocol == UPLOADED_SRT_PROTOCOL):
         return False
     if "transcript_source" not in config and "subtitle_sha256" not in config:
-        return not has_cues
+        return not has_cues and protocol != SILENT_SRT_PROTOCOL
     digest = config.get("subtitle_sha256")
     if (config.get("transcript_source") != UPLOADED_SRT_SOURCE or config.get("asr_model") != UPLOADED_SRT_MODEL
             or type(config.get("max_asr_submissions")) is not int or config["max_asr_submissions"] != 0
@@ -26,6 +27,8 @@ def srt_claim_matches(config: dict, stage: str, protocol: int) -> bool:
         return False
     if has_cues != (stage == "ASR" and "preparation_reuse" not in config):
         return False
+    if protocol == SILENT_SRT_PROTOCOL:
+        return stage in {"MEDIA", "ASR"} and config.keys().isdisjoint({"agent_turn", "clip_request"})
     if not has_cues:
         return True
     cues = config[UPLOADED_SRT_CUES]

@@ -34,11 +34,12 @@ from .clip_vision_provider import (
 )
 from .contracts import validate_analysis_result
 from .kafka_wakeup import KafkaWakeup
-from .media import extract_audio, probe_media
+from .media import _require_aligned_timeline, extract_audio, probe_media
 from .ocr import ocr_model_id
 from .ocr_cache import cached_observe_video_ocr
 from .segmentation import discover_products
 from .srt_transcript import (
+    SILENT_SRT_PROTOCOL,
     UPLOADED_SRT_CUES,
     UPLOADED_SRT_PROTOCOL,
     srt_claim_matches,
@@ -208,7 +209,7 @@ class Lease:
         anchor_v2 = isinstance(anchor_source, dict) and anchor_source.get("schema_version") == "1.1"
         qa_policy = turn.get("qa_policy") if isinstance(turn, dict) else None
         paper = isinstance(turn, dict) and turn.get("kind") == "PAPER_CUT"
-        if (type(protocol) is not int or not 1 <= protocol <= UPLOADED_SRT_PROTOCOL
+        if (type(protocol) is not int or not 1 <= protocol <= SILENT_SRT_PROTOCOL
                 or "required_worker_protocol" in value and protocol == 1
                 or not srt_claim_matches(value["config"], value["stage_type"], protocol)
                 or has_output_policy and output_policy not in ("single_montage_v1", "whole_video_rough_cut_v1", VISUAL_ROUGH_CUT_POLICY)
@@ -432,7 +433,7 @@ class StageWorker:
         self.session_id: str | None = None
         self._protocol_versions: tuple[int, ...] | None = None
         self._evidence_protocol_versions: tuple[int, ...] | None = None
-        self._srt_transcript_supported: bool | None = None
+        self._job_protocol_support: dict[int, bool] = {}
         self._session_ready_supported = False
         self._presence_error: WorkerClientError | None = None
         self._presence_deadline: float | None = None
@@ -755,19 +756,25 @@ class StageWorker:
         else:
             # MEDIA/ASR/export-only sessions do not depend on a speech route.
             self._protocol_versions = (1,)
-        if "ASR" in capabilities and getattr(self.executor, "asr_reuse_source", None) is None:
-            if self._srt_transcript_supported is None:
-                probe = getattr(self.client, "srt_transcript_supported", None)
+        job_probes = []
+        if getattr(self.executor, "asr_reuse_source", None) is None:
+            if "ASR" in capabilities:
+                job_probes.append((UPLOADED_SRT_PROTOCOL, "srt_transcript_supported"))
+            if {"MEDIA", "ASR"}.intersection(capabilities):
+                job_probes.append((SILENT_SRT_PROTOCOL, "silent_srt_transcript_supported"))
+        for protocol, probe_name in job_probes:
+            if protocol not in self._job_protocol_support:
+                probe = getattr(self.client, probe_name, None)
                 try:
                     with self._client_scope(deadline=lambda: self._runtime_deadline, guard=self._registration_guard):
-                        self._srt_transcript_supported = callable(probe) and probe() is True
+                        self._job_protocol_support[protocol] = callable(probe) and probe() is True
                 except WorkerClientError as error:
                     if error.code == "WORKER_STOPPED" and self.stop.is_set():
                         yield False
                         return
                     raise
-            if self._srt_transcript_supported:
-                self._protocol_versions = (*self._protocol_versions, UPLOADED_SRT_PROTOCOL)
+            if self._job_protocol_support[protocol]:
+                self._protocol_versions = (*self._protocol_versions, protocol)
         if VISUAL_ROUGH_CUT_STAGE in capabilities and VISUAL_ROUGH_CUT_PROTOCOL not in self._protocol_versions:
             if stage_type == VISUAL_ROUGH_CUT_STAGE:
                 raise WorkerError("VISUAL_ROUGH_CUT_PROTOCOL_UNAVAILABLE")
@@ -993,8 +1000,9 @@ class StageWorker:
                         _identifier(row.get("id"))
                         protocol = row.get("required_worker_protocol", 1)
                         if (type(protocol) is not int or protocol not in (self._protocol_versions or (1,))
-                                or "required_worker_protocol" in row and not 2 <= protocol <= UPLOADED_SRT_PROTOCOL
-                                or protocol == UPLOADED_SRT_PROTOCOL and row.get("stage_type") != "ASR"):
+                                or "required_worker_protocol" in row and not 2 <= protocol <= SILENT_SRT_PROTOCOL
+                                or protocol == UPLOADED_SRT_PROTOCOL and row.get("stage_type") != "ASR"
+                                or protocol == SILENT_SRT_PROTOCOL and row.get("stage_type") not in {"MEDIA", "ASR"}):
                             raise WorkerError("INVALID_WORKER_PROTOCOL")
                         if self.target_job_id is not None and row.get("job_id") != self.target_job_id:
                             raise WorkerError("CLAIM_TARGET_CHANGED")
@@ -1013,7 +1021,7 @@ class StageWorker:
                     raise WorkerError("CLAIM_STAGE_TYPE_CHANGED")
                 pending = {"stage_id": _identifier(item.get("id")),
                            "worker_id": self.worker_id, "claim_request_id": str(uuid4()), **target}
-                if item.get("required_worker_protocol") in range(2, UPLOADED_SRT_PROTOCOL + 1):
+                if item.get("required_worker_protocol") in range(2, SILENT_SRT_PROTOCOL + 1):
                     pending["required_worker_protocol"] = item["required_worker_protocol"]
                 _write(claim_path, pending)
             if pending.get("worker_id") != self.worker_id:
@@ -1715,14 +1723,20 @@ class AnalysisStageExecutor:
                                guard=context.guard.check)
             context.guard.check()
             audio = directory / "audio.wav"
-            extract_audio(_native_path(source), _native_path(audio), ffmpeg_path=self.ffmpeg_path,
-                          ffprobe_path=self.ffprobe_path,
-                          timeout_seconds=min(300, context.guard.remaining_seconds()),
-                          guard=context.guard.check)
+            extract_wav = protocol != SILENT_SRT_PROTOCOL or info.audio_codec is not None
+            if extract_wav:
+                extract_audio(_native_path(source), _native_path(audio), ffmpeg_path=self.ffmpeg_path,
+                              ffprobe_path=self.ffprobe_path,
+                              timeout_seconds=min(300, context.guard.remaining_seconds()),
+                              guard=context.guard.check)
+            else:
+                _require_aligned_timeline(info)
             media_path = directory / "media-info.json"
             _write(media_path, {key: value for key, value in asdict(info).items() if key != "path"},
                    guard=context.guard.check)
-            artifacts = [context.artifact("media_info", media_path), context.artifact("audio", audio)]
+            artifacts = [context.artifact("media_info", media_path)]
+            if extract_wav:
+                artifacts.append(context.artifact("audio", audio))
         elif lease.stage_type == "ASR" and protocol == UPLOADED_SRT_PROTOCOL:
             if self.asr_reuse_source is not None:
                 raise WorkerError("PREPARATION_REUSE_CONFLICT")

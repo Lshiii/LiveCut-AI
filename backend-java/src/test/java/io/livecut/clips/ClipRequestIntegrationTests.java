@@ -24,6 +24,8 @@ import io.livecut.video.VideoApiException;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -341,8 +343,11 @@ class ClipRequestIntegrationTests {
         }
     }
 
-    @Test void visualRoughCutFramesRequireCompletedLedgerAndRemainBoundToOriginalPlan() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void visualRoughCutFramesRequireCompletedLedgerAndRemainBoundToOriginalPlan(boolean silentSource) throws Exception {
         var fixture=fixture();
+        if(silentSource) fixtureSilentMedia(fixture);
         var previous=org.springframework.test.util.ReflectionTestUtils.getField(clips,"configuredVisualModel");
         try {
             org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredVisualModel","qwen-plus");
@@ -381,6 +386,24 @@ class ClipRequestIntegrationTests {
         } finally {
             org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredVisualModel",previous);
         }
+    }
+
+    private void fixtureSilentMedia(Fixture fixture) throws Exception {
+        var stage=jdbc.queryForMap("SELECT id,manifest_key FROM job_stage WHERE job_id=? AND stage_type='MEDIA'",fixture.job());
+        String key=(String)stage.get("manifest_key");
+        var manifest=(ObjectNode)JSON.readTree(Files.readAllBytes(root.resolve(key)));
+        var references=manifest.withArray("artifacts");
+        var info=(ObjectNode)references.get(1);
+        assertEquals("media_info",info.path("kind").asText());
+        assertEquals("audio",references.remove(0).path("kind").asText());
+        String infoKey=info.path("key").asText();
+        var metadata=(ObjectNode)JSON.readTree(Files.readAllBytes(root.resolve(infoKey)));
+        byte[] metadataBytes=JSON.writeValueAsBytes(metadata.putNull("audio_codec"));
+        write(infoKey,metadataBytes);
+        info.put("sha256",sha(metadataBytes));
+        byte[] manifestBytes=JSON.writeValueAsBytes(manifest);
+        write(key,manifestBytes);
+        jdbc.update("UPDATE job_stage SET required_worker_protocol=13,manifest_hash=? WHERE id=?",sha(manifestBytes),stage.get("id"));
     }
 
     private ClaimResult claimVisual(ClipRequestModels.Snapshot request){

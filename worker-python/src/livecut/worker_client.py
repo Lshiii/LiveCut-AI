@@ -15,7 +15,7 @@ from uuid import UUID
 import httpx
 
 from .analysis_readiness import ANALYSIS_READINESS_KEYS, ANALYSIS_READINESS_STATES
-from .srt_transcript import UPLOADED_SRT_PROTOCOL
+from .srt_transcript import SILENT_SRT_PROTOCOL, UPLOADED_SRT_PROTOCOL
 from .text_resilience import DeadlineHTTPTransport, TextRecoveryError
 
 
@@ -220,6 +220,9 @@ class WorkerClient:
     def srt_transcript_supported(self) -> bool:
         return self._context_capability("/api/job-capabilities/srt-transcript", "srt_transcript_supported", UPLOADED_SRT_PROTOCOL)
 
+    def silent_srt_transcript_supported(self) -> bool:
+        return self._context_capability("/api/job-capabilities/silent-srt-transcript", "silent_srt_transcript_supported", SILENT_SRT_PROTOCOL)
+
     def independent_clip_review_supported(self) -> bool:
         try:
             capability = self._request("GET", "/api/clip-capabilities/independent-review")
@@ -344,7 +347,7 @@ class WorkerClient:
                    "session_id": self._session_id(session_id), "stage_types": stage_types, "slots": 1}
         if supported_protocol_versions is not None:
             if (not isinstance(supported_protocol_versions, list) or not supported_protocol_versions
-                    or any(type(v) is not int or not 1 <= v <= UPLOADED_SRT_PROTOCOL for v in supported_protocol_versions)
+                    or any(type(v) is not int or not 1 <= v <= SILENT_SRT_PROTOCOL for v in supported_protocol_versions)
                     or len(set(supported_protocol_versions)) != len(supported_protocol_versions)):
                 raise WorkerClientError("INVALID_WORKER_PROTOCOL_VERSIONS")
             payload["supported_protocol_versions"] = sorted(supported_protocol_versions)

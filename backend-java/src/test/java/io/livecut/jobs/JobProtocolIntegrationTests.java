@@ -850,9 +850,10 @@ class JobProtocolIntegrationTests {
         error(send("POST", "/api/jobs", Map.of("video_id", videoId, "config", Map.of("transcript_source", "uploaded_srt_v1")),
                 UUID.randomUUID().toString(), null), 400, "INVALID_ARGUMENT");
 
-        JsonNode media = claim(stage(job, "MEDIA").path("id").asText(), "subtitle-media", UUID.randomUUID().toString());
+        JsonNode media = claimRegistered(job, "MEDIA", 13);
         assertFalse(media.path("config").has("imported_subtitle_cues"));
-        assertEquals(200, worker("POST", stagePath(media, "complete"), completion(media, Map.of("media_info", Map.of("duration_ms", 2500)))).statusCode());
+        assertEquals(200, worker("POST", stagePath(media, "complete"),
+                completion(media, Map.of("media_info", Map.of("duration_ms", 2500, "audio_codec", "aac")))).statusCode());
         String asrId = stage(get(jobId), "ASR").path("id").asText();
         String oldWorker = "subtitle-legacy-" + UUID.randomUUID();
         registeredWorkers.add(oldWorker);
@@ -910,6 +911,84 @@ class JobProtocolIntegrationTests {
         assertFalse(resumedAsr.path("config").has("imported_subtitle_cues"));
         assertEquals(jobId, resumedAsr.path("config").path("preparation_reuse").path("source_job_id").asText());
         error(worker("POST", "/internal/model-calls/reserve", reservation(resumedAsr, "ASR", "uploaded-srt-v1")), 409, "MODEL_CALL_FORBIDDEN");
+    }
+
+    @Test
+    void silentMediaFencesBothFreshAndCopiedPreparationWithoutChangingOldReceipts() throws Exception {
+        var capability = send("GET", "/api/job-capabilities/silent-srt-transcript", null, null, null);
+        assertEquals(200, capability.statusCode());
+        assertEquals(JSON.valueToTree(Map.of("silent_srt_transcript_supported", true, "worker_protocol", 13)), json(capability));
+        String srt = "1\n00:00:00,250 --> 00:00:02,000\nScreen recording";
+        var body = Map.of("video_id", videoId, "subtitle_srt", srt, "config", Map.of("visual_provider", "none"));
+        String oldKey = UUID.randomUUID().toString();
+        var oldAccepted = send("POST", "/api/jobs", body, oldKey, null);
+        assertEquals(201, oldAccepted.statusCode(), text(oldAccepted));
+        var old = json(oldAccepted);
+        String oldId = old.path("id").asText();
+        jobs.add(oldId);
+        // Model a receipt created before protocol 13 without changing its submitted input.
+        jdbc().update("UPDATE job_stage SET required_worker_protocol=1 WHERE job_id=? AND stage_type='MEDIA'", oldId);
+        assertEquals(oldId, json(send("POST", "/api/jobs", body, oldKey, null)).path("id").asText());
+        JsonNode legacy = claim(stage(old,"MEDIA").path("id").asText(), "old-media-worker", UUID.randomUUID().toString());
+        assertFalse(legacy.has("required_worker_protocol"));
+        Map<String, Object> videoOnly = Map.of("media_info", JSON.createObjectNode().put("duration_ms", 2000).putNull("audio_codec"));
+        error(worker("POST", stagePath(legacy, "complete"), completion(legacy, videoOnly, Set.of("audio"))), 400, "INVALID_MANIFEST");
+        assertEquals(200, send("POST", "/api/jobs/" + oldId + "/cancel", null, null, null).statusCode());
+
+        var submitted = send("POST", "/api/jobs", body, UUID.randomUUID().toString(), null);
+        assertEquals(201, submitted.statusCode(), text(submitted));
+        JsonNode job = json(submitted);
+        String jobId = job.path("id").asText();
+        jobs.add(jobId);
+        var olderWorker = workerClaim(job, "MEDIA", List.of(1, 12));
+        error(worker("POST", "/internal/stages/claim", olderWorker), 409, "WORKER_PROTOCOL_MISMATCH");
+        var media = claimRegistered(job, "MEDIA", 13);
+        assertEquals(13, media.path("required_worker_protocol").asInt());
+        var completeMedia = worker("POST", stagePath(media, "complete"), completion(media, videoOnly, Set.of("audio")));
+        assertEquals(200, completeMedia.statusCode(), text(completeMedia));
+        var asr = claimRegistered(get(jobId), "ASR", 12);
+        var transcript = asr.path("config").path("imported_subtitle_cues");
+        var completeAsr = worker("POST", stagePath(asr, "complete"), completion(asr, Map.of("transcript", transcript)));
+        assertEquals(200, completeAsr.statusCode(), text(completeAsr));
+        assertEquals("READY", stage(get(jobId), "SEGMENT").path("status").asText());
+        assertEquals(200, send("POST", "/api/jobs/" + jobId + "/cancel", null, null, null).statusCode());
+
+        var resume = send("POST", "/api/jobs/" + jobId + "/resume-from-asr", Map.of("max_text_calls", 5), UUID.randomUUID().toString(), null);
+        assertEquals(201, resume.statusCode(), text(resume));
+        JsonNode resumed = json(resume);
+        String resumedId = resumed.path("id").asText();
+        jobs.add(resumedId);
+        assertEquals(job.path("config").path("subtitle_sha256"), resumed.path("config").path("subtitle_sha256"));
+        var copiedMedia = claimRegistered(resumed, "MEDIA", 13);
+        assertEquals(13, copiedMedia.path("required_worker_protocol").asInt());
+        var copyCompleted = worker("POST", stagePath(copiedMedia, "complete"), completion(copiedMedia, videoOnly, Set.of("audio")));
+        assertEquals(200, copyCompleted.statusCode(), text(copyCompleted));
+        var copiedAsr = claimRegistered(get(resumedId), "ASR", 13);
+        assertEquals(13, copiedAsr.path("required_worker_protocol").asInt());
+        assertEquals(jobId, copiedAsr.path("config").path("preparation_reuse").path("source_job_id").asText());
+        assertFalse(copiedAsr.path("config").has("imported_subtitle_cues"));
+        var copiedComplete = worker("POST", stagePath(copiedAsr, "complete"), completion(copiedAsr, Map.of("transcript", transcript)));
+        assertEquals(200, copiedComplete.statusCode(), text(copiedComplete));
+        assertEquals("READY", stage(get(resumedId), "SEGMENT").path("status").asText());
+        assertEquals(0, jdbc().queryForObject("SELECT COUNT(*) FROM model_call WHERE job_id IN (?,?)", Integer.class, jobId, resumedId));
+    }
+
+    private Map<String, Object> workerClaim(JsonNode job, String stageType, List<Integer> protocols) {
+        String jobId = job.path("id").asText();
+        String workerId = "registered-protocol-test-" + UUID.randomUUID();
+        registeredWorkers.add(workerId);
+        String session = UUID.randomUUID().toString();
+        var registration = worker("POST", "/internal/workers/register", Map.of("worker_id", workerId, "session_id", session,
+                "stage_types", List.of(stageType), "slots", 1, "target_job_id", jobId, "supported_protocol_versions", protocols));
+        assertEquals(200, registration.statusCode(), text(registration));
+        return Map.of("stage_id", stage(job, stageType).path("id").asText(), "worker_id", workerId, "session_id", session,
+                "job_id", jobId, "claim_request_id", UUID.randomUUID().toString());
+    }
+
+    private JsonNode claimRegistered(JsonNode job, String stageType, int protocol) {
+        var claim = worker("POST", "/internal/stages/claim", workerClaim(job, stageType, List.of(1, protocol)));
+        assertEquals(200, claim.statusCode(), text(claim));
+        return json(claim);
     }
 
     private JsonNode get(String id) {
@@ -1001,6 +1080,10 @@ class JobProtocolIntegrationTests {
     }
 
     private static Map<String, Object> completion(JsonNode claim, Map<String, Object> content) {
+        return completion(claim, content, Set.of());
+    }
+
+    private static Map<String, Object> completion(JsonNode claim, Map<String, Object> content, Set<String> omittedKinds) {
         try {
             String prefix = attemptPrefix(claim);
             Path manifestPath = storageRoot.resolve(prefix + "manifest.json");
@@ -1013,6 +1096,7 @@ class JobProtocolIntegrationTests {
                 };
                 var artifacts = new ArrayList<Map<String, Object>>();
                 for (String kind : kinds) {
+                    if (omittedKinds.contains(kind)) continue;
                     String key = prefix + "synthetic-" + kind + ".bin";
                     Path artifact = storageRoot.resolve(key);
                     if (content.containsKey(kind)) Files.write(artifact, JSON.writeValueAsBytes(content.get(kind)));

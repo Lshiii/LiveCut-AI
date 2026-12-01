@@ -54,6 +54,7 @@ test('only metadata persists in a source-bound SRT receipt and response settings
   }
   assert.equal(supportsSrtAnalysis({ srt_transcript_supported: true, worker_protocol: 12 }), true)
   assert.equal(supportsSrtAnalysis({ srt_transcript_supported: true, worker_protocol: 11 }), false)
+  assert.equal(supportsSrtAnalysis({ srt_transcript_supported: true, worker_protocol: 13 }), false)
   assert.equal(supportsSrtAnalysis({ srt_transcript_supported: true, worker_protocol: 12, extra: true }), false)
 })
 

@@ -6,12 +6,16 @@ from dataclasses import replace
 
 import httpx
 import pytest
+import test_worker_export as export_fixtures
+from livecut.media import MediaError
 from livecut.segmentation import SegmentationError
 from livecut.worker import AnalysisStageExecutor, Lease, WorkerError, sha256
 from livecut.worker_client import WorkerClient, WorkerClientError
 from test_worker import claim
 from test_worker_execution import context, predecessor
 from test_worker_presence import PresenceClient, worker
+
+tools_and_sources = export_fixtures.tools_and_sources
 
 
 def uploaded_config(**overrides):
@@ -31,14 +35,20 @@ def cues():
 @pytest.mark.parametrize("stage,protocol,private,resume,valid", [
     ("ASR", 12, True, False, True),
     ("ASR", 1, False, True, True),
+    ("ASR", 13, False, True, True),
     ("MEDIA", 1, False, False, True),
+    ("MEDIA", 13, False, False, True),
+    ("MEDIA", 13, False, True, True),
     ("SEGMENT", 1, False, False, True),
     ("ASR", 1, False, False, False),
     ("ASR", 1, True, False, False),
     ("ASR", 12, False, False, False),
     ("ASR", 12, True, True, False),
+    ("ASR", 13, False, False, False),
+    ("ASR", 13, True, True, False),
     ("MEDIA", 12, True, False, False),
     ("SEGMENT", 12, True, False, False),
+    ("SEGMENT", 13, False, False, False),
 ])
 def test_private_cues_are_fenced_to_imported_asr(stage, protocol, private, resume, valid):
     config = uploaded_config()
@@ -151,3 +161,56 @@ def test_import_rejects_mismatched_media_artifact_before_publication(tmp_path):
     with pytest.raises(WorkerError, match="ARTIFACT_HASH_MISMATCH"):
         AnalysisStageExecutor(transport_factory=never_provider)(ctx)
     assert not (ctx.directory / "asr").exists()
+
+
+@pytest.mark.parametrize("stage,import_supported,silent_supported,protocols", [
+    ("MEDIA", True, True, (1, 13)), ("ASR", True, True, (1, 12, 13)),
+    ("ASR", False, True, (1, 13)), ("ASR", True, False, (1, 12)),
+])
+def test_media_and_asr_scoped_workers_negotiated_independent_srt_support(
+    tmp_path, stage, import_supported, silent_supported, protocols
+):
+    client = PresenceClient(idle=True)
+    client.srt_transcript_supported = lambda: import_supported
+    client.silent_srt_transcript_supported = lambda: silent_supported
+    runner = worker(tmp_path, client, [])
+    with runner._registered(stage) as registered:
+        assert registered
+    assert client.registrations[-1][2] == [stage]
+    assert client.registrations[-1][3]["supported_protocol_versions"] == list(protocols)
+
+
+@pytest.mark.parametrize("response,expected", [(404, False), (13, True), (12, None), (True, None)])
+def test_silent_srt_capability_checks_exact_contract(response, expected):
+    def receive(request):
+        assert request.url.path == "/api/job-capabilities/silent-srt-transcript"
+        if response == 404:
+            return httpx.Response(response)
+        return httpx.Response(200, json={"silent_srt_transcript_supported": True, "worker_protocol": response})
+
+    with closing(WorkerClient("http://127.0.0.1", "synthetic-key", transport=httpx.MockTransport(receive))) as client:
+        if expected is None:
+            with pytest.raises(WorkerClientError):
+                client.silent_srt_transcript_supported()
+        else:
+            assert client.silent_srt_transcript_supported() is expected
+
+
+@pytest.mark.parametrize("audio", [False, True])
+def test_srt_media_prepares_actual_h264_without_inventing_audio(tmp_path, tools_and_sources, audio):
+    ffmpeg, ffprobe, sources = tools_and_sources
+    ctx = context(tmp_path, "MEDIA")
+    source = ctx.storage_root / ctx.lease.source_key
+    source.write_bytes(sources[audio].read_bytes())
+    ctx.lease = replace(ctx.lease, source_hash=sha256(source))
+    executor = AnalysisStageExecutor(ffmpeg_path=ffmpeg, ffprobe_path=ffprobe, transport_factory=never_provider)
+    if not audio:
+        with pytest.raises(MediaError, match="Source has no audio stream"):
+            executor(ctx)
+        assert not (ctx.directory / "media-info.json").exists()
+    ctx.lease = replace(ctx.lease, required_worker_protocol=13, config=uploaded_config())
+    manifest = executor(ctx)
+    assert {a["kind"] for a in manifest["artifacts"]} == ({"audio", "media_info"} if audio else {"media_info"})
+    assert (ctx.directory / "audio.wav").exists() is audio
+    info = json.loads((ctx.directory / "media-info.json").read_bytes())
+    assert info["audio_codec"] == ("aac" if audio else None)

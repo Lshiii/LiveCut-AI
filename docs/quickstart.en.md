@@ -1,6 +1,6 @@
 # Edit your own video
 
-Analyze a local MP4 with spoken audio and export your first cut. The full workbench uses Simplified Chinese. The clip steps show the original labels with English translations.
+Analyze a local MP4 and export your first cut. The full workbench uses Simplified Chinese. The clip steps show the original labels with English translations.
 
 Configure a text model. Add a DashScope key for automatic speech transcription or to use the default DashScope text model. If your video already has matching subtitles, you can start from its SRT with a separate text provider. For a quick trial with a synthetic lesson, use either demo. [Browser demo](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [Key-free Docker demo](../README.en.md#run-with-docker)
 
@@ -30,7 +30,7 @@ docker compose --env-file .env.workbench -f infra/compose.workbench.yml down
 
 ### Use existing subtitles
 
-Select the MP4 and choose **已有 SRT 字幕** (existing SRT subtitles) in the analysis form. Add a UTF-8 SRT file up to 1 MiB with ordered, non-overlapping timestamps aligned to the source video. The speech transcription budget is zero. The text provider still receives the subtitle passages needed to build chapters and find clips. Missing subtitle intervals leave gaps in the evidence.
+Select the local MP4 and choose **已有 SRT 字幕** (existing SRT subtitles) in the analysis form. This works for MP4s with audio and silent recordings. Add a UTF-8 SRT file up to 1 MiB with ordered, non-overlapping timestamps aligned to the source video. The text provider receives subtitle passages to build chapters and find clips. The speech transcription budget is zero. Missing subtitle intervals leave gaps in the evidence. Automatic transcription requires an audio track.
 
 ## Native development setup on Windows
 

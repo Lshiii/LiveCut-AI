@@ -78,7 +78,7 @@ class WorkerProtocolIntegrationTests {
     @Test void registrationPreservesMissingVersionOneAndRejectsMalformedExplicitLists()throws Exception{
         var old=identity();var body=JSON.createObjectNode().put("worker_id",old.id()).put("session_id",old.session()).put("slots",1);body.putArray("stage_types").add("MEDIA");
         assertEquals(200,send("POST","/internal/workers/register",JSON.writeValueAsString(body)).statusCode());assertEquals(JSON.readTree("[1]"),JSON.readTree(jdbc.queryForObject("SELECT supported_protocol_versions FROM worker_instance WHERE worker_id=?",String.class,old.id())));
-        for(String invalid:List.of("null","true","1","\"1\"","[]","[null]","[true]","[1.0]","[\"1\"]","[1,1]","[13]","[0]","[-1]","[1,2,13]")){
+        for(String invalid:List.of("null","true","1","\"1\"","[]","[null]","[true]","[1.0]","[\"1\"]","[1,1]","[14]","[0]","[-1]","[1,2,14]")){
             var worker=identity();body.put("worker_id",worker.id()).put("session_id",worker.session());body.set("supported_protocol_versions",JSON.readTree(invalid));
             assertEquals(400,send("POST","/internal/workers/register",JSON.writeValueAsString(body)).statusCode(),invalid);assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM worker_instance WHERE worker_id=?",Integer.class,worker.id()),invalid);
         }
@@ -143,7 +143,11 @@ class WorkerProtocolIntegrationTests {
         var subtitles=send("GET","/api/executors?required_worker_protocol=12&job_id="+target.job(),null);
         assertEquals(200,subtitles.statusCode());
         assertEquals(1,JSON.readTree(subtitles.body()).path("online_workers").intValue());
-        assertEquals(400,send("GET","/api/executors?required_worker_protocol=13",null).statusCode());
+        worker(List.of("MEDIA","ASR"),List.of(13),target.job());
+        var silent=send("GET","/api/executors?required_worker_protocol=13&job_id="+target.job(),null);
+        assertEquals(200,silent.statusCode());
+        assertEquals(1,JSON.readTree(silent.body()).path("online_workers").intValue());
+        assertEquals(400,send("GET","/api/executors?required_worker_protocol=14",null).statusCode());
     }
 
     @Test void capabilityAndLegacyWireShapesAreExact()throws Exception{

@@ -20,6 +20,8 @@ import io.livecut.video.VideoService;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -437,8 +439,10 @@ class AgentIntegrationTests {
         assertEquals("MODEL_KIND_CONFLICT",failure(()->calls.reserve(new ReserveRequest(lease.stageId(),lease.attempt(),lease.runToken(),UUID.randomUUID().toString(),"d".repeat(64),"asr","paraformer-v2","ASR"))));
         assertEquals(1,agents.getTurn(request.id()).budget().textCallsReserved());assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM model_call WHERE job_id=? AND kind='TEXT'",Integer.class,f.job()));assertEquals(0,jobs.get(f.job()).budget().textCallsReserved());
     }
-    @Test void actualSyntheticJpegPersistsAndDownloadsOnlyFromItsSuccessfulFencedTurn()throws Exception{
-        var f=fixture();configureVisual();var request=visualTurn(session(f).id(),"图里有什么",4,"visual-jpeg");assertEquals("AGENT_VISUAL_FRAME_NOT_FOUND",failure(()->agents.visualFrame(request.id(),"f0001")));var lease=claimVisual(request);
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void actualSyntheticJpegPersistsAndDownloadsOnlyFromItsSuccessfulFencedTurn(boolean silentSource)throws Exception{
+        var f=fixture(silentSource);configureVisual();var request=visualTurn(session(f).id(),"图里有什么",4,"visual-jpeg");assertEquals("AGENT_VISUAL_FRAME_NOT_FOUND",failure(()->agents.visualFrame(request.id(),"f0001")));var lease=claimVisual(request);
         var completion=publishVisual(f,request,lease,null);jobs.complete(lease.stageId(),completion);var answer=agents.getTurn(request.id()).result();assertEquals("1.1",answer.path("schema_version").asText());
         var response=send("GET","/api/agent-turns/"+request.id()+"/visual-evidence/f0001/content",null,null);assertEquals(200,response.statusCode());assertEquals("image/jpeg",response.headers().firstValue("Content-Type").orElseThrow());assertEquals(answer.path("visual_evidence").get(0).path("sha256").asText(),sha(response.body()));
         assertEquals("AGENT_VISUAL_FRAME_NOT_FOUND",failure(()->agents.visualFrame(request.id(),"f0002")));String prefix=attemptPrefix(lease);byte[] original=Files.readAllBytes(root.resolve(prefix+"visual-frames/f0001.jpg"));Files.write(root.resolve(prefix+"visual-frames/f0001.jpg"),new byte[]{1,2,3});assertEquals("ARTIFACT_HASH_MISMATCH",failure(()->agents.visualFrame(request.id(),"f0001")));Files.write(root.resolve(prefix+"visual-frames/f0001.jpg"),original);
@@ -776,16 +780,31 @@ class AgentIntegrationTests {
         }return f;
     }
     private Fixture fixture()throws Exception{
+        return fixture(false);
+    }
+    private Fixture fixture(boolean silentSource)throws Exception{
         byte[] header=ByteBuffer.allocate(32).putInt(24).put("ftypisom".getBytes(StandardCharsets.US_ASCII)).putInt(0).put("isomiso2".getBytes(StandardCharsets.US_ASCII)).putInt(8).put("free".getBytes(StandardCharsets.US_ASCII)).array();
         var video=app.getBean(VideoService.class).upload(new MockMultipartFile("file","agent-synthetic.mp4","video/mp4",header));ownVideos.add(video.id());
-        var job=jobs.create(new CreateJobRequest(video.id(),Map.of("analysis_mode","topics","visual_provider","none","text_model","qwen-plus","max_text_calls",0,"max_asr_submissions",0)),"agent-source-"+UUID.randomUUID());ownJobs.add(job.id());
+        String subtitles=silentSource?"1\n00:00:00,000 --> 00:00:04,000\n合成录屏字幕":null;
+        var job=jobs.create(new CreateJobRequest(video.id(),Map.of("analysis_mode","topics","visual_provider","none","text_model","qwen-plus","max_text_calls",0,"max_asr_submissions",0),subtitles),"agent-source-"+UUID.randomUUID());ownJobs.add(job.id());
         var utterances=JSON.createArrayNode();for(int i=1;i<=4;i++)utterances.addObject().put("utterance_id","u"+i).put("start_ms",(i-1)*1000).put("end_ms",i*1000).put("text",i==1?"修改前缀会使缓存失效":i==2?"关注点赞":i==3?"缓存按历史前缀匹配":"追加历史可以继续复用").put("source_chunk_id","c0");
         ObjectNode result=JSON.createObjectNode().put("schema_version","1.0").put("analysis_mode","topics").put("data_kind","model_result").put("job_id",job.id()).put("video_id",video.id()).put("analysis_generation",1).put("duration_ms",4000).put("transcript_version","synthetic").put("pipeline_version","topics-text-v1").put("review_status","DRAFT");result.set("utterances",utterances);result.putArray("frames");
         result.putObject("provenance").put("asr_model_id","paraformer-v2").put("text_model_id","qwen-plus").put("prompt_version","synthetic").put("config_hash","a".repeat(64));
         var topic=result.putArray("segments").addObject().put("segment_id","topic-1").put("title","缓存").put("summary","合成缓存示例").put("start_ms",0).put("end_ms",4000).put("start_utterance_id","u1").put("end_utterance_id","u4");topic.putArray("keywords").add("缓存");topic.putArray("audio_evidence_utterance_ids").add("u1").add("u2").add("u3").add("u4");
         for(var stage:job.stages()){
             String token=UUID.randomUUID().toString(),prefix="jobs/"+job.id()+"/stages/"+stage.id()+"/attempts/1/"+token+"/";
-            Map<String,byte[]> files=new LinkedHashMap<>();if(stage.stageType().equals("ASR"))files.put("transcript",JSON.writeValueAsBytes(utterances));else if(stage.stageType().equals("MEDIA")){files.put("audio",new byte[]{1,2,3});files.put("media_info",JSON.writeValueAsBytes(Map.of("duration_ms",4000,"width",640,"height",360,"rotation_degrees",0,"format_start_time_seconds",0,"video_start_time_seconds",0)));}else files.put("analysis_result",JSON.writeValueAsBytes(result));
+            Map<String,byte[]> files=new LinkedHashMap<>();
+            if(stage.stageType().equals("ASR")) {
+                files.put("transcript",JSON.writeValueAsBytes(utterances));
+            } else if(stage.stageType().equals("MEDIA")) {
+                var info=JSON.createObjectNode().put("duration_ms",4000).put("width",640).put("height",360)
+                    .put("rotation_degrees",0).put("format_start_time_seconds",0).put("video_start_time_seconds",0);
+                if(silentSource) info.putNull("audio_codec");
+                else files.put("audio",new byte[]{1,2,3});
+                files.put("media_info",JSON.writeValueAsBytes(info));
+            } else {
+                files.put("analysis_result",JSON.writeValueAsBytes(result));
+            }
             ObjectNode manifest=manifest(job.id(),video.id(),stage.id(),stage.stageType(),1,token,video.contentHash());var refs=manifest.putArray("artifacts");for(var file:files.entrySet()){String key=prefix+file.getKey()+".json";write(key,file.getValue());refs.addObject().put("kind",file.getKey()).put("key",key).put("sha256",sha(file.getValue()));}
             byte[] bytes=JSON.writeValueAsBytes(manifest);write(prefix+"manifest.json",bytes);jdbc.update("UPDATE job_stage SET status='SUCCEEDED',attempt=1,run_token=?,manifest_key=?,manifest_hash=? WHERE id=?",token,prefix+"manifest.json",sha(bytes),stage.id());
         }

@@ -4,6 +4,8 @@ import java.util.List;
 import io.livecut.video.SourceMediaFilename;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -19,7 +21,9 @@ class EditTimelineTests {
         assertEquals("课程 #1.mp4", SourceMediaFilename.portable("课程 #1.mp4", hash));
     }
 
-    @Test void externalMediaUrlEncodesOneSegmentAndMarkersUseOriginalTime() {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void externalMediaUrlEncodesOneSegmentAndTracksFollowSourceAudio(boolean sourceHasAudio) {
         JsonMapper json = JsonMapper.builder().build();
         JsonNode plan = json.readTree("""
                 {"source_hash":"source", "duration_ms":8000, "transcript_hash":"asr"}
@@ -31,7 +35,11 @@ class EditTimelineTests {
         JsonNode speech = json.readTree("""
                 [{"utterance_id":"u1","text":"原句","start_ms":4397,"end_ms":5091}]
                 """);
-        JsonNode timeline = EditTimeline.document(1, "plan", null, null, "课程 #1.mp4", plan, output, speech);
+        JsonNode timeline = EditTimeline.document(1, "plan", null, null, "课程 #1.mp4", sourceHasAudio, plan, output, speech);
+        JsonNode tracks = timeline.at("/tracks/children");
+        assertEquals(sourceHasAudio ? 2 : 1, tracks.size());
+        assertEquals("Video", tracks.get(0).path("kind").asText());
+        if (sourceHasAudio) assertEquals("Audio", tracks.get(1).path("kind").asText());
         JsonNode part = timeline.at("/tracks/children/0/children/0");
         assertEquals("./%E8%AF%BE%E7%A8%8B%20%231.mp4", part.at("/media_reference/target_url").asText());
         assertEquals(4397, part.at("/markers/0/marked_range/start_time/value").intValue());

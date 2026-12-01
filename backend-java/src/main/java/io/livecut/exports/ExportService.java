@@ -449,7 +449,26 @@ public class ExportService {
         var filename = jdbc.queryForObject("SELECT original_filename FROM video_asset WHERE id=? AND content_hash=?",
                 String.class, request.get("video_id"), request.get("source_hash"));
         String reviewHash = selection.review() == null ? null : selection.review().path("review_hash").asText();
-        return EditTimeline.document(revision, planHash, reviewHash, origin, filename, selection.plan(), output, utterances);
+        return EditTimeline.document(revision, planHash, reviewHash, origin, filename, timelineSourceHasAudio(request),
+                selection.plan(), output, utterances);
+    }
+
+    private boolean timelineSourceHasAudio(Map<String, Object> request) {
+        var rows = jdbc.queryForList("""
+                SELECT s.id, s.attempt, s.run_token, s.manifest_key, s.manifest_hash, s.required_worker_protocol, j.generation
+                FROM job_stage s JOIN analysis_job j ON j.id=s.job_id
+                WHERE s.job_id=? AND s.stage_type='MEDIA' AND s.owner_type='ANALYSIS'
+                      AND s.status='SUCCEEDED' AND s.required_worker_protocol=13
+                """, request.get("job_id"));
+        if (rows.isEmpty()) return true; // Historical MEDIA manifests required the audio artifact.
+        var media = rows.getFirst();
+        var identity = new ArtifactVerifier.ManifestIdentity((String) request.get("job_id"),
+                (String) request.get("video_id"), ((Number) media.get("generation")).intValue(),
+                (String) media.get("id"), "MEDIA", ((Number) media.get("attempt")).intValue(),
+                (String) media.get("run_token"), (String) request.get("source_hash"));
+        var manifest = verifier.verifyMediaManifest((String) media.get("manifest_key"),
+                (String) media.get("manifest_hash"), identity, ((Number) media.get("required_worker_protocol")).intValue());
+        return manifest.artifacts().stream().anyMatch(artifact -> "audio".equals(artifact.kind()));
     }
 
     /** Admission metadata only, with existing manual-proof source checks; no captions or sibling media. */

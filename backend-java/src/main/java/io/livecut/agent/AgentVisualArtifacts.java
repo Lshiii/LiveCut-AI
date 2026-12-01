@@ -21,7 +21,7 @@ public final class AgentVisualArtifacts {
         var mediaStages=jdbc.queryForList("SELECT * FROM job_stage WHERE job_id=? AND owner_type='ANALYSIS' AND stage_type='MEDIA' AND status='SUCCEEDED' FOR UPDATE",job.get("id"));
         if(mediaStages.size()!=1)throw invalid();var mediaStage=mediaStages.getFirst();
         var mediaIdentity=new ArtifactVerifier.ManifestIdentity(identity.jobId(),identity.videoId(),identity.generation(),String.valueOf(mediaStage.get("id")),"MEDIA",((Number)mediaStage.get("attempt")).intValue(),String.valueOf(mediaStage.get("run_token")),identity.sourceHash());
-        var mediaManifest=artifacts.verifyManifest(String.valueOf(mediaStage.get("manifest_key")),String.valueOf(mediaStage.get("manifest_hash")),mediaIdentity);
+        var mediaManifest=artifacts.verifyMediaManifest(String.valueOf(mediaStage.get("manifest_key")),String.valueOf(mediaStage.get("manifest_hash")),mediaIdentity,((Number)mediaStage.get("required_worker_protocol")).intValue());
         var info=mediaManifest.artifacts().stream().filter(a->a.kind().equals("media_info")).findFirst().orElseThrow(AgentVisualArtifacts::invalid);
         JsonNode media=artifacts.readJsonArtifact(info,mediaIdentity);long width=AgentAnswerValidator.number(media,"width"),height=AgentAnswerValidator.number(media,"height");
         if(width<=0||height<=0||AgentAnswerValidator.number(media,"duration_ms")!=((Number)owner.get("duration_ms")).longValue())throw invalid();

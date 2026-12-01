@@ -128,7 +128,11 @@ public class JobService {
                             id, sourceHash, subtitles.sha256(), JSON.writeValueAsString(subtitles.cues()));
                 }
                 for (String type : FLOW) {
-                    int protocol = subtitles != null && type.equals("ASR") ? UploadedSubtitles.PROTOCOL : 1;
+                    int protocol = subtitles == null ? 1 : switch (type) {
+                        case "MEDIA" -> UploadedSubtitles.SILENT_MEDIA_PROTOCOL;
+                        case "ASR" -> UploadedSubtitles.PROTOCOL;
+                        default -> 1;
+                    };
                     jdbc.update("INSERT INTO job_stage (id,job_id,owner_id,stage_type,shard_key,status,input_hash,required_worker_protocol) VALUES (?,?,?,?,'0',?,?,?)",
                             UUID.randomUUID().toString(), id, id, type, type.equals("MEDIA") ? "READY" : "BLOCKED",
                             sha256(sourceHash + "\n" + configHash + "\n" + type + "\n0"), protocol);
@@ -176,12 +180,19 @@ public class JobService {
                 preparation.put("source_generation", ((Number) source.get("generation")).intValue());
                 preparation.put("source_hash", sourceHash);
                 preparation.put("asr_model", sourceConfig.get("asr_model"));
+                boolean silentPreparation = false;
                 for (String type : List.of("MEDIA", "ASR")) {
                     StageRow stage = sourceStages.stream().filter(row -> type.equals(row.stageType())).findFirst().orElseThrow();
                     // Verifies manifest identity and all pinned audio/media-info/
                     // transcript bytes. The original video is deliberately not
                     // opened here; the worker verifies it before execution.
-                    artifactVerifier.verifyManifest(stage.manifestKey(), stage.manifestHash(), artifactIdentity(stage, source));
+                    var verified = verifyAnalysisManifest(stage, artifactIdentity(stage, source), stage.manifestKey(), stage.manifestHash());
+                    if ("MEDIA".equals(type)) {
+                        silentPreparation = !hasAudio(verified);
+                        if (silentPreparation && !UploadedSubtitles.SOURCE.equals(sourceConfig.get("transcript_source"))) {
+                            throw conflict("PREPARATION_SOURCE_INVALID", "Only an uploaded subtitle analysis can reuse silent media");
+                        }
+                    }
                     preparation.put(type.toLowerCase(java.util.Locale.ROOT), Map.of("id", stage.id(), "attempt", stage.attempt(),
                             "manifest_key", stage.manifestKey(), "manifest_hash", stage.manifestHash()));
                 }
@@ -209,9 +220,10 @@ public class JobService {
                 jdbc.update("INSERT INTO analysis_job (id,video_id,generation,idempotency_key,request_hash,config_hash,config_json,status,max_text_calls,max_asr_submissions,resumed_from_job_id,preparation_source_json) VALUES (?,?,?,?,?,?,?,'QUEUED',?,0,?,?)",
                         id, videoId, generation, key, requestHash, configHash, configJson, budget, sourceId, preparationJson);
                 for (String type : FLOW) {
-                    jdbc.update("INSERT INTO job_stage (id,job_id,owner_id,stage_type,shard_key,status,input_hash) VALUES (?,?,?,?,'0',?,?)",
+                    int protocol = silentPreparation && Set.of("MEDIA", "ASR").contains(type) ? UploadedSubtitles.SILENT_MEDIA_PROTOCOL : 1;
+                    jdbc.update("INSERT INTO job_stage (id,job_id,owner_id,stage_type,shard_key,status,input_hash,required_worker_protocol) VALUES (?,?,?,?,'0',?,?,?)",
                             UUID.randomUUID().toString(), id, id, type, "MEDIA".equals(type) ? "READY" : "BLOCKED",
-                            sha256(sourceHash + "\n" + configHash + "\n" + sha256(preparationJson) + "\n" + type + "\n0"));
+                            sha256(sourceHash + "\n" + configHash + "\n" + sha256(preparationJson) + "\n" + type + "\n0"), protocol);
                 }
                 wakeups.readyForJob(id);
                 return snapshot(job(id, true));
@@ -705,11 +717,20 @@ public class JobService {
     private Map<String, Object> analysisClaimConfig(StageRow stage, Map<String, Object> job, String sourceHash) {
         Map<String, Object> config = new TreeMap<>(readConfig(job));
         Object preparation = job.get("preparation_source_json");
+        requireSilentMediaContext(stage, config, preparation);
         if (preparation != null) config.put("preparation_reuse", JSON.readValue(String.valueOf(preparation), new TypeReference<Map<String, Object>>() {}));
         if (stage.requiredWorkerProtocol() == UploadedSubtitles.PROTOCOL) {
             config.put("imported_subtitle_cues", JSON.readTree(importedCues(stage.jobId(), sourceHash, config)));
         }
         return config;
+    }
+
+    private static void requireSilentMediaContext(StageRow stage, Map<String, Object> config, Object preparation) {
+        if (stage.requiredWorkerProtocol() == UploadedSubtitles.SILENT_MEDIA_PROTOCOL
+                && (!UploadedSubtitles.SOURCE.equals(config.get("transcript_source"))
+                    || ("ASR".equals(stage.stageType()) && preparation == null))) {
+            throw conflict("PREPARATION_SOURCE_INVALID", "Silent media requires an uploaded subtitle analysis");
+        }
     }
 
     private String importedCues(String jobId, String sourceHash, Map<String, Object> config) {
@@ -762,7 +783,14 @@ public class JobService {
         if (isClipRequest(stage)) return clips.verifyResult(stage, job, request.manifestKey(), request.manifestHash());
         if (isAgentTurn(stage)) return agents.verifyResult(stage, job, request.manifestKey(), request.manifestHash());
         var identity = artifactIdentity(stage, job);
-        var manifest = artifactVerifier.verifyManifest(request.manifestKey(), request.manifestHash(), identity);
+        var manifest = verifyAnalysisManifest(stage, identity, request.manifestKey(), request.manifestHash());
+        if (stage.requiredWorkerProtocol() == UploadedSubtitles.SILENT_MEDIA_PROTOCOL) {
+            Object preparation = job.get("preparation_source_json");
+            requireSilentMediaContext(stage, readConfig(job), preparation);
+            if ("MEDIA".equals(stage.stageType()) && preparation != null && hasAudio(manifest)) {
+                throw conflict("PREPARATION_SOURCE_INVALID", "Copied silent media must remain video-only");
+            }
+        }
         if (stage.requiredWorkerProtocol() == UploadedSubtitles.PROTOCOL) {
             var expected = JSON.readTree(importedCues(stage.jobId(), identity.sourceHash(), readConfig(job)));
             if (manifest.artifacts().size() != 1 || !artifactVerifier.readJsonArtifact(manifest.artifacts().getFirst(), identity).equals(expected)) {
@@ -771,7 +799,7 @@ public class JobService {
             StageRow media = stages(stage.jobId(), true).stream()
                     .filter(row -> "MEDIA".equals(row.stageType()) && "SUCCEEDED".equals(row.status())).findFirst().orElseThrow();
             var mediaIdentity = artifactIdentity(media, job);
-            var mediaManifest = artifactVerifier.verifyManifest(media.manifestKey(), media.manifestHash(), mediaIdentity);
+            var mediaManifest = verifyAnalysisManifest(media, mediaIdentity, media.manifestKey(), media.manifestHash());
             var mediaInfo = mediaManifest.artifacts().stream().filter(artifact -> "media_info".equals(artifact.kind())).findFirst().orElseThrow();
             var duration = artifactVerifier.readJsonArtifact(mediaInfo, mediaIdentity).path("duration_ms");
             if (!duration.isIntegralNumber() || !duration.canConvertToLong()
@@ -780,6 +808,17 @@ public class JobService {
             }
         }
         return manifest;
+    }
+
+    private ArtifactVerifier.VerifiedManifest verifyAnalysisManifest(StageRow stage, ArtifactVerifier.ManifestIdentity identity,
+                                                                    String key, String hash) {
+        return "MEDIA".equals(stage.stageType())
+                ? artifactVerifier.verifyMediaManifest(key, hash, identity, stage.requiredWorkerProtocol())
+                : artifactVerifier.verifyManifest(key, hash, identity);
+    }
+
+    private static boolean hasAudio(ArtifactVerifier.VerifiedManifest manifest) {
+        return manifest.artifacts().stream().anyMatch(item -> "audio".equals(item.kind()));
     }
     private static void credential(Credential value) { if (value == null || value.attempt() < 1 || value.runToken() == null || !value.runToken().matches("[A-Za-z0-9_-]{16,64}")) { throw stale(); } }
 

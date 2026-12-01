@@ -22,7 +22,8 @@ final class EditTimeline {
     record ExportOrigin(String exportId, String clipId, String snapshotHash) {}
 
     static ObjectNode document(long revision, String planHash, String manualReviewHash, ExportOrigin origin,
-                               String originalFilename, JsonNode plan, JsonNode output, JsonNode utterances) {
+                               String originalFilename, boolean sourceHasAudio, JsonNode plan, JsonNode output,
+                               JsonNode utterances) {
         String title = output.path("title").asText();
         String hash = plan.path("source_hash").asText();
         String filename = SourceMediaFilename.portable(originalFilename, hash);
@@ -52,7 +53,7 @@ final class EditTimeline {
         timeline.set("tracks", tracks);
         ArrayNode children = tracks.putArray("children");
         ArrayNode video = track(children, "V1", "Video");
-        ArrayNode audio = track(children, "A1", "Audio");
+        ArrayNode audio = sourceHasAudio ? track(children, "A1", "Audio") : null;
         Map<String,Integer> order = new HashMap<>();
         for (int n = 0; n < utterances.size(); n++) order.put(utterances.get(n).path("utterance_id").asText(), n);
         Set<String> evidence = new HashSet<>();
@@ -66,7 +67,7 @@ final class EditTimeline {
             boundaries.set("start_utterance_id", part.get("start_utterance_id"));
             boundaries.set("end_utterance_id", part.get("end_utterance_id"));
             // The audio follows the same cuts. Evidence markers are shown once on the picture track.
-            audio.add(clip.deepCopy());
+            if (audio != null) audio.add(clip.deepCopy());
             ArrayNode markers = clip.withArrayProperty("markers");
             int first = order.get(part.path("start_utterance_id").asText());
             int last = order.get(part.path("end_utterance_id").asText());

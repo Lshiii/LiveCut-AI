@@ -16,6 +16,7 @@ import org.springframework.http.HttpStatus;
 
 record UploadedSubtitles(String sha256, List<Map<String, Object>> cues) {
     static final int PROTOCOL = 12;
+    static final int SILENT_MEDIA_PROTOCOL = 13;
     static final String SOURCE = "uploaded_srt_v1";
     static final String MODEL = "uploaded-srt-v1";
     static final int MAX_BYTES = 1024 * 1024;

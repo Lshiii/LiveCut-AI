@@ -15,7 +15,7 @@ from uuid import UUID, uuid4
 APP_PORT = 8080
 STORAGE = PurePosixPath("/app/data/storage")
 WORKER_ID = "workbench-worker"
-FIXTURE_NAME = "synthetic-compose-smoke.mp4"
+FIXTURE_NAME = "synthetic-silent-compose-smoke.mp4"
 BUDGET = {"max_asr_submissions": 0, "asr_calls_reserved": 0, "max_text_calls": 0, "text_calls_reserved": 0}
 SUBTITLES = "1\r\n00:00:00,250 --> 00:00:01,750\r\nKeep this evidence.\r\n\r\n2\r\n00:00:02,000 --> 00:00:03,500\r\n保留这一句。\r\n"
 
@@ -70,9 +70,7 @@ def fixture_video():
         film = Path(directory) / FIXTURE_NAME
         command(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
                  "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=24:duration=4",
-                 "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=4",
-                 "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
-                 "-shortest", "-movflags", "+faststart", str(film)])
+                 "-c:v", "libx264", "-pix_fmt", "yuv420p", "-an", "-movflags", "+faststart", str(film)])
         return film.read_bytes()
 
 
@@ -158,19 +156,13 @@ def check_idle_source_import(compose, api):
     assert json.loads(result) == {"status": "idle"}, "Source import must reach the empty Java queue"
 
 
-def process_local_media(compose, api, asset):
-    compose("stop", "worker", capture=False)
-    key = str(uuid4())
-    job = api("/api/jobs", body={"video_id": asset["id"], "config": {
-        "analysis_mode": "topics", "visual_provider": "none", "max_text_calls": 0,
-    }, "subtitle_srt": SUBTITLES}, key=key)
+def prepare_silent_stages(compose, api, asset, job):
     job_id = str(UUID(job["id"]))
-    assert job["video_id"] == asset["id"] and job["budget"] == BUDGET
+    assert job["video_id"] == asset["id"]
     assert job["config"]["transcript_source"] == "uploaded_srt_v1"
     assert job["config"]["subtitle_sha256"] == sha256(SUBTITLES.encode("utf-8"))
     assert job["config"]["asr_model"] == "uploaded-srt-v1"
     assert "Keep this evidence." not in json.dumps(job)
-    assert api("/api/jobs/submissions/" + key)["id"] == job_id
     # Use the production Worker and stop before the first text stage.
     for stage in ("MEDIA", "ASR"):
         compose("run", "--rm", "--no-deps", "worker", "/app/.venv/bin/python", "-m", "livecut", "worker",
@@ -184,7 +176,7 @@ def process_local_media(compose, api, asset):
     imported = stages["ASR"]
     assert all(item["status"] == "SUCCEEDED" and item["attempt"] == 1 for item in (media, imported))
     assert all(stage["attempt"] == 0 for name, stage in stages.items() if name not in {"MEDIA", "ASR"})
-    assert computed["budget"] == BUDGET
+    assert computed["budget"] == job["budget"]
 
     def read_artifact(key):
         path = PurePosixPath(key)
@@ -204,11 +196,11 @@ def process_local_media(compose, api, asset):
         return {item["kind"]: item for item in manifest["artifacts"]}
 
     artifacts = stage_artifacts(media)
-    audio = read_artifact(artifacts["audio"]["key"])
-    assert sha256(audio) == artifacts["audio"]["sha256"] and len(audio) > 1000
+    assert "audio" not in artifacts
     meta_bytes = read_artifact(artifacts["media_info"]["key"])
     assert sha256(meta_bytes) == artifacts["media_info"]["sha256"]
     metadata = json.loads(meta_bytes)
+    assert metadata["audio_codec"] is None
     assert (metadata["width"], metadata["height"]) == (160, 90)
     assert 3900 <= metadata["duration_ms"] <= 4100, metadata["duration_ms"]
     artifact = stage_artifacts(imported)["transcript"]
@@ -217,7 +209,10 @@ def process_local_media(compose, api, asset):
     assert [(row["start_ms"], row["end_ms"], row["text"]) for row in json.loads(transcript)] == [
         (250, 1750, "Keep this evidence."), (2000, 3500, "保留这一句。"),
     ]
-    return job_id, imported
+    if job.get("resumed_from_job_id"):
+        provenance = json.loads(read_artifact(artifacts["cache_provenance"]["key"]))
+        assert provenance["provider_submissions"] == 0 and provenance["audio_sha256"] is None
+    return imported["manifest_hash"], artifact["sha256"]
 
 
 def main():
@@ -242,9 +237,22 @@ def main():
 
     film = fixture_video()
     asset = upload(request, film)
-    job_id, imported = process_local_media(compose, api, asset)
+    compose("stop", "worker", capture=False)
+    key = str(uuid4())
+    job = api("/api/jobs", body={"video_id": asset["id"], "config": {
+        "analysis_mode": "topics", "visual_provider": "none", "max_text_calls": 0,
+    }, "subtitle_srt": SUBTITLES}, key=key)
+    job_id = job["id"]
+    assert job["budget"] == BUDGET and api("/api/jobs/submissions/" + key)["id"] == job_id
+    imported_manifest, transcript_hash = prepare_silent_stages(compose, api, asset, job)
     cancelled = json.loads(request(f"/api/jobs/{job_id}/cancel", method="POST")[0])
     assert cancelled["status"] == "CANCELLED" and cancelled["budget"] == BUDGET
+
+    resumed = api(f"/api/jobs/{job_id}/resume-from-asr", body={"max_text_calls": 1}, key=str(uuid4()))
+    assert resumed["resumed_from_job_id"] == job_id and resumed["budget"] == (BUDGET | {"max_text_calls": 1})
+    resumed_manifest, copied_hash = prepare_silent_stages(compose, api, asset, resumed)
+    assert copied_hash == transcript_hash
+    request(f"/api/jobs/{resumed['id']}/cancel", method="POST")
 
     # Recreate containers without removing the volumes that hold the user data.
     compose("down", capture=False, timeout=90)
@@ -262,12 +270,16 @@ def main():
     restored = api("/api/jobs/" + job_id)
     recovered_transcript = next(stage for stage in restored["stages"] if stage["stage_type"] == "ASR")
     assert restored["video_id"] == asset["id"] and restored["status"] == "CANCELLED"
-    assert restored["budget"] == BUDGET and recovered_transcript["manifest_hash"] == imported["manifest_hash"]
+    assert restored["budget"] == BUDGET and recovered_transcript["manifest_hash"] == imported_manifest
+    recovered_copy = api("/api/jobs/" + resumed["id"])
+    assert recovered_copy["status"] == "CANCELLED" and recovered_copy["budget"] == resumed["budget"]
+    assert next(stage for stage in recovered_copy["stages"] if stage["stage_type"] == "ASR")["manifest_hash"] == resumed_manifest
     full, _ = request(asset["content_url"])
     prefix, headers = request(asset["content_url"], headers={"Range": "bytes=0-63"}, status=206)
     assert full == film and prefix == film[:64]
     assert headers["Content-Range"] == f"bytes 0-63/{len(film)}"
-    print(json.dumps({"media": "SUCCEEDED", "srt_import": "SUCCEEDED", "source_import": "idle", "startup_readiness": readiness,
+    print(json.dumps({"silent_srt_import": "SUCCEEDED", "silent_resume": "SUCCEEDED",
+                      "source_import": "idle", "startup_readiness": readiness,
                       "reservations": BUDGET, "persistent_volume_count": len(volumes),
                       "verified_video_sha256": sha256(full), "containers_recreated": True}))
 

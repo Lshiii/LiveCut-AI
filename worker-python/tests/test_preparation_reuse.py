@@ -28,7 +28,7 @@ def never(*args, **kwargs):
     pytest.fail("published preparation copies must never probe, extract, upload or call a provider")
 
 
-def source_fixture(tmp_path, monkeypatch, *, empty=False):
+def source_fixture(tmp_path, monkeypatch, *, empty=False, silent=False):
     for name in ("probe_media", "extract_audio", "transcribe_file"):
         monkeypatch.setattr("livecut.worker." + name, never)
     video = tmp_path / "videos/video.mp4"
@@ -36,16 +36,22 @@ def source_fixture(tmp_path, monkeypatch, *, empty=False):
     video.write_bytes(b"synthetic source video; not playable")
     job_id, video_id = str(uuid4()), str(uuid4())
     spec = {"schema_version": 1, "source_job_id": job_id, "video_id": video_id,
-            "source_generation": 7, "source_hash": sha256(video), "asr_model": "paraformer-v2"}
+            "source_generation": 7, "source_hash": sha256(video),
+            "asr_model": "uploaded-srt-v1" if silent else "paraformer-v2"}
     transcript = [] if empty else [
         {"utterance_id": "original-custom-u1", "start_ms": 20, "end_ms": 700,
          "text": "合成语音内容", "source_chunk_id": "original-chunk"},
         {"utterance_id": "original-custom-u2", "start_ms": 730, "end_ms": 1000,
          "text": "保留原有时间和标识", "source_chunk_id": "original-chunk"},
     ]
+    if silent:
+        transcript = [dict(row, utterance_id=f"srt_u{i:06d}", source_chunk_id="uploaded_srt")
+                      for i, row in enumerate(transcript, 1)]
+        media = {"media_info": ("media-info.json", b'{"duration_ms":1000,"audio_codec":null}')}
+    else:
+        media = {"audio": ("audio.wav", b"synthetic WAV"), "media_info": ("media-info.json", b'{"duration_ms":1000}')}
     for kind, files in (
-        ("MEDIA", {"audio": ("audio.wav", b"synthetic WAV"),
-                   "media_info": ("media-info.json", b'{"duration_ms":1000}')}),
+        ("MEDIA", media),
         ("ASR", {"transcript": ("asr/transcript.json", json.dumps(transcript, ensure_ascii=False).encode())}),
     ):
         stage_id = str(uuid4())
@@ -68,12 +74,15 @@ def source_fixture(tmp_path, monkeypatch, *, empty=False):
     return spec, transcript
 
 
-def context(tmp_path, spec, *, stage_type="MEDIA", job_id=None, predecessors=None):
+def context(tmp_path, spec, *, stage_type="MEDIA", job_id=None, predecessors=None, silent=False):
+    config = {"analysis_mode": "topics", "visual_provider": "none", "asr_model": spec["asr_model"],
+              "max_asr_submissions": 0, "preparation_reuse": deepcopy(spec)}
+    if silent:
+        config.update(transcript_source="uploaded_srt_v1", subtitle_sha256="b" * 64)
     lease = Lease.parse(claim(job_id=job_id or str(uuid4()), video_id=spec["video_id"],
         stage_id=str(uuid4()), stage_type=stage_type, source_hash=spec["source_hash"], attempt=2,
-        run_token=TARGET_TOKEN, config={"analysis_mode": "topics", "visual_provider": "none",
-            "asr_model": spec["asr_model"], "max_asr_submissions": 0, "preparation_reuse": deepcopy(spec)},
-        artifacts=predecessors or []))
+        run_token=TARGET_TOKEN, config=config, artifacts=predecessors or [],
+        **({"required_worker_protocol": 13} if silent else {})))
     directory = tmp_path / lease.attempt_key
     directory.mkdir(parents=True)
     return StageContext(lease, tmp_path, directory, LeaseGuard(lease, threading.Event()))
@@ -90,11 +99,11 @@ def publish(ctx, manifest):
             "manifest_key": path.relative_to(ctx.storage_root).as_posix(), "manifest_hash": sha256(path)}
 
 
-def flow(tmp_path, spec):
-    media = context(tmp_path, spec)
+def flow(tmp_path, spec, *, silent=False):
+    media = context(tmp_path, spec, silent=silent)
     media_manifest = execute(media)
     reference = publish(media, media_manifest)
-    asr = context(tmp_path, spec, stage_type="ASR", job_id=media.lease.job_id, predecessors=[reference])
+    asr = context(tmp_path, spec, stage_type="ASR", job_id=media.lease.job_id, predecessors=[reference], silent=silent)
     asr_manifest = execute(asr)
     publish(asr, asr_manifest)
     return media, asr, media_manifest, asr_manifest
@@ -117,17 +126,19 @@ def change_manifest(tmp_path, spec, kind, mutate):
     spec[kind]["manifest_hash"] = sha256(path)
 
 
-@pytest.mark.parametrize("empty", [False, True])
-def test_two_stages_copy_only_published_bytes_and_publish_current_identity(tmp_path, monkeypatch, empty):
-    spec, transcript = source_fixture(tmp_path, monkeypatch, empty=empty)
+@pytest.mark.parametrize("empty,silent", [(False, False), (True, False), (False, True)])
+def test_two_stages_copy_only_published_bytes_and_publish_current_identity(tmp_path, monkeypatch, empty, silent):
+    spec, transcript = source_fixture(tmp_path, monkeypatch, empty=empty, silent=silent)
     before = {path: sha256(path) for path in tmp_path.rglob("*") if path.is_file()}
-    media, asr, media_manifest, asr_manifest = flow(tmp_path, spec)
+    media, asr, media_manifest, asr_manifest = flow(tmp_path, spec, silent=silent)
     assert {path: sha256(path) for path in before} == before
-    assert asr.provider_input_hash == sha256(artifact_path(media, media_manifest, "audio"))
+    audio_hash = None if silent else sha256(artifact_path(media, media_manifest, "audio"))
+    assert asr.provider_input_hash == audio_hash
     assert json.loads(artifact_path(asr, asr_manifest, "transcript").read_bytes()) == transcript
     source_transcript = manifest_file(tmp_path, spec, "asr").parent / "asr/transcript.json"
     assert artifact_path(asr, asr_manifest, "transcript").read_bytes() == source_transcript.read_bytes()
-    for ctx, manifest, kinds in ((media, media_manifest, {"audio", "media_info", "cache_provenance"}),
+    media_kinds = {"media_info", "cache_provenance"} | (set() if silent else {"audio"})
+    for ctx, manifest, kinds in ((media, media_manifest, media_kinds),
                                  (asr, asr_manifest, {"transcript", "cache_provenance"})):
         lease = ctx.lease
         assert manifest["job_id"] == lease.job_id != spec["source_job_id"]
@@ -138,11 +149,22 @@ def test_two_stages_copy_only_published_bytes_and_publish_current_identity(tmp_p
         provenance = json.loads(artifact_path(ctx, manifest, "cache_provenance").read_bytes())
         assert provenance["reuse_mode"] == "published_preparation_copy"
         assert provenance["provider_submissions"] == 0
+        assert provenance["audio_sha256"] == audio_hash
         assert "verified_raw_sha256" not in provenance
         assert provenance["source_job_id"] == spec["source_job_id"]
         assert execute(ctx) == manifest  # fresh executor, immutable same-attempt replay
     # Neither raw result nor checkpoint exists anywhere in the fixture.
     assert not list(tmp_path.rglob("raw-result.json")) and not list(tmp_path.rglob("checkpoint.json"))
+
+
+@pytest.mark.parametrize("metadata", [{"duration_ms": 1000}, {"duration_ms": 1000, "audio_codec": "aac"}])
+def test_silent_reuse_requires_explicit_null_audio_metadata(tmp_path, monkeypatch, metadata):
+    spec, _ = source_fixture(tmp_path, monkeypatch, silent=True)
+    info = manifest_file(tmp_path, spec, "media").parent / "media-info.json"
+    _write(info, metadata)
+    change_manifest(tmp_path, spec, "media", lambda manifest: manifest["artifacts"][0].update(sha256=sha256(info)))
+    with pytest.raises(WorkerError, match="PREPARATION_REUSE_INVALID_MEDIA"):
+        execute(context(tmp_path, spec, silent=True))
 
 
 def test_recovered_job_can_itself_be_the_next_source(tmp_path, monkeypatch):

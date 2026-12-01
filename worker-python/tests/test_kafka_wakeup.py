@@ -84,10 +84,18 @@ def test_uploaded_srt_asr_protocol_wakeup():
     assert validate_wakeup(encoded(value), key=value["job_id"].encode()) == value
 
 
+@pytest.mark.parametrize("stage", ["MEDIA", "ASR"])
+def test_silent_srt_preparation_protocol_wakeup(stage):
+    value = event(stage_type=stage, required_worker_protocol=13)
+    assert validate_wakeup(encoded(value), key=value["job_id"].encode()) == value
+
+
 @pytest.mark.parametrize("changes", [
     {"extra": 1}, {"schema_version": "2.0"}, {"event_type": "EXECUTE"},
     {"stage_id": "not-a-uuid"}, {"event_id": str(uuid4()).upper()},
-    {"required_worker_protocol": True}, {"required_worker_protocol": 12}, {"required_worker_protocol": 13},
+    {"required_worker_protocol": True}, {"required_worker_protocol": 12},
+    {"required_worker_protocol": 13, "stage_type": "TIMELINE"},
+    {"required_worker_protocol": 14},
     {"reason": "CANCEL"}, {"stage_type": "UNKNOWN"}, {"stage_type": []},
     {"occurred_at": "2026-11-12T00:00:00+08:00"},
     {"occurred_at": "2026-11-12 00:00:00Z"}, {"occurred_at": "2026-02-31T00:00:00Z"},

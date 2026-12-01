@@ -62,6 +62,44 @@ class ArtifactVerifierTests {
     }
 
     @Test
+    void optionalAudioMediaRequiresAnExplicitConsistentCodec() throws Exception {
+        var identity = identity("MEDIA");
+        var manifest = validManifest(identity);
+        var wav = artifacts(manifest).removeLast();
+        var info = artifact("media_info", write(identity.attemptPrefix() + "probe.json",
+                JSON.writeValueAsBytes(JSON.createObjectNode().put("duration_ms", 2000).putNull("audio_codec"))));
+        artifacts(manifest).set(0, info);
+        Ref silent = writeManifest(identity, manifest);
+        assertDoesNotThrow(() -> verifier().verifyMediaManifest(silent.key(), silent.hash(), identity, 13));
+        assertCode(HttpStatus.BAD_REQUEST, "INVALID_MANIFEST",
+                () -> verifier().verifyMediaManifest(silent.key(), silent.hash(), identity, 1));
+
+        artifacts(manifest).add(wav);
+        Ref lyingSilence = writeManifest(identity, manifest);
+        assertCode(HttpStatus.BAD_REQUEST, "INVALID_MANIFEST",
+                () -> verifier().verifyMediaManifest(lyingSilence.key(), lyingSilence.hash(), identity, 13));
+        artifacts(manifest).set(0, artifact("media_info", write(identity.attemptPrefix() + "probe.json",
+                JSON.writeValueAsBytes(Map.of("duration_ms", 2000, "audio_codec", "opus")))));
+        Ref unsupportedAudio = writeManifest(identity, manifest);
+        assertCode(HttpStatus.BAD_REQUEST, "INVALID_MANIFEST",
+                () -> verifier().verifyMediaManifest(unsupportedAudio.key(), unsupportedAudio.hash(), identity, 13));
+        artifacts(manifest).set(0, artifact("media_info", write(identity.attemptPrefix() + "probe.json",
+                JSON.writeValueAsBytes(Map.of("duration_ms", 2000, "audio_codec", "aac")))));
+        Ref withAudio = writeManifest(identity, manifest);
+        assertDoesNotThrow(() -> verifier().verifyMediaManifest(withAudio.key(), withAudio.hash(), identity, 13));
+        artifacts(manifest).removeLast();
+        Ref missingWav = writeManifest(identity, manifest);
+        assertCode(HttpStatus.BAD_REQUEST, "INVALID_MANIFEST",
+                () -> verifier().verifyMediaManifest(missingWav.key(), missingWav.hash(), identity, 13));
+
+        artifacts(manifest).set(0, artifact("media_info", write(identity.attemptPrefix() + "probe.json",
+                JSON.writeValueAsBytes(Map.of("duration_ms", 2000)))));
+        Ref unknownCodec = writeManifest(identity, manifest);
+        assertCode(HttpStatus.BAD_REQUEST, "INVALID_MANIFEST",
+                () -> verifier().verifyMediaManifest(unknownCodec.key(), unknownCodec.hash(), identity, 13));
+    }
+
+    @Test
     void rejectsChangedManifestBytes() throws Exception {
         var identity = identity("ASR");
         Ref reference = writeManifest(identity, validManifest(identity));

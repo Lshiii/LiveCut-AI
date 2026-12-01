@@ -52,7 +52,7 @@
 
 `POST /api/jobs/{id}/resume-from-asr` 为已完成 MEDIA/ASR 的 topics 任务建立独立新轮次。公开快照的可选 `resumed_from_job_id` 表示来源；私有 `preparation_reuse` 只随认证 claim 下发，结构见 [preparation-reuse.schema.json](./preparation-reuse.schema.json)。Worker 另行核验源与目标身份、manifest、路径和字节哈希，失败不回退付费 ASR。完整状态、预算与并发约束见[执行说明](../docs/40-普通分析复用转写重新执行.md)。
 
-`POST /api/jobs` 可显式提供顶层 `subtitle_srt`。Java 冻结 `transcript_source=uploaded_srt_v1`、原始 UTF-8 文件的 `subtitle_sha256` 和零 ASR 额度，并将规范化原句与当前视频摘要绑定。只有协议 12 的直接 ASR 领取返回 `imported_subtitle_cues`。MEDIA 和下游仍使用现有协议；已有产物的复用按 `preparation_reuse` 校验。字幕正文随标准转写产物发布，创建回执与 Kafka 唤醒只传任务身份或元数据。 [已有字幕剪辑](../docs/37-按需求检索与剪辑方案.md#从已有字幕开始)
+`POST /api/jobs` 可显式提供顶层 `subtitle_srt`。Java 冻结 `transcript_source=uploaded_srt_v1`、原始 UTF-8 文件的 `subtitle_sha256` 和零 ASR 额度，并将规范化原句与当前视频摘要绑定。只有协议 12 的直接 ASR 领取返回 `imported_subtitle_cues`。协议 13 处理新 SRT 任务的 MEDIA，以及无音轨 SRT 源的 MEDIA/ASR 复用。无音轨时已核验的 `media_info.audio_codec` 为 JSON null，清单省略 `audio` 文件。字幕正文随标准转写产物发布，创建回执与 Kafka 唤醒只传任务身份或元数据。 [已有字幕剪辑](../docs/37-按需求检索与剪辑方案.md#从已有字幕开始)
 
 ## 按需求剪辑 v1.0
 

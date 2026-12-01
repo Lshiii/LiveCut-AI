@@ -10,4 +10,9 @@ class JobCapabilityController {
     Map<String, Object> subtitleTranscript() {
         return Map.of("srt_transcript_supported", true, "worker_protocol", UploadedSubtitles.PROTOCOL);
     }
+
+    @GetMapping("/api/job-capabilities/silent-srt-transcript")
+    Map<String, Object> silentSubtitleTranscript() {
+        return Map.of("silent_srt_transcript_supported", true, "worker_protocol", UploadedSubtitles.SILENT_MEDIA_PROTOCOL);
+    }
 }

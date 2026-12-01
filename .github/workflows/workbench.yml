@@ -106,7 +106,7 @@ jobs:
           ENV
       - name: Install FFmpeg
         run: bash .github/scripts/install-ffmpeg.sh
-      - name: Verify SRT analysis and workbench persistence without provider calls
+      - name: Verify silent SRT import, transcript reuse and workbench persistence
         run: |
           python3 scripts/tests/compose-workbench-smoke.py --env-file "$RUNNER_TEMP/livecut-workbench-ci.env"
       - name: Inspect workbench on failure

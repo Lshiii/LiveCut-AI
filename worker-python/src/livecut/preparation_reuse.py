@@ -18,6 +18,7 @@ from pathlib import Path, PurePosixPath
 from uuid import UUID
 
 from .segmentation import SegmentationError, _inputs
+from .srt_transcript import SILENT_SRT_PROTOCOL
 from .worker import StageContext, WorkerError, _json_bytes, _native_path
 
 
@@ -193,8 +194,9 @@ def _published(context: StageContext, *, job_id: str, generation: int, stage_typ
             _fail("ARTIFACT_MISMATCH")
         files[kind] = {"path": artifact_path, "sha256": digest}
         keys.add(artifact_key)
-    required = {"audio", "media_info"} if stage_type == "MEDIA" else {"transcript"}
-    if not required.issubset(files):
+    silent_media = stage_type == "MEDIA" and context.lease.required_worker_protocol == SILENT_SRT_PROTOCOL
+    required = {"media_info"} if silent_media else {"audio", "media_info"} if stage_type == "MEDIA" else {"transcript"}
+    if not required.issubset(files) or silent_media and "audio" in files:
         _fail("MANIFEST_MISMATCH")
     return files
 
@@ -275,6 +277,10 @@ def _reuse_preparation(context: StageContext, value: object) -> list[dict]:
     info = _json(context, media["media_info"]["path"], media["media_info"]["sha256"], 1024 * 1024)
     if not isinstance(info, dict) or type(info.get("duration_ms")) is not int or info["duration_ms"] <= 0:
         _fail("INVALID_MEDIA")
+    silent = context.lease.required_worker_protocol == SILENT_SRT_PROTOCOL
+    if silent and ("audio_codec" not in info or info["audio_codec"] is not None):
+        _fail("INVALID_MEDIA")
+    audio_hash = None if silent else media["audio"]["sha256"]
     asr = _published(context, job_id=source["source_job_id"], generation=source["source_generation"],
                      stage_type="ASR", reference=source["asr"])
     transcript = _json(context, asr["transcript"]["path"], asr["transcript"]["sha256"], 8 * 1024 * 1024)
@@ -291,7 +297,7 @@ def _reuse_preparation(context: StageContext, value: object) -> list[dict]:
                   "source_asr_stage_id": source["asr"]["id"],
                   "source_media_manifest_sha256": source["media"]["manifest_hash"],
                   "source_asr_manifest_sha256": source["asr"]["manifest_hash"],
-                  "audio_sha256": media["audio"]["sha256"],
+                  "audio_sha256": audio_hash,
                   "source_transcript_sha256": asr["transcript"]["sha256"], "provider_submissions": 0}
     if stage_type == "ASR":
         matches = [item for item in context.lease.artifacts if item.get("stage_type") == "MEDIA"]
@@ -307,7 +313,7 @@ def _reuse_preparation(context: StageContext, value: object) -> list[dict]:
             generation=context.lease.generation, stage_type="MEDIA",
             reference={"id": reference["stage_id"], "attempt": int(parts[5]),
                        "manifest_key": manifest_key, "manifest_hash": reference["manifest_hash"]})
-        if (current_media["audio"]["sha256"] != media["audio"]["sha256"]
+        if (current_media.get("audio", {}).get("sha256") != audio_hash
                 or current_media["media_info"]["sha256"] != media["media_info"]["sha256"]):
             _fail("AUDIO_MISMATCH")
         if "cache_provenance" not in current_media:
@@ -318,7 +324,7 @@ def _reuse_preparation(context: StageContext, value: object) -> list[dict]:
                                   current_provenance["sha256"], 1024 * 1024)
         if _json_bytes(actual_provenance) != _json_bytes(expected_provenance):
             _fail("MEDIA_MISMATCH")
-        context.provider_input_hash = media["audio"]["sha256"]
-    files = ({kind: media[kind] for kind in ("audio", "media_info")} if stage_type == "MEDIA"
+        context.provider_input_hash = audio_hash
+    files = ({kind: media[kind] for kind in ("audio", "media_info") if kind in media} if stage_type == "MEDIA"
              else {"transcript": asr["transcript"]})
     return _publish(context, files, provenance)

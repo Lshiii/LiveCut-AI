@@ -290,7 +290,7 @@ public class ClipRequestService {
                 throw ClipPlanValidator.bad("Published visual evidence requires a completed visual model call");
             var completed=completedStage(identity.jobId(),"MEDIA");
             var sourceIdentity=identity(completed,job,identity.sourceHash());
-            var sourceManifest=artifacts.verifyManifest(String.valueOf(completed.get("manifest_key")),String.valueOf(completed.get("manifest_hash")),sourceIdentity);
+            var sourceManifest=artifacts.verifyMediaManifest(String.valueOf(completed.get("manifest_key")),String.valueOf(completed.get("manifest_hash")),sourceIdentity,((Number)completed.get("required_worker_protocol")).intValue());
             var ref=sourceManifest.artifacts().stream().filter(file->file.kind().equals("media_info")).findFirst().orElseThrow();
             media=artifacts.readJsonArtifact(ref,sourceIdentity);
         }

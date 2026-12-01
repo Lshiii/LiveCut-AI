@@ -57,7 +57,7 @@ class RegistrationServer:
 
     def __call__(self, request):
         path = request.url.path
-        if path == '/api/job-capabilities/srt-transcript':
+        if path in {'/api/job-capabilities/srt-transcript', '/api/job-capabilities/silent-srt-transcript'}:
             assert request.method == 'GET' and not request.content
             return httpx.Response(404)
         payload = json.loads(request.content) if request.content else None

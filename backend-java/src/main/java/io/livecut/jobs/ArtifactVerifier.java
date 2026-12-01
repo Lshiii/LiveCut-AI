@@ -100,6 +100,20 @@ public class ArtifactVerifier {
         return verifyManifest(key, expectedHash, expected, null);
     }
 
+    public VerifiedManifest verifyMediaManifest(String key, String hash, ManifestIdentity expected, int protocol) {
+        if (expected == null || !"MEDIA".equals(expected.stageType())) throw invalidReference();
+        if (protocol != UploadedSubtitles.SILENT_MEDIA_PROTOCOL) return verifyManifest(key, hash, expected);
+        VerifiedManifest manifest = verifyManifest(key, hash, expected, null, "media_info");
+        VerifiedArtifact info = manifest.artifacts().stream().filter(item -> "media_info".equals(item.kind())).findFirst().orElseThrow();
+        JsonNode metadata = readJsonArtifact(info, expected);
+        JsonNode audioCodec = metadata.path("audio_codec");
+        boolean hasAudio = manifest.artifacts().stream().anyMatch(item -> "audio".equals(item.kind()));
+        if (!metadata.isObject() || !metadata.path("duration_ms").canConvertToLong()
+                || !metadata.path("duration_ms").isIntegralNumber() || metadata.path("duration_ms").longValue() <= 0
+                || (hasAudio ? !text(metadata, "audio_codec", "aac") : !audioCodec.isNull())) throw invalidManifest();
+        return manifest;
+    }
+
     public VerifiedManifest verifyClipPlanManifest(String key,String hash,ManifestIdentity expected) {
         if(expected==null||!Set.of("SEGMENT","ANCHOR_CLIP","VISUAL_ROUGH_CUT").contains(expected.stageType()))throw invalidReference();
         return verifyManifest(key,hash,expected,null,"clip_plan");
