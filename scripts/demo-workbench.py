@@ -7,6 +7,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import signal
 import socket
 import subprocess
@@ -15,7 +16,7 @@ import threading
 import time
 import webbrowser
 from contextlib import contextmanager, nullcontext
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from uuid import uuid4
 from zipfile import BadZipFile, ZipFile
 
@@ -54,6 +55,25 @@ def probe(command, hint, env):
         raise RuntimeError(hint) from None
 
 
+def resolve_windows_java(command, env):
+    launcher = shutil.which(command, path=env.get("PATH"))
+    oracle_shim = ("common files", "oracle", "java", "javapath", "java.exe")
+    if not launcher or PureWindowsPath(launcher.casefold()).parts[-5:] != oracle_shim:
+        return command
+
+    # The Oracle PATH shim spawns a separate JVM that outlives a terminated shim.
+    hint = "Oracle Java's PATH launcher did not report a usable runtime. Pass --java with the direct path to JDK bin/java.exe."
+    settings = probe([launcher, "-XshowSettings:properties", "-version"], hint, env)
+    match = re.search(r"(?m)^[ \t]*java\.home[ \t]*=[ \t]*(.+)$", settings.stdout + "\n" + settings.stderr)
+    if match is None:
+        raise RuntimeError(hint)
+    home = Path(match[1].strip())
+    java = home / "bin" / "java.exe"
+    if not home.is_absolute() or not java.is_file():
+        raise RuntimeError(hint)
+    return str(java)
+
+
 def check_requirements(args, env):
     jar_hint = "Supply the livecut-workbench.jar created by scripts/package-workbench.ps1."
     try:
@@ -64,6 +84,8 @@ def check_requirements(args, env):
         raise RuntimeError(f"Invalid workbench package at {args.jar}. {jar_hint}") from None
 
     java_hint = "Install Java 21 or later and set PATH, or pass --java with the path to java."
+    if os.name == "nt":
+        args.java = resolve_windows_java(args.java, env)
     java = probe([args.java, "-version"], java_hint, env)
     version = re.search(r'\bversion "(?:1\.)?(\d+)', java.stdout + java.stderr)
     if not version or int(version[1]) < 21:

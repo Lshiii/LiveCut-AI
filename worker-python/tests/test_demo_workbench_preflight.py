@@ -1,4 +1,5 @@
 import runpy
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -18,6 +19,7 @@ def invoke_check(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(sys, "argv", [str(SCRIPT), "--jar", str(jar), "--check"])
     monkeypatch.setenv("JAVA_TOOL_OPTIONS", "not-for-the-demo")
+    monkeypatch.setattr(shutil, "which", lambda command, **kwargs: command)
     responses = {
         ("java", "-version"): ("", 'openjdk version "21.0.9"'),
         ("ffmpeg", "-hide_banner", "-encoders"): (" V....D libx264 H.264\n A....D aac AAC", ""),
@@ -42,6 +44,36 @@ def test_preflight_checks_tools_without_starting_services(invoke_check, capsys):
     assert calls == list(responses)
     assert not Path("data").exists()
     assert "Demo requirements met" in capsys.readouterr().out
+
+
+def test_oracle_shim_resolves_direct_runtime_and_keeps_explicit_java(tmp_path, monkeypatch):
+    resolve_windows_java = runpy.run_path(str(SCRIPT))["resolve_windows_java"]
+    shim = r"C:\Program Files\Common Files\Oracle\Java\javapath\java.exe"
+    java = tmp_path / "JDK 21" / "bin" / "java.exe"
+    java.parent.mkdir(parents=True)
+    java.touch()
+    monkeypatch.setattr(shutil, "which", lambda command, **kwargs: shim if command == "java" else command)
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 0, "", f"    java.home = {java.parent.parent}\n")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert resolve_windows_java("java", {}) == str(java)
+    assert resolve_windows_java(str(java), {}) == str(java)
+    assert calls == [[shim, "-XshowSettings:properties", "-version"]]
+
+
+def test_oracle_shim_requires_a_usable_runtime(tmp_path, monkeypatch):
+    resolve_windows_java = runpy.run_path(str(SCRIPT))["resolve_windows_java"]
+    shim = r"C:\Program Files\Common Files\Oracle\Java\javapath\java.exe"
+    monkeypatch.setattr(shutil, "which", lambda command, **kwargs: shim)
+    monkeypatch.setattr(subprocess, "run", lambda command, **kwargs: subprocess.CompletedProcess(
+        command, 0, "", f"    java.home = {tmp_path / 'absent'}\n"
+    ))
+    with pytest.raises(RuntimeError, match="direct path to JDK"):
+        resolve_windows_java("java", {})
 
 
 def test_preflight_explains_codec_before_running_docker(invoke_check, capsys):
