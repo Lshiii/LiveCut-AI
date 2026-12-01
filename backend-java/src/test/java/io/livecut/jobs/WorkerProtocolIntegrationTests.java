@@ -78,7 +78,7 @@ class WorkerProtocolIntegrationTests {
     @Test void registrationPreservesMissingVersionOneAndRejectsMalformedExplicitLists()throws Exception{
         var old=identity();var body=JSON.createObjectNode().put("worker_id",old.id()).put("session_id",old.session()).put("slots",1);body.putArray("stage_types").add("MEDIA");
         assertEquals(200,send("POST","/internal/workers/register",JSON.writeValueAsString(body)).statusCode());assertEquals(JSON.readTree("[1]"),JSON.readTree(jdbc.queryForObject("SELECT supported_protocol_versions FROM worker_instance WHERE worker_id=?",String.class,old.id())));
-        for(String invalid:List.of("null","true","1","\"1\"","[]","[null]","[true]","[1.0]","[\"1\"]","[1,1]","[17]","[0]","[-1]","[1,2,17]")){
+        for(String invalid:List.of("null","true","1","\"1\"","[]","[null]","[true]","[1.0]","[\"1\"]","[1,1]","[18]","[0]","[-1]","[1,2,18]")){
             var worker=identity();body.put("worker_id",worker.id()).put("session_id",worker.session());body.set("supported_protocol_versions",JSON.readTree(invalid));
             assertEquals(400,send("POST","/internal/workers/register",JSON.writeValueAsString(body)).statusCode(),invalid);assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM worker_instance WHERE worker_id=?",Integer.class,worker.id()),invalid);
         }
@@ -161,9 +161,15 @@ class WorkerProtocolIntegrationTests {
         var compatible=JSON.readTree(evidence.body());
         assertEquals(1,compatible.path("online_workers").intValue());
         assertEquals(latestVisual.id(),compatible.path("workers").get(0).path("worker_id").asText());
-        assertEquals(400,send("GET","/api/executors?required_worker_protocol=17",null).statusCode());
+        var longCueWorker=worker(List.of("VISUAL_ROUGH_CUT"),List.of(11,14,15,16,17),target.job());
+        var longCue=send("GET","/api/executors?required_worker_protocol=17&job_id="+target.job(),null);
+        assertEquals(200,longCue.statusCode());
+        var longCueCompatible=JSON.readTree(longCue.body());
+        assertEquals(1,longCueCompatible.path("online_workers").intValue());
+        assertEquals(longCueWorker.id(),longCueCompatible.path("workers").get(0).path("worker_id").asText());
+        assertEquals(400,send("GET","/api/executors?required_worker_protocol=18",null).statusCode());
         var rejected=assertThrows(org.springframework.dao.DataAccessException.class,()->jdbc.update(
-            "UPDATE job_stage SET required_worker_protocol=16 WHERE id=?",target.stage()));
+            "UPDATE job_stage SET required_worker_protocol=17 WHERE id=?",target.stage()));
         assertEquals(3819,assertInstanceOf(java.sql.SQLException.class,rejected.getMostSpecificCause()).getErrorCode());
     }
 

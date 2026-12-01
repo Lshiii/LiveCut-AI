@@ -177,7 +177,7 @@ public class ClipRequestService {
         String topicSuffix = source.topicHints() == null ? "" : "\n" + sha(canonicalJson(source.topicHints()));
         String reviewSuffix = reviewer == null ? "" : "\n" + ClipIndependentReview.MODE + "\n" + reviewer;
         int protocol = reviewer == null ? ClipOutputPolicy.requiredProtocol(outputPolicy,answer) : ClipIndependentReview.PROTOCOL;
-        if(visualModel!=null&&resumedFrom!=null)protocol=visualResumeProtocol(resumedFrom);
+        if(visualModel!=null&&resumedFrom!=null)protocol=visualStageProtocol(resumedFrom);
         String visualSuffix = visualModel == null ? "" : "\n" + visualModel
                 +(protocol==ClipVisualReview.LEGACY_PROTOCOL ? "" : "\nvisual-guidance="+protocol);
         jdbc.update("INSERT INTO job_stage (id,job_id,owner_type,owner_id,stage_type,shard_key,status,input_hash,required_worker_protocol) VALUES (?,?,'CLIP_REQUEST',?,?,?,'READY',?,?)",
@@ -185,12 +185,19 @@ public class ClipRequestService {
         wakeups.ready(stage);
         return snapshot(lockOwner(id,parent));
     }
-    private int visualResumeProtocol(String requestId){
+    private int visualStageProtocol(String requestId){
         var protocols=jdbc.queryForList("SELECT required_worker_protocol FROM job_stage WHERE owner_type='CLIP_REQUEST' AND owner_id=? AND stage_type=?",
                 Integer.class,requestId,ClipVisualReview.STAGE);
         if(protocols.size()!=1||!ClipVisualReview.supportsProtocol(protocols.getFirst()))
             throw conflict("CLIP_STAGE_UNAVAILABLE","Original visual rough-cut stage does not match its frozen protocol");
         return protocols.getFirst();
+    }
+    private Map<String,Object> withVisualStageProtocol(Map<String,Object> owner){
+        if(!ClipVisualReview.POLICY.equals(owner.get("output_policy"))||owner.containsKey(ClipVisualReview.STAGE_PROTOCOL))
+            return owner;
+        var enriched=new HashMap<>(owner);
+        enriched.put(ClipVisualReview.STAGE_PROTOCOL,visualStageProtocol(String.valueOf(owner.get("id"))));
+        return enriched;
     }
     public Snapshot save(String id,JsonNode input){
         fields(input,Set.of("base_revision","outputs"));long base=number(input,"base_revision");
@@ -213,7 +220,11 @@ public class ClipRequestService {
             else jdbc.update("INSERT INTO clip_plan_confirmation (request_id,revision,plan_hash,manual_review_hash) VALUES (?,?,?,?)",id,rev,expected,manualHash);
             return snapshot(owner);});
     }
-    public Map<String,Object> lockOwner(String id,String parent){var rows=jdbc.queryForList("SELECT * FROM clip_request WHERE id=? AND job_id=? FOR UPDATE",id,parent);if(rows.isEmpty())throw missing("CLIP_REQUEST_NOT_FOUND");return rows.getFirst();}
+    public Map<String,Object> lockOwner(String id,String parent){
+        var rows=jdbc.queryForList("SELECT * FROM clip_request WHERE id=? AND job_id=? FOR UPDATE",id,parent);
+        if(rows.isEmpty())throw missing("CLIP_REQUEST_NOT_FOUND");
+        return withVisualStageProtocol(rows.getFirst());
+    }
     public Map<String,Object> lockPublicOwner(String id){var parent=jdbc.queryForList("SELECT job_id FROM clip_request WHERE id=?",String.class,id);if(parent.isEmpty())throw missing("CLIP_REQUEST_NOT_FOUND");lockAnalysis(parent.getFirst());return lockOwner(id,parent.getFirst());}
     public boolean active(Map<String,Object> owner){return owner!=null&&Set.of("QUEUED","RUNNING").contains(owner.get("status"));}
     public void refreshLocked(String id){
@@ -331,6 +342,7 @@ public class ClipRequestService {
         catch (JobException invalid) { throw conflict("CLIP_SOURCE_INVALID", "Timeline evidence failed source verification"); }
     }
     public DeliverySelection deliverySelection(Map<String,Object> owner,long revision,String planHash,String manualHash,boolean confirmed){
+        owner=withVisualStageProtocol(owner);
         var row=planRow(owner,revision);JsonNode plan=checkedPlan(owner,row,planHash),review=manual.stored(owner,row,plan,automaticPlan(owner));
         String actual=review==null?null:review.path("review_hash").asText();if(!Objects.equals(actual,manualHash))throw conflict("CLIP_MANUAL_REVIEW_MISMATCH","Supply this revision's exact manual review hash");
         if(confirmed){var rows=jdbc.queryForList("SELECT plan_hash,manual_review_hash FROM clip_plan_confirmation WHERE request_id=? AND revision=?",owner.get("id"),revision);if(rows.size()!=1||!planHash.equals(rows.getFirst().get("plan_hash"))||!Objects.equals(actual,rows.getFirst().get("manual_review_hash")))throw conflict("EXPORT_REQUIRES_CONFIRMATION","Confirm this exact plan and manual review first");}
@@ -354,17 +366,19 @@ public class ClipRequestService {
         try{
             var row=rows.getFirst();JsonNode plan=JSON.readTree(String.valueOf(row.get("plan_json")));
             if(!sha(canonicalJson(plan)).equals(row.get("plan_hash")))throw new IllegalArgumentException("Automatic plan hash mismatch");
-            validate(plan,owner,true);return plan;
+            validate(plan,withVisualStageProtocol(owner),true);return plan;
         }catch(RuntimeException invalid){throw conflict("CLIP_PLAN_SOURCE_INVALID","The original automatic plan failed validation");}
     }
     private JsonNode revision(Map<String,Object> owner,long rev){var rows=jdbc.queryForList("SELECT plan_json FROM clip_plan_revision WHERE request_id=? AND revision=?",String.class,owner.get("id"),rev);if(rows.isEmpty())throw missing("CLIP_PLAN_REVISION_NOT_FOUND");return JSON.readTree(rows.getFirst());}
     private Snapshot snapshot(Map<String,Object> owner){
         var answer=AnswerClipSource.stored(owner);
         String id=String.valueOf(owner.get("id"));long rev=((Number)owner.get("latest_revision")).longValue();
+        var stages=jdbc.queryForList("SELECT * FROM job_stage WHERE owner_type='CLIP_REQUEST' AND owner_id=?",id);if(stages.size()!=1)throw conflict("CLIP_STAGE_UNAVAILABLE","Clipping stage is unavailable");var s=stages.getFirst();
+        if(ClipVisualReview.POLICY.equals(owner.get("output_policy"))&&ClipVisualReview.STAGE.equals(s.get("stage_type")))
+            owner.put(ClipVisualReview.STAGE_PROTOCOL,s.get("required_worker_protocol"));
         var planRows=jdbc.queryForList("SELECT * FROM clip_plan_revision WHERE request_id=? AND revision=?",id,rev);
         JsonNode plan=planRows.isEmpty()?null:JSON.readTree(String.valueOf(planRows.getFirst().get("plan_json")));
         JsonNode review=planRows.isEmpty()?null:manual.stored(owner,planRows.getFirst(),plan,planRows.getFirst().get("manual_review_id")==null?plan:automaticPlan(owner));
-        var stages=jdbc.queryForList("SELECT * FROM job_stage WHERE owner_type='CLIP_REQUEST' AND owner_id=?",id);if(stages.size()!=1)throw conflict("CLIP_STAGE_UNAVAILABLE","Clipping stage is unavailable");var s=stages.getFirst();
         Stage stage=new Stage(String.valueOf(s.get("id")),String.valueOf(s.get("stage_type")),String.valueOf(s.get("status")),((Number)s.get("attempt")).intValue(),(String)s.get("error_code"),StageDiagnostics.read((String)s.get("diagnostic_json"),(String)s.get("error_code"),((Number)s.get("attempt")).intValue()),TextExecutionPolicy.readProgress(s.get("text_progress_json")));
         return new Snapshot(id,String.valueOf(owner.get("job_id")),String.valueOf(owner.get("video_id")),String.valueOf(owner.get("instruction")),String.valueOf(owner.get("status")),((Number)owner.get("state_version")).longValue(),instant(owner.get("created_at")),instant(owner.get("updated_at")),
             new Budget(((Number)owner.get("max_text_calls")).intValue(),((Number)owner.get("text_calls_reserved")).intValue()),stage,new Source(String.valueOf(owner.get("source_hash")),String.valueOf(owner.get("transcript_hash")),((Number)owner.get("duration_ms")).longValue()),rev,

@@ -25,6 +25,7 @@ from .clip_independent_review import (
     validate_review,
 )
 from .intent_retrieval import Embedder, build_index, retrieve, terms
+from .intent_visual_windows import append_long_cue_windows
 from .model_budget import ModelBudgetError
 from .montage_candidates import component_candidates
 from .segmentation import (
@@ -154,6 +155,9 @@ visual_check 还可以指定 purpose。完整讲解、回答或故事里的画�
 该模式仅用一个候选，省略 compare_candidate_id 与 alternate_candidate_ids。画面支持只说明样本支持 question，不证明讲解完整。
 用户只要一个实际发生的动作、界面或结果，画面决定成片该保留哪个短段时，使用 "SELECT_INTERVAL"。对照多个候选选出一个也用此用途。
 例如只剪出窗口变蓝的短演示，核验通过后用选中的短段作为素材。不要为了核验截图而把长讲解的保留区间缩短。"""
+_ROUGH_VISUAL_LONG_CUE_SUFFIX = """
+带 verification_only 的候选是同一条较长原句内的抽样窗口。读取整条原句来决定 outputs，再从同一目标最终保留的 part 内选窗。
+这种窗口只用于 VERIFY_EXISTING，不能作为成片剪点、compare_candidate_id 或 alternate_candidate_ids。若给出 visual_source_window，优先核验范围内与问题最相关的窗口。"""
 _VISUAL_SPEECH_CUES = re.compile(
     r"\b(?:see|watch|notice|look(?:s|ing)?|show(?:s|ing)?|appear(?:s|ed|ing)?|turn(?:s|ed|ing)?|"
     r"click(?:s|ed|ing)?|drag(?:s|ged|ging)?|mov(?:e|es|ed|ing)|resiz(?:e|es|ed|ing))\b"
@@ -695,7 +699,7 @@ def _visual_comparison_request(value, candidates):
     request = _visual_request(args, candidates)
     primary = request[0]
     alternative = candidates.get(compare_id) if isinstance(compare_id, str) else None
-    if (alternative is None or alternative["goal_id"] != primary["goal_id"]
+    if (alternative is None or alternative.get("verification_only") or alternative["goal_id"] != primary["goal_id"]
             or not _disjoint_candidates(primary, alternative)):
         # An optional, unusable alternative must not discard a valid primary or consume a repair request.
         return request, None
@@ -704,17 +708,25 @@ def _visual_comparison_request(value, candidates):
 
 def _visual_evidence_request(value, candidates):
     purpose = None
-    if isinstance(value, dict) and "purpose" in value:
+    if isinstance(value, dict):
         value = dict(value)
-        purpose = value.pop("purpose")
-        if purpose not in ("VERIFY_EXISTING", "SELECT_INTERVAL"):
-            raise _InvalidOutput("ROUGH_CUT_VISUAL_PURPOSE")
+        if "purpose" in value:
+            purpose = value.pop("purpose")
+            if purpose not in ("VERIFY_EXISTING", "SELECT_INTERVAL"):
+                raise _InvalidOutput("ROUGH_CUT_VISUAL_PURPOSE")
+        identifier = value.get("candidate_id")
+        if isinstance(identifier, str) and candidates.get(identifier, {}).get("verification_only"):
+            purpose = "VERIFY_EXISTING"
         if purpose == "VERIFY_EXISTING":
             # An auxiliary candidate cannot replace an already chosen explanation.
             value.pop("compare_candidate_id", None)
             value.pop("alternate_candidate_ids", None)
             return _visual_request(value, candidates), None, purpose
     request, alternative = _visual_comparison_request(value, candidates)
+    if request is not None and len(request) == 3:
+        eligible = [identifier for identifier in request[2] if not candidates[identifier].get("verification_only")]
+        if len(eligible) != len(request[2]):
+            request = (*request[:2], eligible) if eligible else request[:2]
     return request, alternative, purpose
 
 
@@ -729,7 +741,8 @@ def _visual_prompt_candidates(candidates, *, compare):
         record = {key: value for key, value in candidate.items() if key != "utterances"}
         if compare:
             partners = [other["candidate_id"] for other in candidates.values()
-                        if other["goal_id"] == candidate["goal_id"] and _disjoint_candidates(candidate, other)]
+                        if not candidate.get("verification_only") and not other.get("verification_only")
+                        and other["goal_id"] == candidate["goal_id"] and _disjoint_candidates(candidate, other)]
             record["comparison_partner_ids"] = partners[:3]
         result.append(record)
     return result
@@ -851,6 +864,9 @@ def _compare_rough_cut(tool, instruction, goal, candidate, alternative, question
 def _review_rough_cut_visual(tool, request, selected, original, goals, items, instruction, maximum, duration_ms,
                              *, require_two_changes=False, comparison_tool=None, alternative=None, verify_existing=False):
     candidate, question = request
+    if candidate.get("verification_only"):
+        verify_existing = True
+        alternative = None
     gid = candidate["goal_id"]
     goal = next(goal for goal in goals if goal["goal_id"] == gid)
     current = next(row for row in selected if row["goal_id"] == gid)
@@ -947,7 +963,8 @@ def _validate_components(plan: dict, items: list[dict], initial: bool) -> None:
 
 
 def validate_clip_plan(plan: dict, utterances: list[dict], *, expected: dict | None = None,
-                       allow_enabled: bool = False, answer_source: dict | None = None) -> None:
+                       allow_enabled: bool = False, answer_source: dict | None = None,
+                       allow_long_cue_windows: bool = False) -> None:
     """Validate source references; this cannot prove semantic truth or completeness."""
     fields = {"schema_version", "request_id", "job_id", "video_id", "source_hash", "transcript_hash", "duration_ms",
               "instruction", "goals", "constraints", "outputs", "provenance"}
@@ -978,13 +995,6 @@ def validate_clip_plan(plan: dict, utterances: list[dict], *, expected: dict | N
         rough = visual or provenance["prompt_version"] == ROUGH_CUT_VERSION
         if visual != ("visual_review" in provenance):
             raise _InvalidOutput("ROUGH_CUT_VISUAL_MODE")
-        if visual:
-            observation = provenance["visual_review"]
-            for observed in _visual_observations(provenance, plan["duration_ms"]):
-                candidate = observed["candidate"]
-                if candidate is not None and (not any(row["start_ms"] == candidate["start_ms"] for row in items)
-                                              or not any(row["end_ms"] == candidate["end_ms"] for row in items)):
-                    raise _InvalidOutput("ROUGH_CUT_VISUAL_SOURCE")
         # Validate the same goal/constraint protocol without pretending a new model response exists.
         internal = {"goals": plan["goals"], "constraints": plan["constraints"]}
         if not isinstance(plan["goals"], list) or any(not isinstance(g, dict) or set(g) != {"goal_id", "description"} for g in plan["goals"]):
@@ -994,9 +1004,24 @@ def validate_clip_plan(plan: dict, utterances: list[dict], *, expected: dict | N
         normalized = _rows(plan["outputs"], checked["goals"], items, timed=True, allow_enabled=allow_enabled)
         if (rough or provenance["prompt_version"] == MONTAGE_VERSION) and len(plan["goals"]) != 1:
             raise _InvalidOutput("MONTAGE_GOAL_COUNT")
-        if (visual and not allow_enabled and observation["status"] in {"MISMATCH", "INSUFFICIENT", "UNAVAILABLE"}
-                and normalized[0]["status"] == "FOUND"):
-            raise _InvalidOutput("ROUGH_CUT_VISUAL_REVIEW_REQUIRED")
+        if visual:
+            from .rough_cut_visual import MAX_CANDIDATE_MS
+
+            for observation in _visual_observations(provenance, plan["duration_ms"]):
+                candidate = observation["candidate"]
+                if candidate is None or (any(row["start_ms"] == candidate["start_ms"] for row in items)
+                                         and any(row["end_ms"] == candidate["end_ms"] for row in items)):
+                    continue
+                if (not allow_long_cue_windows or "visual_comparison" in provenance
+                        or not any(row["end_ms"] - row["start_ms"] > MAX_CANDIDATE_MS
+                                   and row["start_ms"] <= candidate["start_ms"]
+                                   and candidate["end_ms"] <= row["end_ms"] for row in items)
+                        or not allow_enabled and observation["frames"]
+                        and not _contains_visual_candidate(normalized[0], candidate)):
+                    raise _InvalidOutput("ROUGH_CUT_VISUAL_SOURCE")
+            if (not allow_enabled and provenance["visual_review"]["status"] in {"MISMATCH", "INSUFFICIENT", "UNAVAILABLE"}
+                    and normalized[0]["status"] == "FOUND"):
+                raise _InvalidOutput("ROUGH_CUT_VISUAL_REVIEW_REQUIRED")
         if rough:
             if plan["goals"][0]["goal_id"] != "montage":
                 raise _InvalidOutput("ROUGH_CUT_GOAL")
@@ -1086,12 +1111,13 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
     visual = output_policy == VISUAL_ROUGH_CUT_POLICY
     rough = visual or output_policy == ROUGH_CUT_POLICY
     montage = output_policy == "single_montage_v1" or rough
-    guided = visual_guidance_version in (3, 4, 5)
-    comparison_enabled = visual_guidance_version in (4, 5)
-    evidence_enabled = visual_guidance_version == 5
+    guided = visual_guidance_version in (3, 4, 5, 6)
+    comparison_enabled = visual_guidance_version in (4, 5, 6)
+    evidence_enabled = visual_guidance_version in (5, 6)
+    long_cue_windows = visual_guidance_version == 6
     if ((topic_hints is not None and not rough) or (rough and component_candidates_enabled)
             or visual_tool is not None and (not visual or not callable(visual_tool)) or visual and max_calls < 3
-            or type(visual_guidance_version) is not int or visual_guidance_version not in (2, 3, 4, 5)
+            or type(visual_guidance_version) is not int or visual_guidance_version not in (2, 3, 4, 5, 6)
             or guided and not visual
             or visual_scout is not None and (not guided or not callable(visual_scout))
             or (not callable(visual_comparison_tool) if comparison_enabled else visual_comparison_tool is not None)):
@@ -1227,6 +1253,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                         if evidence_enabled:
                             goal_system += "\n每项 description 最多300字，queries 必须只有1至3条。简写执行说明，保留内容、时间和顺序限定。"
                             plan_system += _ROUGH_VISUAL_EVIDENCE_SUFFIX
+                        if long_cue_windows:
+                            plan_system += _ROUGH_VISUAL_LONG_CUE_SUFFIX
                     else:
                         plan_system += _ROUGH_VISUAL_SUFFIX_V3 if guided else _ROUGH_VISUAL_SUFFIX
             elif montage:
@@ -1280,6 +1308,9 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
             visual_window = _visual_source_window(instruction) if comparison_enabled else None
             visual_candidates = (_visual_candidates(demand["goals"], retrieval, items, topic_by_id, explicit_cap,
                                                     right_refinements=guided, source_window=visual_window) if visual else {})
+            if long_cue_windows:
+                visual_candidates = append_long_cue_windows(visual_candidates, demand["goals"], retrieval,
+                                                           visual_source_window=visual_window)
             requested_check = None
             comparison_candidate = None
             visual_purpose = None
@@ -1397,7 +1428,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                 result["provenance"]["independent_review"] = _run_review(
                     active, directory, state, review_model, review_endpoint, review_key, max_calls,
                     instruction, outputs, goals, items, index, dense_embedder)
-            validate_clip_plan(result, items)
+            validate_clip_plan(result, items, allow_long_cue_windows=long_cue_windows)
             _save(root / "clip-plan.json", result)
             return result
         finally:

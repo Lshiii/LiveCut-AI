@@ -3,7 +3,7 @@ import type { ExportJob } from './api.ts'
 import { validComponentCache, type MontageComponent } from './componentCandidates.ts'
 import { parseAnswerClipSource, sameAnswerClipSource, type AnswerClipSource } from './answerClip.ts'
 import { effectiveIntentSelection, manualReviewCanonical, manualReviewVerified, parseIntentManualReview, type IntentManualReview } from './intentManualReview.ts'
-import { parseIntentVisualComparison, parseIntentVisualReview, type IntentVisualComparison, type IntentVisualReview } from './intentVisualReview.ts'
+import { MAX_VISUAL_REVIEW_MS, parseIntentVisualComparison, parseIntentVisualReview, type IntentVisualComparison, type IntentVisualReview } from './intentVisualReview.ts'
 
 export interface IntentUtterance { utterance_id: string; start_ms: number; end_ms: number; text: string }
 export function intentDeliveryOrder<T extends Pick<ExportJob, 'approved_revision' | 'created_at' | 'id'>>(batches: readonly T[]): T[] {
@@ -249,10 +249,14 @@ export function parseIntentSnapshot(raw: unknown, jobId: string, requestId?: str
         } else review = parseIntentVisualReview(plan.provenance.visual_review, raw.source.duration_ms)
       } catch { invalid() }
       for (const observation of comparison ? [comparison.primary, comparison.alternative] : [review]) {
-        if (observation.candidate) {
-          const { start_ms, end_ms } = observation.candidate
-          if (!utterances.some(value => value.start_ms === start_ms) || !utterances.some(value => value.end_ms === end_ms)) invalid()
-        }
+        if (!observation.candidate) continue
+        const { start_ms, end_ms } = observation.candidate
+        if (utterances.some(value => value.start_ms === start_ms) && utterances.some(value => value.end_ms === end_ms)) continue
+        if (comparison || !utterances.some(value => value.end_ms - value.start_ms > MAX_VISUAL_REVIEW_MS
+          && value.start_ms <= start_ms && end_ms <= value.end_ms)) invalid()
+        // Later edits keep the initial report even if its inspected material was trimmed away.
+        if (raw.revision === 0 && observation.frames.length
+          && !outputs[0]!.parts.some(part => part.start_ms <= start_ms && end_ms <= part.end_ms)) invalid()
       }
       if (raw.revision === 0 && outputs[0]!.status === 'FOUND'
         && ['MISMATCH', 'INSUFFICIENT', 'UNAVAILABLE'].includes(review.status)) invalid()

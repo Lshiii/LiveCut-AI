@@ -19,7 +19,9 @@ public final class ClipVisualReview {
     public static final int GUIDANCE_PROTOCOL=14;
     public static final int COMPARISON_PROTOCOL=15;
     public static final int EVIDENCE_PROTOCOL=16;
+    public static final int LONG_CUE_PROTOCOL=17;
     public static final String OPERATION_PREFIX="clip-vision-";
+    static final String STAGE_PROTOCOL="frozen_visual_protocol";
     static final String PROMPT="rough-cut-visual-v1", FIELD="visual_review", COMPARISON_FIELD="visual_comparison";
     static final String FRAME_KIND="clip_visual_frame";
     private static final Set<String> REVIEW_REQUIRED=Set.of("MISMATCH","INSUFFICIENT","UNAVAILABLE");
@@ -31,10 +33,10 @@ public final class ClipVisualReview {
     }
 
     static boolean supportsComparison(int protocol) {
-        return protocol==COMPARISON_PROTOCOL || protocol==EVIDENCE_PROTOCOL;
+        return protocol==COMPARISON_PROTOCOL || protocol==EVIDENCE_PROTOCOL || protocol==LONG_CUE_PROTOCOL;
     }
 
-    static void validate(JsonNode plan,Map<String,Object> owner,long duration,boolean initial) {
+    static void validate(JsonNode plan,Map<String,Object> owner,JsonNode utterances,long duration,boolean initial) {
         JsonNode provenance=plan.path("provenance"),review=provenance.path(FIELD),comparison=provenance.path(COMPARISON_FIELD);
         if (!POLICY.equals(owner.get("output_policy"))) {
             if(!review.isMissingNode()||!comparison.isMissingNode()) throw bad("Visual evidence requires the frozen visual rough-cut policy");
@@ -42,15 +44,22 @@ public final class ClipVisualReview {
         }
         if(!ClipIndependentReview.validModel((String)owner.get("visual_model_id")))
             throw bad("The visual rough-cut model is unavailable");
-        JsonNode utterances=JSON.readTree(String.valueOf(owner.get("source_json"))).path("utterances");
         if(comparison.isMissingNode()){
-            validateObservation(review,utterances,duration,false);
+            boolean longCue=owner.get(STAGE_PROTOCOL) instanceof Number protocol&&protocol.intValue()==LONG_CUE_PROTOCOL;
+            boolean interior=validateObservation(review,utterances,duration,false,longCue);
             validateFramesInCandidates(frames(plan),duration,review);
+            if(interior&&initial&&!review.path("frames").isEmpty()){
+                JsonNode candidate=review.path("candidate");
+                long start=number(candidate,"start_ms"),end=number(candidate,"end_ms");
+                if(plan.path("outputs").get(0).path("parts").valueStream().noneMatch(part->
+                        number(part,"start_ms")<=start&&end<=number(part,"end_ms")))
+                    throw bad("Visual evidence sampled inside a cue must fit one retained source part");
+            }
         }else{
             fields(comparison,Set.of("primary","alternative","selected"));
             JsonNode primary=comparison.path("primary"),alternative=comparison.path("alternative");
-            validateObservation(primary,utterances,duration,true);
-            validateObservation(alternative,utterances,duration,true);
+            validateObservation(primary,utterances,duration,true,false);
+            validateObservation(alternative,utterances,duration,true,false);
             JsonNode first=primary.path("candidate"),second=alternative.path("candidate");
             if(!primary.path("question").equals(alternative.path("question"))
                     ||number(first,"start_ms")<number(second,"end_ms")&&number(second,"start_ms")<number(first,"end_ms"))
@@ -69,7 +78,7 @@ public final class ClipVisualReview {
             throw bad("A visual verdict that needs review cannot publish a found output");
     }
 
-    private static void validateObservation(JsonNode review,JsonNode utterances,long duration,boolean paired){
+    private static boolean validateObservation(JsonNode review,JsonNode utterances,long duration,boolean paired,boolean longCue){
         fields(review,Set.of("status","question","summary","candidate","frames"));
         String status=text(review,"status",20);
         if(!Set.of("SKIPPED","SUPPORTED","MISMATCH","INSUFFICIENT","UNAVAILABLE").contains(status))
@@ -79,25 +88,29 @@ public final class ClipVisualReview {
         if(status.equals("SKIPPED")){
             if(paired||!review.path("question").isNull()||!review.path("summary").isNull()||!candidate.isNull()||!frames.isEmpty())
                 throw bad("Skipped visual review must have empty evidence");
-            return;
+            return false;
         }
         text(review,"question",300);
         text(review,"summary",400);
         fields(candidate,Set.of("start_ms","end_ms"));
         long start=number(candidate,"start_ms"),end=number(candidate,"end_ms");
         if(start>=end||end>duration||end-start>15000) throw bad("Invalid visual review interval");
-        boolean foundStart=false, foundEnd=false;
+        boolean foundStart=false,foundEnd=false,insideLongCue=false;
         for(JsonNode utterance:utterances){
-            if(number(utterance,"start_ms")==start)foundStart=true;
-            if(number(utterance,"end_ms")==end)foundEnd=true;
+            long cueStart=number(utterance,"start_ms"),cueEnd=number(utterance,"end_ms");
+            if(cueStart==start)foundStart=true;
+            if(cueEnd==end)foundEnd=true;
+            if(longCue&&cueEnd-cueStart>15000&&cueStart<=start&&end<=cueEnd)insideLongCue=true;
         }
-        if(!foundStart||!foundEnd)throw bad("Visual review interval must use frozen source cue boundaries");
+        boolean interior=!foundStart||!foundEnd;
+        if(interior&&!insideLongCue)throw bad("Visual review interval must use frozen source cue boundaries or fit one long source cue");
         if(status.equals("UNAVAILABLE")){
             if(!frames.isEmpty()) throw bad("Unavailable visual review must have empty evidence");
-            return;
+            return interior;
         }
         if(frames.size()<2||paired&&frames.size()!=2)
             throw bad("A comparison requires two frames per candidate, and other visual reviews require two to four");
+        return interior;
     }
 
     static JsonNode frames(JsonNode plan){

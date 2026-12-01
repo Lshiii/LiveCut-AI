@@ -287,6 +287,7 @@ class ClipRequestIntegrationTests {
             String guidanceCapability=capability+"-guidance";
             String comparisonCapability=capability+"-comparison";
             String evidenceCapability=capability+"-evidence";
+            String longCueCapability=capability+"-long-cue";
             assertEquals(JSON.valueToTree(Map.of("visual_rough_cut_supported",false,"worker_protocol",11)),
                 JSON.readTree(send("GET",capability,null,null,false).body()));
             assertEquals(JSON.valueToTree(Map.of("visual_rough_cut_guidance_supported",false,"worker_protocol",14)),
@@ -295,6 +296,8 @@ class ClipRequestIntegrationTests {
                 JSON.readTree(send("GET",comparisonCapability,null,null,false).body()));
             assertEquals(JSON.valueToTree(Map.of("visual_rough_cut_evidence_supported",false,"worker_protocol",16)),
                 JSON.readTree(send("GET",evidenceCapability,null,null,false).body()));
+            assertEquals(JSON.valueToTree(Map.of("visual_rough_cut_long_cue_supported",false,"worker_protocol",17)),
+                JSON.readTree(send("GET",longCueCapability,null,null,false).body()));
             assertEquals("CLIP_VISUAL_ROUGH_CUT_UNAVAILABLE",failure(()->clips.create(fixture.job(),input,key)));
             org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredVisualModel","qwen-plus");
             assertEquals(JSON.valueToTree(Map.of("visual_rough_cut_supported",true,"worker_protocol",11)),
@@ -305,6 +308,8 @@ class ClipRequestIntegrationTests {
                 JSON.readTree(send("GET",comparisonCapability,null,null,false).body()));
             assertEquals(JSON.valueToTree(Map.of("visual_rough_cut_evidence_supported",true,"worker_protocol",16)),
                 JSON.readTree(send("GET",evidenceCapability,null,null,false).body()));
+            assertEquals(JSON.valueToTree(Map.of("visual_rough_cut_long_cue_supported",true,"worker_protocol",17)),
+                JSON.readTree(send("GET",longCueCapability,null,null,false).body()));
             var tooSmall=new ClipRequestModels.CreateRequest(input.instruction(),2,null,null,ClipVisualReview.POLICY);
             assertEquals("INVALID_CLIP_REQUEST",failure(()->clips.create(fixture.job(),tooSmall,UUID.randomUUID().toString())));
             var request=clips.create(fixture.job(),input,key);
@@ -316,11 +321,11 @@ class ClipRequestIntegrationTests {
             String worker="visual-old-"+UUID.randomUUID(),session=UUID.randomUUID().toString();
             ownWorkers.add(worker);
             app.getBean(WorkerCapacityService.class).register(
-                new WorkerModels.Registration(worker,session,List.of(ClipVisualReview.STAGE),1,fixture.job(),List.of(15)));
+                new WorkerModels.Registration(worker,session,List.of(ClipVisualReview.STAGE),1,fixture.job(),List.of(16)));
             assertEquals("WORKER_PROTOCOL_MISMATCH",failure(()->jobs.claim(
                 new ClaimRequest(request.stage().id(),worker,UUID.randomUUID().toString(),fixture.job(),session))));
             var lease=claimVisual(request);
-            assertEquals(16,lease.requiredWorkerProtocol());
+            assertEquals(17,lease.requiredWorkerProtocol());
             var frozen=JSON.valueToTree(lease.config()).path("clip_request");
             assertEquals(ClipVisualReview.POLICY,frozen.path("output_policy").asText());
             assertEquals(frozen.path("text_model_id"),frozen.path("visual_model_id"));
@@ -345,7 +350,7 @@ class ClipRequestIntegrationTests {
             jobs.recoverExpired();
             var next=claimVisual(request);
             assertEquals(lease.attempt()+1,next.attempt());
-            assertEquals(16,next.requiredWorkerProtocol());
+            assertEquals(17,next.requiredWorkerProtocol());
             assertEquals("MODEL_BUDGET_EXHAUSTED",failure(()->calls.reserve(
                 visualReservation(next,"clip-vision-"+"b".repeat(64),"qwen-plus"))));
             assertEquals(3,clips.get(request.id()).budget().textCallsReserved());
@@ -356,13 +361,13 @@ class ClipRequestIntegrationTests {
                 request.id(),new ClipRequestModels.ResumeRequest(3),UUID.randomUUID().toString())));
             org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredVisualModel","qwen-plus");
             var resumed=clips.resume(request.id(),new ClipRequestModels.ResumeRequest(3),UUID.randomUUID().toString());
-            assertEquals(16,claimVisual(resumed).requiredWorkerProtocol());
+            assertEquals(17,claimVisual(resumed).requiredWorkerProtocol());
         } finally {
             org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredVisualModel",previous);
         }
     }
 
-    @ParameterizedTest @CsvSource({"11", "14", "15"})
+    @ParameterizedTest @CsvSource({"11", "14", "15", "16"})
     void visualRoughCutOldWorkerListsAndResumesLegacyRequestsWhileNewWorkWaits(int protocol) throws Exception {
         var fixture=fixture();
         var previous=org.springframework.test.util.ReflectionTestUtils.getField(clips,"configuredVisualModel");
@@ -372,7 +377,7 @@ class ClipRequestIntegrationTests {
             var newer=clips.create(fixture.job(),input,"visual-"+UUID.randomUUID());
             String legacyKey="visual-"+UUID.randomUUID();
             var legacy=clips.create(fixture.job(),input,legacyKey);
-            // Reproduce a row deployed before Java started assigning protocol 16.
+            // Reproduce a row deployed before Java started assigning protocol 17.
             jdbc.update("UPDATE job_stage SET required_worker_protocol=? WHERE id=?",protocol,legacy.stage().id());
             jdbc.update("UPDATE job_stage SET next_run_at=CURRENT_TIMESTAMP(6)-INTERVAL 1 SECOND WHERE id=?",newer.stage().id());
             String worker="visual-old-"+UUID.randomUUID(),session=UUID.randomUUID().toString();
@@ -399,7 +404,7 @@ class ClipRequestIntegrationTests {
     }
 
     @ParameterizedTest
-    @CsvSource({"false, 2, 11", "false, 2, 14", "false, 2, 15", "true, 2, 16", "false, 4, 16", "true, 4, 16"})
+    @CsvSource({"false, 2, 11", "false, 2, 14", "false, 2, 15", "true, 2, 16", "false, 4, 17", "true, 4, 17"})
     void visualRoughCutFramesRequireCompletedLedgerAndRemainBoundToOriginalPlan(boolean silentSource,int frameCount,int protocol) throws Exception {
         var fixture=fixture();
         if(silentSource) fixtureSilentMedia(fixture);
@@ -408,7 +413,7 @@ class ClipRequestIntegrationTests {
             org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredVisualModel","qwen-plus");
             var input=new ClipRequestModels.CreateRequest("保留画面变化",3,null,null,ClipVisualReview.POLICY);
             var request=clips.create(fixture.job(),input,"visual-"+UUID.randomUUID());
-            if(protocol!=16)jdbc.update("UPDATE job_stage SET required_worker_protocol=? WHERE id=?",protocol,request.stage().id());
+            if(protocol!=17)jdbc.update("UPDATE job_stage SET required_worker_protocol=? WHERE id=?",protocol,request.stage().id());
             var lease=claimVisual(request,protocol);
             assertEquals(protocol,lease.requiredWorkerProtocol());
             var colors=List.of(java.awt.Color.RED,java.awt.Color.BLUE,java.awt.Color.GREEN,java.awt.Color.ORANGE);
@@ -443,7 +448,7 @@ class ClipRequestIntegrationTests {
         }
     }
 
-    @ParameterizedTest @CsvSource({"15", "16"})
+    @ParameterizedTest @CsvSource({"15", "16", "17"})
     void comparisonPublishesBothGroupsAndKeepsBothAfterPlanRevision(int protocol) throws Exception {
         var fixture=fixture();
         var previous=org.springframework.test.util.ReflectionTestUtils.getField(clips,"configuredVisualModel");
@@ -451,7 +456,7 @@ class ClipRequestIntegrationTests {
             org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredVisualModel","qwen-plus");
             var input=new ClipRequestModels.CreateRequest("比较两处画面变化",3,null,null,ClipVisualReview.POLICY);
             var request=clips.create(fixture.job(),input,"visual-"+UUID.randomUUID());
-            if(protocol!=16)jdbc.update("UPDATE job_stage SET required_worker_protocol=? WHERE id=?",protocol,request.stage().id());
+            if(protocol!=17)jdbc.update("UPDATE job_stage SET required_worker_protocol=? WHERE id=?",protocol,request.stage().id());
             var lease=claimVisual(request,protocol);
             assertEquals(protocol,lease.requiredWorkerProtocol());
             var jpeg=List.of(visualJpeg(java.awt.Color.RED),visualJpeg(java.awt.Color.BLUE),
@@ -494,7 +499,7 @@ class ClipRequestIntegrationTests {
         }
     }
 
-    @ParameterizedTest @CsvSource({"14", "15", "16"})
+    @ParameterizedTest @CsvSource({"14", "15", "16", "17"})
     void unavailableComparisonKeepsTextDraftOnlyOnComparisonCapableProtocols(int protocol) throws Exception {
         var fixture=fixture();
         var previous=org.springframework.test.util.ReflectionTestUtils.getField(clips,"configuredVisualModel");
@@ -502,7 +507,7 @@ class ClipRequestIntegrationTests {
             org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredVisualModel","qwen-plus");
             var input=new ClipRequestModels.CreateRequest("比较候选",3,null,null,ClipVisualReview.POLICY);
             var request=clips.create(fixture.job(),input,"visual-"+UUID.randomUUID());
-            if(protocol!=16)jdbc.update("UPDATE job_stage SET required_worker_protocol=? WHERE id=?",protocol,request.stage().id());
+            if(protocol!=17)jdbc.update("UPDATE job_stage SET required_worker_protocol=? WHERE id=?",protocol,request.stage().id());
             var lease=claimVisual(request,protocol);
             var result=publishVisualComparison(fixture,request,lease,List.of(),null);
             if(protocol==14){
@@ -518,6 +523,131 @@ class ClipRequestIntegrationTests {
             }
         } finally {
             org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredVisualModel",previous);
+        }
+    }
+
+    @Test void longCueEvidenceDoesNotRelaxClipBoundariesOrBindSubsequentManualEdits() throws Exception {
+        var fixture=fixture(18000);
+        var previous=org.springframework.test.util.ReflectionTestUtils.getField(clips,"configuredVisualModel");
+        try {
+            org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredVisualModel","qwen-plus");
+            var input=new ClipRequestModels.CreateRequest("核对长原句中的画面",3,null,null,ClipVisualReview.POLICY);
+            var request=clips.create(fixture.job(),input,"visual-"+UUID.randomUUID());
+            var lease=claimVisual(request);
+            finishVisualCall(lease);
+            var jpeg=List.of(visualJpeg(java.awt.Color.RED),visualJpeg(java.awt.Color.BLUE));
+            for(int[] invalid : List.of(new int[]{17000,19000},new int[]{18100,18700},new int[]{1,16000})){
+                var outside=publishVisualPlan(fixture,request,lease,jpeg,"SUPPORTED","FOUND",
+                    plan->configureLongCuePlan(plan,fixture,true,invalid[0],invalid[1]));
+                assertEquals("INVALID_CLIP_PLAN",failure(()->jobs.complete(lease.stageId(),outside)));
+            }
+            var wrongPart=publishVisualPlan(fixture,request,lease,jpeg,"MISMATCH","NEEDS_REVIEW",
+                plan->configureLongCuePlan(plan,fixture,false,4000,14000));
+            assertEquals("INVALID_CLIP_PLAN",failure(()->jobs.complete(lease.stageId(),wrongPart)));
+            var interiorCut=publishVisualPlan(fixture,request,lease,jpeg,"SUPPORTED","FOUND",plan->{
+                configureLongCuePlan(plan,fixture,true,4000,14000);
+                ((ObjectNode)plan.at("/outputs/0/parts/0")).put("start_ms",4000);
+            });
+            assertEquals("INVALID_CLIP_PLAN",failure(()->jobs.complete(lease.stageId(),interiorCut)));
+            var paired=publishVisualPlan(fixture,request,lease,List.of(),"UNAVAILABLE","NEEDS_REVIEW",plan->{
+                configureLongCuePlan(plan,fixture,true,4000,14000);
+                var provenance=(ObjectNode)plan.path("provenance");
+                var primary=(ObjectNode)provenance.path("visual_review");
+                var alternative=primary.deepCopy();
+                alternative.putObject("candidate").put("start_ms",19000).put("end_ms",20000);
+                var comparison=provenance.putObject("visual_comparison").put("selected","PRIMARY");
+                comparison.set("primary",primary.deepCopy());
+                comparison.set("alternative",alternative);
+            });
+            assertEquals("INVALID_CLIP_PLAN",failure(()->jobs.complete(lease.stageId(),paired)));
+
+            var valid=publishVisualPlan(fixture,request,lease,jpeg,"SUPPORTED","FOUND",
+                plan->configureLongCuePlan(plan,fixture,true,4000,14000));
+            assertEquals("ACCEPTED",jobs.complete(lease.stageId(),valid).outcome());
+            var ready=clips.get(request.id());
+            assertEquals(18000,ready.plan().at("/outputs/0/parts/0/end_ms").intValue());
+            var editedPlan=(ObjectNode)ready.plan().deepCopy();
+            var editedOutput=(ObjectNode)editedPlan.at("/outputs/0");
+            editedOutput.withArray("parts").remove(0);
+            editedOutput.withArray("evidence_utterance_ids").remove(0);
+            editedOutput.put("enabled",true);
+            var saved=clips.save(request.id(),edit(ready,editedPlan.path("outputs")));
+            assertEquals(ready.plan().path("provenance"),saved.plan().path("provenance"));
+            clips.confirm(saved.id(),confirmation(saved));
+            var timeline=send("GET","/api/clip-requests/"+saved.id()+"/revisions/"+saved.revision()
+                +"/outputs/out-cause/timeline.otio?plan_hash="+saved.planHash(),null,null,false);
+            assertEquals(200,timeline.statusCode());
+            assertEquals(19000,JSON.readTree(timeline.body()).at("/tracks/children/0/children/0/source_range/start_time/value").intValue());
+            var frame=send("GET","/api/clip-requests/"+saved.id()+"/visual-frames/f0001",null,null,false);
+            assertEquals(200,frame.statusCode());
+            assertArrayEquals(jpeg.getFirst(),frame.body());
+            String batchPath="/api/clip-requests/"+saved.id()+"/exports";
+            var created=send("POST",batchPath,exportInput(saved),null,false);
+            assertEquals(200,created.statusCode());
+            var batch=JSON.readTree(created.body());
+            String batchId=batch.path("id").asText();
+            assertEquals("CLEAN",jdbc.queryForObject("SELECT render_mode FROM export_job WHERE id=?",String.class,batchId));
+            var read=send("GET","/api/exports/"+batchId,null,null,false);
+            assertEquals(200,read.statusCode());
+            assertEquals(batch.path("snapshot_hash"),JSON.readTree(read.body()).path("snapshot_hash"));
+            var listed=send("GET",batchPath,null,null,false);
+            assertEquals(200,listed.statusCode());
+            assertEquals(batchId,JSON.readTree(listed.body()).at("/items/0/id").asText());
+            var exportLease=jobs.claim(new ClaimRequest(batch.at("/clips/0/stage_id").asText(),
+                "long-cue-export-test",UUID.randomUUID().toString()));
+            assertEquals("CLAIMED",exportLease.outcome());
+            var export=JSON.valueToTree(exportLease.config()).path("export");
+            assertEquals(1000,export.path("duration_ms").intValue());
+            assertEquals(19000,export.at("/parts/0/start_ms").intValue());
+            assertEquals(20000,export.at("/parts/0/end_ms").intValue());
+            assertFalse(export.toString().contains(ClipVisualReview.STAGE_PROTOCOL));
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredVisualModel",previous);
+        }
+    }
+
+    @ParameterizedTest @CsvSource({"16,18000,false", "17,15000,false", "17,18000,true"})
+    void unavailableLongCueCanBeOutsideRetainedSpeechOnlyWithNewProtocolAndLongSource(
+            int protocol,int firstCueEnd,boolean accepted) throws Exception {
+        var fixture=fixture(firstCueEnd);
+        var previous=org.springframework.test.util.ReflectionTestUtils.getField(clips,"configuredVisualModel");
+        try {
+            org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredVisualModel","qwen-plus");
+            var input=new ClipRequestModels.CreateRequest("核对长原句中的画面",3,null,null,ClipVisualReview.POLICY);
+            var request=clips.create(fixture.job(),input,"visual-"+UUID.randomUUID());
+            if(protocol!=17)jdbc.update("UPDATE job_stage SET required_worker_protocol=? WHERE id=?",protocol,request.stage().id());
+            var lease=claimVisual(request,protocol);
+            var result=publishVisualPlan(fixture,request,lease,List.of(),"UNAVAILABLE","NEEDS_REVIEW",plan->{
+                configureLongCuePlan(plan,fixture,false,4000,14000);
+            });
+            if(accepted){
+                assertEquals("ACCEPTED",jobs.complete(lease.stageId(),result).outcome());
+                assertEquals(0,clips.get(request.id()).budget().textCallsReserved());
+            }else assertEquals("INVALID_CLIP_PLAN",failure(()->jobs.complete(lease.stageId(),result)));
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredVisualModel",previous);
+        }
+    }
+
+    private static void configureLongCuePlan(ObjectNode plan,Fixture fixture,boolean keepLongCue,int start,int end){
+        var utterances=fixture.utterances();
+        plan.put("duration_ms",utterances.get(3).path("end_ms").intValue());
+        var output=(ObjectNode)plan.at("/outputs/0");
+        var parts=output.withArray("parts");
+        ((ObjectNode)parts.get(0)).set("end_ms",utterances.get(0).get("end_ms"));
+        var later=(ObjectNode)parts.get(1);
+        later.set("start_ms",utterances.get(2).get("start_ms"));
+        later.set("end_ms",utterances.get(2).get("end_ms"));
+        if(!keepLongCue){
+            parts.remove(0);
+            output.withArray("evidence_utterance_ids").remove(0);
+        }
+        var review=(ObjectNode)plan.at("/provenance/visual_review");
+        review.putObject("candidate").put("start_ms",start).put("end_ms",end);
+        int offset=0;
+        for(var frame:review.path("frames")){
+            int time=start+100+offset++*300;
+            ((ObjectNode)frame).put("requested_ms",time).put("timestamp_ms",time).put("source_pts",time);
         }
     }
 
@@ -540,7 +670,7 @@ class ClipRequestIntegrationTests {
     }
 
     private ClaimResult claimVisual(ClipRequestModels.Snapshot request){
-        return claimVisual(request,ClipVisualReview.EVIDENCE_PROTOCOL);
+        return claimVisual(request,ClipVisualReview.LONG_CUE_PROTOCOL);
     }
 
     private ClaimResult claimVisual(ClipRequestModels.Snapshot request,int protocol){
@@ -1363,12 +1493,15 @@ class ClipRequestIntegrationTests {
     private static JsonNode confirmation(ClipRequestModels.Snapshot r){return JSON.valueToTree(Map.of("revision",r.revision(),"plan_hash",r.planHash()));}
     private static JsonNode exportInput(ClipRequestModels.Snapshot r){return JSON.valueToTree(Map.of("revision",r.revision(),"plan_hash",r.planHash(),"profile","mp4-h264-aac-v1"));}
     private static String failure(Runnable action){RuntimeException e=assertThrows(RuntimeException.class,action::run);if(e instanceof JobException job)return job.getCode();if(e instanceof VideoApiException api)return api.getCode();throw new AssertionError("Expected a controlled API exception",e);}
-    private Fixture fixture()throws Exception{
+    private Fixture fixture()throws Exception{return fixture(1000);}
+    private Fixture fixture(int firstCueEnd)throws Exception{
+        int[] boundaries={0,firstCueEnd,firstCueEnd+1000,firstCueEnd+2000,firstCueEnd+3000};
+        int duration=boundaries[4];
         byte[] header=ByteBuffer.allocate(32).putInt(24).put("ftypisom".getBytes(StandardCharsets.US_ASCII)).putInt(0).put("isomiso2".getBytes(StandardCharsets.US_ASCII)).putInt(8).put("free".getBytes(StandardCharsets.US_ASCII)).array();var video=app.getBean(VideoService.class).upload(new MockMultipartFile("file","intent-synthetic.mp4","video/mp4",header));ownVideos.add(video.id());
         var job=jobs.create(new CreateJobRequest(video.id(),Map.of("analysis_mode","topics","visual_provider","none","max_text_calls",0,"max_asr_submissions",0)),"intent-source-"+UUID.randomUUID());ownJobs.add(job.id());
-        var utterances=JSON.createArrayNode();for(int i=1;i<=4;i++)utterances.addObject().put("utterance_id","u"+i).put("start_ms",(i-1)*1000).put("end_ms",i*1000).put("text",i==2?"关注点赞":i==4?"只追加历史消息可以复用缓存":"修改前缀使缓存失效").put("source_chunk_id","c0");
-        ObjectNode result=JSON.createObjectNode().put("schema_version","1.0").put("analysis_mode","topics").put("data_kind","model_result").put("job_id",job.id()).put("video_id",video.id()).put("analysis_generation",1).put("duration_ms",4000).put("transcript_version","synthetic").put("pipeline_version","synthetic").put("review_status","DRAFT");result.set("utterances",utterances);result.putArray("frames");result.putObject("provenance").put("asr_model_id","paraformer-v2").put("text_model_id","qwen-plus").put("prompt_version","synthetic").put("config_hash","a".repeat(64));var topic=result.putArray("segments").addObject().put("segment_id","topic-1").put("title","缓存").put("summary","合成缓存示例").put("start_ms",0).put("end_ms",4000).put("start_utterance_id","u1").put("end_utterance_id","u4");topic.putArray("keywords").add("缓存");topic.putArray("audio_evidence_utterance_ids").add("u1").add("u2").add("u3").add("u4");
-        for(var s:job.stages()){String token=UUID.randomUUID().toString();String prefix="jobs/"+job.id()+"/stages/"+s.id()+"/attempts/1/"+token+"/";Map<String,byte[]> files=new LinkedHashMap<>();if(s.stageType().equals("ASR"))files.put("transcript",JSON.writeValueAsBytes(utterances));else if(s.stageType().equals("MEDIA")){files.put("audio",new byte[]{1,2,3});files.put("media_info",JSON.writeValueAsBytes(Map.of("duration_ms",4000,"width",320,"height",240,"rotation_degrees",0,"format_start_time_seconds",0,"video_start_time_seconds",0)));}else files.put("analysis_result",JSON.writeValueAsBytes(result));ObjectNode manifest=manifest(job.id(),video.id(),s.id(),s.stageType(),token,video.contentHash());var a=manifest.putArray("artifacts");for(var file:files.entrySet()){String key=prefix+file.getKey()+".json";write(key,file.getValue());a.addObject().put("kind",file.getKey()).put("key",key).put("sha256",sha(file.getValue()));}byte[] bytes=JSON.writeValueAsBytes(manifest);write(prefix+"manifest.json",bytes);jdbc.update("UPDATE job_stage SET status='SUCCEEDED',attempt=1,run_token=?,manifest_key=?,manifest_hash=? WHERE id=?",token,prefix+"manifest.json",sha(bytes),s.id());}jdbc.update("UPDATE analysis_job SET status='REVIEW_READY' WHERE id=?",job.id());return new Fixture(job.id(),video.id(),video.contentHash(),utterances);
+        var utterances=JSON.createArrayNode();for(int i=1;i<=4;i++)utterances.addObject().put("utterance_id","u"+i).put("start_ms",boundaries[i-1]).put("end_ms",boundaries[i]).put("text",i==2?"关注点赞":i==4?"只追加历史消息可以复用缓存":"修改前缀使缓存失效").put("source_chunk_id","c0");
+        ObjectNode result=JSON.createObjectNode().put("schema_version","1.0").put("analysis_mode","topics").put("data_kind","model_result").put("job_id",job.id()).put("video_id",video.id()).put("analysis_generation",1).put("duration_ms",duration).put("transcript_version","synthetic").put("pipeline_version","synthetic").put("review_status","DRAFT");result.set("utterances",utterances);result.putArray("frames");result.putObject("provenance").put("asr_model_id","paraformer-v2").put("text_model_id","qwen-plus").put("prompt_version","synthetic").put("config_hash","a".repeat(64));var topic=result.putArray("segments").addObject().put("segment_id","topic-1").put("title","缓存").put("summary","合成缓存示例").put("start_ms",0).put("end_ms",duration).put("start_utterance_id","u1").put("end_utterance_id","u4");topic.putArray("keywords").add("缓存");topic.putArray("audio_evidence_utterance_ids").add("u1").add("u2").add("u3").add("u4");
+        for(var s:job.stages()){String token=UUID.randomUUID().toString();String prefix="jobs/"+job.id()+"/stages/"+s.id()+"/attempts/1/"+token+"/";Map<String,byte[]> files=new LinkedHashMap<>();if(s.stageType().equals("ASR"))files.put("transcript",JSON.writeValueAsBytes(utterances));else if(s.stageType().equals("MEDIA")){files.put("audio",new byte[]{1,2,3});files.put("media_info",JSON.writeValueAsBytes(Map.of("duration_ms",duration,"width",320,"height",240,"rotation_degrees",0,"format_start_time_seconds",0,"video_start_time_seconds",0)));}else files.put("analysis_result",JSON.writeValueAsBytes(result));ObjectNode manifest=manifest(job.id(),video.id(),s.id(),s.stageType(),token,video.contentHash());var a=manifest.putArray("artifacts");for(var file:files.entrySet()){String key=prefix+file.getKey()+".json";write(key,file.getValue());a.addObject().put("kind",file.getKey()).put("key",key).put("sha256",sha(file.getValue()));}byte[] bytes=JSON.writeValueAsBytes(manifest);write(prefix+"manifest.json",bytes);jdbc.update("UPDATE job_stage SET status='SUCCEEDED',attempt=1,run_token=?,manifest_key=?,manifest_hash=? WHERE id=?",token,prefix+"manifest.json",sha(bytes),s.id());}jdbc.update("UPDATE analysis_job SET status='REVIEW_READY' WHERE id=?",job.id());return new Fixture(job.id(),video.id(),video.contentHash(),utterances);
     }
     private CompleteRequest publishPlan(Fixture f,ClipRequestModels.Snapshot request,ClaimResult l,java.util.function.Consumer<ObjectNode> mutate)throws Exception{
         ObjectNode plan=JSON.createObjectNode().put("schema_version","1.0").put("request_id",request.id()).put("job_id",f.job()).put("video_id",f.video()).put("source_hash",f.hash()).put("transcript_hash",request.source().transcriptHash()).put("duration_ms",4000).put("instruction",request.instruction());plan.putArray("goals").addObject().put("goal_id","cause").put("description","原因");((tools.jackson.databind.node.ArrayNode)plan.path("goals")).addObject().put("goal_id","method").put("description","方法");plan.putObject("constraints").put("keep_explanation_complete",true).putArray("exclude").add("关注引导");var outputs=plan.putArray("outputs");var cause=outputs.addObject().put("output_id","out-cause").put("goal_id","cause").put("title","原因").put("status","FOUND").put("reason","有源语句证据").put("enabled",false);cause.putArray("parts").addObject().put("start_utterance_id","u1").put("end_utterance_id","u1").put("start_ms",0).put("end_ms",1000);((tools.jackson.databind.node.ArrayNode)cause.path("parts")).addObject().put("start_utterance_id","u3").put("end_utterance_id","u3").put("start_ms",2000).put("end_ms",3000);cause.putArray("excluded").addObject().put("utterance_id","u2").put("reason","关注引导");cause.putArray("evidence_utterance_ids").add("u1").add("u3");var method=outputs.addObject().put("output_id","out-method").put("goal_id","method").put("title","方法").put("status","FOUND").put("reason","有源语句证据").put("enabled",false);method.putArray("parts").addObject().put("start_utterance_id","u4").put("end_utterance_id","u4").put("start_ms",3000).put("end_ms",4000);method.putArray("excluded");method.putArray("evidence_utterance_ids").add("u4");plan.putObject("provenance").put("text_model_id","qwen-plus").put("prompt_version","intent-clips-v1").put("retrieval_mode","bm25").put("index_hash","a".repeat(64));if(mutate!=null)mutate.accept(plan);

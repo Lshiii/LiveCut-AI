@@ -95,7 +95,7 @@ public final class ClipPlanValidator {
         }
         AnswerClipSource.validatePlan(plan,request,initial);
         ClipIndependentReview.validate(plan,request,order,initial);
-        ClipVisualReview.validate(plan,request,duration,initial);
+        ClipVisualReview.validate(plan,request,utterances,duration,initial);
         return plan;
     }
     /** Ordinary review edits retain the identities and classifications published by the worker. */

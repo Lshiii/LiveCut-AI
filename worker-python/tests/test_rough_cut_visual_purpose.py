@@ -20,6 +20,7 @@ QUESTION = "Does the sampled screen show the cache diagram?"
 ROWS = [{"utterance_id": f"line-{number}", "start_ms": number * 5000, "end_ms": (number + 1) * 5000,
          "text": f"Look at the cache diagram: explanation step {number}.", "source_chunk_id": "audio-0"}
         for number in range(10)]
+LONG_CUE_ROWS = ROWS[:3] + [ROWS[3] | {"end_ms": DURATION}]
 
 
 @pytest.fixture(scope="module")
@@ -49,9 +50,11 @@ def _never(*_args, **_kwargs):
 
 
 def _run(directory, source, *, purpose="VERIFY_EXISTING", text_status="FOUND", verdict="SUPPORTED",
-         outside=False, conflicting=None, version=5, max_calls=3, cap=60, shorter=False, compare=False):
+         outside=False, conflicting=None, version=5, max_calls=3, cap=60, shorter=False, compare=False,
+         long_cue=False):
     text_calls, image_calls, picked = [], [], {}
     source_hash = hashlib.sha256(source.read_bytes()).hexdigest()
+    rows = LONG_CUE_ROWS if long_cue else ROWS
     replaying = False
 
     def scout(*_args):
@@ -67,6 +70,19 @@ def _run(directory, source, *, purpose="VERIFY_EXISTING", text_status="FOUND", v
                 "description": "保留完整流程图讲解", "queries": ["cache diagram"]}],
                 "constraints": {"keep_explanation_complete": True, "exclude": [], "max_duration_ms": cap * 1000}}))
         candidates = payload["visual_candidates"]
+        if long_cue:
+            draft = {"outputs": [_draft(text_status, last=2 if outside else 3)]}
+            if version == 5:
+                assert candidates == [], "An interior source range is unavailable to the old protocol"
+                return httpx.Response(200, json=raw(draft))
+            candidate, = candidates
+            assert candidate["verification_only"] is True and candidate["comparison_partner_ids"] == []
+            picked.update(candidate)
+            check = {"goal_id": "diagram", "candidate_id": candidate["candidate_id"], "question": QUESTION,
+                     "compare_candidate_id": candidate["candidate_id"]}
+            if purpose is not None:
+                check["purpose"] = purpose
+            return httpx.Response(200, json=raw(draft | {"visual_check": check}))
         assert candidates and all(candidate["end_ms"] - candidate["start_ms"] <= 15_000 for candidate in candidates)
         if outside or shorter:
             candidate = max(candidates, key=lambda row: row["start_ms"])
@@ -109,8 +125,11 @@ def _run(directory, source, *, purpose="VERIFY_EXISTING", text_status="FOUND", v
         factory_options = {"source": source, "output_dir": directory, "source_hash": source_hash,
                            "duration_ms": DURATION, "client": image_client, "model": "synthetic-vlm",
                            "api_key": "fixture-vision-key", "base_url": "https://vision.invalid/v1", "scout": scout}
-        options = arguments(directory, utterances=deepcopy(ROWS), duration_ms=DURATION, source_hash=source_hash,
-            instruction=f"保留展示流程图的完整讲解，不超过{cap}秒。", max_calls=max_calls, client=text_client,
+        brief = f"保留展示流程图的完整讲解，不超过{cap}秒。"
+        if long_cue:
+            brief += "\n画面核验范围：00:00:27 到 00:00:39"
+        options = arguments(directory, utterances=deepcopy(rows), duration_ms=DURATION, source_hash=source_hash,
+            instruction=brief, max_calls=max_calls, client=text_client,
             output_policy=VISUAL_ROUGH_CUT_POLICY, visual_guidance_version=version,
             visual_tool=build_visual_tool(**factory_options),
             visual_comparison_tool=build_visual_comparison_tool(**factory_options) if compare else _never)
@@ -118,7 +137,7 @@ def _run(directory, source, *, purpose="VERIFY_EXISTING", text_status="FOUND", v
         replaying = True
         assert build_clip_plan(**options) == plan, "Replay must keep the accepted draft and evidence"
     assert len(text_calls) == 2, "Verification must not consume another text repair or planning request"
-    validate_clip_plan(plan, ROWS)
+    validate_clip_plan(plan, rows, allow_long_cue_windows=version == 6)
     return plan, text_calls, image_calls, picked
 
 
@@ -238,6 +257,43 @@ def test_missing_purpose_with_shortlist_keeps_the_two_change_quality_guard(tmp_p
     assert plan["provenance"]["visual_review"]["status"] == "INSUFFICIENT"
     assert "visual_comparison" not in plan["provenance"]
     _assert_real_images(tmp_path, plan, images)
+
+
+@pytest.mark.parametrize("purpose", ["VERIFY_EXISTING", "SELECT_INTERVAL", None])
+def test_interior_window_checks_real_images_without_replacing_original_cue(tmp_path, purpose_source, purpose):
+    plan, _text, images, _candidate = _run(tmp_path, purpose_source, version=6, purpose=purpose, long_cue=True)
+    result, = plan["outputs"]
+    assert result["parts"] == [{"start_utterance_id": "line-0", "end_utterance_id": "line-3",
+                                "start_ms": 0, "end_ms": DURATION}]
+    assert result["evidence_utterance_ids"] == [r["utterance_id"] for r in LONG_CUE_ROWS]
+    assert result["status"] == "FOUND" and "visual_comparison" not in plan["provenance"]
+    observation = plan["provenance"]["visual_review"]
+    assert observation["status"] == "SUPPORTED" and observation["candidate"] == {"start_ms": 27000, "end_ms": 39000}
+    _assert_real_images(tmp_path, plan, images)
+    with pytest.raises(SegmentationError, match="ROUGH_CUT_VISUAL_SOURCE"):
+        validate_clip_plan(plan, LONG_CUE_ROWS)
+    omitted = deepcopy(plan)
+    omitted["outputs"][0]["parts"] = [{"start_utterance_id": "line-0", "end_utterance_id": "line-2",
+                                       "start_ms": 0, "end_ms": 15000}]
+    omitted["outputs"][0]["evidence_utterance_ids"] = result["evidence_utterance_ids"][:3]
+    # A real observation cannot be attached to an unrelated initial cut.
+    with pytest.raises(SegmentationError, match="ROUGH_CUT_VISUAL_SOURCE"):
+        validate_clip_plan(omitted, LONG_CUE_ROWS, allow_long_cue_windows=True)
+    validate_clip_plan(omitted, LONG_CUE_ROWS, allow_long_cue_windows=True, allow_enabled=True)
+
+
+def test_interior_window_outside_retained_cue_cannot_call_vision(tmp_path, purpose_source):
+    plan, _text, images, _candidate = _run(tmp_path, purpose_source, version=6, purpose="SELECT_INTERVAL",
+                                          long_cue=True, outside=True)
+    assert _assert_parts(plan, last=2)["status"] == "NEEDS_REVIEW"
+    review = plan["provenance"]["visual_review"]
+    assert review["status"] == "UNAVAILABLE" and review["frames"] == [] and not images
+
+
+def test_old_protocol_keeps_original_draft_without_interior_sampling(tmp_path, purpose_source):
+    plan, _text, images, _candidate = _run(tmp_path, purpose_source, version=5, long_cue=True)
+    assert plan["outputs"][0]["parts"][0]["end_ms"] == DURATION
+    assert plan["provenance"]["visual_review"]["status"] == "SKIPPED" and not images
 
 
 def test_legacy_v4_rejects_new_purpose_instead_of_reinterpreting_its_response(tmp_path, purpose_source):

@@ -19,6 +19,7 @@ from .clip_vision_provider import (
     VISUAL_ROUGH_CUT_COMPARISON_PROTOCOL,
     VISUAL_ROUGH_CUT_EVIDENCE_PROTOCOL,
     VISUAL_ROUGH_CUT_GUIDANCE_PROTOCOL,
+    VISUAL_ROUGH_CUT_LONG_CUE_PROTOCOL,
     VISUAL_ROUGH_CUT_PROTOCOL,
     configured_clip_vision,
 )
@@ -210,6 +211,8 @@ class WorkerClient:
                     versions = (*versions, VISUAL_ROUGH_CUT_COMPARISON_PROTOCOL)
                     if self.visual_rough_cut_evidence_supported():
                         versions = (*versions, VISUAL_ROUGH_CUT_EVIDENCE_PROTOCOL)
+                        if self.visual_rough_cut_long_cue_supported():
+                            versions = (*versions, VISUAL_ROUGH_CUT_LONG_CUE_PROTOCOL)
         return versions
 
     def visual_rough_cut_supported(self) -> bool:
@@ -227,6 +230,10 @@ class WorkerClient:
     def visual_rough_cut_evidence_supported(self) -> bool:
         return self._visual_rough_cut_capability("/api/clip-capabilities/visual-rough-cut-evidence",
                                                  "visual_rough_cut_evidence_supported", VISUAL_ROUGH_CUT_EVIDENCE_PROTOCOL)
+
+    def visual_rough_cut_long_cue_supported(self) -> bool:
+        return self._visual_rough_cut_capability("/api/clip-capabilities/visual-rough-cut-long-cue",
+                                                 "visual_rough_cut_long_cue_supported", VISUAL_ROUGH_CUT_LONG_CUE_PROTOCOL)
 
     def _visual_rough_cut_capability(self, path: str, field: str, expected_protocol: int) -> bool:
         try:
@@ -372,7 +379,7 @@ class WorkerClient:
                    "session_id": self._session_id(session_id), "stage_types": stage_types, "slots": 1}
         if supported_protocol_versions is not None:
             if (not isinstance(supported_protocol_versions, list) or not supported_protocol_versions
-                    or any(type(v) is not int or not 1 <= v <= VISUAL_ROUGH_CUT_EVIDENCE_PROTOCOL for v in supported_protocol_versions)
+                    or any(type(v) is not int or not 1 <= v <= VISUAL_ROUGH_CUT_LONG_CUE_PROTOCOL for v in supported_protocol_versions)
                     or len(set(supported_protocol_versions)) != len(supported_protocol_versions)):
                 raise WorkerClientError("INVALID_WORKER_PROTOCOL_VERSIONS")
             payload["supported_protocol_versions"] = sorted(supported_protocol_versions)

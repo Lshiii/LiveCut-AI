@@ -157,6 +157,60 @@ test('visual rough-cut evidence is tied to the original visual stage, exact sour
   assert.equal(supportsVisualRoughCut({ visual_rough_cut_supported: true, worker_protocol: 10 }, true), false)
 })
 
+test('one long-cue observation can sit inside an initial retained clip without becoming a cut boundary', () => {
+  const value = snapshot(), plan = value.plan!
+  value.output_policy = WHOLE_VIDEO_VISUAL_ROUGH_CUT
+  value.stage.stage_type = 'VISUAL_ROUGH_CUT'
+  value.source.duration_ms = plan.duration_ms = 25000
+  value.utterances[4]!.end_ms = value.utterances[5]!.start_ms = 24000
+  value.utterances[5]!.end_ms = 25000
+  plan.goals.pop(); plan.outputs.pop()
+  plan.provenance.prompt_version = 'rough-cut-visual-v1'
+  const output = plan.outputs[0]!
+  const originalOutput = structuredClone(output)
+  output.parts = [{ start_utterance_id: 'u4', end_utterance_id: 'u50', start_ms: 3000, end_ms: 24000 }]
+  output.evidence_utterance_ids = ['u4', 'u50']
+  const frames = (times: number[], first = 1) => times.map((ms, index) => ({ frame_id: `f000${first + index}`,
+    requested_ms: ms - 5, timestamp_ms: ms, source_pts: ms, source_time_base: '1/1000', sha256: 'a'.repeat(64), bytes: 600, width: 320, height: 180 }))
+  const review: IntentVisualReview = { status: 'SUPPORTED', question: '显示了示例吗？', summary: '画面显示示例。',
+    candidate: { start_ms: 8200, end_ms: 13000 }, frames: frames([8300, 12800]) }
+  plan.provenance.visual_review = review
+  const parsed = parseIntentSnapshot(value, JOB)
+  assert.deepEqual(parsed.plan?.provenance.visual_review, review)
+  assert.deepEqual(parsed.plan?.outputs[0]?.parts, output.parts)
+
+  const revised = structuredClone(value)
+  revised.revision = 1; revised.state_version++; revised.plan_hash = 'e'.repeat(64)
+  revised.plan!.outputs[0] = originalOutput
+  const edited = parseIntentSnapshot(revised, JOB)
+  assert.equal(newestIntentSnapshot(parsed, edited).revision, 1)
+  assert.equal(intentSaveRecovered(parsed, edited, edited.plan!.outputs, 0), true)
+  revised.plan!.provenance.visual_review!.summary = '历史截图已改写。'
+  assert.throws(() => newestIntentSnapshot(parsed, parseIntentSnapshot(revised, JOB)), IntentResponseError)
+
+  const outside = structuredClone(value)
+  outside.plan!.outputs[0] = originalOutput
+  assert.throws(() => parseIntentSnapshot(outside, JOB), IntentResponseError)
+  outside.plan!.outputs[0]!.status = 'NEEDS_REVIEW'
+  outside.plan!.provenance.visual_review = { ...review, status: 'UNAVAILABLE', frames: [] }
+  assert.equal(parseIntentSnapshot(outside, JOB).plan?.provenance.visual_review?.status, 'UNAVAILABLE')
+
+  for (const alter of [
+    (bad: IntentSnapshot) => { bad.plan!.outputs[0]!.parts[0]!.end_ms = 13000 },
+    (bad: IntentSnapshot) => { bad.plan!.provenance.visual_review = { ...review, candidate: { start_ms: 3999, end_ms: 6000 }, frames: frames([4200, 4900]) } },
+    (bad: IntentSnapshot) => {
+      bad.utterances[4]!.end_ms = bad.utterances[5]!.start_ms = bad.plan!.outputs[0]!.parts[0]!.end_ms = 19000
+    },
+    (bad: IntentSnapshot) => {
+      bad.plan!.provenance.visual_comparison = { primary: review, selected: 'PRIMARY',
+        alternative: { ...review, status: 'MISMATCH', candidate: { start_ms: 0, end_ms: 2000 }, frames: frames([500, 1800], 3) } }
+    },
+  ]) {
+    const forged = structuredClone(value); alter(forged)
+    assert.throws(() => parseIntentSnapshot(forged, JOB), IntentResponseError)
+  }
+})
+
 test('compared visual evidence binds both candidates and the selected report to the original snapshot', () => {
   const value = snapshot(), plan = value.plan!
   value.output_policy = WHOLE_VIDEO_VISUAL_ROUGH_CUT

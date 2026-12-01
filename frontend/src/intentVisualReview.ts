@@ -2,6 +2,7 @@ import { parseAgentVisualFrames, visualFrameId, visualFrameInRange, type AgentVi
 import { manualReviewCanonical } from './intentManualReview.ts'
 
 type Candidate = { start_ms: number; end_ms: number }
+export const MAX_VISUAL_REVIEW_MS = 15_000
 type IntentVisualObservation = {
   status: 'SUPPORTED' | 'MISMATCH' | 'INSUFFICIENT' | 'UNAVAILABLE'; question: string; summary: string;
   candidate: Candidate; frames: AgentVisualFrame[]
@@ -34,7 +35,7 @@ export function parseIntentVisualReview(raw: unknown, duration: number, firstFra
   if (raw.status !== 'SUPPORTED' && raw.status !== 'MISMATCH' && raw.status !== 'INSUFFICIENT' && raw.status !== 'UNAVAILABLE') invalid()
   if (!text(raw.question, 300) || !text(raw.summary, 400) || !exact(raw.candidate, ['start_ms', 'end_ms'])) invalid()
   const { start_ms, end_ms } = raw.candidate
-  if (!integer(start_ms) || !integer(end_ms) || start_ms < 0 || end_ms <= start_ms || end_ms > duration || end_ms - start_ms > 15000) invalid()
+  if (!integer(start_ms) || !integer(end_ms) || start_ms < 0 || end_ms <= start_ms || end_ms > duration || end_ms - start_ms > MAX_VISUAL_REVIEW_MS) invalid()
   if (raw.status === 'UNAVAILABLE' ? raw.frames.length !== 0 : raw.frames.length < 2 || raw.frames.length > 4) invalid()
   const frames = parseAgentVisualFrames(raw.frames, duration, firstFrameNumber)
   let previousRequested = -1, previousNumerator = -1n, previousDenominator = 1n

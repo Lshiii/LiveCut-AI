@@ -92,6 +92,7 @@
   ],
   "$defs": {
     "visualReview": {
+      "$comment": "Publication verifies the source cue boundaries. In protocol 17 a single review window may fall within one source cue longer than 15 seconds. A window with frames must fit one retained part of the initial revision. Edited parts and comparison observations still use source cue boundaries.",
       "type": "object", "additionalProperties": false, "required": ["status", "question", "summary", "candidate", "frames"],
       "properties": {
         "status": {"enum": ["SKIPPED", "SUPPORTED", "MISMATCH", "INSUFFICIENT", "UNAVAILABLE"]},
