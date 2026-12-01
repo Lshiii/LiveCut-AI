@@ -5,7 +5,7 @@ import { editSpans, editToSource, sourceToEdit } from '../src/editTimeline'
 import { SequencePreview, type SequencePreviewState } from '../src/sequencePreview'
 import { topicTime } from '../src/topics'
 import { localOtio } from './demoOtio'
-import { LocalSrtError, localCutParts, maxSrtBytes, parseLocalSrt, type LocalCue } from './localCut'
+import { LocalSrtError, localCaptionTimeMs, localCutParts, localCutSrt, maxSrtBytes, parseLocalSrt, type LocalCue } from './localCut'
 import './preview.css'
 import './local-cut.css'
 
@@ -22,9 +22,10 @@ const copy = {
     SRT_TOO_LARGE: 'SRT 字幕不能超过 1 MiB。', SRT_EMPTY: 'SRT 文件中没有字幕条目。',
     SRT_TOO_MANY_CUES: 'SRT 字幕不能超过 3,000 条。',
     badCue: (block: number) => `第 ${block} 个字幕条目的格式或时间不正确。`,
-    monitor: '原片监看', chooseVideo: '选择 MP4 后可以预览原片。', source: '原片',
+    monitor: '视频监看', chooseVideo: '选择 MP4 后可以预览原片。', source: '原片', cut: '成片',
     playSource: '播放原片', pauseSource: '暂停原片', sourcePosition: '原片播放位置',
     playCut: '预览成片', pauseCut: '暂停成片', failedPlayback: '暂时无法播放，请调整播放位置后重试。',
+    showSubtitles: '显示字幕',
     transcript: '原片字幕', search: '搜索字幕', noMatches: '没有匹配的字幕。',
     chooseSrt: '选择 SRT 后可以按字幕定位和选段。', needVideo: '选择 MP4 后可以定位和保留字幕。',
     count: (kept: number, total: number) => `保留 ${kept} / ${total} 条`,
@@ -37,8 +38,10 @@ const copy = {
     previewLimit: '每轮最多连续预览 12 段。暂停在分组边界后，再次点「预览成片」可继续。',
     more: '这组预览结束。再次点「预览成片」可继续。', finished: '成片预览结束。',
     audio: '保留音频', download: '下载 OTIO', defaultTimeline: '本地剪辑时间线',
+    downloadSrt: '下载成片 SRT', srtHandoff: '成片 SRT 使用剪辑后的时间轴。',
     handoff: '将时间线与原 MP4 放在同一目录，在支持 OpenTimelineIO 的剪辑器中打开。如需重新链接，选择原 MP4。',
     downloaded: '已发起 OTIO 下载。', failedDownload: '时间线生成失败，请核对原片名称和所选区间。',
+    downloadedSrt: '已发起成片 SRT 下载。', failedSrtDownload: '成片 SRT 生成失败，请检查所选字幕。',
   },
   en: {
     local: 'Local editing', title: 'Cut your own video', language: 'Display language', back: 'Back to sample',
@@ -52,9 +55,10 @@ const copy = {
     SRT_TOO_LARGE: 'The SRT file must be 1 MiB or smaller.', SRT_EMPTY: 'The SRT file has no subtitle cues.',
     SRT_TOO_MANY_CUES: 'The SRT file must contain at most 3,000 subtitle cues.',
     badCue: (block: number) => `Subtitle block ${block} has an invalid format or time range.`,
-    monitor: 'Video monitor', chooseVideo: 'Choose an MP4 to preview it here.', source: 'Source',
+    monitor: 'Video monitor', chooseVideo: 'Choose an MP4 to preview it here.', source: 'Source', cut: 'Cut',
     playSource: 'Play source', pauseSource: 'Pause source', sourcePosition: 'Source playback position',
     playCut: 'Preview cut', pauseCut: 'Pause cut', failedPlayback: 'Playback failed. Seek to another position and try again.',
+    showSubtitles: 'Show subtitles',
     transcript: 'Source subtitles', search: 'Search subtitles', noMatches: 'No matching subtitles.',
     chooseSrt: 'Choose an SRT to seek and select by subtitle.', needVideo: 'Choose an MP4 to seek and keep subtitles.',
     count: (kept: number, total: number) => `Kept ${kept} of ${total}`,
@@ -67,8 +71,10 @@ const copy = {
     previewLimit: 'Preview plays up to 12 segments at a time. Select Preview cut again at a group boundary to continue.',
     more: 'This preview group ended. Select Preview cut again to continue.', finished: 'Cut preview finished.',
     audio: 'Keep audio', download: 'Download OTIO', defaultTimeline: 'Local cut timeline',
+    downloadSrt: 'Download cut SRT', srtHandoff: 'The cut SRT follows the edited timeline.',
     handoff: 'Put the timeline beside the original MP4 and open it in an editor that supports OpenTimelineIO. Relink the MP4 if prompted.',
     downloaded: 'OTIO download requested.', failedDownload: 'The timeline could not be generated. Check the source filename and selected intervals.',
+    downloadedSrt: 'Cut SRT download requested.', failedSrtDownload: 'The cut SRT could not be generated. Check the selected subtitles.',
   },
 }
 
@@ -76,6 +82,7 @@ type Locale = keyof typeof copy
 type SrtIssue = { code: LocalSrtError['code'] | 'SRT_WRONG_TYPE' | 'SRT_READ_ERROR'; block?: number }
 type Media = { filename: string; url: string }
 type Subtitles = { filename: string; cues: readonly LocalCue[] }
+type MonitorMode = 'source' | 'cut'
 const requestedLocale = new URL(location.href).searchParams.get('lang')
 const locale = ref<Locale>(requestedLocale === 'en' || requestedLocale === 'zh-CN'
   ? requestedLocale : /^zh(?:-|$)/i.test(navigator.language) ? 'zh-CN' : 'en')
@@ -95,11 +102,15 @@ let fileRead = 0
 
 const player = ref<HTMLVideoElement | null>(null)
 const durationMs = ref(0), sourceMs = ref(0), sourceAspect = ref(0)
+const captionMs = ref(0)
+const monitorMode = ref<MonitorMode>('source')
+const showSubtitles = ref(false)
+let captionFrame: number | null = null
 const sourcePlaying = ref(false)
 const sequence = shallowRef<SequencePreviewState | null>(null)
 const playbackIssue = ref(false)
 const previewStatus = ref<'more' | 'finished' | null>(null)
-const exportStatus = ref<'downloaded' | 'failedDownload' | null>(null)
+const exportStatus = ref<'downloaded' | 'failedDownload' | 'downloadedSrt' | 'failedSrtDownload' | null>(null)
 const includeAudio = ref(true)
 let playAttempt = 0
 let editStart = 0, editEnd = 0
@@ -117,7 +128,13 @@ const positionMs = computed(() => finishedAt.value ?? (sequence.value
 const outsideCount = computed(() => ready.value ? cues.value.filter(cue => cue.start_ms >= durationMs.value).length : 0)
 const clippedCount = computed(() => ready.value
   ? cues.value.filter(cue => cue.start_ms < durationMs.value && cue.end_ms > durationMs.value).length : 0)
-const activeCue = computed(() => cues.value.find(cue => cue.start_ms <= sourceMs.value && sourceMs.value < cue.end_ms)?.id)
+const currentCues = computed<readonly LocalCue[]>((previous = []) => {
+  const at = captionMs.value
+  const current = ready.value && at < durationMs.value ? cues.value.filter(cue =>
+    cue.start_ms <= at && at < cue.end_ms && (monitorMode.value === 'source' || kept.value.has(cue.id))) : []
+  return current.length === previous.length && current.every((cue, index) => cue === previous[index]) ? previous : current
+})
+const activeCue = computed(() => currentCues.value[0]?.id)
 const query = ref(''), page = ref(0)
 const cueList = ref<HTMLOListElement | null>(null)
 const pageSize = 12
@@ -142,6 +159,10 @@ watch(includeAudio, value => {
   if (sequence.value && player.value) player.value.muted = !value
   exportStatus.value = null
 })
+watch(showSubtitles, value => {
+  if (value) scheduleCaptionFrame()
+  else cancelCaptionFrame()
+})
 watch(locale, lang => {
   document.documentElement.lang = lang
   document.title = 'LiveCut AI · ' + copy[lang].local
@@ -161,6 +182,7 @@ function selectedFile(event: Event) {
   return file
 }
 function stopPlayback() {
+  cancelCaptionFrame()
   playAttempt++
   preview.cancel()
   player.value?.pause()
@@ -176,7 +198,8 @@ function removeVideo() {
   }
   if (media.value) URL.revokeObjectURL(media.value.url)
   media.value = null
-  durationMs.value = sourceMs.value = sourceAspect.value = 0
+  durationMs.value = sourceMs.value = sourceAspect.value = captionMs.value = 0
+  monitorMode.value = 'source'
   kept.value = new Set()
   playbackIssue.value = false
   exportStatus.value = null
@@ -217,6 +240,8 @@ async function chooseSrt(event: Event) {
     const parsed = parseLocalSrt(text)
     stopPlayback()
     subtitles.value = { filename: file.name, cues: parsed }
+    showSubtitles.value = true
+    monitorMode.value = 'source'
     kept.value = new Set()
     query.value = ''
     page.value = 0
@@ -252,7 +277,28 @@ function videoFailed(event: Event) {
 }
 function readPosition(video: HTMLVideoElement) {
   sourceMs.value = Math.max(0, Math.min(durationMs.value, Math.round(video.currentTime * 1000)))
+  readCaptionPosition(video)
   sourcePlaying.value = !video.paused && !video.ended
+}
+function readCaptionPosition(video: HTMLVideoElement) {
+  captionMs.value = localCaptionTimeMs(video.currentTime)
+}
+function captionTick() {
+  captionFrame = null
+  const video = player.value
+  if (!video || !showSubtitles.value || video.paused || video.ended) return
+  readCaptionPosition(video)
+  scheduleCaptionFrame()
+}
+function scheduleCaptionFrame() {
+  const video = player.value
+  if (captionFrame === null && showSubtitles.value && video && !video.paused && !video.ended) {
+    captionFrame = window.requestAnimationFrame(captionTick)
+  }
+}
+function cancelCaptionFrame() {
+  if (captionFrame !== null) window.cancelAnimationFrame(captionFrame)
+  captionFrame = null
 }
 function onMedia(event: Event) {
   const video = currentMedia(event)
@@ -265,11 +311,13 @@ function onMedia(event: Event) {
     default: preview.timeUpdate(video)
   }
   readPosition(video)
+  scheduleCaptionFrame()
 }
-function seekSource(ms: number) {
+function seekSource(ms: number, mode: MonitorMode = 'source') {
   const video = player.value
   if (!video || !ready.value) return
   stopPlayback()
+  monitorMode.value = mode
   playbackIssue.value = false
   try {
     video.currentTime = Math.max(0, Math.min(durationMs.value, ms)) / 1000
@@ -279,7 +327,7 @@ function seekSource(ms: number) {
 function seekCut(ms: number) {
   const position = editToSource(parts.value, ms)
   if (!position) return
-  seekSource(position.sourceMs)
+  seekSource(position.sourceMs, 'cut')
   if (!playbackIssue.value && ms === total.value) finishedAt.value = ms
 }
 function seekCue(cue: LocalCue) {
@@ -291,6 +339,7 @@ async function playSource() {
   if (!video || !ready.value) return
   if (sourcePlaying.value && !sequence.value) { stopPlayback(); return }
   stopPlayback()
+  monitorMode.value = 'source'
   video.muted = false
   playbackIssue.value = false
   const attempt = playAttempt
@@ -312,6 +361,7 @@ function playCut() {
   playAttempt++
   editStart = start
   editEnd = spans.value[position.partIndex + group.length - 1]!.editEndMs
+  monitorMode.value = 'cut'
   finishedAt.value = null
   previewStatus.value = null
   playbackIssue.value = false
@@ -330,21 +380,36 @@ function toggleCue(cue: LocalCue, event: Event) {
   kept.value = next
   exportStatus.value = null
 }
+function downloadFile(text: string, filename: string, type: string) {
+  const url = URL.createObjectURL(new Blob([text], { type }))
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.append(link)
+  try { link.click() } finally { link.remove() }
+}
 function downloadOtio() {
   if (!media.value || !total.value) return
   try {
     const { filename } = media.value
     const title = filename.slice(0, -4).trim() || t.value.defaultTimeline
     const json = localOtio(parts.value, title, { filename, durationMs: durationMs.value, includeAudio: includeAudio.value })
-    const url = URL.createObjectURL(new Blob([json], { type: 'application/json;charset=utf-8' }))
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = 'livecut-timeline.otio'
-    document.body.append(link)
-    try { link.click() } finally { link.remove() }
+    downloadFile(json, 'livecut-timeline.otio', 'application/json;charset=utf-8')
     exportStatus.value = 'downloaded'
   } catch { exportStatus.value = 'failedDownload' }
+}
+function downloadSrt() {
+  if (!total.value) return
+  try {
+    const srt = localCutSrt(cues.value, kept.value, durationMs.value)
+    if (!srt) {
+      exportStatus.value = 'failedSrtDownload'
+      return
+    }
+    downloadFile(srt, 'livecut-subtitles.srt', 'application/x-subrip;charset=utf-8')
+    exportStatus.value = 'downloadedSrt'
+  } catch { exportStatus.value = 'failedSrtDownload' }
 }
 onBeforeUnmount(() => {
   fileRead++
@@ -403,12 +468,15 @@ onBeforeUnmount(() => {
 
       <div class="local-workbench">
         <section class="preview-panel preview-watch" aria-labelledby="local-monitor-heading">
-          <header class="preview-panel-heading"><h2 id="local-monitor-heading">{{ t.monitor }}</h2><span class="preview-current-mode">{{ sequence ? t.playCut : t.source }}</span></header>
+          <header class="preview-panel-heading"><h2 id="local-monitor-heading">{{ t.monitor }}</h2><span class="preview-current-mode">{{ t[monitorMode] }}</span></header>
           <div class="preview-monitor local-monitor">
             <video v-if="media" :key="media.url" ref="player" :src="media.url" :aria-label="t.monitor" preload="metadata" playsinline
               @loadedmetadata="videoMetadata" @error="videoFailed" @timeupdate="onMedia" @playing="onMedia"
               @seeking="onMedia" @seeked="onMedia" @pause="onMedia" @ended="onMedia" />
             <p v-else>{{ t.chooseVideo }}</p>
+            <div v-if="showSubtitles && currentCues.length" class="local-captions" aria-hidden="true">
+              <span v-for="cue in currentCues" :key="cue.id" class="local-caption-line">{{ cue.text }}</span>
+            </div>
           </div>
           <div class="local-source-control">
             <input type="range" min="0" :max="durationMs" step="1" :value="sourceMs" :disabled="!ready"
@@ -419,6 +487,7 @@ onBeforeUnmount(() => {
           <div class="preview-transport local-transport">
             <button type="button" class="preview-button preview-primary" :disabled="!ready || !total" @click="playCut">{{ sequence ? t.pauseCut : t.playCut }}</button>
             <button type="button" class="preview-button" :disabled="!ready" @click="playSource">{{ sourcePlaying && !sequence ? t.pauseSource : t.playSource }}</button>
+            <label class="local-option"><input v-model="showSubtitles" type="checkbox" :disabled="!subtitles">{{ t.showSubtitles }}</label>
           </div>
           <p v-if="playbackIssue" class="local-playback-error local-error" role="alert">{{ t.failedPlayback }}</p>
         </section>
@@ -467,10 +536,14 @@ onBeforeUnmount(() => {
           <div class="preview-handoff">
             <div class="preview-handoff-copy">
               <p id="local-handoff-instructions">{{ t.handoff }}</p>
-              <p v-if="exportStatus" class="preview-handoff-status" :data-error="exportStatus === 'failedDownload'" role="status">{{ t[exportStatus] }}</p>
+              <p id="local-srt-handoff">{{ t.srtHandoff }}</p>
+              <p v-if="exportStatus" class="preview-handoff-status" :data-error="exportStatus === 'failedDownload' || exportStatus === 'failedSrtDownload'"
+                role="status">{{ t[exportStatus] }}</p>
             </div>
             <div class="local-export">
-              <label><input v-model="includeAudio" type="checkbox">{{ t.audio }}</label>
+              <label class="local-option"><input v-model="includeAudio" type="checkbox">{{ t.audio }}</label>
+              <button type="button" class="preview-button" :disabled="!total"
+                aria-describedby="local-srt-handoff" @click="downloadSrt">{{ t.downloadSrt }}</button>
               <button type="button" class="preview-button preview-primary" :disabled="!total"
                 aria-describedby="local-handoff-instructions" @click="downloadOtio">{{ t.download }}</button>
             </div>

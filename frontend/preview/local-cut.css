@@ -49,9 +49,33 @@
   gap: 12px;
   align-items: start;
 }
-.local-monitor { padding: 0; max-height: 420px; }
+.local-monitor { position: relative; padding: 0; max-height: 420px; }
 .local-monitor > p { padding: 12px; color: #dcebe4; text-align: center; }
 .local-monitor video { max-height: 420px; }
+.local-captions {
+  position: absolute;
+  inset-inline: max(8px, 5%);
+  bottom: max(8px, 4%);
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  max-height: 60%;
+  overflow: hidden;
+  pointer-events: none;
+}
+.local-caption-line {
+  max-width: 100%;
+  padding: 3px 7px;
+  border-radius: 3px;
+  background: #07110eea;
+  color: #fff;
+  font-size: clamp(12px, 1.35vw, 20px);
+  line-height: 1.3;
+  font-weight: 650;
+  text-align: center;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .local-source-control {
   display: flex;
   align-items: center;
@@ -95,8 +119,9 @@
 .local-pager .preview-button { padding-inline: 8px; }
 .local-preview-note { margin-top: 7px; color: var(--preview-muted); font-size: 12px; }
 .local-export { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
-.local-export label { display: inline-flex; align-items: center; gap: 6px; font-weight: 650; cursor: pointer; }
-.local-export input { width: 17px; height: 17px; margin: 0; accent-color: var(--preview-green); }
+.local-option { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; font-weight: 650; cursor: pointer; }
+.local-option input { width: 17px; height: 17px; margin: 0; accent-color: var(--preview-green); }
+.local-option:has(input:disabled) { cursor: default; color: var(--preview-muted); }
 
 @media (max-width: 700px) {
   .local-workbench {

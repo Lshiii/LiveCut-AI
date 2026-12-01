@@ -29,9 +29,9 @@ Click **Download timeline ZIP** below the cut timeline to export your current ed
 
 ### Edit your own MP4 with subtitles in the browser
 
-Choose a browser-playable MP4 and a UTF-8 SRT file up to 1 MiB. Search the captions, seek to the original footage, keep the lines you want, and preview the joined cut. Your media and captions stay in the browser. [Open the browser subtitle editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en)
+Choose a browser-playable MP4 and a UTF-8 SRT file up to 1 MiB. Search the captions, seek to the original footage, keep the lines you want, and preview the joined cut with subtitles. Your media and captions stay in the browser. [Open the browser subtitle editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en)
 
-Download the OTIO file and keep it beside the original MP4. Open it in an editor that supports OpenTimelineIO and relink the MP4 if prompted. The full workbench provides automatic transcription, natural-language clip search, and MP4 rendering. [Set up the full workbench](docs/quickstart.en.md)
+Download the OTIO file and keep it beside the original MP4. Open it in an editor that supports OpenTimelineIO and relink the MP4 if prompted. **Download cut SRT** puts the kept captions on the edited timeline so you can import the subtitles alongside it. The full workbench provides automatic transcription, natural-language clip search, and MP4 rendering. [Set up the full workbench](docs/quickstart.en.md)
 
 ### Run with Docker
 

@@ -1,6 +1,13 @@
+import { editSpans } from '../src/editTimeline.ts'
 import type { SequencePreviewPart } from '../src/sequencePreview.ts'
 
 export type LocalCue = { id: number; start_ms: number; end_ms: number; text: string }
+
+/** Allow for media clocks that truncate by one microsecond after an exact seek. */
+export function localCaptionTimeMs(seconds: number): number {
+  return Math.floor(seconds * 1000 + 0.0011)
+}
+
 type SrtErrorCode = 'SRT_TOO_LARGE' | 'SRT_EMPTY' | 'SRT_TOO_MANY_CUES' | 'SRT_INVALID_CUE'
 
 export const maxSrtBytes = 1024 * 1024
@@ -58,21 +65,52 @@ export function parseLocalSrt(text: string): LocalCue[] {
   }).sort((left, right) => left.start_ms - right.start_ms || left.id - right.id)
 }
 
-/** The editor plays selected subtitle intervals as their union on the original media clock. */
-export function localCutParts(cues: readonly LocalCue[], kept: ReadonlySet<number>, durationMs: number): SequencePreviewPart[] {
+function selectedCues(cues: readonly LocalCue[], kept: ReadonlySet<number>, durationMs: number): LocalCue[] {
   if (!Number.isSafeInteger(durationMs) || durationMs <= 0) return []
-
-  const selected = cues
+  return cues
     .filter(cue => kept.has(cue.id) && Number.isSafeInteger(cue.start_ms) && Number.isSafeInteger(cue.end_ms))
-    .map(cue => ({ start_ms: Math.max(0, cue.start_ms), end_ms: Math.min(durationMs, cue.end_ms) }))
-    .filter(part => part.start_ms < part.end_ms)
-    .sort((left, right) => left.start_ms - right.start_ms)
+    .map(cue => ({ ...cue, start_ms: Math.max(0, cue.start_ms), end_ms: Math.min(durationMs, cue.end_ms) }))
+    .filter(cue => cue.start_ms < cue.end_ms)
+    .sort((left, right) => left.start_ms - right.start_ms || left.id - right.id)
+}
 
+function mergeRanges(selected: readonly SequencePreviewPart[]): SequencePreviewPart[] {
   const parts: SequencePreviewPart[] = []
-  for (const part of selected) {
+  for (const { start_ms, end_ms } of selected) {
     const last = parts.at(-1)
-    if (last && part.start_ms <= last.end_ms) last.end_ms = Math.max(last.end_ms, part.end_ms)
-    else parts.push(part)
+    if (last && start_ms <= last.end_ms) last.end_ms = Math.max(last.end_ms, end_ms)
+    else parts.push({ start_ms, end_ms })
   }
   return parts
+}
+
+/** The editor plays selected subtitle intervals as their union on the original media clock. */
+export function localCutParts(cues: readonly LocalCue[], kept: ReadonlySet<number>, durationMs: number): SequencePreviewPart[] {
+  return mergeRanges(selectedCues(cues, kept, durationMs))
+}
+
+function srtTimestamp(ms: number): string {
+  const millis = ms % 1000
+  const seconds = (ms - millis) / 1000
+  const clock = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+    .map(unit => String(unit).padStart(2, '0')).join(':')
+  return clock + ',' + String(millis).padStart(3, '0')
+}
+
+/** Retain individual subtitle cues on the same gapless timeline used by playback. */
+export function localCutSrt(cues: readonly LocalCue[], kept: ReadonlySet<number>, durationMs: number): string {
+  const selected = selectedCues(cues, kept, durationMs)
+  const spans = editSpans(mergeRanges(selected))
+  const blocks: string[] = []
+  let spanIndex = 0
+  for (const cue of selected) {
+    if (!cue.text.trim()) continue
+    // Every cue lies inside one of the merged spans. Both lists are in source order.
+    while (cue.start_ms >= spans[spanIndex]!.end_ms) spanIndex++
+    const span = spans[spanIndex]!
+    const start = span.editStartMs + (cue.start_ms - span.start_ms)
+    const end = span.editStartMs + (cue.end_ms - span.start_ms)
+    blocks.push(`${blocks.length + 1}\n${srtTimestamp(start)} --> ${srtTimestamp(end)}\n${cue.text}\n\n`)
+  }
+  return blocks.join('')
 }

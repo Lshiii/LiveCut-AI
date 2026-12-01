@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { LocalSrtError, localCutParts, maxSrtBytes, maxSrtCues, parseLocalSrt, type LocalCue } from '../../preview/localCut.ts'
+import { LocalSrtError, localCaptionTimeMs, localCutParts, localCutSrt, maxSrtBytes, maxSrtCues, parseLocalSrt, type LocalCue } from '../../preview/localCut.ts'
 import { editSpans } from '../editTimeline.ts'
+
+test('media clock precision preserves an exact subtitle seek without rounding early', () => {
+  assert.equal(localCaptionTimeMs(1.000999), 1001)
+  assert.equal(localCaptionTimeMs(1.000998), 1000)
+  assert.equal(localCaptionTimeMs(1.001), 1001)
+})
 
 test('SRT parsing preserves multilingual multiline text and orders overlapping cues by source time', () => {
   const srt = [
@@ -81,4 +87,45 @@ test('selected cuts are sorted, clipped and merged as a union without changing s
   assert.deepEqual(localCutParts(cues, new Set([6, 8]), 10000), [])
   assert.deepEqual(localCutParts(cues, new Set(), 10000), [])
   for (const invalid of [0, NaN, Infinity, 10000.5]) assert.deepEqual(localCutParts(cues, new Set([1]), invalid), [])
+})
+
+test('retimed SRT follows the three output spans and retains overlapping selected cues separately', () => {
+  const cues: LocalCue[] = [
+    { id: 1, start_ms: 8000, end_ms: 9500, text: 'Clipped tail' },
+    { id: 7, start_ms: 1000, end_ms: 2200, text: '你好\n<i>Opening dialogue</i>' },
+    { id: 9, start_ms: 1600, end_ms: 1700, text: 'Unselected inside kept media' },
+    { id: 12, start_ms: 4900, end_ms: 5100, text: 'Second overlap' },
+    { id: 2, start_ms: 9000, end_ms: 9100, text: 'Outside at video end' },
+    { id: 5, start_ms: 1000, end_ms: 2500, text: 'Same start' },
+    { id: 4, start_ms: 4500, end_ms: 5000, text: 'Second beginning' },
+    { id: 6, start_ms: 3100, end_ms: 4100, text: 'Unselected gap' },
+    { id: 8, start_ms: 2200, end_ms: 3000, text: 'Adjacent opening cue' },
+    { id: 3, start_ms: 3000, end_ms: 3000, text: 'Zero duration' },
+  ]
+  const kept = new Set([1, 2, 3, 4, 5, 7, 8, 12])
+  const duration = 9000
+  const srt = localCutSrt(cues, kept, duration)
+  assert.deepEqual(localCutParts(cues, kept, duration), [
+    { start_ms: 1000, end_ms: 3000 }, { start_ms: 4500, end_ms: 5100 }, { start_ms: 8000, end_ms: 9000 },
+  ])
+  assert.deepEqual(srt.match(/^\d+$/gm), ['1', '2', '3', '4', '5', '6'])
+  assert.deepEqual(parseLocalSrt(srt), [
+    { id: 1, start_ms: 0, end_ms: 1500, text: 'Same start' },
+    { id: 2, start_ms: 0, end_ms: 1200, text: '你好\n<i>Opening dialogue</i>' },
+    { id: 3, start_ms: 1200, end_ms: 2000, text: 'Adjacent opening cue' },
+    { id: 4, start_ms: 2000, end_ms: 2500, text: 'Second beginning' },
+    { id: 5, start_ms: 2400, end_ms: 2600, text: 'Second overlap' },
+    { id: 6, start_ms: 2600, end_ms: 3600, text: 'Clipped tail' },
+  ])
+  assert.doesNotMatch(srt, /Unselected|Outside|Zero duration/)
+})
+
+test('retimed SRT formats standard timestamps and omits empty or unavailable selections', () => {
+  const cues = [{ id: 1, start_ms: 1, end_ms: 3723005, text: 'A long passage' }]
+  assert.equal(localCutSrt(cues, new Set([1]), 3723005),
+    '1\n00:00:00,000 --> 01:02:03,004\nA long passage\n\n')
+  assert.equal(localCutSrt(cues, new Set(), 3723005), '')
+  assert.equal(localCutSrt(cues, new Set([1]), 1), '')
+  assert.equal(localCutSrt(cues, new Set([1]), Number.NaN), '')
+  assert.equal(localCutSrt([{ ...cues[0]!, text: ' \t' }], new Set([1]), 3723005), '')
 })
