@@ -5,8 +5,36 @@ import { topicTime } from './topics'
 import FrameStrip from './FrameStrip.vue'
 import type { SequencePreviewPart } from './sequencePreview'
 
-const props = defineProps<{ parts: readonly SequencePreviewPart[]; positionMs: number | null; disabled?: boolean; videoUrl?: string; sourceAspect?: number }>()
+const props = withDefaults(defineProps<{
+  parts: readonly SequencePreviewPart[]
+  positionMs: number | null
+  disabled?: boolean
+  videoUrl?: string
+  sourceAspect?: number
+  locale?: 'zh-CN' | 'en'
+}>(), { locale: 'zh-CN' })
 const emit = defineEmits<{ seek: [editMs: number] }>()
+const labels = {
+  'zh-CN': {
+    timeline: '成片时间轴', cut: '成片', source: '原片', outside: '原片位置在保留区间外', slider: '成片播放位置',
+    position: (cut: string, source: string) => `成片 ${cut}，原片 ${source}`,
+    part: (number: number) => `第 ${number} 段`,
+    parts: '保留段', jump: '定位保留段', choose: '选择',
+    zoom: '时间轴缩放', zoomOut: '缩小时间轴', zoomIn: '放大时间轴', reset: '显示全片',
+    pan: '移动时间轴视窗', previous: '前一时间窗口', next: '后一时间窗口',
+    hint: '拖动定位 · ← → 微调 1 毫秒，按住 Shift 调整 100 毫秒',
+  },
+  en: {
+    timeline: 'Cut timeline', cut: 'Cut', source: 'Source', outside: 'Source position is outside the retained segments',
+    slider: 'Cut playback position', position: (cut: string, source: string) => `Cut ${cut}, source ${source}`,
+    part: (number: number) => `Segment ${number}`,
+    parts: 'Retained segments', jump: 'Jump to retained segment', choose: 'Choose',
+    zoom: 'Timeline zoom', zoomOut: 'Zoom out', zoomIn: 'Zoom in', reset: 'Show full cut',
+    pan: 'Move timeline window', previous: 'Previous time window', next: 'Next time window',
+    hint: 'Drag to seek · Arrow keys move 1 ms. Hold Shift for 100 ms.',
+  },
+}
+const copy = computed(() => labels[props.locale])
 const track = ref<HTMLElement | null>(null), hintId = useId()
 const spans = computed(() => editSpans(props.parts))
 const total = computed(() => spans.value.at(-1)?.editEndMs ?? 0)
@@ -109,43 +137,43 @@ onBeforeUnmount(release)
 </script>
 
 <template>
-  <section v-if="total" class="cut-scrubber" aria-label="成片时间轴">
+  <section v-if="total" class="cut-scrubber" :lang="locale" :aria-label="copy.timeline">
     <div class="scrub-head">
-      <div class="scrub-time"><strong>成片</strong> <output aria-live="off">{{ position === null ? '—' : topicTime(position) }}</output>
+      <div class="scrub-time"><strong>{{ copy.cut }}</strong> <output aria-live="off">{{ position === null ? '—' : topicTime(position) }}</output>
         <small>/ {{ topicTime(total) }}</small></div>
-      <small v-if="current" class="scrub-source">原片 {{ topicTime(current.sourceMs) }}</small>
-      <small v-else class="scrub-source">原片位置在保留区间外</small>
+      <small v-if="current" class="scrub-source">{{ copy.source }} {{ topicTime(current.sourceMs) }}</small>
+      <small v-else class="scrub-source">{{ copy.outside }}</small>
     </div>
     <div class="scrub-scale" aria-hidden="true"><span>{{ topicTime(start) }}</span>
       <span v-if="windowMs > 1">{{ topicTime(start + Math.round(windowMs / 2)) }}</span><span>{{ topicTime(end) }}</span></div>
-    <div ref="track" class="scrub-track" :class="{ 'has-frames': !!videoUrl }" role="slider" aria-label="成片播放位置" aria-orientation="horizontal"
+    <div ref="track" class="scrub-track" :class="{ 'has-frames': !!videoUrl }" role="slider" :aria-label="copy.slider" aria-orientation="horizontal"
       :tabindex="disabled ? -1 : 0" :aria-disabled="!!disabled" :aria-valuemin="0" :aria-valuemax="total"
-      :aria-valuenow="position ?? start" :aria-valuetext="current ? '成片 ' + topicTime(position!) + '，原片 ' + topicTime(current.sourceMs) : '原片位置在保留区间外'"
+      :aria-valuenow="position ?? start" :aria-valuetext="current ? copy.position(topicTime(position!), topicTime(current.sourceMs)) : copy.outside"
       :aria-describedby="hintId" @keydown="keydown" @pointerdown="begin" @pointermove="dragTo" @pointerup="finish"
       @pointercancel="finish" @lostpointercapture="finish">
       <FrameStrip v-if="videoUrl" :url="videoUrl" :source-aspect="sourceAspect ?? 0" :parts="parts" :from-ms="start" :to-ms="end" />
       <span v-for="part in viewportSegments" :key="part.index" aria-hidden="true" class="scrub-segment"
         :class="{ alternate: part.index % 2, current: current?.partIndex === part.index }"
-        :style="{ left: part.left + '%', width: part.width + '%' }"><span v-if="part.width >= 13">第 {{ part.index + 1 }} 段</span></span>
+        :style="{ left: part.left + '%', width: part.width + '%' }"><span v-if="part.width >= 13">{{ copy.part(part.index + 1) }}</span></span>
       <i v-if="cursorVisible" aria-hidden="true" class="scrub-cursor" :style="{ left: percent(position!) + '%' }"></i>
     </div>
     <div class="scrub-tools">
-      <label v-if="spans.length > 1">保留段
-        <select aria-label="定位保留段" :value="current?.partIndex ?? ''" :disabled="disabled" @change="selectPart">
-          <option v-if="!current" value="" disabled>选择</option>
-          <option v-for="part in spans" :key="part.partIndex" :value="part.partIndex">第 {{ part.partIndex + 1 }} 段</option>
+      <label v-if="spans.length > 1">{{ copy.parts }}
+        <select :aria-label="copy.jump" :value="current?.partIndex ?? ''" :disabled="disabled" @change="selectPart">
+          <option v-if="!current" value="" disabled>{{ copy.choose }}</option>
+          <option v-for="part in spans" :key="part.partIndex" :value="part.partIndex">{{ copy.part(part.partIndex + 1) }}</option>
         </select></label>
-      <div v-if="maxLevel" class="scrub-zoom" role="group" aria-label="时间轴缩放">
-        <button type="button" aria-label="缩小时间轴" title="缩小时间轴" :disabled="disabled || !zoomLevel" @click="zoom(zoomLevel - 1)">−</button>
-        <button type="button" aria-label="放大时间轴" title="放大时间轴" :disabled="disabled || zoomLevel >= maxLevel" @click="zoom(zoomLevel + 1)">＋</button>
-        <button v-if="zoomLevel" type="button" :disabled="disabled" @click="zoom(0)">显示全片</button>
+      <div v-if="maxLevel" class="scrub-zoom" role="group" :aria-label="copy.zoom">
+        <button type="button" :aria-label="copy.zoomOut" :title="copy.zoomOut" :disabled="disabled || !zoomLevel" @click="zoom(zoomLevel - 1)">−</button>
+        <button type="button" :aria-label="copy.zoomIn" :title="copy.zoomIn" :disabled="disabled || zoomLevel >= maxLevel" @click="zoom(zoomLevel + 1)">＋</button>
+        <button v-if="zoomLevel" type="button" :disabled="disabled" @click="zoom(0)">{{ copy.reset }}</button>
       </div>
-      <div v-if="zoomLevel" class="scrub-pan" role="group" aria-label="移动时间轴视窗">
-        <button type="button" aria-label="前一时间窗口" title="前一时间窗口" :disabled="disabled || !start" @click="moveWindow(start - windowMs)">‹</button>
-        <button type="button" aria-label="后一时间窗口" title="后一时间窗口" :disabled="disabled || end === total" @click="moveWindow(start + windowMs)">›</button>
+      <div v-if="zoomLevel" class="scrub-pan" role="group" :aria-label="copy.pan">
+        <button type="button" :aria-label="copy.previous" :title="copy.previous" :disabled="disabled || !start" @click="moveWindow(start - windowMs)">‹</button>
+        <button type="button" :aria-label="copy.next" :title="copy.next" :disabled="disabled || end === total" @click="moveWindow(start + windowMs)">›</button>
       </div>
     </div>
-    <small :id="hintId" class="scrub-hint">拖动定位 · ← → 微调 1 毫秒，按住 Shift 调整 100 毫秒</small>
+    <small :id="hintId" class="scrub-hint">{{ copy.hint }}</small>
   </section>
 </template>
 

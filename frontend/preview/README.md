@@ -1,6 +1,8 @@
 # LiveCut AI 浏览器试剪
 
-试用页共用工作台的成片时间轴、区间映射和连续预览逻辑。候选、复核和台词来自固定合成样例。编辑保存在当前页面内存中，刷新会恢复样例。实际 FFmpeg 导出见[免模型密钥演示](../../README.md#免模型密钥演示)。
+试用页共用工作台的成片时间轴、区间映射和连续预览逻辑。候选、复核和台词来自固定合成样例。编辑保存在当前页面内存中，刷新会恢复链接指定的样例。实际 FFmpeg 导出见[免模型密钥演示](../../README.md#免模型密钥演示)。
+
+分享链接显式携带语言和示例候选，如 [英文版复核分歧样例](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short)。语言可选 `zh-CN` 或 `en`，候选可选 `short` 或 `complete`。页面内切换语言会保留当前编辑。
 
 从仓库根目录构建和预览。第二条命令构建独立页面，第三条用和 GitHub Pages 一样的子路径来浏览。
 
@@ -10,7 +12,7 @@ npm --prefix frontend run build:demo
 npm --prefix frontend run serve:demo -- --base /LiveCut-AI/
 ```
 
-打开终端打印的本机地址。构建输出在 `frontend/preview/dist`。Pages 构建仅上传这个目录，包含前端静态文件、合成课程和打包依赖的许可声明。
+打开终端打印的本机地址。构建输出在 `frontend/preview/dist`。Pages 构建仅上传这个目录，包含前端静态文件、合成课程、分享预览图和打包依赖的许可声明。分享图取自英文工作台在 **13.500 秒**的实际界面。
 
 ## 重建素材
 

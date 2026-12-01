@@ -1,6 +1,6 @@
 # LiveCut AI
 
-[**在线试剪**](https://lshiii.github.io/LiveCut-AI/) · [Docker 演示](#用-docker-启动) · [试用自己的视频](#本地启动) · [使用指南](#图文使用指南) · [English](README.en.md) · [反馈与贡献](CONTRIBUTING.md)
+[**在线试剪**](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short) · [Docker 演示](#用-docker-启动) · [试用自己的视频](#本地启动) · [使用指南](#图文使用指南) · [English](README.en.md) · [反馈与贡献](CONTRIBUTING.md)
 
 **用一句话从长视频找片段，沿原句核对剪辑理由，再导出成片。**
 
@@ -89,7 +89,7 @@ flowchart LR
 
 ### 在线试剪
 
-直接打开[在线试剪](https://lshiii.github.io/LiveCut-AI/)。点击候选漏掉的原句跳到 **13.500 秒**，将这句保留后，成片由 **9 秒**变为 **14 秒**。可以拖动时间轴或播放拼接后的区间。页面用固定合成素材和预设候选，操作在浏览器内完成。实际 MP4 导出可用下面的 Docker 演示。
+直接打开[在线试剪](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short)。点击候选漏掉的原句跳到 **13.500 秒**，将这句保留后，成片由 **9 秒**变为 **14 秒**。可以拖动时间轴或播放拼接后的区间。页面支持中英文切换和分享当前示例候选。实际 MP4 导出可用下面的 Docker 演示。
 
 ### 用 Docker 启动
 

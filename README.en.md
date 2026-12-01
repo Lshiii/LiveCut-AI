@@ -1,6 +1,6 @@
 # LiveCut AI
 
-[**Try in your browser**](https://lshiii.github.io/LiveCut-AI/) · [Docker demo](#run-with-docker) · [Use your own video](README.md#本地启动) · [简体中文](README.md) · [Report a problem](https://github.com/Lshiii/LiveCut-AI/issues/new/choose)
+[**Try in your browser**](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [Docker demo](#run-with-docker) · [Use your own video](README.md#本地启动) · [简体中文](README.md) · [Report a problem](https://github.com/Lshiii/LiveCut-AI/issues/new/choose)
 
 **Find the part of a long video you want to keep, check the quoted evidence, and export the cut.**
 
@@ -8,7 +8,7 @@ LiveCut AI is a local workbench for lectures, interviews, and livestream recordi
 
 ![Work through a missed prerequisite, seek to its evidence at 15 seconds, and export the approved clip](docs/images/readme/43-evidence-review-demo.gif)
 
-The recording comes from the [Docker demo](#run-with-docker) with a synthetic caching lesson and scripted ASR and model responses. The workbench, video seeking, confirmation, and MP4 export are real. The current workbench interface is in Simplified Chinese.
+The recording comes from the [Docker demo](#run-with-docker) with a synthetic caching lesson and scripted ASR and model responses. It uses the Simplified Chinese workbench to seek through the video, confirm a cut, and export an MP4.
 
 ## What you can do
 
@@ -23,7 +23,7 @@ The recording comes from the [Docker demo](#run-with-docker) with a synthetic ca
 
 ### Try in your browser
 
-Open the [browser demo](https://lshiii.github.io/LiveCut-AI/) with no install. Click the **00:13.500** citation to jump to the missing prerequisite, then click **保留这条原句** (keep this sentence). The selected cut grows from 9 to 14 seconds. The lesson has English captions and uses fixed candidates. Try the timeline and joined preview in the browser, or use Docker to render an MP4.
+Open the [English browser demo](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short). Click the **00:13.500** citation, then keep the missing prerequisite to extend the cut from 9 to 14 seconds. You can share either candidate and switch between Chinese and English. The demo uses a synthetic lesson with fixed candidates. Use Docker to render an MP4.
 
 ### Run with Docker
 

@@ -37,7 +37,7 @@ jobs:
           from pathlib import Path
 
           root = Path("preview/dist")
-          required = {"index.html", "THIRD-PARTY-NOTICES.md", "sample/lesson.mp4"}
+          required = {"index.html", "THIRD-PARTY-NOTICES.md", "sample/lesson.mp4", "social-preview.jpg"}
           for name in required:
               assert (root / name).is_file() and (root / name).stat().st_size, name
           allowed = required | {"sample/lesson.jpg"}
