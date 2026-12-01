@@ -46,6 +46,7 @@ def test_comparison_prefers_supported_alternative_and_preserves_evidence(
                 "constraints": {"keep_explanation_complete": True, "exclude": []}}))
         candidates = {row["start_ms"]: row["candidate_id"] for row in text_calls[-1]["visual_candidates"]}
         assert candidates.keys() == {0, 10000}
+        assert text_calls[-1]["visual_candidates"][0]["comparison_partner_ids"] == [candidates[10000]]
         assert text_calls[-1]["visual_source_window"] == {"start_ms": 0, "end_ms": 16000}
         return httpx.Response(200, json=raw({
             "outputs": [output("demo", [("u1", "u1")], ["u1"])],
@@ -93,9 +94,9 @@ def test_comparison_only_accepts_disjoint_known_candidates_for_same_goal(alterna
         "overlap": {"goal_id": "demo", "start_ms": 3000, "end_ms": 8000},
         "foreign": {"goal_id": "other", "start_ms": 9000, "end_ms": 10000},
     }
-    with pytest.raises(SegmentationError, match="ROUGH_CUT_VISUAL_COMPARISON"):
-        _visual_comparison_request({"goal_id": "demo", "candidate_id": "primary",
-                                    "compare_candidate_id": alternative, "question": QUESTION}, candidates)
+    action = {"goal_id": "demo", "candidate_id": "primary", "compare_candidate_id": alternative, "question": QUESTION}
+    primary, second = _visual_comparison_request(action, candidates)
+    assert primary == (candidates["primary"], QUESTION) and second is None
 
 
 def test_only_a_labeled_visual_range_sets_a_hard_source_window():

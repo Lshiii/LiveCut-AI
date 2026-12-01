@@ -127,6 +127,9 @@ _ROUGH_GOAL_SYSTEM_V3 = _ROUGH_GOAL_SYSTEM + """
 goals 只列最终要保留的素材，不列执行、检查或交付动作。“用截图核对”“检查两次变化”由后续 visual_check 执行，不要求视频中有人说出检查要求。
 一项连续演示中的多个状态或变化仍是一个素材目标，完整保留它的先后、次数、对象及范围限定。较早发生的事情若只是定位锚点，不另列为保留目标。
 例如“首次提示消失后，紧接着打开再关闭侧栏的那一次，截图检查开关两次变化”，只列一个带完整先后限定的侧栏演示目标；首次提示和截图检查均不是额外素材。"""
+_ROUGH_GOAL_COMPARISON_SUFFIX = """
+如果用户要比较两段或几段、只保留最合适的一段，候选数量属于检索或核验方式，不是成片素材数量。
+例如“对照两次浏览器演示，只剪实际出现蓝色页面的那段”只产生一个目标，描述期望保留的画面。"""
 _ROUGH_VISUAL_SUFFIX_V3 = """
 先根据原句完成 outputs 草稿。画面条件尚未核对时标记 NEEDS_REVIEW，不要求每个视觉动作都在口播中被描述。
 需要看图时，visual_check 为 {"goal_id":"已有目标ID","candidate_id":"该目标的候选ID","question":"完整的画面核对问题"}；否则为 null 或省略。
@@ -136,13 +139,14 @@ question 最长300个UTF-16单位，保留目标全部视觉谓词、顺序与�
 当一段连续片段必须覆盖两处独立视觉变化时，必须增加 alternate_candidate_ids 字段；没有备选也须给空列表，以启用两组变化的证据检查。例如 {"visual_check":{"goal_id":"panel","candidate_id":"v003","question":"画面中侧栏是否先打开又关闭？","alternate_candidate_ids":[]}}。值为零至两个同目标的其他候选ID，按比较优先顺序排列；程序只做本地变化定位，再对最终一个候选进行一次视觉请求。
 一次变化或静态状态检查不得增加该字段。原句、章节、像素变化定位均不是图像语义证据；未提供图片前不得声称看过画面。离散采样不能证明连续动作或全片首次发生。"""
 _ROUGH_VISUAL_COMPARISON_SUFFIX = """
-同一视觉目标有两处互不重叠、且都满足时间限定的候选，无法用文字分清哪段呈现了用户指定的画面时，
-可以给 visual_check 增加 compare_candidate_id（另一个现有候选ID，同一目标），一次核对两段。
-如果用户明确要对照两个短段，且有两个合格窗口，请使用 compare_candidate_id。红变蓝只有一次变化；红变蓝再变红才有两次变化。
-此时 question 要描述两个短段各自独立可核对的同一个画面条件，每段最多两图。比如核对哪段实际展示蓝色浏览器页面。
-若给出 visual_source_window，它是用户明确指定的画面核验范围。只可在范围内的已列候选取证。
-不能用此字段替代两处连续变化的核验，不能同时给 alternate_candidate_ids，不能跨段拼出一个动作，也不能仅凭两段抽样认定全片首次、末次或次数。
-只有一个合适候选时，仍用普通 visual_check。没有视觉要求时直接使用原句。"""
+先用原句完成 outputs，尚未核对的画面条件标记 NEEDS_REVIEW。截图核验是执行动作。章节、原句和候选排序都不能证明画面内容。
+visual_check 为 null 或一个对象，必须包含已有 goal_id、该目标的 candidate_id 和具体画面 question（最长300个UTF-16单位）。
+- 同一条件要对照两个独立短段时，在 visual_check 里加 compare_candidate_id，从主候选的 comparison_partner_ids 中选一个。例：选择真正显示蓝色页面的那段。整次核对最多四图，两个短段分别判定，不能跨段拼成连续动作。
+- 单个短段内需要核对两次变化时，加 alternate_candidate_ids，列零至两个同目标的备选，请保留完整状态、次序和发生条件。红变蓝仅一次变化，红变蓝再变红才有两次。此字段只让程序在本机挑选一个短段。
+- 只需核对一个短段里的静态条件或一次变化时，不加上述字段。没有视觉要求时省略 visual_check。
+compare_candidate_id 和 alternate_candidate_ids 互斥。用户明确要对照两个短段且有合格对照时，用 compare_candidate_id。
+使用章节和原句判断时间限定。若给出 visual_source_window，只能使用已列的范围内候选。带 parent_candidate_id 的候选已沿原句边界右移起点。定位用的早期演示不能代替用户想保留的后续演示。
+离散抽帧不能判断全片首次、末次或累计次数。输出前确认候选能覆盖 question 的条件。"""
 _VISUAL_SPEECH_CUES = re.compile(
     r"\b(?:see|watch|notice|look(?:s|ing)?|show(?:s|ing)?|appear(?:s|ed|ing)?|turn(?:s|ed|ing)?|"
     r"click(?:s|ed|ing)?|drag(?:s|ged|ging)?|mov(?:e|es|ed|ing)|resiz(?:e|es|ed|ing))\b"
@@ -686,8 +690,21 @@ def _visual_comparison_request(value, candidates):
     alternative = candidates.get(compare_id) if isinstance(compare_id, str) else None
     if (alternative is None or alternative["goal_id"] != primary["goal_id"]
             or not _disjoint_candidates(primary, alternative)):
-        raise _InvalidOutput("ROUGH_CUT_VISUAL_COMPARISON")
+        # An optional, unusable alternative must not discard a valid primary or consume a repair request.
+        return request, None
     return request, alternative
+
+
+def _visual_prompt_candidates(candidates, *, compare):
+    result = []
+    for candidate in candidates.values():
+        record = {key: value for key, value in candidate.items() if key != "utterances"}
+        if compare:
+            partners = [other["candidate_id"] for other in candidates.values()
+                        if other["goal_id"] == candidate["goal_id"] and _disjoint_candidates(candidate, other)]
+            record["comparison_partner_ids"] = partners[:3]
+        result.append(record)
+    return result
 
 
 def _two_visual_changes(scout, candidate):
@@ -1163,9 +1180,11 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                     plan_system += _ROUGH_DURATION_SUFFIX
                 if visual:
                     goal_system += "\n用户语言与章节使用的语言不同时，至少给出一条与原片同语言的简短查询。"
-                    plan_system += _ROUGH_VISUAL_SUFFIX_V3 if guided else _ROUGH_VISUAL_SUFFIX
                     if comparison_enabled:
+                        goal_system += _ROUGH_GOAL_COMPARISON_SUFFIX
                         plan_system += _ROUGH_VISUAL_COMPARISON_SUFFIX
+                    else:
+                        plan_system += _ROUGH_VISUAL_SUFFIX_V3 if guided else _ROUGH_VISUAL_SUFFIX
             elif montage:
                 goal_system += ("\n用户明确要求一条合辑。每项素材分别列一个检索目标，最终由程序合并。"
                                 "保留每项自己的位置限定，例如开头。为模型名称尝试不同的短查询，"
@@ -1281,8 +1300,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                 payload = {"instruction": instruction, "goals": demand["goals"], "constraints": demand["constraints"],
                            "retrieval": visible_retrieval}
                 if visual:
-                    payload["visual_candidates"] = [{k: v for k, v in c.items() if k != "utterances"}
-                                                    for c in visual_candidates.values()]
+                    payload["visual_candidates"] = _visual_prompt_candidates(visual_candidates, compare=comparison_enabled)
                 if visual_window is not None:
                     payload["visual_source_window"] = {"start_ms": visual_window[0], "end_ms": visual_window[1]}
                 if explicit_cap is not None and soft_shares is not None:
