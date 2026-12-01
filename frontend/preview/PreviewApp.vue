@@ -10,10 +10,10 @@ import { previewCopy } from './previewCopy'
 import { usePreviewLocation } from './previewLocation'
 import './preview.css'
 
-const { locale, caseId, shareUrl, selectLocale, selectCase } = usePreviewLocation()
+const { locale, caseId, lineIds, shareUrl, selectLocale, selectCase, selectLines, resetCase } = usePreviewLocation()
 const t = computed(() => previewCopy[locale.value])
 const candidate = computed(() => demoCandidates.find(item => item.id === caseId.value)!)
-const kept = shallowRef<ReadonlySet<DemoLineId>>(new Set(candidate.value.lineIds))
+const kept = computed(() => new Set(lineIds.value))
 const player = ref<HTMLVideoElement | null>(null)
 const sourceMs = ref(0), aspect = ref(0), ready = ref(false)
 const mediaError = ref<'unavailable' | 'failedSource' | 'failedCut' | null>(null)
@@ -36,6 +36,7 @@ const handoffStatus = ref<'handoffPreparing' | 'handoffStarted' | 'handoffFailed
 let handoffJob: AbortController | null = null
 const draftTimeline = ref(0)
 const playbackStart = ref(0), attainedEnd = ref(false)
+let playbackAttempt = 0
 const parts = computed(() => {
   const result: SequencePreviewPart[] = []
   for (const line of demoLines) {
@@ -75,14 +76,15 @@ function metadata(event: Event) {
   readPlayer()
 }
 function stopPlayback() {
+  playbackAttempt++
   preview.cancel()
   player.value?.pause()
   sourcePlaying.value = false
   attainedEnd.value = false
 }
 function seekSource(ms: number) {
-  if (!ready.value || !player.value) return
   stopPlayback()
+  if (!ready.value || !player.value) return
   mediaError.value = null
   sourceMs.value = Math.max(0, Math.min(ms, demoDurationMs))
   player.value.currentTime = sourceMs.value / 1000
@@ -104,7 +106,10 @@ async function playSource() {
   stopPlayback()
   mediaError.value = null
   if (video.currentTime * 1000 >= demoDurationMs - 1) video.currentTime = 0
-  try { await video.play() } catch { mediaError.value = 'failedSource' }
+  const attempt = playbackAttempt
+  try { await video.play() } catch {
+    if (attempt === playbackAttempt) mediaError.value = 'failedSource'
+  }
 }
 async function playCut() {
   const video = player.value
@@ -143,28 +148,32 @@ function tryAgain() {
   mediaError.value = null
   player.value?.load()
 }
-function restoreDraft(value: DemoCandidate) {
-  stopPlayback()
-  kept.value = new Set(value.lineIds)
-  draftTimeline.value++
+function resetPreview() {
   seekSource(0)
+  draftTimeline.value++
 }
-watch(caseId, () => {
-  restoreDraft(candidate.value)
-  feedback.value = { type: 'opened', candidate: candidate.value }
+const keptKey = computed(() => lineIds.value.join(','))
+watch([caseId, keptKey], ([nextCase], [previousCase]) => {
+  if (nextCase !== previousCase) {
+    resetPreview()
+    feedback.value = { type: 'opened', candidate: candidate.value }
+  } else {
+    stopPlayback()
+    feedback.value = null
+  }
 }, { flush: 'sync' })
 function changeLine(id: DemoLineId, enabled: boolean) {
-  stopPlayback()
   const next = new Set(kept.value)
   if (enabled) next.add(id)
   else next.delete(id)
-  kept.value = next
+  selectLines(next)
   const number = demoLines.findIndex(line => line.id === id) + 1
   feedback.value = { type: 'lineChanged', number, enabled }
 }
 function resetDemo() {
-  if (caseId.value === 'short') restoreDraft(candidate.value)
-  else selectCase('short')
+  const previousCase = caseId.value
+  resetCase()
+  if (caseId.value === previousCase) resetPreview()
   feedback.value = { type: 'resetDone' }
 }
 async function shareDemo() {
@@ -192,10 +201,10 @@ function closeShare() {
   manualShare.value = false
   shareButton.value?.focus()
 }
-watch([locale, caseId], () => {
+watch(shareUrl, () => {
   shareAttempt++
   if (feedback.value?.type === 'copied') feedback.value = null
-})
+}, { flush: 'sync' })
 watch(locale, value => {
   document.documentElement.lang = value
   document.title = 'LiveCut AI · ' + previewCopy[value].demo

@@ -1,8 +1,8 @@
 # LiveCut AI 浏览器试剪
 
-试用页共用工作台的成片时间轴、区间映射和连续预览逻辑。候选、复核和台词来自固定合成样例。编辑保存在当前页面内存中，刷新会恢复链接指定的样例。实际 FFmpeg 导出见[免模型密钥演示](../../README.md#免模型密钥演示)。
+试用页共用工作台的成片时间轴、区间映射和连续预览逻辑。候选、复核和台词来自固定合成样例。保留或移除原句会更新当前链接，刷新或在另一个浏览器打开可以恢复同一套时间区间。实际 FFmpeg 导出见[免模型密钥演示](../../README.md#免模型密钥演示)。
 
-分享链接显式携带语言和示例候选，如 [英文版复核分歧样例](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short)。语言可选 `zh-CN` 或 `en`，候选可选 `short` 或 `complete`。页面内切换语言会保留当前编辑。
+分享链接带上语言和示例候选。修改过的版本还会带上当前保留的原句标识。切换语言会保留编辑，点 **重置演示** 会打开默认的 9 秒版本。[默认候选](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [补齐条件后的 14 秒版本](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short&keep=stale-while-refresh%2Cbackground%2Csame-schema)
 
 ## 下载可编辑时间线 / Download an editable timeline
 

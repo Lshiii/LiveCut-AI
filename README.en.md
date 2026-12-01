@@ -23,7 +23,7 @@ The recording comes from the [Docker demo](#run-with-docker) with a synthetic ca
 
 ### Try in your browser
 
-Open the [English browser demo](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short). Click the **00:13.500** citation, then keep the missing prerequisite to extend the cut from 9 to 14 seconds. You can share either candidate and switch between Chinese and English. The demo uses a synthetic lesson with fixed candidates.
+Open the [English browser demo](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short). Click the **00:13.500** citation, then keep the missing prerequisite to extend the cut from 9 to 14 seconds. Use **Share link** to copy the current edit, including the kept sentences, candidate, and language. The demo uses a synthetic lesson with fixed candidates. [Open the 14-second edit with the prerequisite included](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short&keep=stale-while-refresh%2Cbackground%2Csame-schema)
 
 Click **Download timeline ZIP** below the cut timeline to export your current edit as `livecut-demo.zip`. Extract `livecut-demo.otio` and the source `lesson.mp4` into the same folder, then open `livecut-demo.otio` in an editor that supports OpenTimelineIO. If the editor asks you to relink the source, select `lesson.mp4` in that folder. Use Docker to render an MP4.
 
