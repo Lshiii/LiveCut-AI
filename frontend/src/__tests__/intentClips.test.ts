@@ -7,6 +7,7 @@ import { editIntentBoundary, intentCanCancel, intentCanConfirm, intentCanExport,
   parseResumedIntentSnapshot, intentResumeReceipt, refreshIntentEvidence, supportsIndependentReview, supportsWholeVideoRoughCut,
   supportsVisualRoughCut, WHOLE_VIDEO_ROUGH_CUT, WHOLE_VIDEO_VISUAL_ROUGH_CUT, type IntentSnapshot } from '../intentClips.ts'
 import { clipVisualFrameUrl, type IntentVisualReview } from '../intentVisualReview.ts'
+import { intentSaveRecovered } from '../intentSaveRecovery.ts'
 
 const JOB = '11111111-1111-4111-8111-111111111111'
 const REQUEST = '22222222-2222-4222-8222-222222222222'
@@ -154,6 +155,67 @@ test('visual rough-cut evidence is tied to the original visual stage, exact sour
   assert.equal(supportsVisualRoughCut({ visual_rough_cut_supported: false, worker_protocol: 11 }), false)
   assert.equal(supportsVisualRoughCut({ visual_rough_cut_supported: false, worker_protocol: 11 }, true), true)
   assert.equal(supportsVisualRoughCut({ visual_rough_cut_supported: true, worker_protocol: 10 }, true), false)
+})
+
+test('compared visual evidence binds both candidates and the selected report to the original snapshot', () => {
+  const value = snapshot(), plan = value.plan!
+  value.output_policy = WHOLE_VIDEO_VISUAL_ROUGH_CUT
+  value.stage.stage_type = 'VISUAL_ROUGH_CUT'
+  plan.goals.pop(); plan.outputs.pop()
+  plan.provenance.prompt_version = 'rough-cut-visual-v1'
+  const question = '是否有第二次颜色变化？'
+  const frames = (milliseconds: number[], first: number) => milliseconds.map((ms, index) => ({
+    frame_id: `f000${first + index}`, requested_ms: ms - 10, timestamp_ms: ms, source_pts: ms,
+    source_time_base: '1/1000', sha256: 'a'.repeat(64), bytes: 2000, width: 320, height: 180,
+  }))
+  const { provenance } = plan
+  provenance.visual_comparison = {
+    primary: { status: 'MISMATCH', question, summary: '仅看到第一次变化。', candidate: { start_ms: 4000, end_ms: 6000 }, frames: frames([4200, 5500], 1) },
+    alternative: { status: 'SUPPORTED', question, summary: '画面发生第二次变化。', candidate: { start_ms: 0, end_ms: 2000 }, frames: frames([200, 1500], 3) },
+    selected: 'ALTERNATIVE',
+  }
+  const alternative = provenance.visual_comparison.alternative
+  provenance.visual_review = { frames: alternative.frames.map(frame => ({ ...frame })), candidate: { end_ms: 2000, start_ms: 0 },
+    summary: alternative.summary, question, status: 'SUPPORTED' }
+  const parsed = parseIntentSnapshot(value, JOB)
+  assert.deepEqual(parsed.plan?.provenance.visual_comparison, provenance.visual_comparison)
+  for (const alter of [
+    (bad: IntentSnapshot) => { bad.plan!.provenance.visual_comparison!.selected = 'PRIMARY' },
+    (bad: IntentSnapshot) => { bad.plan!.provenance.visual_review!.summary = '被替换的优先结论' },
+    (bad: IntentSnapshot) => { bad.plan!.provenance.visual_comparison!.primary.question = '另一条问题' },
+    (bad: IntentSnapshot) => { bad.plan!.provenance.visual_comparison!.primary.candidate.start_ms = 1000 },
+    (bad: IntentSnapshot) => { bad.plan!.provenance.visual_comparison!.primary.candidate.start_ms = 3999 },
+    (bad: IntentSnapshot) => { bad.plan!.provenance.visual_comparison!.primary.frames.pop() },
+    (bad: IntentSnapshot) => { bad.plan!.provenance.visual_comparison!.primary.frames[0]!.frame_id = 'f0003' },
+    (bad: IntentSnapshot) => { bad.plan!.provenance.visual_comparison!.primary.frames[1]!.source_pts = 6000 },
+    (bad: IntentSnapshot) => { Object.assign(bad.plan!.provenance.visual_comparison!, { extra: true }) },
+    (bad: IntentSnapshot) => { Object.assign(bad.plan!.provenance.visual_comparison!.primary, { status: 'UNAVAILABLE', frames: [] }) },
+    (bad: IntentSnapshot) => { delete bad.plan!.provenance.visual_comparison },
+  ]) {
+    const forged = structuredClone(value); alter(forged)
+    assert.throws(() => parseIntentSnapshot(forged, JOB), IntentResponseError)
+  }
+  const ordinary = snapshot()
+  ordinary.plan!.provenance.visual_comparison = provenance.visual_comparison
+  assert.throws(() => parseIntentSnapshot(ordinary, JOB), IntentResponseError)
+
+  const revised = structuredClone(value)
+  revised.revision = 1; revised.state_version++; revised.plan_hash = 'e'.repeat(64)
+  const revisedSnapshot = parseIntentSnapshot(revised, JOB)
+  assert.equal(newestIntentSnapshot(parsed, revisedSnapshot).revision, 1)
+  assert.equal(intentSaveRecovered(parsed, revisedSnapshot, plan.outputs, 0), true)
+  revised.plan!.provenance.visual_comparison!.primary.summary = '被替换的对照结论。'
+  const changed = parseIntentSnapshot(revised, JOB)
+  assert.throws(() => newestIntentSnapshot(parsed, changed), IntentResponseError)
+  assert.equal(intentSaveRecovered(parsed, changed, plan.outputs, 0), false)
+
+  provenance.visual_comparison.primary = { ...provenance.visual_comparison.primary, status: 'UNAVAILABLE', frames: [] }
+  provenance.visual_comparison.alternative = { ...alternative, status: 'UNAVAILABLE', frames: [] }
+  provenance.visual_comparison.selected = 'PRIMARY'
+  provenance.visual_review = provenance.visual_comparison.primary
+  assert.throws(() => parseIntentSnapshot(value, JOB), IntentResponseError, 'an unavailable check cannot automatically pass')
+  plan.outputs[0]!.status = 'NEEDS_REVIEW'
+  assert.equal(parseIntentSnapshot(value, JOB).plan?.provenance.visual_review?.status, 'UNAVAILABLE')
 })
 
 test('independent review binds every verdict to one candidate and to real source utterances', () => {

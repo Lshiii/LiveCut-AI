@@ -179,7 +179,7 @@ public class ClipRequestService {
         int protocol = reviewer == null ? ClipOutputPolicy.requiredProtocol(outputPolicy,answer) : ClipIndependentReview.PROTOCOL;
         if(visualModel!=null&&resumedFrom!=null)protocol=visualResumeProtocol(resumedFrom);
         String visualSuffix = visualModel == null ? "" : "\n" + visualModel
-                +(protocol==ClipVisualReview.GUIDANCE_PROTOCOL ? "\nvisual-guidance="+protocol : "");
+                +(protocol==ClipVisualReview.LEGACY_PROTOCOL ? "" : "\nvisual-guidance="+protocol);
         jdbc.update("INSERT INTO job_stage (id,job_id,owner_type,owner_id,stage_type,shard_key,status,input_hash,required_worker_protocol) VALUES (?,?,'CLIP_REQUEST',?,?,?,'READY',?,?)",
             stage,parent,id,ClipOutputPolicy.stageType(outputPolicy,answer),"clip-"+id,sha(fingerprint+"\n"+source.hash()+"\n"+source.transcriptHash()+"\n"+source.model()+"\n"+TextExecutionPolicy.serialize(fallbackModels)+(answerJson==null?"":"\n"+answerJson)+policySuffix+topicSuffix+reviewSuffix+visualSuffix),protocol);
         wakeups.ready(stage);
@@ -259,6 +259,9 @@ public class ClipRequestService {
         var owner=lockOwner(stage.ownerId(),stage.jobId());var identity=identity(stage,job,String.valueOf(owner.get("source_hash")));
         var manifest=artifacts.verifyClipPlanManifest(key,hash,identity);var plan=manifest.artifacts().stream().filter(a->a.kind().equals("clip_plan")).findFirst().orElseThrow();
         var checked=validate(artifacts.readJsonArtifact(plan,identity),owner,true);
+        if(checked.path("provenance").has(ClipVisualReview.COMPARISON_FIELD)
+                &&stage.requiredWorkerProtocol()!=ClipVisualReview.COMPARISON_PROTOCOL)
+            throw ClipPlanValidator.bad("Visual comparison requires its frozen worker protocol");
         if(ClipIndependentReview.hasVerdict(checked)&&!Boolean.TRUE.equals(jdbc.queryForObject(
                 "SELECT EXISTS(SELECT 1 FROM model_call WHERE stage_id=? AND model_id=? AND kind='TEXT' AND status='SUCCEEDED' AND response_key IS NOT NULL AND response_hash IS NOT NULL)",
                 Boolean.class,stage.id(),owner.get("review_model_id"))))
@@ -292,7 +295,7 @@ public class ClipRequestService {
 
     private Map<String,byte[]> verifyVisualFrames(Map<String,Object> owner,Map<String,Object> job,JsonNode plan,
             ArtifactVerifier.VerifiedManifest manifest,ArtifactVerifier.ManifestIdentity identity){
-        JsonNode frames=plan.path("provenance").path(ClipVisualReview.FIELD).path("frames");
+        JsonNode frames=ClipVisualReview.frames(plan);
         JsonNode media=null;
         if(!frames.isEmpty()){
             if(!Boolean.TRUE.equals(jdbc.queryForObject(
@@ -305,7 +308,7 @@ public class ClipRequestService {
             var ref=sourceManifest.artifacts().stream().filter(file->file.kind().equals("media_info")).findFirst().orElseThrow();
             media=artifacts.readJsonArtifact(ref,sourceIdentity);
         }
-        return ClipVisualReview.verifiedFrames(artifacts,manifest,identity,plan,media);
+        return ClipVisualReview.verifiedFrames(artifacts,manifest,identity,plan,media,frames);
     }
 
     public void recordSuccess(StageRow stage,Map<String,Object> job,ArtifactVerifier.VerifiedManifest manifest){

@@ -581,7 +581,7 @@ async function create(reconcile = false) {
     pendingCreate.value = null
     try { const current = parseIntentCreateReceipt(JSON.parse(localStorage.getItem(storageKey) ?? 'null')); if (current?.key === receipt.key && current.input === receipt.input) localStorage.removeItem(storageKey) } catch { /* Accepted state remains visible. */ }
     notice.value = payload.output_policy ? (value.plan ? '原粗剪请求及方案已核对。'
-      : payload.output_policy === WHOLE_VIDEO_VISUAL_ROUGH_CUT ? '请求已保存。执行器会在需要画面证据时核验一个候选短段。'
+      : payload.output_policy === WHOLE_VIDEO_VISUAL_ROUGH_CUT ? '请求已保存。需要画面证据时，执行器会核验短片段。'
         : '请求已保存，执行器会根据要求从整段视频生成一条粗剪方案。')
       : payload.review_mode ? (value.plan ? '原请求及复核结果已核对。' : '请求已保存，将由另一个模型独立复核候选和原句。')
       : binding ? '锚定剪辑请求已核对保存，所选原句与回答来源已冻结。请等待候选并人工核对。' : '请求已保存，执行服务会查找符合要求的片段。原话题草稿保持独立。'
@@ -1254,7 +1254,7 @@ onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose()
                 <input v-model="visualRoughCut" type="checkbox" aria-label="按需核验画面"
                   :aria-describedby="`intent-visual-rough-cut-help-${jobId} intent-visual-readiness-${jobId}`" :disabled="pending || manualReviewProtected">
                 <span><strong>按需核验画面</strong><small :id="`intent-visual-rough-cut-help-${jobId}`">
-                  执行器按需在本地扫描一个不超过 15 秒的候选。最多调用 1 次视觉模型，通常发送 2 张截图，两处相隔的变化最多发送 4 张。无需画面时不调用。开启后模型请求上限至少为 3 次。
+                  Agent 先用转写和章节定位候选，按需在本地采样。需要画面时，最多用 1 次视觉模型请求核验 2 个候选，单个不超过 15 秒，合计最多发送 4 张截图。开启后模型请求上限至少为 3 次。
                 </small><small :id="`intent-visual-readiness-${jobId}`" role="status">{{ visualReadinessCopy[visualReadiness] }}</small></span>
               </label>
             </div>
@@ -1372,8 +1372,10 @@ onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose()
               <button v-if="output.status === 'FOUND'" class="secondary" :class="{ 'intent-edit-main': !snapshot.output_policy }" :disabled="pending || manualReviewProtected || saveNeedsCheck || planRevisionConflict" @click="openPaperCut(output, $event)">逐句粗剪</button>
               <button v-if="!snapshot.output_policy" class="secondary" :disabled="!canPreviewSequence(output)" :aria-label="`${sequenceSelected(output) ? '停止预览' : '预览'}目标 ${index + 1} 全部区间`" @click="previewSequence(output)">{{ sequenceSelected(output) ? '停止预览' : '预览全部区间' }}</button>
             </div>
+            <div v-if="snapshot.plan.provenance.visual_review" class="intent-search-meta"><span>模型请求已预留 <b>{{ snapshot.budget.text_calls_reserved }} / {{ snapshot.budget.max_text_calls }}</b></span></div>
             <IntentVisualReviewPanel v-if="snapshot.plan.provenance.visual_review" :key="snapshot.id"
               :review="snapshot.plan.provenance.visual_review" :request-id="snapshot.id"
+              :comparison="snapshot.plan.provenance.visual_comparison"
               :active="mediaActive('review') && !pending" @locate="locateTime" />
             <EditJoinTimeline :key="`${snapshot.id}:${snapshot.revision}:${output.output_id}`" :parts="partsForPreview(output) ?? []"
               :video-url="videoUrl" :disabled="!canPreviewSequence(output)" :active-join="activeJoin(output)" :can-adjust="canAdjustRange(output)"
@@ -1468,7 +1470,7 @@ onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose()
       <p v-if="history.upgradeAvailable" class="intent-history-hint">轻量分页已可用。当前旧页保持不变，点击“回到最新”切换。</p>
       <p v-if="history.unsupportedOldPage" class="intent-history-hint">当前服务未提供这页的分页接口，旧页仍保留。可回到最新读取兼容列表。</p>
       <p v-if="selectedId && !history.items.some(item => item.id === selectedId)" class="intent-history-hint">当前请求 #{{ selectedId.slice(0, 8) }} 不在本页，当前方案和本页草稿保持不变。</p>
-      <div class="intent-request-list"><button v-for="request in history.items" :key="request.id" class="intent-request" :class="{ selected: selectedId === request.id }" :aria-pressed="selectedId === request.id" :disabled="pending" @click="selectRequest(request.id)"><strong>{{ request.instruction }}</strong><span>{{ names[request.status] }} · {{ date(request.created_at) }}</span><span>r{{ request.revision }} · {{ request.source_mode === 'ANSWER_CITATIONS' ? '所选原句剪辑' : '文字要求' }} · 文本 {{ request.budget.text_calls_reserved }} / {{ request.budget.max_text_calls }}</span></button></div>
+      <div class="intent-request-list"><button v-for="request in history.items" :key="request.id" class="intent-request" :class="{ selected: selectedId === request.id }" :aria-pressed="selectedId === request.id" :disabled="pending" @click="selectRequest(request.id)"><strong>{{ request.instruction }}</strong><span>{{ names[request.status] }} · {{ date(request.created_at) }}</span><span>r{{ request.revision }} · {{ request.source_mode === 'ANSWER_CITATIONS' ? '所选原句剪辑' : '文字要求' }} · 请求预留 {{ request.budget.text_calls_reserved }} / {{ request.budget.max_text_calls }}</span></button></div>
       <div class="intent-history-pagination" role="group" aria-label="历史分页"><button class="secondary" :disabled="pending || historyLoading || !history.canNewer" @click="navigateHistory('newer')">较新一页</button><button class="secondary" :disabled="pending || historyLoading || !history.canOlder" @click="navigateHistory('older')">更早一页</button><button class="text-button" :disabled="pending || historyLoading" @click="navigateHistory('latest')">回到最新</button></div>
     </aside>
     <CaptionPanel v-if="captionTarget" :key="`${captionTarget.exportId}:${captionTarget.clipId}`" ref="captionEditor" :export-id="captionTarget.exportId" :clip-id="captionTarget.clipId" :content-url="captionTarget.contentUrl" :active="props.active !== false && intentView === 'deliveries' && !historyOpen" @close="captionTarget = null" />

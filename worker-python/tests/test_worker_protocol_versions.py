@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from livecut.clip_vision_provider import VISUAL_ROUGH_CUT_GUIDANCE_PROTOCOL
+from livecut.clip_vision_provider import VISUAL_ROUGH_CUT_COMPARISON_PROTOCOL
 from livecut.worker import Lease, WorkerError
 from livecut.worker_client import WorkerClient, WorkerClientError
 from test_worker import claim
@@ -189,7 +189,7 @@ def test_only_actual_http_404_can_select_old_protocol(status, body):
     assert requests == ["/api/agent-capabilities/speech-lookup"]
 
 
-@pytest.mark.parametrize("versions", [[], [True], [1, 1], [VISUAL_ROUGH_CUT_GUIDANCE_PROTOCOL + 1], [None], "1,2"])
+@pytest.mark.parametrize("versions", [[], [True], [1, 1], [VISUAL_ROUGH_CUT_COMPARISON_PROTOCOL + 1], [None], "1,2"])
 def test_invalid_registration_versions_are_rejected_before_dispatch(versions):
     client = WorkerClient("http://localhost", "synthetic-key", transport=httpx.MockTransport(lambda _: pytest.fail("No register dispatch")))
     try:

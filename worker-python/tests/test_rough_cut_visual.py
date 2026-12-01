@@ -3,6 +3,8 @@
 import base64
 import hashlib
 import json
+import shutil
+import subprocess
 
 import httpx
 import pytest
@@ -18,7 +20,11 @@ from livecut.intent import (
 )
 from livecut.intent_retrieval import build_index, retrieve
 from livecut.model_budget import ModelBudgetError
-from livecut.rough_cut_visual import build_visual_tool
+from livecut.rough_cut_visual import (
+    build_visual_comparison_tool,
+    build_visual_tool,
+    valid_observation,
+)
 from livecut.segmentation import SegmentationError
 from test_agent_visual import real_source  # noqa: F401
 from test_intent import arguments, output, raw
@@ -544,3 +550,176 @@ def test_v3_scouts_after_paid_plan_selects_later_contained_range_and_freezes_rep
         assert build_clip_plan(**options) == result
     assert len(text_calls) == 2 and len(vision_calls) == 1
     validate_clip_plan(result, rows)
+
+
+@pytest.fixture(scope="module")
+def comparison_source(tmp_path_factory):
+    """Two real, disjoint color regions; provider replies below remain synthetic."""
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("Real FFmpeg tools are required for comparison evidence")
+    source = tmp_path_factory.mktemp("comparison-source") / "red-then-blue.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=c=red:s=160x90:r=20:d=8",
+                    "-vf", "drawbox=x=0:y=0:w=iw:h=ih:color=blue:t=fill:enable='gte(t,4)'",
+                    "-an", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(source)],
+                   check=True, capture_output=True, timeout=30)
+    return source
+
+
+def comparison_candidates():
+    return [{"candidate_id": label, "goal_id": "demo", "start_ms": start, "end_ms": start + 4000,
+             "utterances": [{"utterance_id": label, "start_ms": start, "end_ms": start + 4000,
+                             "text": "The same spoken clue appears twice.", "source_chunk_id": "c0"}]}
+            for label, start in (("earlier", 0), ("later", 4000))]
+
+
+def comparison_options(source, directory, **overrides):
+    return {"source": source, "output_dir": directory, "source_hash": hashlib.sha256(source.read_bytes()).hexdigest(),
+            "duration_ms": 8000, "model": "synthetic-vlm", "api_key": "synthetic-key",
+            "base_url": "https://visual.invalid/v1", **overrides}
+
+
+def comparison_reply(primary="MISMATCH", alternate="SUPPORTED"):
+    return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps({
+        "primary": {"status": primary, "summary": "Synthetic primary verdict.", "frame_ids": ["f0001"]},
+        "alternate": {"status": alternate, "summary": "Synthetic alternate verdict.", "frame_ids": ["f0003"]},
+    })}}]}
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_comparison_one_http_request_has_two_real_jpegs_per_candidate_and_frozen_replay(tmp_path, comparison_source, reverse):
+    source = comparison_source
+    candidates = comparison_candidates()[:: -1 if reverse else 1]
+    calls, scouting = [], []
+
+    def scout(start, end):
+        scouting.append((start, end))
+        # Four-frame proposals use the same strongest pair, keeping the whole request to four JPEGs.
+        return {"timestamps_ms": [start + 500, start + 1000, start + 2500, start + 3000],
+                "fallback_timestamps_ms": [start + 1000, start + 3000]}
+
+    def provider(request):
+        calls.append(json.loads(request.content))
+        assert len(calls) == 1 and request.url.path == "/v1/chat/completions"
+        return httpx.Response(200, json=comparison_reply())
+
+    args = ("Keep the blue scene.", {"goal_id": "demo"}, *candidates, "Does this candidate show a blue screen?")
+    options = comparison_options(source, tmp_path, scout=scout)
+    with httpx.Client(transport=httpx.MockTransport(provider)) as client:
+        result = build_visual_comparison_tool(client=client, **options)(*args)
+    assert [verdict["status"] for verdict in result] == ["MISMATCH", "SUPPORTED"]
+    assert scouting == [(candidate["start_ms"], candidate["end_ms"]) for candidate in candidates]
+    content = calls[0]["messages"][1]["content"]
+    assert [part["text"] for part in content if part.get("text", "").startswith("CANDIDATE ")] == [
+        "CANDIDATE primary", "CANDIDATE alternate"]
+    photos = [part for part in content if part["type"] == "image_url"]
+    assert len(photos) == 4
+    for group, (candidate, verdict) in enumerate(zip(candidates, result, strict=True)):
+        assert len(verdict["frames"]) == 2
+        observation = {**verdict, "question": args[-1], "candidate": {key: candidate[key] for key in ("start_ms", "end_ms")}}
+        assert valid_observation(observation, 8000, first_frame_number=1 + group * 2)
+        if group:
+            assert not valid_observation(observation, 8000), "Legacy validation must still start at f0001"
+        for offset, frame in enumerate(verdict["frames"]):
+            expected_ms = candidate["start_ms"] + (1000, 3000)[offset]
+            assert actual_position(frame) * 1000 == expected_ms
+            data = base64.b64decode(photos[group * 2 + offset]["image_url"]["url"].split(",", 1)[1], validate=True)
+            assert data == (tmp_path / "visual-frames" / (frame["frame_id"] + ".jpg")).read_bytes()
+            assert hashlib.sha256(data).hexdigest() == frame["sha256"]
+            pixel = subprocess.run(["ffmpeg", "-v", "error", "-f", "image2pipe", "-i", "pipe:0", "-vf", "scale=1:1",
+                                    "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
+                                   input=data, check=True, capture_output=True, timeout=15).stdout
+            assert pixel[0 if expected_ms < 4000 else 2] > 200
+            assert pixel[2 if expected_ms < 4000 else 0] < 20
+    checkpoint = tmp_path / "rough-cut-visual-comparison" / "state.json"
+    before = checkpoint.read_bytes()
+    assert len(json.loads(before)["calls"]) == 1
+    def never(*_):
+        pytest.fail("A comparison replay must not scout or call a provider")
+    with httpx.Client(transport=httpx.MockTransport(never)) as client:
+        assert build_visual_comparison_tool(client=client, **{**options, "scout": never})(*args) == result
+        with pytest.raises(SegmentationError) as error:
+            build_visual_comparison_tool(client=client, **options)(*args[:-1], "A different visual predicate?")
+        assert error.value.code == "INVALID_VISUAL_CACHE"
+    assert checkpoint.read_bytes() == before
+
+
+@pytest.mark.parametrize("invalid", ["overlap", "same", "foreign-goal", "out-of-bounds"])
+def test_comparison_rejects_invalid_ranges_before_sampling_or_dispatch(tmp_path, invalid):
+    primary, alternate = comparison_candidates()
+    if invalid == "overlap":
+        alternate["start_ms"] = 3999
+    elif invalid == "same":
+        alternate = primary
+    elif invalid == "foreign-goal":
+        alternate["goal_id"] = "other"
+    else:
+        alternate["end_ms"] = 8001
+    def never(*_):
+        pytest.fail("Invalid comparison cannot sample or dispatch")
+    with httpx.Client(transport=httpx.MockTransport(never)) as client:
+        tool = build_visual_comparison_tool(source=tmp_path / "absent.mp4", output_dir=tmp_path,
+            source_hash="a" * 64, duration_ms=8000, client=client, model="fixture", api_key="fixture-key",
+            base_url="https://visual.invalid/v1", scout=never)
+        with pytest.raises(SegmentationError) as error:
+            tool("brief", {"goal_id": "demo"}, primary, alternate, "What is visible?")
+        assert error.value.code == "INVALID_VISUAL_REQUEST"
+
+
+@pytest.mark.parametrize("failure", ["cross-group", "malformed", "uncertain", "budget"])
+def test_comparison_bad_or_unknown_response_never_retries_either_candidate(tmp_path, comparison_source, failure):
+    calls = []
+    def provider(request):
+        calls.append(request)
+        if failure == "uncertain":
+            raise httpx.ReadTimeout("Synthetic unknown outcome", request=request)
+        if failure == "budget":
+            raise ModelBudgetError("MODEL_BUDGET_EXHAUSTED")
+        response = comparison_reply()
+        if failure == "cross-group":
+            value = json.loads(response["choices"][0]["message"]["content"])
+            value["alternate"]["frame_ids"] = ["f0001"]
+            response["choices"][0]["message"]["content"] = json.dumps(value)
+        else:
+            response["choices"][0]["message"]["content"] = "{}"
+        return httpx.Response(200, json=response)
+    args = ("brief", {"goal_id": "demo"}, *comparison_candidates(), "What is visible?")
+    options = comparison_options(comparison_source, tmp_path, scout=lambda *_: None)
+    with httpx.Client(transport=httpx.MockTransport(provider)) as client:
+        result = build_visual_comparison_tool(client=client, **options)(*args)
+        assert all(verdict["status"] == "UNAVAILABLE" and verdict["frames"] == [] for verdict in result)
+        assert build_visual_comparison_tool(client=client, **options)(*args) == result
+    assert len(calls) == 1
+    state_path = tmp_path / "rough-cut-visual-comparison" / "state.json"
+    state = json.loads(state_path.read_text())
+    assert len(state["calls"]) == 1
+    if failure in {"uncertain", "budget"}:
+        # Model a process that died after dispatch but before saving the friendly unavailable result.
+        del state["unavailable"]
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+        with httpx.Client(transport=httpx.MockTransport(lambda _: pytest.fail("Unknown dispatch was repeated"))) as client:
+            client.livecut_resumable_text = True
+            outcome = build_visual_comparison_tool(client=client, **options)(*args)
+        assert all(verdict["status"] == "UNAVAILABLE" for verdict in outcome)
+
+
+def test_comparison_one_missing_pack_returns_both_unavailable_without_provider(tmp_path, comparison_source, monkeypatch):
+    from livecut.agent_frames import FrameStore
+    from livecut.vision import VisionError
+
+    original = FrameStore.inspect
+    def missing(self, name, arguments, **kwargs):
+        if arguments["timestamps_ms"][0] >= 4000:
+            raise VisionError("INVALID_VISUAL_FRAME", "Synthetic second pack failure")
+        return original(self, name, arguments, **kwargs)
+    monkeypatch.setattr(FrameStore, "inspect", missing)
+    def never(*_):
+        pytest.fail("Incomplete packs cannot dispatch a comparison")
+    args = ("brief", {"goal_id": "demo"}, *comparison_candidates(), "What is visible?")
+    options = comparison_options(comparison_source, tmp_path, scout=lambda *_: None)
+    with httpx.Client(transport=httpx.MockTransport(never)) as client:
+        tool = build_visual_comparison_tool(client=client, **options)
+        result = tool(*args)
+        assert all(verdict["status"] == "UNAVAILABLE" and verdict["frames"] == [] for verdict in result)
+        monkeypatch.setattr(FrameStore, "inspect", never)
+        assert tool(*args) == result
+    assert json.loads((tmp_path / "rough-cut-visual-comparison" / "state.json").read_text())["calls"] == []

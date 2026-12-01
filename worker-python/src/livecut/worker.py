@@ -27,6 +27,7 @@ import httpx
 
 from .asr import transcribe_file
 from .clip_vision_provider import (
+    VISUAL_ROUGH_CUT_COMPARISON_PROTOCOL,
     VISUAL_ROUGH_CUT_GUIDANCE_PROTOCOL,
     VISUAL_ROUGH_CUT_POLICY,
     VISUAL_ROUGH_CUT_PROTOCOL,
@@ -211,7 +212,7 @@ class Lease:
         anchor_v2 = isinstance(anchor_source, dict) and anchor_source.get("schema_version") == "1.1"
         qa_policy = turn.get("qa_policy") if isinstance(turn, dict) else None
         paper = isinstance(turn, dict) and turn.get("kind") == "PAPER_CUT"
-        if (type(protocol) is not int or not 1 <= protocol <= VISUAL_ROUGH_CUT_GUIDANCE_PROTOCOL
+        if (type(protocol) is not int or not 1 <= protocol <= VISUAL_ROUGH_CUT_COMPARISON_PROTOCOL
                 or "required_worker_protocol" in value and protocol == 1
                 or not srt_claim_matches(value["config"], value["stage_type"], protocol)
                 or has_output_policy and output_policy not in ("single_montage_v1", "whole_video_rough_cut_v1", VISUAL_ROUGH_CUT_POLICY)
@@ -751,8 +752,9 @@ class StageWorker:
                 if (not isinstance(protocols, tuple) or any(type(v) is not int for v in protocols)
                         or protocols not in {(1,), (3,)} and (protocols[:2] != (1, 2)
                             or protocols != tuple(sorted(set(protocols)))
-                            or any(not 1 <= v <= VISUAL_ROUGH_CUT_GUIDANCE_PROTOCOL for v in protocols)
-                            or VISUAL_ROUGH_CUT_GUIDANCE_PROTOCOL in protocols and VISUAL_ROUGH_CUT_PROTOCOL not in protocols)):
+                            or any(not 1 <= v <= VISUAL_ROUGH_CUT_COMPARISON_PROTOCOL for v in protocols)
+                            or VISUAL_ROUGH_CUT_GUIDANCE_PROTOCOL in protocols and VISUAL_ROUGH_CUT_PROTOCOL not in protocols
+                            or VISUAL_ROUGH_CUT_COMPARISON_PROTOCOL in protocols and VISUAL_ROUGH_CUT_GUIDANCE_PROTOCOL not in protocols)):
                     raise WorkerClientError("INVALID_WORKER_PROTOCOL_CAPABILITY")
                 self._evidence_protocol_versions = tuple(protocols)
             self._protocol_versions = self._evidence_protocol_versions
@@ -1003,7 +1005,7 @@ class StageWorker:
                         _identifier(row.get("id"))
                         protocol = row.get("required_worker_protocol", 1)
                         if (type(protocol) is not int or protocol not in (self._protocol_versions or (1,))
-                                or "required_worker_protocol" in row and not 2 <= protocol <= VISUAL_ROUGH_CUT_GUIDANCE_PROTOCOL
+                                or "required_worker_protocol" in row and not 2 <= protocol <= VISUAL_ROUGH_CUT_COMPARISON_PROTOCOL
                                 or (protocol in VISUAL_ROUGH_CUT_PROTOCOLS) != (row.get("stage_type") == VISUAL_ROUGH_CUT_STAGE)
                                 or protocol == UPLOADED_SRT_PROTOCOL and row.get("stage_type") != "ASR"
                                 or protocol == SILENT_SRT_PROTOCOL and row.get("stage_type") not in {"MEDIA", "ASR"}):
@@ -1025,7 +1027,7 @@ class StageWorker:
                     raise WorkerError("CLAIM_STAGE_TYPE_CHANGED")
                 pending = {"stage_id": _identifier(item.get("id")),
                            "worker_id": self.worker_id, "claim_request_id": str(uuid4()), **target}
-                if item.get("required_worker_protocol") in range(2, VISUAL_ROUGH_CUT_GUIDANCE_PROTOCOL + 1):
+                if item.get("required_worker_protocol") in range(2, VISUAL_ROUGH_CUT_COMPARISON_PROTOCOL + 1):
                     pending["required_worker_protocol"] = item["required_worker_protocol"]
                 _write(claim_path, pending)
             if pending.get("worker_id") != self.worker_id:
@@ -1542,7 +1544,8 @@ class AnalysisStageExecutor:
         lease, directory = context.lease, context.directory
         anchored = lease.stage_type == "ANCHOR_CLIP"
         with_vision = lease.required_worker_protocol in VISUAL_ROUGH_CUT_PROTOCOLS
-        with_guidance = lease.required_worker_protocol == VISUAL_ROUGH_CUT_GUIDANCE_PROTOCOL
+        with_comparison = lease.required_worker_protocol == VISUAL_ROUGH_CUT_COMPARISON_PROTOCOL
+        with_guidance = with_comparison or lease.required_worker_protocol == VISUAL_ROUGH_CUT_GUIDANCE_PROTOCOL
         config = lease.config.get("clip_request")
         required = {"request_id", "instruction", "source_job_id", "source_transcript_key",
                     "source_transcript_hash", "duration_ms", "max_text_calls", "text_model_id"}
@@ -1618,12 +1621,10 @@ class AnalysisStageExecutor:
             context.guard.check()
             return deepcopy(scouted[interval])
 
-        def check_candidate(brief, goal, candidate, question):
-            from .rough_cut_visual import build_visual_tool
-
+        def use_visual_tool(factory, *args):
             profile = configured_clip_vision()
             if profile is None or profile[0] != config["visual_model_id"]:
-                return {"status": "UNAVAILABLE", "summary": "本执行器的视觉模型配置与请求不一致。", "frames": []}
+                return None
             model, endpoint, key = profile
 
             def visual_deadline(request):
@@ -1634,13 +1635,30 @@ class AnalysisStageExecutor:
             with httpx.Client(transport=self.transport_factory(context, "clip-vision"), follow_redirects=False,
                               timeout=min(90, context.guard.remaining_seconds()),
                               event_hooks={"request": [visual_deadline]}) as vision_client:
-                tool = build_visual_tool(
+                tool = factory(
                     source=_native_path(shared_path(context.storage_root, lease.source_key, must_exist=True)),
                     output_dir=_native_path(directory), source_hash=lease.source_hash, duration_ms=config["duration_ms"],
                     client=vision_client, model=model, api_key=key, base_url=endpoint, guard=context.guard.check,
                     ffmpeg_path=self.ffmpeg_path, ffprobe_path=self.ffprobe_path, media_info=media,
                     scout=scout_candidate if with_guidance else None)
-                return tool(brief, goal, candidate, question)
+                return tool(*args)
+
+        def check_candidate(brief, goal, candidate, question):
+            from .rough_cut_visual import build_visual_tool
+
+            result = use_visual_tool(build_visual_tool, brief, goal, candidate, question)
+            return result if result is not None else {
+                "status": "UNAVAILABLE", "summary": "本执行器的视觉模型配置与请求不一致。", "frames": [],
+            }
+
+        def compare_candidates(brief, goal, primary, alternative, question):
+            from .rough_cut_visual import build_visual_comparison_tool
+
+            result = use_visual_tool(build_visual_comparison_tool, brief, goal, primary, alternative, question)
+            if result is not None:
+                return result
+            unavailable = {"status": "UNAVAILABLE", "summary": "本执行器的视觉模型配置与请求不一致。", "frames": []}
+            return unavailable, unavailable
 
         options = {}
         if with_vision or lease.required_worker_protocol == 10:
@@ -1648,7 +1666,9 @@ class AnalysisStageExecutor:
         if with_vision:
             options["visual_tool"] = check_candidate
         if with_guidance:
-            options.update(visual_guidance_version=3, visual_scout=scout_candidate)
+            options.update(visual_guidance_version=4 if with_comparison else 3, visual_scout=scout_candidate)
+        if with_comparison:
+            options["visual_comparison_tool"] = compare_candidates
         frames = []
         text_transport = self.transport_factory(context, "text")
         with httpx.Client(transport=text_transport,
@@ -1678,7 +1698,11 @@ class AnalysisStageExecutor:
                     index_cache_dir=_native_path(context.storage_root / "cache" / "intent-index-v1"),
                     **review_options, **options)
                 if with_vision:
-                    frames = plan["provenance"]["visual_review"]["frames"]
+                    provenance = plan["provenance"]
+                    if comparison := provenance.get("visual_comparison"):
+                        frames = comparison["primary"]["frames"] + comparison["alternative"]["frames"]
+                    else:
+                        frames = provenance["visual_review"]["frames"]
         context.guard.check()
         artifacts = [context.artifact(kind, directory / filename) for kind, filename in (
             ("clip_plan", "clip-plan.json"), ("retrieval_index", "retrieval-index.json"),

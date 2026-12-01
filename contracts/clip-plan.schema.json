@@ -39,7 +39,8 @@
         "retrieval_mode": {"enum": ["bm25", "bm25_dense_rrf", "anchor_context"]},
         "index_hash": {"$ref": "#/$defs/hash"},
         "independent_review": {"$ref": "#/$defs/independentReview"},
-        "visual_review": {"$ref": "#/$defs/visualReview"}
+        "visual_review": {"$ref": "#/$defs/visualReview"},
+        "visual_comparison": {"$ref": "#/$defs/visualComparison"}
       },
       "allOf": [
         {"if": {"properties": {"prompt_version": {"enum": ["anchor-clips-v1", "anchor-clips-v2"]}}}, "then": {"properties": {"retrieval_mode": {"const": "anchor_context"}}}},
@@ -51,7 +52,7 @@
     {
       "if": {"properties": {"provenance": {"properties": {"prompt_version": {"const": "rough-cut-visual-v1"}}}}},
       "then": {"properties": {"provenance": {"required": ["visual_review"]}}},
-      "else": {"properties": {"provenance": {"not": {"required": ["visual_review"]}}}}
+      "else": {"properties": {"provenance": {"not": {"anyOf": [{"required": ["visual_review"]}, {"required": ["visual_comparison"]}]}}}}
     },
     {
       "if": {"properties": {"provenance": {
@@ -114,6 +115,47 @@
           "else": {"properties": {"frames": {"minItems": 2}}}
         }
       ]
+    },
+    "visualComparison": {
+      "$comment": "Publication also checks equal questions, disjoint source intervals, and equality between the selected observation and visual_review.",
+      "type": "object", "additionalProperties": false, "required": ["primary", "alternative", "selected"],
+      "properties": {
+        "primary": {
+          "$ref": "#/$defs/visualComparisonObservation",
+          "properties": {"frames": {"prefixItems": [
+            {"properties": {"frame_id": {"const": "f0001"}}}, {"properties": {"frame_id": {"const": "f0002"}}}
+          ]}}
+        },
+        "alternative": {
+          "$ref": "#/$defs/visualComparisonObservation",
+          "properties": {"frames": {"prefixItems": [
+            {"properties": {"frame_id": {"const": "f0003"}}}, {"properties": {"frame_id": {"const": "f0004"}}}
+          ]}}
+        },
+        "selected": {"enum": ["PRIMARY", "ALTERNATIVE"]}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"primary": {"properties": {"status": {"const": "UNAVAILABLE"}}}}},
+          "then": {"properties": {"alternative": {"properties": {"status": {"const": "UNAVAILABLE"}}}}},
+          "else": {"properties": {"alternative": {"properties": {"status": {"not": {"const": "UNAVAILABLE"}}}}}}
+        },
+        {
+          "if": {"properties": {
+            "primary": {"properties": {"status": {"not": {"const": "SUPPORTED"}}}},
+            "alternative": {"properties": {"status": {"const": "SUPPORTED"}}}
+          }},
+          "then": {"properties": {"selected": {"const": "ALTERNATIVE"}}},
+          "else": {"properties": {"selected": {"const": "PRIMARY"}}}
+        }
+      ]
+    },
+    "visualComparisonObservation": {
+      "$ref": "#/$defs/visualReview",
+      "properties": {
+        "status": {"enum": ["SUPPORTED", "MISMATCH", "INSUFFICIENT", "UNAVAILABLE"]},
+        "frames": {"maxItems": 2}
+      }
     },
     "visualFrame": {
       "type": "object", "additionalProperties": false,

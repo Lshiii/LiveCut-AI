@@ -40,7 +40,10 @@ public final class ClipPlanValidator {
         JsonNode provenance=plan.path("provenance");
         var provenanceFields=new HashSet<>(Set.of("text_model_id","prompt_version","retrieval_mode","index_hash"));
         if(provenance.has(ClipIndependentReview.FIELD))provenanceFields.add(ClipIndependentReview.FIELD);
-        if(visualRoughCut)provenanceFields.add(ClipVisualReview.FIELD);
+        if(visualRoughCut){
+            provenanceFields.add(ClipVisualReview.FIELD);
+            if(provenance.has(ClipVisualReview.COMPARISON_FIELD))provenanceFields.add(ClipVisualReview.COMPARISON_FIELD);
+        }
         fields(provenance,provenanceFields);
         equal(provenance,"text_model_id",String.valueOf(request.get("text_model_id")));
         var answer = AnswerClipSource.stored(request);

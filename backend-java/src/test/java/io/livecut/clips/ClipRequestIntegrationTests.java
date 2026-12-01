@@ -285,16 +285,21 @@ class ClipRequestIntegrationTests {
             org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredVisualModel","");
             String capability="/api/clip-capabilities/visual-rough-cut";
             String guidanceCapability=capability+"-guidance";
+            String comparisonCapability=capability+"-comparison";
             assertEquals(JSON.valueToTree(Map.of("visual_rough_cut_supported",false,"worker_protocol",11)),
                 JSON.readTree(send("GET",capability,null,null,false).body()));
             assertEquals(JSON.valueToTree(Map.of("visual_rough_cut_guidance_supported",false,"worker_protocol",14)),
                 JSON.readTree(send("GET",guidanceCapability,null,null,false).body()));
+            assertEquals(JSON.valueToTree(Map.of("visual_rough_cut_comparison_supported",false,"worker_protocol",15)),
+                JSON.readTree(send("GET",comparisonCapability,null,null,false).body()));
             assertEquals("CLIP_VISUAL_ROUGH_CUT_UNAVAILABLE",failure(()->clips.create(fixture.job(),input,key)));
             org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredVisualModel","qwen-plus");
             assertEquals(JSON.valueToTree(Map.of("visual_rough_cut_supported",true,"worker_protocol",11)),
                 JSON.readTree(send("GET",capability,null,null,false).body()));
             assertEquals(JSON.valueToTree(Map.of("visual_rough_cut_guidance_supported",true,"worker_protocol",14)),
                 JSON.readTree(send("GET",guidanceCapability,null,null,false).body()));
+            assertEquals(JSON.valueToTree(Map.of("visual_rough_cut_comparison_supported",true,"worker_protocol",15)),
+                JSON.readTree(send("GET",comparisonCapability,null,null,false).body()));
             var tooSmall=new ClipRequestModels.CreateRequest(input.instruction(),2,null,null,ClipVisualReview.POLICY);
             assertEquals("INVALID_CLIP_REQUEST",failure(()->clips.create(fixture.job(),tooSmall,UUID.randomUUID().toString())));
             var request=clips.create(fixture.job(),input,key);
@@ -306,11 +311,11 @@ class ClipRequestIntegrationTests {
             String worker="visual-old-"+UUID.randomUUID(),session=UUID.randomUUID().toString();
             ownWorkers.add(worker);
             app.getBean(WorkerCapacityService.class).register(
-                new WorkerModels.Registration(worker,session,List.of(ClipVisualReview.STAGE),1,fixture.job(),List.of(11)));
+                new WorkerModels.Registration(worker,session,List.of(ClipVisualReview.STAGE),1,fixture.job(),List.of(14)));
             assertEquals("WORKER_PROTOCOL_MISMATCH",failure(()->jobs.claim(
                 new ClaimRequest(request.stage().id(),worker,UUID.randomUUID().toString(),fixture.job(),session))));
             var lease=claimVisual(request);
-            assertEquals(14,lease.requiredWorkerProtocol());
+            assertEquals(15,lease.requiredWorkerProtocol());
             var frozen=JSON.valueToTree(lease.config()).path("clip_request");
             assertEquals(ClipVisualReview.POLICY,frozen.path("output_policy").asText());
             assertEquals(frozen.path("text_model_id"),frozen.path("visual_model_id"));
@@ -335,7 +340,7 @@ class ClipRequestIntegrationTests {
             jobs.recoverExpired();
             var next=claimVisual(request);
             assertEquals(lease.attempt()+1,next.attempt());
-            assertEquals(14,next.requiredWorkerProtocol());
+            assertEquals(15,next.requiredWorkerProtocol());
             assertEquals("MODEL_BUDGET_EXHAUSTED",failure(()->calls.reserve(
                 visualReservation(next,"clip-vision-"+"b".repeat(64),"qwen-plus"))));
             assertEquals(3,clips.get(request.id()).budget().textCallsReserved());
@@ -346,13 +351,14 @@ class ClipRequestIntegrationTests {
                 request.id(),new ClipRequestModels.ResumeRequest(3),UUID.randomUUID().toString())));
             org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredVisualModel","qwen-plus");
             var resumed=clips.resume(request.id(),new ClipRequestModels.ResumeRequest(3),UUID.randomUUID().toString());
-            assertEquals(14,claimVisual(resumed).requiredWorkerProtocol());
+            assertEquals(15,claimVisual(resumed).requiredWorkerProtocol());
         } finally {
             org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredVisualModel",previous);
         }
     }
 
-    @Test void visualRoughCutOldWorkerListsAndResumesLegacyRequestsWhileNewWorkWaits() throws Exception {
+    @ParameterizedTest @CsvSource({"11", "14"})
+    void visualRoughCutOldWorkerListsAndResumesLegacyRequestsWhileNewWorkWaits(int protocol) throws Exception {
         var fixture=fixture();
         var previous=org.springframework.test.util.ReflectionTestUtils.getField(clips,"configuredVisualModel");
         try {
@@ -361,25 +367,25 @@ class ClipRequestIntegrationTests {
             var newer=clips.create(fixture.job(),input,"visual-"+UUID.randomUUID());
             String legacyKey="visual-"+UUID.randomUUID();
             var legacy=clips.create(fixture.job(),input,legacyKey);
-            // Reproduce a legacy row deployed before Java started assigning protocol 14.
-            jdbc.update("UPDATE job_stage SET required_worker_protocol=11 WHERE id=?",legacy.stage().id());
+            // Reproduce a row deployed before Java started assigning protocol 15.
+            jdbc.update("UPDATE job_stage SET required_worker_protocol=? WHERE id=?",protocol,legacy.stage().id());
             jdbc.update("UPDATE job_stage SET next_run_at=CURRENT_TIMESTAMP(6)-INTERVAL 1 SECOND WHERE id=?",newer.stage().id());
             String worker="visual-old-"+UUID.randomUUID(),session=UUID.randomUUID().toString();
             ownWorkers.add(worker);
             app.getBean(WorkerCapacityService.class).register(
-                new WorkerModels.Registration(worker,session,List.of(ClipVisualReview.STAGE),1,fixture.job(),List.of(11)));
+                new WorkerModels.Registration(worker,session,List.of(ClipVisualReview.STAGE),1,fixture.job(),List.of(protocol)));
 
             assertEquals(legacy.id(),clips.create(fixture.job(),input,legacyKey).id());
             var ready=jobs.ready(ClipVisualReview.STAGE,1,fixture.job(),worker,session);
             assertEquals(List.of(legacy.stage().id()),ready.stream().map(ReadyStage::id).toList());
             var oldLease=jobs.claim(new ClaimRequest(legacy.stage().id(),worker,UUID.randomUUID().toString(),fixture.job(),session));
-            assertEquals(11,oldLease.requiredWorkerProtocol());
+            assertEquals(protocol,oldLease.requiredWorkerProtocol());
             assertEquals("RESERVED",calls.reserve(visualReservation(oldLease,"clip-vision-"+"a".repeat(64),"qwen-plus")).outcome());
             clips.cancel(legacy.id());
             String resumeKey="visual-resume-"+UUID.randomUUID();
             var resumed=clips.resume(legacy.id(),new ClipRequestModels.ResumeRequest(3),resumeKey);
             var resumedLease=jobs.claim(new ClaimRequest(resumed.stage().id(),worker,UUID.randomUUID().toString(),fixture.job(),session));
-            assertEquals(11,resumedLease.requiredWorkerProtocol());
+            assertEquals(protocol,resumedLease.requiredWorkerProtocol());
             assertEquals(resumed.id(),clips.resume(legacy.id(),new ClipRequestModels.ResumeRequest(3),resumeKey).id());
             assertEquals("QUEUED",clips.get(newer.id()).status());
         } finally {
@@ -388,7 +394,7 @@ class ClipRequestIntegrationTests {
     }
 
     @ParameterizedTest
-    @CsvSource({"false, 2, 11", "false, 2, 14", "true, 2, 14", "false, 4, 14", "true, 4, 14"})
+    @CsvSource({"false, 2, 11", "false, 2, 14", "false, 2, 15", "true, 2, 15", "false, 4, 15", "true, 4, 15"})
     void visualRoughCutFramesRequireCompletedLedgerAndRemainBoundToOriginalPlan(boolean silentSource,int frameCount,int protocol) throws Exception {
         var fixture=fixture();
         if(silentSource) fixtureSilentMedia(fixture);
@@ -397,7 +403,7 @@ class ClipRequestIntegrationTests {
             org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredVisualModel","qwen-plus");
             var input=new ClipRequestModels.CreateRequest("保留画面变化",3,null,null,ClipVisualReview.POLICY);
             var request=clips.create(fixture.job(),input,"visual-"+UUID.randomUUID());
-            if(protocol==11)jdbc.update("UPDATE job_stage SET required_worker_protocol=11 WHERE id=?",request.stage().id());
+            if(protocol!=15)jdbc.update("UPDATE job_stage SET required_worker_protocol=? WHERE id=?",protocol,request.stage().id());
             var lease=claimVisual(request,protocol);
             assertEquals(protocol,lease.requiredWorkerProtocol());
             var colors=List.of(java.awt.Color.RED,java.awt.Color.BLUE,java.awt.Color.GREEN,java.awt.Color.ORANGE);
@@ -405,14 +411,7 @@ class ClipRequestIntegrationTests {
             for(var color:colors.subList(0,frameCount))jpeg.add(visualJpeg(color));
             var initial=publishVisualPlan(fixture,request,lease,jpeg,"SUPPORTED","FOUND");
             assertEquals("INVALID_CLIP_PLAN",failure(()->jobs.complete(lease.stageId(),initial)));
-            var call=visualReservation(lease,"clip-vision-"+"c".repeat(64),"qwen-plus");
-            assertEquals("RESERVED",calls.reserve(call).outcome());
-            calls.update(call.requestId(),new UpdateRequest(lease.stageId(),lease.attempt(),lease.runToken(),"DISPATCHING",null,Map.of()));
-            byte[] response=JSON.writeValueAsBytes(Map.of("fixture",true));
-            String responseKey=prefix(lease)+"provider-responses/"+call.requestId()+".json";
-            write(responseKey,response);
-            calls.update(call.requestId(),new UpdateRequest(lease.stageId(),lease.attempt(),lease.runToken(),
-                "SUCCEEDED",null,Map.of("total_tokens",10),responseKey,sha(response)));
+            finishVisualCall(lease);
             var mismatch=publishVisualPlan(fixture,request,lease,jpeg,"MISMATCH","FOUND");
             assertEquals("INVALID_CLIP_PLAN",failure(()->jobs.complete(lease.stageId(),mismatch)));
             var correct=publishVisualPlan(fixture,request,lease,jpeg,"SUPPORTED","FOUND");
@@ -439,6 +438,81 @@ class ClipRequestIntegrationTests {
         }
     }
 
+    @Test void comparisonPublishesBothGroupsAndKeepsBothAfterPlanRevision() throws Exception {
+        var fixture=fixture();
+        var previous=org.springframework.test.util.ReflectionTestUtils.getField(clips,"configuredVisualModel");
+        try {
+            org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredVisualModel","qwen-plus");
+            var input=new ClipRequestModels.CreateRequest("比较两处画面变化",3,null,null,ClipVisualReview.POLICY);
+            var request=clips.create(fixture.job(),input,"visual-"+UUID.randomUUID());
+            var lease=claimVisual(request);
+            var jpeg=List.of(visualJpeg(java.awt.Color.RED),visualJpeg(java.awt.Color.BLUE),
+                    visualJpeg(java.awt.Color.GREEN),visualJpeg(java.awt.Color.ORANGE));
+            var withoutLedger=publishVisualComparison(fixture,request,lease,jpeg,null);
+            assertEquals("INVALID_CLIP_PLAN",failure(()->jobs.complete(lease.stageId(),withoutLedger)));
+            finishVisualCall(lease);
+            assertEquals("MODEL_BUDGET_EXHAUSTED",failure(()->calls.reserve(visualReservation(lease,"clip-vision-"+"d".repeat(64),"qwen-plus"))));
+
+            var mutations=List.<java.util.function.Consumer<ObjectNode>>of(
+                comparison->comparison.put("selected","PRIMARY"),
+                comparison->((ObjectNode)comparison.at("/primary/candidate")).put("start_ms",0),
+                comparison->((ObjectNode)comparison.path("primary")).put("question","不同问题"),
+                comparison->((ObjectNode)comparison.at("/alternative/frames/0")).put("frame_id","f0002"),
+                comparison->((ObjectNode)comparison.at("/primary/frames/1")).put("source_pts",3000).put("timestamp_ms",3000),
+                comparison->((ObjectNode)comparison.path("primary")).put("status","UNAVAILABLE").putArray("frames"));
+            for(var mutate:mutations){
+                var invalid=publishVisualComparison(fixture,request,lease,jpeg,mutate);
+                assertEquals("INVALID_CLIP_PLAN",failure(()->jobs.complete(lease.stageId(),invalid)));
+            }
+            var valid=publishVisualComparison(fixture,request,lease,jpeg,null);
+            assertEquals("ACCEPTED",jobs.complete(lease.stageId(),valid).outcome());
+            var ready=clips.get(request.id());
+            var provenance=ready.plan().path("provenance");
+            assertEquals("ALTERNATIVE",provenance.at("/visual_comparison/selected").asText());
+            assertEquals(provenance.at("/visual_comparison/alternative"),provenance.path("visual_review"));
+            assertEquals(2000,provenance.at("/visual_comparison/primary/candidate/start_ms").intValue());
+            assertEquals(0,provenance.at("/visual_comparison/alternative/candidate/start_ms").intValue());
+            String path="/api/clip-requests/"+request.id()+"/visual-frames/f000";
+            for(int i=0;i<jpeg.size();i++){
+                var frame=send("GET",path+(i+1),null,null,false);
+                assertEquals(200,frame.statusCode());
+                assertArrayEquals(jpeg.get(i),frame.body());
+            }
+            assertEquals(provenance,select(ready).plan().path("provenance"));
+            write(prefix(lease)+"visual-frames/f0001.jpg",jpeg.get(1));
+            assertNotEquals(200,send("GET",path+4,null,null,false).statusCode());
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredVisualModel",previous);
+        }
+    }
+
+    @ParameterizedTest @CsvSource({"14", "15"})
+    void unavailableComparisonKeepsTextDraftWithoutAnyVisualCallOnNewProtocol(int protocol) throws Exception {
+        var fixture=fixture();
+        var previous=org.springframework.test.util.ReflectionTestUtils.getField(clips,"configuredVisualModel");
+        try {
+            org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredVisualModel","qwen-plus");
+            var input=new ClipRequestModels.CreateRequest("比较候选",3,null,null,ClipVisualReview.POLICY);
+            var request=clips.create(fixture.job(),input,"visual-"+UUID.randomUUID());
+            if(protocol!=15)jdbc.update("UPDATE job_stage SET required_worker_protocol=? WHERE id=?",protocol,request.stage().id());
+            var lease=claimVisual(request,protocol);
+            var result=publishVisualComparison(fixture,request,lease,List.of(),null);
+            if(protocol==14){
+                assertEquals("INVALID_CLIP_PLAN",failure(()->jobs.complete(lease.stageId(),result)));
+            }else{
+                assertEquals("ACCEPTED",jobs.complete(lease.stageId(),result).outcome());
+                var ready=clips.get(request.id());
+                assertEquals("NEEDS_REVIEW",ready.plan().at("/outputs/0/status").asText());
+                assertEquals("UNAVAILABLE",ready.plan().at("/provenance/visual_comparison/alternative/status").asText());
+                assertEquals("PRIMARY",ready.plan().at("/provenance/visual_comparison/selected").asText());
+                assertEquals(0,ready.budget().textCallsReserved());
+                assertEquals(404,send("GET","/api/clip-requests/"+request.id()+"/visual-frames/f0001",null,null,false).statusCode());
+            }
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredVisualModel",previous);
+        }
+    }
+
     private void fixtureSilentMedia(Fixture fixture) throws Exception {
         var stage=jdbc.queryForMap("SELECT id,manifest_key FROM job_stage WHERE job_id=? AND stage_type='MEDIA'",fixture.job());
         String key=(String)stage.get("manifest_key");
@@ -458,7 +532,7 @@ class ClipRequestIntegrationTests {
     }
 
     private ClaimResult claimVisual(ClipRequestModels.Snapshot request){
-        return claimVisual(request,ClipVisualReview.GUIDANCE_PROTOCOL);
+        return claimVisual(request,ClipVisualReview.COMPARISON_PROTOCOL);
     }
 
     private ClaimResult claimVisual(ClipRequestModels.Snapshot request,int protocol){
@@ -474,6 +548,17 @@ class ClipRequestIntegrationTests {
             "a".repeat(64),operation,model,"TEXT");
     }
 
+    private void finishVisualCall(ClaimResult lease) throws Exception {
+        var call=visualReservation(lease,"clip-vision-"+"c".repeat(64),"qwen-plus");
+        assertEquals("RESERVED",calls.reserve(call).outcome());
+        calls.update(call.requestId(),new UpdateRequest(lease.stageId(),lease.attempt(),lease.runToken(),"DISPATCHING",null,Map.of()));
+        byte[] response=JSON.writeValueAsBytes(Map.of("fixture",true));
+        String responseKey=prefix(lease)+"provider-responses/"+call.requestId()+".json";
+        write(responseKey,response);
+        calls.update(call.requestId(),new UpdateRequest(lease.stageId(),lease.attempt(),lease.runToken(),
+                "SUCCEEDED",null,Map.of("total_tokens",10),responseKey,sha(response)));
+    }
+
     private static byte[] visualJpeg(java.awt.Color color) throws Exception {
         var image=new java.awt.image.BufferedImage(32,18,java.awt.image.BufferedImage.TYPE_INT_RGB);
         var graphics=image.createGraphics();
@@ -485,6 +570,37 @@ class ClipRequestIntegrationTests {
 
     private CompleteRequest publishVisualPlan(Fixture fixture,ClipRequestModels.Snapshot request,ClaimResult lease,
             List<byte[]> frames,String verdict,String state) throws Exception {
+        return publishVisualPlan(fixture,request,lease,frames,verdict,state,null);
+    }
+
+    private CompleteRequest publishVisualComparison(Fixture fixture,ClipRequestModels.Snapshot request,ClaimResult lease,
+            List<byte[]> frames,java.util.function.Consumer<ObjectNode> mutate) throws Exception {
+        boolean available=!frames.isEmpty();
+        return publishVisualPlan(fixture,request,lease,frames,available?"SUPPORTED":"UNAVAILABLE",available?"FOUND":"NEEDS_REVIEW",plan->{
+            var provenance=(ObjectNode)plan.path("provenance");
+            var combined=(ObjectNode)provenance.path("visual_review");
+            var primary=combined.deepCopy().put("status",available?"MISMATCH":"UNAVAILABLE");
+            var alternative=combined.deepCopy();
+            primary.putObject("candidate").put("start_ms",2000).put("end_ms",3000);
+            alternative.putObject("candidate").put("start_ms",0).put("end_ms",1000);
+            var first=primary.putArray("frames");var second=alternative.putArray("frames");
+            if(available){
+                int[] timestamps={2100,2600,100,600};
+                for(int i=0;i<timestamps.length;i++){
+                    var frame=(ObjectNode)combined.path("frames").get(i);
+                    frame.put("requested_ms",timestamps[i]).put("timestamp_ms",timestamps[i]).put("source_pts",timestamps[i]);
+                    (i<2?first:second).add(frame);
+                }
+            }
+            var comparison=provenance.putObject("visual_comparison").put("selected",available?"ALTERNATIVE":"PRIMARY");
+            comparison.set("primary",primary);comparison.set("alternative",alternative);
+            provenance.set("visual_review",available?alternative.deepCopy():primary.deepCopy());
+            if(mutate!=null)mutate.accept(comparison);
+        });
+    }
+
+    private CompleteRequest publishVisualPlan(Fixture fixture,ClipRequestModels.Snapshot request,ClaimResult lease,
+            List<byte[]> frames,String verdict,String state,java.util.function.Consumer<ObjectNode> mutate) throws Exception {
         var hashes=new ArrayList<String>();
         for(byte[] frame:frames)hashes.add(sha(frame));
         var completion=publishPlan(fixture,request,lease,plan->{
@@ -502,6 +618,7 @@ class ClipRequestIntegrationTests {
                     .put("source_time_base","1/1000").put("sha256",hashes.get(i)).put("bytes",frame.length)
                     .put("width",32).put("height",18);
             }
+            if(mutate!=null)mutate.accept(plan);
         });
         var manifest=(ObjectNode)JSON.readTree(Files.readAllBytes(root.resolve(completion.manifestKey())));
         var artifacts=(tools.jackson.databind.node.ArrayNode)manifest.path("artifacts");

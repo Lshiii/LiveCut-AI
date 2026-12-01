@@ -17,12 +17,12 @@ export function parseAgentVisualCapability(raw: unknown): AgentVisualCapability 
     || (raw.visual_mode === null ? raw.visual_model_id !== null : typeof raw.visual_model_id !== 'string' || !raw.visual_model_id.trim() || raw.visual_model_id.length > 128)) invalid()
   return raw as unknown as AgentVisualCapability
 }
-export function parseAgentVisualFrames(raw: unknown, duration: number): AgentVisualFrame[] {
-  if (!Array.isArray(raw) || raw.length > 32) invalid()
+export function parseAgentVisualFrames(raw: unknown, duration: number, firstFrameNumber: 1 | 3 = 1): AgentVisualFrame[] {
+  if (!Array.isArray(raw) || raw.length > 32 || ![1, 3].includes(firstFrameNumber)) invalid()
   const requested = new Set<number>(), actual = new Set<string>(); let total = 0
   return raw.map((frame, index) => {
     if (!exact(frame, ['frame_id', 'requested_ms', 'timestamp_ms', 'source_pts', 'source_time_base', 'sha256', 'bytes', 'width', 'height'])
-      || frame.frame_id !== `f${String(index + 1).padStart(4, '0')}` || !integer(frame.requested_ms, 0, duration - 1) || requested.has(frame.requested_ms)
+      || frame.frame_id !== `f${String(index + firstFrameNumber).padStart(4, '0')}` || !integer(frame.requested_ms, 0, duration - 1) || requested.has(frame.requested_ms)
       || !integer(frame.timestamp_ms, frame.requested_ms, Math.min(duration - 1, frame.requested_ms + 1000)) || !integer(frame.source_pts) || typeof frame.source_time_base !== 'string'
       || !/^[1-9]\d{0,9}\/[1-9]\d{0,9}$/.test(frame.source_time_base)
       || typeof frame.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(frame.sha256) || !integer(frame.bytes, 4, 1024 * 1024)

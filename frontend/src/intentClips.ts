@@ -3,7 +3,7 @@ import type { ExportJob } from './api.ts'
 import { validComponentCache, type MontageComponent } from './componentCandidates.ts'
 import { parseAnswerClipSource, sameAnswerClipSource, type AnswerClipSource } from './answerClip.ts'
 import { effectiveIntentSelection, manualReviewCanonical, manualReviewVerified, parseIntentManualReview, type IntentManualReview } from './intentManualReview.ts'
-import { parseIntentVisualReview, type IntentVisualReview } from './intentVisualReview.ts'
+import { parseIntentVisualComparison, parseIntentVisualReview, type IntentVisualComparison, type IntentVisualReview } from './intentVisualReview.ts'
 
 export interface IntentUtterance { utterance_id: string; start_ms: number; end_ms: number; text: string }
 export function intentDeliveryOrder<T extends Pick<ExportJob, 'approved_revision' | 'created_at' | 'id'>>(batches: readonly T[]): T[] {
@@ -46,7 +46,7 @@ export interface IntentPlan {
   constraints: { keep_explanation_complete: boolean; exclude: string[]; max_duration_ms?: number }
   outputs: IntentOutput[]
   provenance: { text_model_id: string; prompt_version: string; retrieval_mode: string; index_hash: string;
-    independent_review?: IntentIndependentReview; visual_review?: IntentVisualReview }
+    independent_review?: IntentIndependentReview; visual_review?: IntentVisualReview; visual_comparison?: IntentVisualComparison }
 }
 export interface IntentSnapshot {
   id: string; job_id: string; video_id: string; instruction: string
@@ -241,15 +241,22 @@ export function parseIntentSnapshot(raw: unknown, jobId: string, requestId?: str
     if (wholeVideo && raw.revision === 0 && typeof cap === 'number'
       && outputs[0]!.parts.reduce((duration, part) => duration + part.end_ms - part.start_ms, 0) > cap) invalid()
     if (visualRoughCut) {
-      let review: IntentVisualReview
-      try { review = parseIntentVisualReview(plan.provenance.visual_review, raw.source.duration_ms) } catch { invalid() }
-      if (review.candidate) {
-        const { start_ms, end_ms } = review.candidate
-        if (!utterances.some(value => value.start_ms === start_ms) || !utterances.some(value => value.end_ms === end_ms)) invalid()
+      let review: IntentVisualReview, comparison: IntentVisualComparison | undefined
+      try {
+        if (Object.hasOwn(plan.provenance, 'visual_comparison')) {
+          comparison = parseIntentVisualComparison(plan.provenance.visual_comparison, plan.provenance.visual_review, raw.source.duration_ms)
+          review = comparison.selected === 'ALTERNATIVE' ? comparison.alternative : comparison.primary
+        } else review = parseIntentVisualReview(plan.provenance.visual_review, raw.source.duration_ms)
+      } catch { invalid() }
+      for (const observation of comparison ? [comparison.primary, comparison.alternative] : [review]) {
+        if (observation.candidate) {
+          const { start_ms, end_ms } = observation.candidate
+          if (!utterances.some(value => value.start_ms === start_ms) || !utterances.some(value => value.end_ms === end_ms)) invalid()
+        }
       }
       if (raw.revision === 0 && outputs[0]!.status === 'FOUND'
         && ['MISMATCH', 'INSUFFICIENT', 'UNAVAILABLE'].includes(review.status)) invalid()
-    } else if (plan.provenance.visual_review !== undefined) invalid()
+    } else if (plan.provenance.visual_review !== undefined || Object.hasOwn(plan.provenance, 'visual_comparison')) invalid()
     if (raw.review_mode === INDEPENDENT_REVIEW
       ? !validIndependentReview(plan.provenance.independent_review, plan as unknown as IntentPlan, utterances, raw.revision === 0)
       : plan.provenance.independent_review !== undefined) invalid()
@@ -308,7 +315,8 @@ export function newestIntentSnapshot(known: IntentSnapshot | null | undefined, i
   if (known.plan && incoming.output_policy
     && (!incoming.plan || known.plan.constraints.max_duration_ms !== incoming.plan.constraints.max_duration_ms)) invalid()
   if (known.plan && incoming.output_policy === WHOLE_VIDEO_VISUAL_ROUGH_CUT
-    && manualReviewCanonical(known.plan.provenance.visual_review) !== manualReviewCanonical(incoming.plan?.provenance.visual_review)) invalid()
+    && (manualReviewCanonical(known.plan.provenance.visual_review) !== manualReviewCanonical(incoming.plan?.provenance.visual_review)
+      || manualReviewCanonical(known.plan.provenance.visual_comparison) !== manualReviewCanonical(incoming.plan?.provenance.visual_comparison))) invalid()
   const knownReview = known.plan?.provenance.independent_review, incomingReview = incoming.plan?.provenance.independent_review
   if (knownReview && (!incomingReview || knownReview.model_id !== incomingReview.model_id
     || knownReview.verdicts.length !== incomingReview.verdicts.length || knownReview.verdicts.some((verdict, index) => {

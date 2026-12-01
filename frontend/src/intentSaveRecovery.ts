@@ -11,7 +11,8 @@ function planIdentity(plan: IntentPlan) {
       max_duration_ms: plan.constraints.max_duration_ms },
     provenance: { text_model_id: plan.provenance.text_model_id, prompt_version: plan.provenance.prompt_version,
       retrieval_mode: plan.provenance.retrieval_mode, index_hash: plan.provenance.index_hash,
-      visual_review: manualReviewCanonical(plan.provenance.visual_review) },
+      visual_review: manualReviewCanonical(plan.provenance.visual_review),
+      visual_comparison: manualReviewCanonical(plan.provenance.visual_comparison) },
     permissions: plan.outputs.map(output => ({ output_id: output.output_id, goal_id: output.goal_id, status: output.status })) })
 }
 

@@ -27,8 +27,10 @@ def configured(monkeypatch):
 @pytest.mark.parametrize("stage,protocol,budget,valid", [
     (VISUAL_ROUGH_CUT_STAGE, 11, 3, True),
     (VISUAL_ROUGH_CUT_STAGE, 14, 3, True),
+    (VISUAL_ROUGH_CUT_STAGE, 15, 3, True),
     ("SEGMENT", 11, 3, False),
     ("SEGMENT", 14, 3, False),
+    ("SEGMENT", 15, 3, False),
     (VISUAL_ROUGH_CUT_STAGE, 10, 3, False),
     (VISUAL_ROUGH_CUT_STAGE, 11, 2, False),
     (VISUAL_ROUGH_CUT_STAGE, 14, 2, False),
@@ -42,13 +44,15 @@ def test_visual_policy_is_bound_to_stage_protocol_and_minimum_budget(stage, prot
             Lease.parse(wire)
 
 
-@pytest.mark.parametrize("server_ready,guidance_ready,versions", [
-    (False, True, (1, 2)),
-    (True, None, (1, 2, 11)),
-    (True, False, (1, 2, 11)),
-    (True, True, (1, 2, 11, 14)),
+@pytest.mark.parametrize("server_ready,guidance_ready,comparison_ready,versions", [
+    (False, True, True, (1, 2)),
+    (True, None, None, (1, 2, 11)),
+    (True, False, None, (1, 2, 11)),
+    (True, True, None, (1, 2, 11, 14)),
+    (True, True, False, (1, 2, 11, 14)),
+    (True, True, True, (1, 2, 11, 14, 15)),
 ])
-def test_visual_guidance_is_negotiated_after_legacy_support(configured, server_ready, guidance_ready, versions):
+def test_visual_protocols_are_negotiated_in_order(configured, server_ready, guidance_ready, comparison_ready, versions):
     probes = []
 
     def route(request):
@@ -62,11 +66,15 @@ def test_visual_guidance_is_negotiated_after_legacy_support(configured, server_r
             probes.append("guidance")
             if guidance_ready is not None:
                 return httpx.Response(200, json={"visual_rough_cut_guidance_supported": guidance_ready, "worker_protocol": 14})
+        if path.endswith("visual-rough-cut-comparison"):
+            probes.append("comparison")
+            if comparison_ready is not None:
+                return httpx.Response(200, json={"visual_rough_cut_comparison_supported": comparison_ready, "worker_protocol": 15})
         return httpx.Response(404)
     api = WorkerClient("http://localhost", "test-key", transport=httpx.MockTransport(route))
     try:
         assert api.worker_protocol_versions() == versions
-        assert probes == (["legacy", "guidance"] if server_ready else ["legacy"])
+        assert probes == ["legacy"] + ["guidance"] * server_ready + ["comparison"] * bool(server_ready and guidance_ready)
     finally:
         api.close()
 
@@ -100,16 +108,16 @@ def test_visual_guidance_rejects_a_legacy_protocol_on_new_endpoint():
 
 def test_visual_guidance_registration_keeps_srt_protocols_sorted(tmp_path, configured):
     client = PresenceClient(idle=True)
-    client.worker_protocol_versions = lambda: (1, 2, 11, 14)
+    client.worker_protocol_versions = lambda: (1, 2, 11, 14, 15)
     client.srt_transcript_supported = lambda: True
     client.silent_srt_transcript_supported = lambda: True
     worker(tmp_path, client, []).run_once()
     _, _, stages, options = client.registrations[0]
     assert VISUAL_ROUGH_CUT_STAGE in stages
-    assert options["supported_protocol_versions"] == [1, 2, 11, 12, 13, 14]
+    assert options["supported_protocol_versions"] == [1, 2, 11, 12, 13, 14, 15]
 
 
-@pytest.mark.parametrize("protocol", [11, 14])
+@pytest.mark.parametrize("protocol", [11, 14, 15])
 def test_executor_shares_only_guided_scouts_with_visual_tool(tmp_path, configured, monkeypatch, protocol):
     source = tmp_path / "videos" / "video.mp4"
     source.parent.mkdir()
@@ -140,15 +148,19 @@ def test_executor_shares_only_guided_scouts_with_visual_tool(tmp_path, configure
         return {"timestamps_ms": [start, end - 1]} if start < 1000 else None
 
     def visual_tool(*, scout, **_kwargs):
-        if protocol == 14:
+        if protocol >= 14:
             assert scout(500, 2500) == {"timestamps_ms": [500, 2499]}
         else:
             assert scout is None
         return lambda *_args: None
 
+    def comparison_tool(*, scout, **_kwargs):
+        assert scout(500, 2500) == {"timestamps_ms": [500, 2499]}
+        return lambda *_args: ("first", "second")
+
     def plan(_transcript, _duration, _brief, output_dir, **options):
-        if protocol == 14:
-            assert options["visual_guidance_version"] == 3
+        if protocol >= 14:
+            assert options["visual_guidance_version"] == protocol - 11
             scout = options["visual_scout"]
             scout(500, 2500)["timestamps_ms"].append(0)
             assert scout(1000, 3000) is None and scout(1000, 3000) is None
@@ -162,19 +174,24 @@ def test_executor_shares_only_guided_scouts_with_visual_tool(tmp_path, configure
                 stop.clear()
         else:
             assert "visual_scout" not in options and "visual_guidance_version" not in options
-        options["visual_tool"]("brief", {}, {}, "question")
+        assert ("visual_comparison_tool" in options) == (protocol == 15)
+        if protocol == 15:
+            assert options["visual_comparison_tool"]("brief", {}, {}, {}, "question") == ("first", "second")
+        else:
+            options["visual_tool"]("brief", {}, {}, "question")
         for filename in ("clip-plan.json", "retrieval-index.json", "retrieval-trace.json"):
             (output_dir / filename).write_text("{}", encoding="utf-8")
         return {"provenance": {"visual_review": {"frames": []}}}
 
     monkeypatch.setattr("livecut.rough_cut_visual._scout_transition", scan)
     monkeypatch.setattr("livecut.rough_cut_visual.build_visual_tool", visual_tool)
+    monkeypatch.setattr("livecut.rough_cut_visual.build_visual_comparison_tool", comparison_tool)
     monkeypatch.setattr("livecut.intent.build_clip_plan", plan)
     executor = AnalysisStageExecutor(ffmpeg_path="fixture-ffmpeg", transport_factory=lambda *_: httpx.MockTransport(
         lambda _request: pytest.fail("A mocked planning adapter must not call a provider")))
     result = executor(context)
     assert result["stage_type"] == VISUAL_ROUGH_CUT_STAGE
-    assert scanned == ([(500, 2500), (1000, 3000)] if protocol == 14 else [])
+    assert scanned == ([(500, 2500), (1000, 3000)] if protocol >= 14 else [])
 
 
 def _context(tmp_path, protocol=11):
@@ -187,7 +204,7 @@ def _pictures(count=2):
     return {"model": MODEL, "messages": [{"role": "user", "content": content}]}
 
 
-@pytest.mark.parametrize("protocol,count", [(11, 2), (14, 4)])
+@pytest.mark.parametrize("protocol,count", [(11, 2), (14, 4), (15, 4)])
 def test_image_role_freezes_endpoint_model_count_and_operation_identity(tmp_path, configured, protocol, count):
     events = []
     ledger = BudgetClient(events)

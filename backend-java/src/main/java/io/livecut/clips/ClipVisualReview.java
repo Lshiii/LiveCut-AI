@@ -17,25 +17,54 @@ public final class ClipVisualReview {
     public static final String STAGE="VISUAL_ROUGH_CUT";
     public static final int LEGACY_PROTOCOL=11;
     public static final int GUIDANCE_PROTOCOL=14;
+    public static final int COMPARISON_PROTOCOL=15;
     public static final String OPERATION_PREFIX="clip-vision-";
-    static final String PROMPT="rough-cut-visual-v1", FIELD="visual_review";
+    static final String PROMPT="rough-cut-visual-v1", FIELD="visual_review", COMPARISON_FIELD="visual_comparison";
     static final String FRAME_KIND="clip_visual_frame";
     private static final Set<String> REVIEW_REQUIRED=Set.of("MISMATCH","INSUFFICIENT","UNAVAILABLE");
 
     private ClipVisualReview() {}
 
     public static boolean supportsProtocol(int protocol) {
-        return protocol==LEGACY_PROTOCOL || protocol==GUIDANCE_PROTOCOL;
+        return protocol==LEGACY_PROTOCOL || protocol==GUIDANCE_PROTOCOL || protocol==COMPARISON_PROTOCOL;
     }
 
     static void validate(JsonNode plan,Map<String,Object> owner,long duration,boolean initial) {
-        JsonNode review=plan.path("provenance").path(FIELD);
+        JsonNode provenance=plan.path("provenance"),review=provenance.path(FIELD),comparison=provenance.path(COMPARISON_FIELD);
         if (!POLICY.equals(owner.get("output_policy"))) {
-            if(!review.isMissingNode()) throw bad("Visual evidence requires the frozen visual rough-cut policy");
+            if(!review.isMissingNode()||!comparison.isMissingNode()) throw bad("Visual evidence requires the frozen visual rough-cut policy");
             return;
         }
         if(!ClipIndependentReview.validModel((String)owner.get("visual_model_id")))
             throw bad("The visual rough-cut model is unavailable");
+        JsonNode utterances=JSON.readTree(String.valueOf(owner.get("source_json"))).path("utterances");
+        if(comparison.isMissingNode()){
+            validateObservation(review,utterances,duration,false);
+            validateFramesInCandidates(frames(plan),duration,review);
+        }else{
+            fields(comparison,Set.of("primary","alternative","selected"));
+            JsonNode primary=comparison.path("primary"),alternative=comparison.path("alternative");
+            validateObservation(primary,utterances,duration,true);
+            validateObservation(alternative,utterances,duration,true);
+            JsonNode first=primary.path("candidate"),second=alternative.path("candidate");
+            if(!primary.path("question").equals(alternative.path("question"))
+                    ||number(first,"start_ms")<number(second,"end_ms")&&number(second,"start_ms")<number(first,"end_ms"))
+                throw bad("Visual comparison requires the same question and disjoint source intervals");
+            String primaryStatus=primary.path("status").asText(),alternativeStatus=alternative.path("status").asText();
+            if(primaryStatus.equals("UNAVAILABLE")!=alternativeStatus.equals("UNAVAILABLE"))
+                throw bad("A visual comparison must have evidence for both candidates or neither");
+            boolean selectAlternative=!primaryStatus.equals("SUPPORTED")&&alternativeStatus.equals("SUPPORTED");
+            if(!text(comparison,"selected",20).equals(selectAlternative?"ALTERNATIVE":"PRIMARY")
+                    ||!review.equals(selectAlternative?alternative:primary))
+                throw bad("Visual review must preserve the selected comparison observation");
+            validateFramesInCandidates(frames(plan),duration,primary,alternative);
+        }
+        if(initial&&REVIEW_REQUIRED.contains(review.path("status").asText())
+                &&plan.path("outputs").get(0).path("status").asText().equals("FOUND"))
+            throw bad("A visual verdict that needs review cannot publish a found output");
+    }
+
+    private static void validateObservation(JsonNode review,JsonNode utterances,long duration,boolean paired){
         fields(review,Set.of("status","question","summary","candidate","frames"));
         String status=text(review,"status",20);
         if(!Set.of("SKIPPED","SUPPORTED","MISMATCH","INSUFFICIENT","UNAVAILABLE").contains(status))
@@ -43,7 +72,7 @@ public final class ClipVisualReview {
         JsonNode frames=array(review,"frames",0,4);
         JsonNode candidate=review.path("candidate");
         if(status.equals("SKIPPED")){
-            if(!review.path("question").isNull()||!review.path("summary").isNull()||!candidate.isNull()||!frames.isEmpty())
+            if(paired||!review.path("question").isNull()||!review.path("summary").isNull()||!candidate.isNull()||!frames.isEmpty())
                 throw bad("Skipped visual review must have empty evidence");
             return;
         }
@@ -52,36 +81,49 @@ public final class ClipVisualReview {
         fields(candidate,Set.of("start_ms","end_ms"));
         long start=number(candidate,"start_ms"),end=number(candidate,"end_ms");
         if(start>=end||end>duration||end-start>15000) throw bad("Invalid visual review interval");
-        JsonNode utterances=JSON.readTree(String.valueOf(owner.get("source_json"))).path("utterances");
         boolean foundStart=false, foundEnd=false;
         for(JsonNode utterance:utterances){
             if(number(utterance,"start_ms")==start)foundStart=true;
             if(number(utterance,"end_ms")==end)foundEnd=true;
         }
         if(!foundStart||!foundEnd)throw bad("Visual review interval must use frozen source cue boundaries");
-        if(initial&&REVIEW_REQUIRED.contains(status)&&plan.path("outputs").get(0).path("status").asText().equals("FOUND"))
-            throw bad("A visual verdict that needs review cannot publish a found output");
         if(status.equals("UNAVAILABLE")){
             if(!frames.isEmpty()) throw bad("Unavailable visual review must have empty evidence");
             return;
         }
-        if(frames.size()<2) throw bad("A completed visual review requires two to four frames");
+        if(frames.size()<2||paired&&frames.size()!=2)
+            throw bad("A comparison requires two frames per candidate, and other visual reviews require two to four");
+    }
+
+    static JsonNode frames(JsonNode plan){
+        JsonNode provenance=plan.path("provenance"),comparison=provenance.path(COMPARISON_FIELD);
+        if(comparison.isMissingNode())return provenance.path(FIELD).path("frames");
+        var frames=JSON.createArrayNode();
+        comparison.path("primary").path("frames").forEach(frames::add);
+        comparison.path("alternative").path("frames").forEach(frames::add);
+        return frames;
+    }
+
+    private static void validateFramesInCandidates(JsonNode frames,long duration,JsonNode... observations){
+        if(frames.isEmpty())return;
         try{AgentVisualEvidence.validateFrames(frames,duration);}
         catch(JobException invalid){throw bad("Visual frames do not match the source timebase and metadata");}
-        JsonNode previous=null;
-        for(JsonNode frame:frames){
-            long requested=number(frame,"requested_ms");
-            if(requested<start||requested>=end
-                    ||previous!=null&&(requested<=number(previous,"requested_ms")||AgentVisualEvidence.compareActualPositions(previous,frame)>=0)
-                    ||AgentVisualEvidence.compareActualMillis(frame,start)<0||AgentVisualEvidence.compareActualMillis(frame,end)>=0)
-                throw bad("Visual frame is out of order or outside its frozen interval");
-            previous=frame;
+        for(JsonNode observation:observations){
+            JsonNode candidate=observation.path("candidate"),previous=null;
+            long start=number(candidate,"start_ms"),end=number(candidate,"end_ms");
+            for(JsonNode frame:observation.path("frames")){
+                long requested=number(frame,"requested_ms");
+                if(requested<start||requested>=end
+                        ||previous!=null&&(requested<=number(previous,"requested_ms")||AgentVisualEvidence.compareActualPositions(previous,frame)>=0)
+                        ||AgentVisualEvidence.compareActualMillis(frame,start)<0||AgentVisualEvidence.compareActualMillis(frame,end)>=0)
+                    throw bad("Visual frame is out of order or outside its frozen interval");
+                previous=frame;
+            }
         }
     }
 
     static Map<String,byte[]> verifiedFrames(ArtifactVerifier verifier,ArtifactVerifier.VerifiedManifest manifest,
-            ArtifactVerifier.ManifestIdentity identity,JsonNode plan,JsonNode media) {
-        JsonNode frames=plan.path("provenance").path(FIELD).path("frames");
+            ArtifactVerifier.ManifestIdentity identity,JsonNode plan,JsonNode media,JsonNode frames) {
         Map<String,ArtifactVerifier.VerifiedArtifact> references=new LinkedHashMap<>();
         for(var artifact:manifest.artifacts()){
             if(FRAME_KIND.equals(artifact.kind()))
