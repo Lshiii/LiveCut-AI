@@ -557,7 +557,7 @@ async function create(reconcile = false) {
     pendingCreate.value = null
     try { const current = parseIntentCreateReceipt(JSON.parse(localStorage.getItem(storageKey) ?? 'null')); if (current?.key === receipt.key && current.input === receipt.input) localStorage.removeItem(storageKey) } catch { /* Accepted state remains visible. */ }
     notice.value = payload.output_policy ? (value.plan ? '原粗剪请求及方案已核对。'
-      : payload.output_policy === WHOLE_VIDEO_VISUAL_ROUGH_CUT ? '请求已保存。相关候选需要画面核验时，执行器会抽查一个短区间。'
+      : payload.output_policy === WHOLE_VIDEO_VISUAL_ROUGH_CUT ? '请求已保存。执行器会在需要画面证据时核验一个候选短段。'
         : '请求已保存，执行器会根据要求从整段视频生成一条粗剪方案。')
       : payload.review_mode ? (value.plan ? '原请求及复核结果已核对。' : '请求已保存，将由另一个模型独立复核候选和原句。')
       : binding ? '锚定剪辑请求已核对保存，所选原句与回答来源已冻结。请等待候选并人工核对。' : '请求已保存，执行服务会查找符合要求的片段。原话题草稿保持独立。'
@@ -1230,7 +1230,7 @@ onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose()
                 <input v-model="visualRoughCut" type="checkbox" aria-label="按需核验画面"
                   :aria-describedby="`intent-visual-rough-cut-help-${jobId}`" :disabled="pending || manualReviewProtected">
                 <span><strong>按需核验画面</strong><small :id="`intent-visual-rough-cut-help-${jobId}`">
-                  要求涉及画面时，仅抽查一个候选短段，最多看 4 帧、调用 1 次视觉模型。开启后模型请求上限至少为 3 次。
+                  执行器判断需要画面时，会先在本地以低分辨率扫描一个不超过 15 秒的候选，以便选中片段中途变化前后的截图。最多发起 1 次视觉调用，发送两张清晰截图。无需画面时不调用。开启后模型请求上限至少为 3 次。
                 </small></span>
               </label>
             </div>
@@ -1256,7 +1256,7 @@ onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose()
             </div>
             <div class="intent-create-row">
               <details class="intent-run-settings"><summary>模型请求上限 · {{ maxCalls || '待填写' }} 次</summary>
-                <label>允许的文本调用次数<input v-model.number="maxCalls" type="number" :min="createMin" max="24" step="1" :aria-invalid="!budgetValid"
+                <label>{{ visualRoughCut ? '允许的模型调用次数（含视觉）' : '允许的文本调用次数' }}<input v-model.number="maxCalls" type="number" :min="createMin" max="24" step="1" :aria-invalid="!budgetValid"
                   :disabled="pending || !!pendingCreate || manualReviewProtected" aria-label="剪辑模型请求上限"></label>
                 <p>可填 {{ createMin }} 到 24，包含自动重试。查找会复用已有转写。<template v-if="visualRoughCut">画面核验计入同一上限。</template></p>
               </details>
@@ -1299,7 +1299,11 @@ onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose()
               <section v-if="!snapshot.plan" class="intent-search-state" aria-label="片段查找进度">
                 <h3 aria-live="polite">{{ searchHeading }}</h3>
                 <p class="intent-current-instruction">{{ snapshot.instruction }}</p>
-                <p class="help">{{ waitingForStatus ? '暂时无法取得最新状态。页面会自动重读，也可以手动刷新。' : ['FAILED', 'CANCELLED'].includes(snapshot.status) ? '继续查找会复用原转写，按新上限发起一次文本分析。' : '候选生成后会自动出现在这里。你也可以稍后从历史请求打开。' }}</p>
+                <p class="help">{{ waitingForStatus ? '暂时无法取得最新状态。页面会自动重读，也可以手动刷新。'
+                  : ['FAILED', 'CANCELLED'].includes(snapshot.status) ? snapshot.output_policy === WHOLE_VIDEO_VISUAL_ROUGH_CUT
+                    ? '继续查找会复用原转写。需要核验画面时，视觉调用计入新的模型请求上限。'
+                    : '继续查找会复用原转写，按新上限发起一次文本分析。'
+                  : '候选生成后会自动出现在这里。你也可以稍后从历史请求打开。' }}</p>
                 <div class="intent-search-meta"><span>{{ snapshot.output_policy === WHOLE_VIDEO_VISUAL_ROUGH_CUT ? '模型请求已预留' : '文本请求已预留' }} <b>{{ snapshot.budget.text_calls_reserved }} / {{ snapshot.budget.max_text_calls }}</b></span><span v-if="snapshot.output_policy">整片粗剪</span><span v-if="snapshot.output_policy === WHOLE_VIDEO_VISUAL_ROUGH_CUT">按需核验画面</span><span v-if="snapshot.review_mode">双模型复核</span><span v-if="snapshot.resumed_from_request_id">继续自 #{{ snapshot.resumed_from_request_id.slice(0, 8) }}</span></div>
                 <TextRequestProgress v-if="!waitingForStatus" :progress="snapshot.stage.text_progress" :terminal="['FAILED', 'CANCELLED'].includes(snapshot.status)" />
                 <FailureDiagnostic v-if="snapshot.status !== 'CANCELLED'" :error-code="snapshot.stage.error_code" :attempt="snapshot.stage.attempt" />

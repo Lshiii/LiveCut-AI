@@ -71,7 +71,7 @@ def plan_options(directory, **overrides):
 
 
 @pytest.mark.parametrize("cap", [None, 7000])
-def test_actual_local_frames_feed_one_bounded_visual_call_and_enforce_duration(tmp_path, request, cap):
+def test_actual_local_frames_feed_one_bounded_visual_call_and_enforce_duration(tmp_path, request, cap, monkeypatch):
     source = request.getfixturevalue("real_source")
     text_calls, image_calls = [], []
 
@@ -91,7 +91,15 @@ def test_actual_local_frames_feed_one_bounded_visual_call_and_enforce_duration(t
         options = plan_options(tmp_path, client=client, visual_tool=tool, max_calls=3)
         if cap is not None:
             options["instruction"] += "成片不超过7秒。"
-        plan = build_clip_plan(**options)
+        # Exercise a checkpoint created before the adaptive sampler was introduced.
+        with monkeypatch.context() as legacy:
+            legacy.setattr("livecut.rough_cut_visual._scout_transition", lambda *a, **k: None)
+            plan = build_clip_plan(**options)
+        state_path = tmp_path / "rough-cut-visual" / "state.json"
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        del state["timestamps_ms"]
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+        monkeypatch.setattr("livecut.rough_cut_visual._scout_transition", lambda *a, **k: pytest.fail("An old input must stay frozen"))
         assert build_clip_plan(**options) == plan
 
     assert len(text_calls) == 2 and len(image_calls) == 1
@@ -218,3 +226,95 @@ def test_visual_retrieval_includes_later_action_after_a_chapter_hit(tmp_path):
     assert "u21" in {row["utterance_id"] for row in visual["utterances"]}
     candidates = _visual_candidates([goal], {"demo": visual}, rows, {"chapter": chapter}, 15000)
     assert {"u20", "u21"}.issubset({row["utterance_id"] for row in candidates["v001"]["utterances"]})
+
+
+def test_transient_interior_change_reaches_two_real_jpegs_in_one_visual_call_and_replays(tmp_path, monkeypatch):
+    import shutil
+    import subprocess
+
+    from livecut.agent_frames import validate_frame
+
+    ffmpeg, ffprobe = shutil.which("ffmpeg"), shutil.which("ffprobe")
+    if not ffmpeg or not ffprobe:
+        pytest.skip("Real FFmpeg tools are required for transient visual sampling")
+    source = tmp_path / "red-blue-red.mp4"
+    subprocess.run([
+        ffmpeg, "-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=c=red:s=160x90:r=24:d=14",
+        "-vf", "drawbox=x=0:y=0:w=iw:h=ih:color=blue:t=fill:enable='gte(t,4)*lt(t,7)'",
+        "-an", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(source),
+    ], check=True, capture_output=True, timeout=30)
+
+    def pixel_at(milliseconds):
+        return subprocess.run([
+            ffmpeg, "-v", "error", "-nostdin", "-ss", str(milliseconds / 1000), "-i", str(source),
+            "-frames:v", "1", "-vf", "scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
+        ], check=True, capture_output=True, timeout=15).stdout
+
+    def jpeg_pixel(data):
+        return subprocess.run([
+            ffmpeg, "-v", "error", "-nostdin", "-f", "image2pipe", "-i", "pipe:0", "-frames:v", "1",
+            "-vf", "scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
+        ], input=data, check=True, capture_output=True, timeout=15).stdout
+
+    def color(pixel):
+        assert len(pixel) == 3
+        red, green, blue = pixel
+        if red > 150 and red > blue + 100 and green < 80:
+            return "red"
+        if blue > 150 and blue > red + 100 and green < 80:
+            return "blue"
+        pytest.fail(f"Synthetic source produced an unexpected RGB color: {tuple(pixel)}")
+
+    start, end = 340, 13660
+    # The previous endpoint policy misses the blue interior of this nonzero source window.
+    assert [color(pixel_at(stamp)) for stamp in (start + 1000, end - 1000)] == ["red", "red"]
+    assert color(pixel_at(5000)) == "blue"
+    image_calls = []
+
+    def visual_provider(request):
+        image_calls.append(json.loads(request.content))
+        assert len(image_calls) == 1 and request.url.path == "/v1/chat/completions"
+        return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": json.dumps({
+            "status": "SUPPORTED", "summary": "合成素材的两张采样图分别为红色与蓝色。", "frame_ids": ["f0001", "f0002"],
+        })}}]})
+
+    candidate = {"goal_id": "demo", "start_ms": start, "end_ms": end, "utterances": [
+        {"utterance_id": "u0", "start_ms": start, "end_ms": end, "text": "观察演示中的背景变化。", "source_chunk_id": "c0"},
+    ]}
+    goal = {"goal_id": "demo", "description": "核对演示画面"}
+    options = dict(source=source, output_dir=tmp_path, source_hash=hashlib.sha256(source.read_bytes()).hexdigest(),
+                   duration_ms=14000, model="mock-vlm", api_key="mock-vision-key", base_url="https://visual.invalid/v1",
+                   ffmpeg_path=ffmpeg, ffprobe_path=ffprobe)
+    args = ("核对候选中的画面变化。", goal, candidate, "两张采样图能否看到红色和蓝色背景？")
+    with httpx.Client(transport=httpx.MockTransport(visual_provider)) as vision:
+        observed = build_visual_tool(client=vision, **options)(*args)
+    assert observed["status"] == "SUPPORTED" and len(observed["frames"]) == 2 and len(image_calls) == 1
+    contents = image_calls[0]["messages"][1]["content"]
+    photos = [part for part in contents if part["type"] == "image_url"]
+    assert len(photos) == 2
+    observed_colors = []
+    previous = -1
+    for frame, photo in zip(observed["frames"], photos, strict=True):
+        validate_frame(frame, 14000)
+        actual_ms = actual_position(frame) * 1000
+        assert frame["requested_ms"] <= actual_ms < frame["requested_ms"] + 1
+        assert start <= actual_ms < end and actual_ms > previous
+        previous = actual_ms
+        data = base64.b64decode(photo["image_url"]["url"].split(",", 1)[1], validate=True)
+        assert data == (tmp_path / "visual-frames" / (frame["frame_id"] + ".jpg")).read_bytes()
+        assert hashlib.sha256(data).hexdigest() == frame["sha256"]
+        assert any(part["type"] == "text" and f"FRAME {frame['frame_id']} actual_timestamp_ms={frame['timestamp_ms']}" in part["text"]
+                   for part in contents)
+        actual_color = color(jpeg_pixel(data))
+        assert actual_color == ("blue" if 4000 <= actual_ms < 7000 else "red")
+        observed_colors.append(actual_color)
+    assert set(observed_colors) == {"red", "blue"}
+
+    def never_dispatch(_):
+        pytest.fail("A checkpoint replay must not dispatch another visual request")
+
+    monkeypatch.setattr("livecut.agent_frames._extract_frame", lambda *a, **k: pytest.fail("A cached JPEG was regenerated"))
+    with httpx.Client(transport=httpx.MockTransport(never_dispatch)) as replay:
+        assert build_visual_tool(client=replay, **options)(*args) == observed
+    checkpoint = json.loads((tmp_path / "rough-cut-visual" / "state.json").read_text(encoding="utf-8"))
+    assert len(checkpoint["calls"]) == len(image_calls) == 1

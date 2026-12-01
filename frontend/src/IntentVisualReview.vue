@@ -37,7 +37,7 @@ function markImageFailed(id: string) {
           </button>
         </li>
       </ul>
-      <small v-if="review.frames.length">依据来自这几张截图，适合核对此处画面。</small>
+      <small v-if="review.frames.length">本次视觉核验使用了 {{ review.frames.length }} 张原片截图。点击截图可回看原片。</small>
     </template>
   </section>
 </template>
