@@ -14,7 +14,7 @@
 | --- | --- |
 | 剪一条已有的 MP4 | 在浏览器里标记区间或按字幕选段，直接导出 MP4、字幕或 OTIO。 [剪自己的视频](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN) |
 | 看完整的复核与导出流程 | 用 Docker 打开示例工作台，复核预置的候选并生成独立 MP4。 [启动 Docker 演示](#用-docker-启动) |
-| 用一句话粗剪自己的长视频 | 配置模型后用 Docker 启动工作台，上传 MP4，再用「整片粗剪」生成一条可回看、可调整的样片方案。 [启动完整工作台](#用-docker-处理自己的视频) · [整片粗剪](docs/37-按需求检索与剪辑方案.md#整片粗剪) |
+| 用一句话粗剪自己的长视频 | 用 Docker 启动工作台，上传 MP4，选择自动转写或已有 SRT，再用「整片粗剪」生成一条样片方案。 [启动完整工作台](#用-docker-处理自己的视频) · [整片粗剪](docs/37-按需求检索与剪辑方案.md#整片粗剪) |
 
 | 你想做的事 | 工作台怎么帮你 |
 | --- | --- |
@@ -180,7 +180,7 @@ uv run --frozen --no-sync python scripts/demo-workbench.py --jar $jar
 
 ### 用 Docker 处理自己的视频
 
-准备 Git、带 Compose 的 Docker（Linux 容器模式）和可用的 DashScope API Key。首次构建会拉取镜像和依赖。
+准备 Git、带 Compose 的 Docker（Linux 容器模式）和可用的文本模型。首次构建会拉取镜像和依赖。
 
 ```sh
 git clone https://github.com/Lshiii/LiveCut-AI.git
@@ -188,7 +188,7 @@ cd LiveCut-AI
 cp infra/.env.workbench.example .env.workbench
 ```
 
-编辑仓库根目录下的 `.env.workbench`，填写 `DASHSCOPE_API_KEY`，并分别生成数据库应用密码、数据库管理员密码和 Worker 口令。默认文本模型复用 DashScope Key，也可以在同一文件里配置单独的文本或视觉服务。 [环境变量示例](infra/.env.workbench.example)
+编辑仓库根目录下的 `.env.workbench`，分别生成数据库应用密码、数据库管理员密码和 Worker 口令。使用自动转写时填写 `DASHSCOPE_API_KEY`，默认文本模型也用这个 Key。已有 SRT 时，可以只配置独立的文本模型，视觉服务可按需开启。 [环境变量示例](infra/.env.workbench.example)
 
 ```sh
 docker compose --env-file .env.workbench -f infra/compose.workbench.yml up --build --wait
@@ -201,6 +201,10 @@ docker compose --env-file .env.workbench -f infra/compose.workbench.yml up --bui
 ```sh
 docker compose --env-file .env.workbench -f infra/compose.workbench.yml down
 ```
+
+#### 用已有 SRT 直接进入 AI 剪辑
+
+选中带音轨的 MP4，在「新建分析」的转写来源选「已有 SRT 字幕」，选择同一原片的 UTF-8 `.srt` 文件再创建分析。时间码需要与原片对齐，按时间顺序排列且互不重叠，文件上限 1 MiB。工作台沿用字幕的文本和时间，语音转写调用额度为 0，章节分析和整片粗剪仍使用所配置的文本模型。字幕缺失处的口播不会自动补齐，核对方案时可以沿字幕引用回看原片。 [剪辑流程](docs/37-按需求检索与剪辑方案.md#从已有字幕开始)
 
 ### Windows 桌面快捷方式
 

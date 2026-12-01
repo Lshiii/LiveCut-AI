@@ -52,6 +52,8 @@
 
 `POST /api/jobs/{id}/resume-from-asr` 为已完成 MEDIA/ASR 的 topics 任务建立独立新轮次。公开快照的可选 `resumed_from_job_id` 表示来源；私有 `preparation_reuse` 只随认证 claim 下发，结构见 [preparation-reuse.schema.json](./preparation-reuse.schema.json)。Worker 另行核验源与目标身份、manifest、路径和字节哈希，失败不回退付费 ASR。完整状态、预算与并发约束见[执行说明](../docs/40-普通分析复用转写重新执行.md)。
 
+`POST /api/jobs` 可显式提供顶层 `subtitle_srt`。Java 冻结 `transcript_source=uploaded_srt_v1`、原始 UTF-8 文件的 `subtitle_sha256` 和零 ASR 额度，并将规范化原句与当前视频摘要绑定。只有协议 12 的直接 ASR 领取返回 `imported_subtitle_cues`。MEDIA 和下游仍使用现有协议；已有产物的复用按 `preparation_reuse` 校验。字幕正文随标准转写产物发布，创建回执与 Kafka 唤醒只传任务身份或元数据。 [已有字幕剪辑](../docs/37-按需求检索与剪辑方案.md#从已有字幕开始)
+
 ## 按需求剪辑 v1.0
 
 人工核对批次使用 [clip-manual-review.schema.json](./clip-manual-review.schema.json)。自动 clip-plan 1.0 不变，NEEDS_REVIEW 始终 enabled=false；独立人工集合绑定实际方案、来源、r0 及新修订，确认与导出额外绑定 review_hash。普通保存不继承核对，摘要不授人工权限，Worker 私有 claim 不增加字段。输入幂等、丢回执核对及消费端失效约束见 [人工选用协议](../docs/61-待核对候选人工选用.md)。Schema 检查结构，Java/前端另查整批顺序、UTF-16、摘要和来源。

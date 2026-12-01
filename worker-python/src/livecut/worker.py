@@ -38,6 +38,12 @@ from .media import extract_audio, probe_media
 from .ocr import ocr_model_id
 from .ocr_cache import cached_observe_video_ocr
 from .segmentation import discover_products
+from .srt_transcript import (
+    UPLOADED_SRT_CUES,
+    UPLOADED_SRT_PROTOCOL,
+    srt_claim_matches,
+    validate_srt_rows,
+)
 from .topic_contracts import validate_topic_result
 from .topics import discover_topics
 from .worker_client import WorkerClient, WorkerClientError
@@ -202,8 +208,9 @@ class Lease:
         anchor_v2 = isinstance(anchor_source, dict) and anchor_source.get("schema_version") == "1.1"
         qa_policy = turn.get("qa_policy") if isinstance(turn, dict) else None
         paper = isinstance(turn, dict) and turn.get("kind") == "PAPER_CUT"
-        if (type(protocol) is not int or not 1 <= protocol <= VISUAL_ROUGH_CUT_PROTOCOL
+        if (type(protocol) is not int or not 1 <= protocol <= UPLOADED_SRT_PROTOCOL
                 or "required_worker_protocol" in value and protocol == 1
+                or not srt_claim_matches(value["config"], value["stage_type"], protocol)
                 or has_output_policy and output_policy not in ("single_montage_v1", "whole_video_rough_cut_v1", VISUAL_ROUGH_CUT_POLICY)
                 or protocol == 7 and output_policy != "single_montage_v1"
                 or output_policy == "single_montage_v1" and protocol not in {7, 9}
@@ -425,6 +432,7 @@ class StageWorker:
         self.session_id: str | None = None
         self._protocol_versions: tuple[int, ...] | None = None
         self._evidence_protocol_versions: tuple[int, ...] | None = None
+        self._srt_transcript_supported: bool | None = None
         self._session_ready_supported = False
         self._presence_error: WorkerClientError | None = None
         self._presence_deadline: float | None = None
@@ -747,6 +755,19 @@ class StageWorker:
         else:
             # MEDIA/ASR/export-only sessions do not depend on a speech route.
             self._protocol_versions = (1,)
+        if "ASR" in capabilities and getattr(self.executor, "asr_reuse_source", None) is None:
+            if self._srt_transcript_supported is None:
+                probe = getattr(self.client, "srt_transcript_supported", None)
+                try:
+                    with self._client_scope(deadline=lambda: self._runtime_deadline, guard=self._registration_guard):
+                        self._srt_transcript_supported = callable(probe) and probe() is True
+                except WorkerClientError as error:
+                    if error.code == "WORKER_STOPPED" and self.stop.is_set():
+                        yield False
+                        return
+                    raise
+            if self._srt_transcript_supported:
+                self._protocol_versions = (*self._protocol_versions, UPLOADED_SRT_PROTOCOL)
         if VISUAL_ROUGH_CUT_STAGE in capabilities and VISUAL_ROUGH_CUT_PROTOCOL not in self._protocol_versions:
             if stage_type == VISUAL_ROUGH_CUT_STAGE:
                 raise WorkerError("VISUAL_ROUGH_CUT_PROTOCOL_UNAVAILABLE")
@@ -972,7 +993,8 @@ class StageWorker:
                         _identifier(row.get("id"))
                         protocol = row.get("required_worker_protocol", 1)
                         if (type(protocol) is not int or protocol not in (self._protocol_versions or (1,))
-                                or "required_worker_protocol" in row and not 2 <= protocol <= VISUAL_ROUGH_CUT_PROTOCOL):
+                                or "required_worker_protocol" in row and not 2 <= protocol <= UPLOADED_SRT_PROTOCOL
+                                or protocol == UPLOADED_SRT_PROTOCOL and row.get("stage_type") != "ASR"):
                             raise WorkerError("INVALID_WORKER_PROTOCOL")
                         if self.target_job_id is not None and row.get("job_id") != self.target_job_id:
                             raise WorkerError("CLAIM_TARGET_CHANGED")
@@ -991,7 +1013,7 @@ class StageWorker:
                     raise WorkerError("CLAIM_STAGE_TYPE_CHANGED")
                 pending = {"stage_id": _identifier(item.get("id")),
                            "worker_id": self.worker_id, "claim_request_id": str(uuid4()), **target}
-                if item.get("required_worker_protocol") in range(2, VISUAL_ROUGH_CUT_PROTOCOL + 1):
+                if item.get("required_worker_protocol") in range(2, UPLOADED_SRT_PROTOCOL + 1):
                     pending["required_worker_protocol"] = item["required_worker_protocol"]
                 _write(claim_path, pending)
             if pending.get("worker_id") != self.worker_id:
@@ -1648,6 +1670,9 @@ class AnalysisStageExecutor:
         context.guard.check()
         lease, directory = context.lease, context.directory
         config = lease.config
+        protocol = 1 if lease.required_worker_protocol is None else lease.required_worker_protocol
+        if not srt_claim_matches(config, lease.stage_type, protocol):
+            raise WorkerError("INVALID_WORKER_PROTOCOL")
         if "preparation_reuse" in config and self.asr_reuse_source is not None:
             raise WorkerError("PREPARATION_REUSE_CONFLICT")
         preparation_copy = lease.stage_type in {"MEDIA", "ASR"} and "preparation_reuse" in config
@@ -1698,6 +1723,14 @@ class AnalysisStageExecutor:
             _write(media_path, {key: value for key, value in asdict(info).items() if key != "path"},
                    guard=context.guard.check)
             artifacts = [context.artifact("media_info", media_path), context.artifact("audio", audio)]
+        elif lease.stage_type == "ASR" and protocol == UPLOADED_SRT_PROTOCOL:
+            if self.asr_reuse_source is not None:
+                raise WorkerError("PREPARATION_REUSE_CONFLICT")
+            media = _read(context.predecessor("MEDIA", "media_info"))
+            rows = validate_srt_rows(config[UPLOADED_SRT_CUES], media.get("duration_ms"))
+            output = directory / "asr" / "transcript.json"
+            _write(output, rows, guard=context.guard.check)
+            artifacts = [context.artifact("transcript", output)]
         elif lease.stage_type == "ASR":
             audio = context.predecessor("MEDIA", "audio")
             context.provider_input_hash = sha256(audio, guard=context.guard.check)

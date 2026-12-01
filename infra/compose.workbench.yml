@@ -118,7 +118,7 @@ services:
       - /app/data/journals/workbench-worker
     environment:
       <<: [*worker-environment, *model-ids]
-      DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:?Set DASHSCOPE_API_KEY in .env.workbench for video transcription}
+      DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
       LIVECUT_ASR_BASE_URL: ${LIVECUT_ASR_BASE_URL:-}
       LIVECUT_TEXT_API_STYLE: ${LIVECUT_TEXT_API_STYLE:-dashscope}
       LIVECUT_TEXT_BASE_URL: ${LIVECUT_TEXT_BASE_URL:-}

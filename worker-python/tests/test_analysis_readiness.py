@@ -9,6 +9,7 @@ from livecut.worker import StageWorker
 from livecut.worker_client import WorkerClient, WorkerClientError
 
 _CAPABILITY = "/internal/workers/analysis-readiness-capability"
+_SRT_CAPABILITY = "/api/job-capabilities/srt-transcript"
 _STATUS = {"asr": "MISSING", "text": "CONFIGURED", "ocr": "UNKNOWN"}
 
 
@@ -48,6 +49,8 @@ def test_worker_advertises_only_after_exact_capability(tmp_path, status, body, a
 
     def route(request):
         assert request.headers["X-Worker-Key"] == "fixture-key"
+        if request.url.path == _SRT_CAPABILITY:
+            return httpx.Response(404)
         if request.url.path == _CAPABILITY:
             assert request.method == "GET"
             return httpx.Response(status, json=body)
@@ -93,6 +96,8 @@ def test_stop_during_optional_probe_does_not_register(tmp_path):
     stop = Event()
 
     def route(request):
+        if request.url.path == _SRT_CAPABILITY:
+            return httpx.Response(404)
         assert request.url.path == _CAPABILITY
         stop.set()
         return httpx.Response(200, json={"analysis_readiness_supported": True})

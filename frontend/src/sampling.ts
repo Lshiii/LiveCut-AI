@@ -16,7 +16,7 @@ export function newAnalysisConfig(visualProvider: 'ocr' | 'none', maxTextCalls: 
 export function samplingLabel(config: unknown): string {
   if (!config || typeof config !== 'object' || Array.isArray(config)) return '画面取证配置未提供'
   const value = config as Record<string, unknown>
-  if (value.visual_provider === 'none') return '仅使用语音转写'
+  if (value.visual_provider === 'none') return value.transcript_source === 'uploaded_srt_v1' ? '使用 SRT 字幕' : '仅使用语音转写'
   if (value.visual_provider !== undefined && value.visual_provider !== 'ocr') return '画面取证策略未知'
   const maxFrames = value.ocr_max_frames === undefined ? 16 : value.ocr_max_frames
   if (!validFrameBudget(maxFrames)) return '画面取样上限未知'

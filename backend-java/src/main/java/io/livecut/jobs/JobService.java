@@ -101,6 +101,13 @@ public class JobService {
         String videoId = uuid(request.videoId(), "INVALID_VIDEO_ID");
         String key = identifier(idempotencyKey, "idempotency key");
         Map<String, Object> config = config(request.config());
+        UploadedSubtitles subtitles = request.subtitleSrt() == null ? null : UploadedSubtitles.parse(request.subtitleSrt());
+        if (subtitles != null) {
+            config.put("asr_model", UploadedSubtitles.MODEL);
+            config.put("max_asr_submissions", 0);
+            config.put("transcript_source", UploadedSubtitles.SOURCE);
+            config.put("subtitle_sha256", subtitles.sha256());
+        }
         String configJson = JSON.writeValueAsString(config);
         String configHash = sha256(configJson);
         String requestHash = sha256(videoId + "\n" + configHash);
@@ -116,10 +123,15 @@ public class JobService {
                 jdbc.update("INSERT INTO analysis_job (id,video_id,generation,idempotency_key,request_hash,config_hash,config_json,status,max_text_calls,max_asr_submissions) VALUES (?,?,?,?,?,?,?,'QUEUED',?,?)",
                         id, videoId, generation, key, requestHash, configHash, configJson, config.get("max_text_calls"), config.get("max_asr_submissions"));
                 String sourceHash = String.valueOf(videos.getFirst().get("content_hash"));
+                if (subtitles != null) {
+                    jdbc.update("INSERT INTO analysis_subtitle_input (job_id,source_hash,subtitle_sha256,cues_json) VALUES (?,?,?,?)",
+                            id, sourceHash, subtitles.sha256(), JSON.writeValueAsString(subtitles.cues()));
+                }
                 for (String type : FLOW) {
-                    jdbc.update("INSERT INTO job_stage (id,job_id,owner_id,stage_type,shard_key,status,input_hash) VALUES (?,?,?,?,'0',?,?)",
+                    int protocol = subtitles != null && type.equals("ASR") ? UploadedSubtitles.PROTOCOL : 1;
+                    jdbc.update("INSERT INTO job_stage (id,job_id,owner_id,stage_type,shard_key,status,input_hash,required_worker_protocol) VALUES (?,?,?,?,'0',?,?,?)",
                             UUID.randomUUID().toString(), id, id, type, type.equals("MEDIA") ? "READY" : "BLOCKED",
-                            sha256(sourceHash + "\n" + configHash + "\n" + type + "\n0"));
+                            sha256(sourceHash + "\n" + configHash + "\n" + type + "\n0"), protocol);
                 }
                 wakeups.readyForJob(id);
                 return snapshot(job(id, true));
@@ -179,10 +191,17 @@ public class JobService {
                 nextConfig.put("text_fallback_models", defaults.get("text_fallback_models"));
                 nextConfig.put("max_text_calls", budget);
                 nextConfig.put("max_asr_submissions", 0);
+                // Preserve published transcript identity when the new attempt copies preparation.
+                Object transcriptSource = nextConfig.remove("transcript_source");
+                Object subtitleHash = nextConfig.remove("subtitle_sha256");
                 // Missing historical OCR settings had prefix/16 semantics.
                 nextConfig.putIfAbsent("ocr_sampling", "prefix");
                 nextConfig.putIfAbsent("ocr_max_frames", 16);
                 nextConfig = config(nextConfig);
+                if (UploadedSubtitles.SOURCE.equals(transcriptSource)) {
+                    nextConfig.put("transcript_source", transcriptSource);
+                    nextConfig.put("subtitle_sha256", subtitleHash);
+                }
                 String configJson = JSON.writeValueAsString(nextConfig), configHash = sha256(configJson);
                 String preparationJson = JSON.writeValueAsString(preparation);
                 int generation = jdbc.queryForObject("SELECT COALESCE(MAX(generation),0)+1 FROM analysis_job WHERE video_id=?", Integer.class, videoId);
@@ -227,6 +246,15 @@ public class JobService {
     public JobSnapshot get(String jobId) {
         String id = uuid(jobId, "INVALID_JOB_ID");
         return transaction.execute(status -> snapshot(job(id, true)));
+    }
+
+    public JobSnapshot submission(String idempotencyKey) {
+        String key = identifier(idempotencyKey, "idempotency key");
+        return transaction.execute(status -> {
+            List<String> ids = jdbc.queryForList("SELECT id FROM analysis_job WHERE idempotency_key=?", String.class, key);
+            if (ids.isEmpty()) throw missing("JOB_SUBMISSION_NOT_FOUND", "Analysis submission was not found");
+            return snapshot(job(ids.getFirst(), true));
+        });
     }
 
     public JobSnapshot cancel(String jobId) {
@@ -668,16 +696,30 @@ public class JobService {
         return new ClaimResult(outcome, stage.id(), stage.attempt(), stage.runToken(), stage.leaseUntil(), stage.hardDeadlineAt(),
                 stage.jobId(), stage.stageType(), stage.shardKey(), String.valueOf(video.get("source_key")),
                 isExport(stage) ? exports.manifestIdentity(stage, job).sourceHash() : String.valueOf(video.get("content_hash")),
-                isExport(stage) ? exports.claimConfig(stage) : isClipRequest(stage) ? clips.claimConfig(stage) : isAgentTurn(stage) ? agents.claimConfig(stage) : analysisClaimConfig(job), artifacts,
+                isExport(stage) ? exports.claimConfig(stage) : isClipRequest(stage) ? clips.claimConfig(stage) : isAgentTurn(stage) ? agents.claimConfig(stage)
+                        : analysisClaimConfig(stage, job, String.valueOf(video.get("content_hash"))), artifacts,
                 stage.checkpointKey(), stage.checkpointHash(), stage.inputHash(),
                 String.valueOf(job.get("video_id")), ((Number) job.get("generation")).intValue(),stage.requiredWorkerProtocol()==1?null:stage.requiredWorkerProtocol());
     }
 
-    private Map<String, Object> analysisClaimConfig(Map<String, Object> job) {
+    private Map<String, Object> analysisClaimConfig(StageRow stage, Map<String, Object> job, String sourceHash) {
         Map<String, Object> config = new TreeMap<>(readConfig(job));
         Object preparation = job.get("preparation_source_json");
         if (preparation != null) config.put("preparation_reuse", JSON.readValue(String.valueOf(preparation), new TypeReference<Map<String, Object>>() {}));
+        if (stage.requiredWorkerProtocol() == UploadedSubtitles.PROTOCOL) {
+            config.put("imported_subtitle_cues", JSON.readTree(importedCues(stage.jobId(), sourceHash, config)));
+        }
         return config;
+    }
+
+    private String importedCues(String jobId, String sourceHash, Map<String, Object> config) {
+        List<String> rows = List.of();
+        if (UploadedSubtitles.SOURCE.equals(config.get("transcript_source"))) {
+            rows = jdbc.queryForList("SELECT cues_json FROM analysis_subtitle_input WHERE job_id=? AND source_hash=? AND subtitle_sha256=?",
+                    String.class, jobId, sourceHash, config.get("subtitle_sha256"));
+        }
+        if (rows.size() != 1) throw conflict("SUBTITLE_INPUT_NOT_AVAILABLE", "The frozen subtitle input could not be verified");
+        return rows.getFirst();
     }
 
     private static ClaimResult noClaim(String outcome, String stageId) { return new ClaimResult(outcome, stageId, null, null, null, null, null, null, null, null, null, null, List.of(), null, null, null, null, 0,null); }
@@ -716,10 +758,28 @@ public class JobService {
         else { touch(stage.jobId(), analysisStatus); }
     }
     private ArtifactVerifier.VerifiedManifest verifyResult(StageRow stage, Map<String, Object> job, CompleteRequest request) {
-        return isExport(stage) ? exports.verifyResult(stage, job, request.manifestKey(), request.manifestHash())
-                : isClipRequest(stage) ? clips.verifyResult(stage,job,request.manifestKey(),request.manifestHash())
-                : isAgentTurn(stage) ? agents.verifyResult(stage,job,request.manifestKey(),request.manifestHash())
-                : artifactVerifier.verifyManifest(request.manifestKey(), request.manifestHash(), artifactIdentity(stage, job));
+        if (isExport(stage)) return exports.verifyResult(stage, job, request.manifestKey(), request.manifestHash());
+        if (isClipRequest(stage)) return clips.verifyResult(stage, job, request.manifestKey(), request.manifestHash());
+        if (isAgentTurn(stage)) return agents.verifyResult(stage, job, request.manifestKey(), request.manifestHash());
+        var identity = artifactIdentity(stage, job);
+        var manifest = artifactVerifier.verifyManifest(request.manifestKey(), request.manifestHash(), identity);
+        if (stage.requiredWorkerProtocol() == UploadedSubtitles.PROTOCOL) {
+            var expected = JSON.readTree(importedCues(stage.jobId(), identity.sourceHash(), readConfig(job)));
+            if (manifest.artifacts().size() != 1 || !artifactVerifier.readJsonArtifact(manifest.artifacts().getFirst(), identity).equals(expected)) {
+                throw conflict("SUBTITLE_TRANSCRIPT_MISMATCH", "Transcript does not match the uploaded subtitles");
+            }
+            StageRow media = stages(stage.jobId(), true).stream()
+                    .filter(row -> "MEDIA".equals(row.stageType()) && "SUCCEEDED".equals(row.status())).findFirst().orElseThrow();
+            var mediaIdentity = artifactIdentity(media, job);
+            var mediaManifest = artifactVerifier.verifyManifest(media.manifestKey(), media.manifestHash(), mediaIdentity);
+            var mediaInfo = mediaManifest.artifacts().stream().filter(artifact -> "media_info".equals(artifact.kind())).findFirst().orElseThrow();
+            var duration = artifactVerifier.readJsonArtifact(mediaInfo, mediaIdentity).path("duration_ms");
+            if (!duration.isIntegralNumber() || !duration.canConvertToLong()
+                    || expected.get(expected.size() - 1).path("end_ms").asLong() > duration.asLong()) {
+                throw conflict("SUBTITLE_OUTSIDE_SOURCE_DURATION", "The subtitle timestamps exceed the verified video duration");
+            }
+        }
+        return manifest;
     }
     private static void credential(Credential value) { if (value == null || value.attempt() < 1 || value.runToken() == null || !value.runToken().matches("[A-Za-z0-9_-]{16,64}")) { throw stale(); } }
 

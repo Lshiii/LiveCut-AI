@@ -17,6 +17,7 @@ STORAGE = PurePosixPath("/app/data/storage")
 WORKER_ID = "workbench-worker"
 FIXTURE_NAME = "synthetic-compose-smoke.mp4"
 BUDGET = {"max_asr_submissions": 0, "asr_calls_reserved": 0, "max_text_calls": 0, "text_calls_reserved": 0}
+SUBTITLES = "1\r\n00:00:00,250 --> 00:00:01,750\r\nKeep this evidence.\r\n\r\n2\r\n00:00:02,000 --> 00:00:03,500\r\n保留这一句。\r\n"
 
 
 def sha256(data):
@@ -108,7 +109,7 @@ def check_startup(api):
             return snapshot["analysis_readiness"]
 
     readiness = wait_for(registered, "the analysis Worker to register and publish readiness")
-    assert readiness["asr"] == readiness["text"] == "CONFIGURED", readiness
+    assert readiness["asr"] == "MISSING" and readiness["text"] == "CONFIGURED", readiness
     return readiness
 
 
@@ -130,9 +131,10 @@ def service_topology(compose, port):
         assert mode == "container" and target, (service, mode)
         namespace = command(["docker", "inspect", "--format", "{{.Id}}", target]).decode().strip()
         assert namespace == app_container, service
-    for service in ("mysql", "workbench", "source-import"):
-        assert not any(item.startswith("DASHSCOPE_API_KEY=") for item in inspection[service]["Config"]["Env"]), service
-    assert any(item.startswith("DASHSCOPE_API_KEY=") for item in inspection["worker"]["Config"]["Env"])
+    for service in services:
+        environment = dict(item.split("=", 1) for item in inspection[service]["Config"]["Env"])
+        assert not environment.get("DASHSCOPE_API_KEY"), service
+        assert bool(environment.get("LIVECUT_TEXT_API_KEY")) == (service == "worker"), service
 
     def named_volume(service, destination):
         mounts = [m for m in inspection[service]["Mounts"] if m["Destination"] == destination]
@@ -158,22 +160,30 @@ def check_idle_source_import(compose, api):
 
 def process_local_media(compose, api, asset):
     compose("stop", "worker", capture=False)
+    key = str(uuid4())
     job = api("/api/jobs", body={"video_id": asset["id"], "config": {
-        "analysis_mode": "topics", "visual_provider": "none", "max_asr_submissions": 0, "max_text_calls": 0,
-    }}, key=uuid4().hex)
+        "analysis_mode": "topics", "visual_provider": "none", "max_text_calls": 0,
+    }, "subtitle_srt": SUBTITLES}, key=key)
     job_id = str(UUID(job["id"]))
     assert job["video_id"] == asset["id"] and job["budget"] == BUDGET
-    # Use the production worker, limited to the local stage and this test job.
-    compose("run", "--rm", "--no-deps", "worker", "/app/.venv/bin/python", "-m", "livecut", "worker",
-            "--dispatch-mode", "poll", "--java-url", f"http://127.0.0.1:{APP_PORT}", "--worker-id", "ci-media",
-            "--storage-root", str(STORAGE), "--journal-dir", "/app/data/journals/ci-media",
-            "--stage-type", "MEDIA", "--job-id", job_id, "--once", capture=False, timeout=120)
+    assert job["config"]["transcript_source"] == "uploaded_srt_v1"
+    assert job["config"]["subtitle_sha256"] == sha256(SUBTITLES.encode("utf-8"))
+    assert job["config"]["asr_model"] == "uploaded-srt-v1"
+    assert "Keep this evidence." not in json.dumps(job)
+    assert api("/api/jobs/submissions/" + key)["id"] == job_id
+    # Use the production Worker and stop before the first text stage.
+    for stage in ("MEDIA", "ASR"):
+        compose("run", "--rm", "--no-deps", "worker", "/app/.venv/bin/python", "-m", "livecut", "worker",
+                "--dispatch-mode", "poll", "--java-url", f"http://127.0.0.1:{APP_PORT}", "--worker-id", "ci-media",
+                "--storage-root", str(STORAGE), "--journal-dir", "/app/data/journals/ci-media",
+                "--stage-type", stage, "--job-id", job_id, "--once", capture=False, timeout=120)
 
     computed = api("/api/jobs/" + job_id)
     stages = {stage["stage_type"]: stage for stage in computed["stages"]}
     media = stages["MEDIA"]
-    assert media["status"] == "SUCCEEDED" and media["attempt"] == 1, media["status"]
-    assert all(stage["attempt"] == 0 for name, stage in stages.items() if name != "MEDIA")
+    imported = stages["ASR"]
+    assert all(item["status"] == "SUCCEEDED" and item["attempt"] == 1 for item in (media, imported))
+    assert all(stage["attempt"] == 0 for name, stage in stages.items() if name not in {"MEDIA", "ASR"})
     assert computed["budget"] == BUDGET
 
     def read_artifact(key):
@@ -181,16 +191,19 @@ def process_local_media(compose, api, asset):
         assert not path.is_absolute() and ".." not in path.parts and path.parts[0] == "jobs"
         return compose("exec", "-T", "workbench", "cat", str(STORAGE / path))
 
-    assert media["manifest_key"] is None, "Public snapshots hide private storage keys"
-    stage_id = str(UUID(media["id"]))
-    attempt = STORAGE / "jobs" / job_id / "stages" / stage_id / "attempts" / str(media["attempt"])
-    manifest_path, = compose("exec", "-T", "workbench", "find", str(attempt),
-                             "-type", "f", "-name", "manifest.json").decode().splitlines()
-    manifest_bytes = read_artifact(PurePosixPath(manifest_path).relative_to(STORAGE))
-    assert sha256(manifest_bytes) == media["manifest_hash"]
-    manifest = json.loads(manifest_bytes)
-    assert manifest["stage_type"] == "MEDIA" and manifest["input_sha256"] == asset["content_hash"]
-    artifacts = {item["kind"]: item for item in manifest["artifacts"]}
+    def stage_artifacts(stage):
+        assert stage["manifest_key"] is None, "Public snapshots hide private storage keys"
+        stage_id = str(UUID(stage["id"]))
+        attempt = STORAGE / "jobs" / job_id / "stages" / stage_id / "attempts" / str(stage["attempt"])
+        manifest_path, = compose("exec", "-T", "workbench", "find", str(attempt),
+                                 "-type", "f", "-name", "manifest.json").decode().splitlines()
+        manifest_bytes = read_artifact(PurePosixPath(manifest_path).relative_to(STORAGE))
+        assert sha256(manifest_bytes) == stage["manifest_hash"]
+        manifest = json.loads(manifest_bytes)
+        assert manifest["stage_type"] == stage["stage_type"] and manifest["input_sha256"] == asset["content_hash"]
+        return {item["kind"]: item for item in manifest["artifacts"]}
+
+    artifacts = stage_artifacts(media)
     audio = read_artifact(artifacts["audio"]["key"])
     assert sha256(audio) == artifacts["audio"]["sha256"] and len(audio) > 1000
     meta_bytes = read_artifact(artifacts["media_info"]["key"])
@@ -198,7 +211,13 @@ def process_local_media(compose, api, asset):
     metadata = json.loads(meta_bytes)
     assert (metadata["width"], metadata["height"]) == (160, 90)
     assert 3900 <= metadata["duration_ms"] <= 4100, metadata["duration_ms"]
-    return job_id, media
+    artifact = stage_artifacts(imported)["transcript"]
+    transcript = read_artifact(artifact["key"])
+    assert sha256(transcript) == artifact["sha256"]
+    assert [(row["start_ms"], row["end_ms"], row["text"]) for row in json.loads(transcript)] == [
+        (250, 1750, "Keep this evidence."), (2000, 3500, "保留这一句。"),
+    ]
+    return job_id, imported
 
 
 def main():
@@ -223,7 +242,7 @@ def main():
 
     film = fixture_video()
     asset = upload(request, film)
-    job_id, media = process_local_media(compose, api, asset)
+    job_id, imported = process_local_media(compose, api, asset)
     cancelled = json.loads(request(f"/api/jobs/{job_id}/cancel", method="POST")[0])
     assert cancelled["status"] == "CANCELLED" and cancelled["budget"] == BUDGET
 
@@ -241,14 +260,14 @@ def main():
     assert len(videos) == 1 and videos[0]["id"] == asset["id"]
     assert videos[0]["content_hash"] == asset["content_hash"]
     restored = api("/api/jobs/" + job_id)
-    recovered_media = next(stage for stage in restored["stages"] if stage["stage_type"] == "MEDIA")
+    recovered_transcript = next(stage for stage in restored["stages"] if stage["stage_type"] == "ASR")
     assert restored["video_id"] == asset["id"] and restored["status"] == "CANCELLED"
-    assert restored["budget"] == BUDGET and recovered_media["manifest_hash"] == media["manifest_hash"]
+    assert restored["budget"] == BUDGET and recovered_transcript["manifest_hash"] == imported["manifest_hash"]
     full, _ = request(asset["content_url"])
     prefix, headers = request(asset["content_url"], headers={"Range": "bytes=0-63"}, status=206)
     assert full == film and prefix == film[:64]
     assert headers["Content-Range"] == f"bytes 0-63/{len(film)}"
-    print(json.dumps({"media": "SUCCEEDED", "source_import": "idle", "startup_readiness": readiness,
+    print(json.dumps({"media": "SUCCEEDED", "srt_import": "SUCCEEDED", "source_import": "idle", "startup_readiness": readiness,
                       "reservations": BUDGET, "persistent_volume_count": len(volumes),
                       "verified_video_sha256": sha256(full), "containers_recreated": True}))
 

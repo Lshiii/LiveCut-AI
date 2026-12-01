@@ -142,6 +142,14 @@
 .analysis-options summary { cursor: pointer; font-weight: 600; }
 .analysis-options summary span { margin-left: 8px; font-weight: 400; }
 .analysis-options .field-label { margin-top: 16px; }
+.analysis-transcript-mode { display:flex; flex-wrap:wrap; gap:6px 14px; margin:0 0 12px; padding:6px 10px 9px; border:1px solid var(--workspace-border); border-radius:7px; min-width:0; }
+.analysis-transcript-mode legend { padding-inline:4px; font-weight:600; }
+.analysis-transcript-mode label { display:inline-flex; align-items:center; gap:5px; min-height:26px; }
+.analysis-transcript-mode input { accent-color:var(--workspace-accent); }
+.analysis-srt-file { margin-bottom:12px; min-width:0; overflow-wrap:anywhere; }
+.analysis-srt-file input { max-width:100%; }
+.analysis-srt-receipt { padding:9px 10px; margin-bottom:12px; border:1px solid var(--workspace-border); border-radius:7px; }
+.analysis-srt-receipt .actions { flex-wrap:wrap; }
 .sidebar-empty .text-button { display: block; margin-top: 8px; }
 .workbench-shell .settings-side .panel { margin-top: 0; }
 .settings-grid .setup-panel, .settings-side .source-panel { border-radius: 12px; }

@@ -58,6 +58,7 @@ class JobProtocolIntegrationTests {
     static Path storageRoot;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
     private final Set<String> jobs = new LinkedHashSet<>();
+    private final Set<String> registeredWorkers = new LinkedHashSet<>();
     private ConfigurableApplicationContext context;
     private URI base;
     private String videoId;
@@ -90,8 +91,10 @@ class JobProtocolIntegrationTests {
     void cleanupOwnJobs() {
         if (context != null && context.isActive()) {
             for (String id : jobs) { jdbc().update("DELETE FROM analysis_job WHERE id = ?", id); }
+            for (String id : registeredWorkers) { jdbc().update("DELETE FROM worker_instance WHERE worker_id = ?", id); }
         }
         jobs.clear();
+        registeredWorkers.clear();
     }
 
     @AfterAll
@@ -820,6 +823,95 @@ class JobProtocolIntegrationTests {
         return job;
     }
 
+    @Test
+    void uploadedSubtitlesUseOneFencedSourceAndNeverPermitCloudAsr() throws Exception {
+        String key = "subtitle-" + UUID.randomUUID();
+        String srt = "\uFEFF9\r\n00:00:00,250 --> 00:00:01,000\r\n原始字幕\r\n第二行\r\n\r\n10\r\n00:00:01,000 --> 00:00:02,500\r\nEnd.\r\n";
+        var capability = send("GET", "/api/job-capabilities/srt-transcript", null, null, null);
+        assertEquals(200, capability.statusCode());
+        assertEquals(JSON.valueToTree(Map.of("srt_transcript_supported", true, "worker_protocol", 12)), json(capability));
+        error(send("GET", "/api/jobs/submissions/" + key, null, null, null), 404, "JOB_SUBMISSION_NOT_FOUND");
+        var body = Map.of("video_id", videoId, "subtitle_srt", srt, "config", Map.of("max_asr_submissions", 2, "visual_provider", "none"));
+        var accepted = send("POST", "/api/jobs", body, key, null);
+        assertEquals(201, accepted.statusCode(), text(accepted));
+        JsonNode job = json(accepted);
+        String jobId = job.path("id").asText();
+        jobs.add(jobId);
+        assertFalse(text(accepted).contains("原始字幕"));
+        assertEquals("uploaded_srt_v1", job.path("config").path("transcript_source").asText());
+        assertEquals("uploaded-srt-v1", job.path("config").path("asr_model").asText());
+        assertEquals(0, job.path("config").path("max_asr_submissions").asInt());
+        assertEquals(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(srt.getBytes(StandardCharsets.UTF_8))),
+                job.path("config").path("subtitle_sha256").asText());
+        assertEquals(jobId, json(send("GET", "/api/jobs/submissions/" + key, null, null, null)).path("id").asText());
+        assertEquals(jobId, json(send("POST", "/api/jobs", body, key, null)).path("id").asText());
+        var changed = Map.of("video_id", videoId, "subtitle_srt", srt.replace("\r\n", "\n"), "config", body.get("config"));
+        error(send("POST", "/api/jobs", changed, key, null), 409, "IDEMPOTENCY_CONFLICT");
+        error(send("POST", "/api/jobs", Map.of("video_id", videoId, "config", Map.of("transcript_source", "uploaded_srt_v1")),
+                UUID.randomUUID().toString(), null), 400, "INVALID_ARGUMENT");
+
+        JsonNode media = claim(stage(job, "MEDIA").path("id").asText(), "subtitle-media", UUID.randomUUID().toString());
+        assertFalse(media.path("config").has("imported_subtitle_cues"));
+        assertEquals(200, worker("POST", stagePath(media, "complete"), completion(media, Map.of("media_info", Map.of("duration_ms", 2500)))).statusCode());
+        String asrId = stage(get(jobId), "ASR").path("id").asText();
+        String oldWorker = "subtitle-legacy-" + UUID.randomUUID();
+        registeredWorkers.add(oldWorker);
+        String oldSession = UUID.randomUUID().toString();
+        assertEquals(200, worker("POST", "/internal/workers/register", Map.of("worker_id", oldWorker, "session_id", oldSession,
+                "stage_types", List.of("ASR"), "slots", 1, "target_job_id", jobId, "supported_protocol_versions", List.of(1, 11))).statusCode());
+        String ready = "/internal/stages/ready?stage_type=ASR&job_id=" + jobId;
+        assertTrue(json(worker("GET", ready + "&worker_id=" + oldWorker + "&session_id=" + oldSession, null)).path("items").isEmpty());
+        error(worker("POST", "/internal/stages/claim", Map.of("stage_id", asrId, "worker_id", oldWorker, "session_id", oldSession,
+                "job_id", jobId, "claim_request_id", UUID.randomUUID().toString())), 409, "WORKER_PROTOCOL_MISMATCH");
+        String currentWorker = "subtitle-import-" + UUID.randomUUID();
+        registeredWorkers.add(currentWorker);
+        String currentSession = UUID.randomUUID().toString();
+        assertEquals(200, worker("POST", "/internal/workers/register", Map.of("worker_id", currentWorker, "session_id", currentSession,
+                "stage_types", List.of("ASR"), "slots", 1, "target_job_id", jobId, "supported_protocol_versions", List.of(1, 12))).statusCode());
+        assertEquals(12, json(worker("GET", ready + "&worker_id=" + currentWorker + "&session_id=" + currentSession, null))
+                .path("items").get(0).path("required_worker_protocol").asInt());
+        var claimResponse = worker("POST", "/internal/stages/claim", Map.of("stage_id", asrId, "worker_id", currentWorker,
+                "session_id", currentSession, "job_id", jobId, "claim_request_id", UUID.randomUUID().toString()));
+        assertEquals(200, claimResponse.statusCode(), text(claimResponse));
+        JsonNode asr = json(claimResponse);
+        assertEquals(12, asr.path("required_worker_protocol").asInt());
+        var cues = asr.path("config").path("imported_subtitle_cues");
+        assertEquals(JSON.readTree("""
+                [
+                  {"utterance_id":"srt_u000001","start_ms":250,"end_ms":1000,"text":"原始字幕\\n第二行","source_chunk_id":"uploaded_srt"},
+                  {"utterance_id":"srt_u000002","start_ms":1000,"end_ms":2500,"text":"End.","source_chunk_id":"uploaded_srt"}
+                ]
+                """), cues);
+        error(worker("POST", "/internal/model-calls/reserve", reservation(asr, "ASR", "uploaded-srt-v1")), 409, "MODEL_CALL_FORBIDDEN");
+        var wrong = completion(asr, Map.of("transcript", List.of()));
+        error(worker("POST", stagePath(asr, "complete"), wrong), 409, "SUBTITLE_TRANSCRIPT_MISMATCH");
+        Files.delete(storageRoot.resolve(attemptPrefix(asr) + "manifest.json"));
+        var completed = worker("POST", stagePath(asr, "complete"), completion(asr, Map.of("transcript", cues)));
+        assertEquals(200, completed.statusCode(), text(completed));
+        JsonNode updated = get(jobId);
+        assertEquals("READY", stage(updated, "SEGMENT").path("status").asText());
+        assertEquals(0, jdbc().queryForObject("SELECT COUNT(*) FROM model_call WHERE job_id=?", Integer.class, jobId));
+        JsonNode segment = claim(stage(updated, "SEGMENT").path("id").asText(), "subtitle-segment", UUID.randomUUID().toString());
+        assertFalse(segment.path("config").has("imported_subtitle_cues"));
+
+        assertEquals(200, send("POST", "/api/jobs/" + jobId + "/cancel", null, null, null).statusCode());
+        var resume = send("POST", "/api/jobs/" + jobId + "/resume-from-asr", Map.of("max_text_calls", 5), UUID.randomUUID().toString(), null);
+        assertEquals(201, resume.statusCode(), text(resume));
+        JsonNode resumed = json(resume);
+        String resumedId = resumed.path("id").asText();
+        jobs.add(resumedId);
+        assertEquals(jobId, resumed.path("resumed_from_job_id").asText());
+        assertEquals(job.path("config").path("subtitle_sha256"), resumed.path("config").path("subtitle_sha256"));
+        assertEquals(0, jdbc().queryForObject("SELECT COUNT(*) FROM analysis_subtitle_input WHERE job_id=?", Integer.class, resumedId));
+        JsonNode resumedMedia = claim(stage(resumed, "MEDIA").path("id").asText(), "subtitle-copy-media", UUID.randomUUID().toString());
+        assertEquals(200, worker("POST", stagePath(resumedMedia, "complete"), completion(resumedMedia, Map.of("media_info", Map.of("duration_ms", 2500)))).statusCode());
+        JsonNode resumedAsr = claim(stage(get(resumedId), "ASR").path("id").asText(), "subtitle-copy-asr", UUID.randomUUID().toString());
+        assertFalse(resumedAsr.has("required_worker_protocol"));
+        assertFalse(resumedAsr.path("config").has("imported_subtitle_cues"));
+        assertEquals(jobId, resumedAsr.path("config").path("preparation_reuse").path("source_job_id").asText());
+        error(worker("POST", "/internal/model-calls/reserve", reservation(resumedAsr, "ASR", "uploaded-srt-v1")), 409, "MODEL_CALL_FORBIDDEN");
+    }
+
     private JsonNode get(String id) {
         var response = send("GET", "/api/jobs/" + id, null, null, null);
         assertEquals(200, response.statusCode(), text(response));
@@ -905,6 +997,10 @@ class JobProtocolIntegrationTests {
 
     /** Real local bytes for protocol integrity only; these do not simulate model accuracy. */
     private static Map<String, Object> completion(JsonNode claim) {
+        return completion(claim, Map.of());
+    }
+
+    private static Map<String, Object> completion(JsonNode claim, Map<String, Object> content) {
         try {
             String prefix = attemptPrefix(claim);
             Path manifestPath = storageRoot.resolve(prefix + "manifest.json");
@@ -919,7 +1015,8 @@ class JobProtocolIntegrationTests {
                 for (String kind : kinds) {
                     String key = prefix + "synthetic-" + kind + ".bin";
                     Path artifact = storageRoot.resolve(key);
-                    Files.writeString(artifact, "synthetic protocol fixture: " + kind, StandardCharsets.UTF_8);
+                    if (content.containsKey(kind)) Files.write(artifact, JSON.writeValueAsBytes(content.get(kind)));
+                    else Files.writeString(artifact, "synthetic protocol fixture: " + kind, StandardCharsets.UTF_8);
                     artifacts.add(Map.of("kind", kind, "key", key, "sha256", fileHash(artifact)));
                 }
                 var manifest = new java.util.LinkedHashMap<String, Object>();

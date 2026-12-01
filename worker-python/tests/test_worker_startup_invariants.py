@@ -56,9 +56,12 @@ class RegistrationServer:
         self.registration_starts = []
 
     def __call__(self, request):
+        path = request.url.path
+        if path == '/api/job-capabilities/srt-transcript':
+            assert request.method == 'GET' and not request.content
+            return httpx.Response(404)
         payload = json.loads(request.content) if request.content else None
         self.requests.append((request, payload))
-        path = request.url.path
         if path == '/internal/workers/register':
             self.registration_starts.append(self.clock.now)
             self.clock.now += self.delay
@@ -162,9 +165,10 @@ def test_zero_budget_retains_one_immediate_attempt_and_original_error(
     monkeypatch.setattr('livecut.worker_client.time', SimpleNamespace(monotonic=clock))
     actual_request = client._request
 
-    def prepare_request(*args, **kwargs):
-        clock.now += preparation_seconds
-        return actual_request(*args, **kwargs)
+    def prepare_request(method, path, *args, **kwargs):
+        if path == '/internal/workers/register':
+            clock.now += preparation_seconds
+        return actual_request(method, path, *args, **kwargs)
 
     monkeypatch.setattr(client, '_request', prepare_request)
     try:

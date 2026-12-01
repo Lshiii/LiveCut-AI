@@ -28,6 +28,7 @@ export function parseResumedAnalysisSnapshot(raw: unknown, source: AnalysisJob, 
   const value = parseAnalysisSnapshot(raw, raw.id)
   if (value.id === source.id || value.video_id !== source.video_id || value.resumed_from_job_id !== source.id
     || value.generation <= source.generation || value.config?.analysis_mode !== 'topics'
+    || value.config?.transcript_source !== source.config?.transcript_source || value.config?.subtitle_sha256 !== source.config?.subtitle_sha256
     || value.budget.max_text_calls !== maxTextCalls || value.budget.max_asr_submissions !== 0
     || value.budget.asr_calls_reserved !== 0) throw new SnapshotError()
   return value
@@ -37,6 +38,7 @@ export function parseResumedAnalysisSnapshot(raw: unknown, source: AnalysisJob, 
 export function newestAnalysisSnapshot(known: AnalysisJob | null | undefined, incoming: AnalysisJob): AnalysisJob {
   if (known?.id === incoming.id && (known.video_id !== incoming.video_id || known.generation !== incoming.generation
     || known.resumed_from_job_id !== incoming.resumed_from_job_id || known.budget.max_text_calls !== incoming.budget.max_text_calls
+    || known.config?.transcript_source !== incoming.config?.transcript_source || known.config?.subtitle_sha256 !== incoming.config?.subtitle_sha256
     || known.budget.max_asr_submissions !== incoming.budget.max_asr_submissions)) throw new SnapshotError()
   return newestSnapshot(known, incoming)
 }

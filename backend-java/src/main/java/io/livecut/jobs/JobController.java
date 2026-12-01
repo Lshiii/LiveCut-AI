@@ -40,6 +40,9 @@ public class JobController {
     @GetMapping("/{id}")
     public JobSnapshot get(@PathVariable String id) { return service.get(id); }
 
+    @GetMapping("/submissions/{key}")
+    public JobSnapshot submission(@PathVariable String key) { return service.submission(key); }
+
     @PostMapping("/{id}/cancel")
     public JobSnapshot cancel(@PathVariable String id) { return service.cancel(id); }
 

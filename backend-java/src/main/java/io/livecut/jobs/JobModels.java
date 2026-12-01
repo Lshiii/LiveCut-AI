@@ -12,7 +12,10 @@ import tools.jackson.databind.JsonNode;
 public final class JobModels {
     private JobModels() {}
 
-    public record CreateJobRequest(@JsonProperty("video_id") String videoId, Map<String, Object> config) {}
+    public record CreateJobRequest(@JsonProperty("video_id") String videoId, Map<String, Object> config,
+                                   @JsonProperty("subtitle_srt") String subtitleSrt) {
+        public CreateJobRequest(String videoId, Map<String, Object> config) { this(videoId, config, null); }
+    }
     public record ResumeFromAsrRequest(@JsonProperty("max_text_calls") Integer maxTextCalls) {}
     public record Credential(int attempt, @JsonProperty("run_token") String runToken) {}
     public record ClaimRequest(@JsonProperty("stage_id") String stageId,

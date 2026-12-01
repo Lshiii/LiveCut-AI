@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowReactive, watch, type Component } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowReactive, shallowRef, watch, type Component } from 'vue'
 import { api, ApiError, post, type AnalysisJob, type Page, type VideoAsset } from './api'
 import type { AnswerClipSelection } from './answerClip'
 import UploadPanel from './UploadPanel.vue'
@@ -18,13 +18,18 @@ import { SnapshotError, SnapshotStream, isAnalysisTerminal, parseAnalysisSnapsho
 import { analysisCanResume, analysisResumeReceipt, analysisRetryExplanation, newestAnalysisSnapshot, parseResumedAnalysisSnapshot, type AnalysisResumeReceipt } from './analysisResume'
 import { DetailRecovery, isConnectionErrorCode } from './connectionRecovery'
 import { continuationForVideo, workbenchTasks, type TaskListScope } from './workbenchTasks'
+import { parseSrtAnalysisReceipt, readAnalysisSrt, srtAnalysisResponseMatches, srtAnalysisStorageKey, SRT_TRANSCRIPT_SOURCE,
+  supportsSrtAnalysis, type AnalysisSrt, type SrtAnalysisReceipt } from './srtAnalysis'
 import './style.css'
 import './workbench.css'
 
 const videos = ref<VideoAsset[]>([]), jobs = ref<AnalysisJob[]>([])
 const videoAliases = createVideoAliases(() => window.localStorage)
 watch(() => videos.value.map(video => video.id), ids => videoAliases.load(ids), { flush: 'sync' })
-function videoStorageChanged(event: StorageEvent) { videoAliases.storageChanged(event.key) }
+function videoStorageChanged(event: StorageEvent) {
+  videoAliases.storageChanged(event.key)
+  if (event.key === null || event.key === srtAnalysisStorageKey(selectedVideoId.value)) syncSrtReceipt()
+}
 const selectedVideoId = ref(''), selectedJob = ref<AnalysisJob | null>(null)
 const executorScope = ref<{ jobId: string | null; state: ExecutorState }>()
 const setupExecutorState = computed<ExecutorState>(() => {
@@ -39,6 +44,17 @@ const pending = ref(''), errorMessage = ref(''), listConnectionError = ref(''), 
 const connectionError = computed(() => detailConnectionError.value || listConnectionError.value)
 const online = ref(false), loading = ref(true), query = ref(''), filter = ref('ALL')
 const visualProvider = ref<'ocr' | 'none'>('none'), maxTextCalls = ref(24), maxOcrFrames = ref(DEFAULT_OCR_MAX_FRAMES)
+const transcriptMode = ref<'asr' | 'srt'>('asr')
+const selectedSourceVideo = computed(() => videos.value.find(video => video.id === selectedVideoId.value))
+const selectedSrt = shallowRef<AnalysisSrt | null>(null), srtReceipt = shallowRef<SrtAnalysisReceipt | null>(null)
+const srtReading = ref(false), srtError = ref(''), absentSrtKey = ref('')
+let srtReadVersion = 0
+const canReplaySrt = computed(() => !!srtReceipt.value && absentSrtKey.value === srtReceipt.value.key
+  && selectedSrt.value?.sha256 === srtReceipt.value.subtitle_sha256 && !srtReading.value)
+watch([selectedVideoId, () => selectedSourceVideo.value?.content_hash], () => {
+  srtReadVersion++; selectedSrt.value = null; srtError.value = ''; srtReading.value = false; transcriptMode.value = 'asr'
+  syncSrtReceipt()
+}, { flush: 'sync' })
 const recoveryBudget = ref(12)
 const pendingResumes = new Map<string, AnalysisResumeReceipt>()
 const uploadPanel = ref<{ chooseFile(): void; uploadFile(file: File): Promise<void> } | null>(null)
@@ -290,6 +306,8 @@ const importVideoTitles = computed(() => new Map(videos.value.map(video => [vide
 function videoSearchText(id: string) { return videoSearchName(originalVideoName(id), videoAliases.names.get(id)) }
 function stageLabel(type: string) {
   if (selectedJob.value?.resumed_from_job_id && type === 'MEDIA') return '复用音频'
+  if (type === 'ASR' && selectedJob.value?.config?.transcript_source === SRT_TRANSCRIPT_SOURCE)
+    return selectedJob.value.resumed_from_job_id ? '复用 SRT 字幕转写' : '导入 SRT 字幕'
   if (selectedJob.value?.resumed_from_job_id && type === 'ASR') return '复用语音转写'
   return type === 'SEGMENT' && topicMode.value ? '话题解析' : stageNames[type] ?? type
 }
@@ -308,6 +326,9 @@ function formatError(error: unknown) {
     JOB_NOT_RETRYABLE: '任务当前不可重试，请刷新状态。',
     JOB_NOT_CANCELLABLE: '任务当前不可取消，请刷新状态。',
     INVALID_SERVER_RESPONSE: '任务返回的数据不完整或不匹配，已保留上次有效状态。',
+    JOB_SRT_UNAVAILABLE: '当前服务未提供 SRT 字幕分析。可保留已选字幕，更新服务后重试。',
+    JOB_SRT_RECEIPT_PENDING: '这条素材有待核对的字幕分析提交，请先核对原提交。',
+    INVALID_SUBTITLE_SRT: '这份 SRT 未通过校验。请检查 UTF-8 编码和时间码，确保字幕按时间排列、各段互不重叠。',
   }
   const message = translated[code] ?? `操作未完成：${code}`
   return error instanceof ApiError && error.requestId ? `${message}（请求 ${error.requestId}）` : message
@@ -467,8 +488,146 @@ async function uploaded(video: VideoAsset) {
   } else notice.value = '视频已保存。当前审核和任务选择保持不变，可在视频来源中选择新视频。'
   await refresh()
 }
+function getSrtReceipt(video: VideoAsset): SrtAnalysisReceipt | null {
+  const raw = localStorage.getItem(srtAnalysisStorageKey(video.id))
+  try { return parseSrtAnalysisReceipt(raw ? JSON.parse(raw) : null, video) }
+  catch { return null }
+}
+function syncSrtReceipt() {
+  let value: SrtAnalysisReceipt | null = null
+  try { if (selectedSourceVideo.value) value = getSrtReceipt(selectedSourceVideo.value) } catch { /* The create action checks storage before a POST. */ }
+  srtReceipt.value = value
+  if (value) transcriptMode.value = 'srt'
+  if (value?.key !== absentSrtKey.value) absentSrtKey.value = ''
+}
+async function selectSrtFile(event: Event) {
+  const input = event.currentTarget as HTMLInputElement, file = input.files?.[0]
+  input.value = ''
+  if (!file || pending.value) return
+  const version = ++srtReadVersion
+  selectedSrt.value = null; srtReading.value = true; srtError.value = ''
+  try {
+    const value = await readAnalysisSrt(file)
+    if (stopped || version !== srtReadVersion) return
+    selectedSrt.value = value
+    if (srtReceipt.value && value.sha256 !== srtReceipt.value.subtitle_sha256) srtError.value = '这份字幕与原提交不同。请重新选择原 SRT 文件。'
+  } catch (error) {
+    if (!stopped && version === srtReadVersion) srtError.value = error instanceof Error ? error.message : '无法读取这份字幕。'
+  } finally {
+    if (!stopped && version === srtReadVersion) srtReading.value = false
+  }
+}
+function srtScopeCurrent(video: VideoAsset, version: number) {
+  return !stopped && version === selectionVersion && selectedSourceVideo.value?.id === video.id
+    && selectedSourceVideo.value.content_hash === video.content_hash
+}
+function sameSrtReceipt(left: SrtAnalysisReceipt | null, right: SrtAnalysisReceipt) {
+  return !!left && JSON.stringify(left) === JSON.stringify(right)
+}
+async function withSrtReceiptLock<T>(video: VideoAsset, change: () => T): Promise<T> {
+  return navigator.locks ? navigator.locks.request(srtAnalysisStorageKey(video.id), change) : change()
+}
+async function clearSrtReceipt(video: VideoAsset, receipt: SrtAnalysisReceipt) {
+  const cleared = await withSrtReceiptLock(video, () => {
+    const current = getSrtReceipt(video)
+    if (!current) return true
+    if (!sameSrtReceipt(current, receipt)) return false
+    localStorage.removeItem(srtAnalysisStorageKey(video.id))
+    return true
+  })
+  syncSrtReceipt()
+  return cleared
+}
+async function acceptSrtJob(raw: unknown, video: VideoAsset, receipt: SrtAnalysisReceipt, version: number) {
+  if (!srtScopeCurrent(video, version)) return
+  if (!raw || typeof raw !== 'object' || !('id' in raw) || typeof raw.id !== 'string') throw new SnapshotError()
+  const job = parseAnalysisSnapshot(raw, raw.id)
+  if (!srtAnalysisResponseMatches(job, receipt)) throw new SnapshotError()
+  const accepted = latestSnapshot(job)
+  const index = jobs.value.findIndex(value => value.id === accepted.id)
+  if (index >= 0) jobs.value[index] = accepted
+  else jobs.value.unshift(accepted)
+  const cleared = await clearSrtReceipt(video, receipt)
+  if (!srtScopeCurrent(video, version)) return
+  if (cleared && !srtReceipt.value) {
+    selectedSrt.value = null; transcriptMode.value = 'asr'; srtError.value = ''
+    if (!editorsDirty.value && !editorsPending.value) {
+      adoptHttpSnapshot(accepted)
+      const url = new URL(location.href); url.searchParams.set('job', accepted.id); history.replaceState({}, '', url)
+    }
+  }
+  notice.value = '已核对字幕分析任务。使用已提交的 SRT，不会调用 ASR。'
+  await refresh()
+}
+async function submitSrtJob(replay = false) {
+  const video = selectedSourceVideo.value, subtitle = selectedSrt.value
+  const original = replay ? srtReceipt.value : null
+  if (!video || !subtitle || srtReading.value || pending.value || !online.value || (replay && (!original || !canReplaySrt.value))) return
+  let config: SrtAnalysisReceipt['config']
+  if (original) config = original.config
+  else {
+    if (!Number.isInteger(maxTextCalls.value) || maxTextCalls.value < 1 || maxTextCalls.value > 100) {
+      errorMessage.value = '文本请求上限须为 1～100 的整数。'; return
+    }
+    try { config = { ...newAnalysisConfig(visualProvider.value, maxTextCalls.value, maxOcrFrames.value), max_asr_submissions: 0 } }
+    catch (error) { errorMessage.value = error instanceof RangeError ? error.message : '画面取样配置无效。'; return }
+  }
+  detailRecovery.cancel(); detailConnectionError.value = ''
+  const version = ++selectionVersion
+  pending.value = 'create'; errorMessage.value = ''; notice.value = ''
+  try {
+    const capability = await api<unknown>('/api/job-capabilities/srt-transcript')
+    if (!srtScopeCurrent(video, version)) return
+    if (!supportsSrtAnalysis(capability)) throw new ApiError('JOB_SRT_UNAVAILABLE')
+    const receipt = await withSrtReceiptLock(video, () => {
+      if (!srtScopeCurrent(video, version)) return null
+      const stored = getSrtReceipt(video)
+      if (original ? !sameSrtReceipt(stored, original) : !!stored) throw new ApiError('JOB_SRT_RECEIPT_PENDING')
+      if (original) return original
+      const value = { key: crypto.randomUUID(), video_id: video.id, video_sha256: video.content_hash, subtitle_sha256: subtitle.sha256, config }
+      localStorage.setItem(srtAnalysisStorageKey(video.id), JSON.stringify(value))
+      if (!sameSrtReceipt(getSrtReceipt(video), value)) throw new ApiError('JOB_SRT_RECEIPT_PENDING')
+      return value
+    })
+    if (!receipt || !srtScopeCurrent(video, version)) return
+    srtReceipt.value = receipt; absentSrtKey.value = ''
+    const raw = await post<unknown>('/api/jobs', { video_id: video.id, config, subtitle_srt: subtitle.text }, { 'Idempotency-Key': receipt.key })
+    await acceptSrtJob(raw, video, receipt, version)
+  } catch (error) {
+    if (srtScopeCurrent(video, version)) {
+      syncSrtReceipt()
+      showError(error instanceof ApiError && error.status === 404 && !srtReceipt.value ? new ApiError('JOB_SRT_UNAVAILABLE') : error)
+    }
+  } finally { if (version === selectionVersion) pending.value = '' }
+}
+async function reconcileSrtJob(discard = false) {
+  const video = selectedSourceVideo.value, receipt = srtReceipt.value
+  if (!video || !receipt || pending.value || !online.value || discard && absentSrtKey.value !== receipt.key) return
+  const version = ++selectionVersion
+  detailRecovery.cancel(); detailConnectionError.value = ''
+  pending.value = 'srt-check'; errorMessage.value = ''; notice.value = ''; absentSrtKey.value = ''
+  try {
+    const raw = await api<unknown>(`/api/jobs/submissions/${receipt.key}`)
+    await acceptSrtJob(raw, video, receipt, version)
+  } catch (error) {
+    if (!srtScopeCurrent(video, version)) return
+    if (error instanceof ApiError && error.status === 404 && error.code === 'JOB_SUBMISSION_NOT_FOUND') {
+      try {
+        if (!sameSrtReceipt(getSrtReceipt(video), receipt)) { syncSrtReceipt(); throw new ApiError('JOB_SRT_RECEIPT_PENDING') }
+        if (discard) {
+          const cleared = await clearSrtReceipt(video, receipt)
+          if (!srtScopeCurrent(video, version)) return
+          if (cleared) notice.value = '已放弃这次未提交的字幕分析设置。'
+        } else absentSrtKey.value = receipt.key
+      } catch (failure) { showError(failure) }
+    } else showError(error)
+  } finally { if (version === selectionVersion) pending.value = '' }
+}
 async function createJob() {
   if (!selectedVideoId.value || pending.value) return
+  syncSrtReceipt()
+  if (srtReceipt.value) { showError(new ApiError('JOB_SRT_RECEIPT_PENDING')); return }
+  if (transcriptMode.value === 'srt') { await submitSrtJob(); return }
   if (!Number.isInteger(maxTextCalls.value) || maxTextCalls.value < 1 || maxTextCalls.value > 100) { errorMessage.value = '文本请求上限须为 1～100 的整数。'; return }
   let config: ReturnType<typeof newAnalysisConfig>
   try { config = newAnalysisConfig(visualProvider.value, maxTextCalls.value, maxOcrFrames.value) }
@@ -656,7 +815,7 @@ onUnmounted(() => { stopped = true; window.removeEventListener('storage', videoS
                 <div class="detail-status"><span class="status" :class="selectedJob.status.toLowerCase()">{{ names[selectedJob.status] ?? selectedJob.status }}</span><span>{{ completeCount }} / {{ selectedJob.stages.length }} 阶段完成</span></div>
                 <progress v-if="selectedJob.stages.length" class="stage-progress" :value="completeCount" :max="selectedJob.stages.length" aria-label="分析阶段完成进度"></progress>
                 <button v-if="resultsAvailable && !topicMode" class="primary create-button" @click="setTab(topicMode ? 'clips' : 'topics')">打开片段审核 →</button>
-                <ol class="stages"><li v-for="(stage, index) in orderedStages" :key="stage.id" :class="stage.status.toLowerCase()"><span class="step">{{ stage.status === 'SUCCEEDED' ? '✓' : index + 1 }}</span><div><b>{{ stageLabel(stage.stage_type) }}</b><small>{{ names[stage.status] ?? stage.status }}<template v-if="stage.attempt"> · 第 {{ stage.attempt }} 次执行</template></small><TextRequestProgress v-if="stage.stage_type === 'SEGMENT'" :progress="stage.text_progress" :terminal="['SUCCEEDED', 'FAILED', 'CANCELLED', 'SKIPPED'].includes(stage.status)" /><FailureDiagnostic :diagnostic="stage.diagnostic" :error-code="stage.error_code" :attempt="stage.attempt" /></div></li></ol>
+                <ol class="stages"><li v-for="(stage, index) in orderedStages" :key="stage.id" :class="stage.status.toLowerCase()"><span class="step">{{ stage.status === 'SUCCEEDED' ? '✓' : index + 1 }}</span><div><b>{{ stageLabel(stage.stage_type) }}</b><small>{{ names[stage.status] ?? stage.status }}<template v-if="stage.attempt"> · 第 {{ stage.attempt }} 次执行</template></small><TextRequestProgress v-if="stage.stage_type === 'SEGMENT'" :progress="stage.text_progress" :terminal="['SUCCEEDED', 'FAILED', 'CANCELLED', 'SKIPPED'].includes(stage.status)" /><p v-if="stage.error_code === 'INVALID_SRT_TRANSCRIPT'" class="help">请检查这份字幕是否对应当前 MP4，且所有时间码都在原片时长内。修正后新建分析再提交。</p><FailureDiagnostic :diagnostic="stage.diagnostic" :error-code="stage.error_code" :attempt="stage.attempt" /></div></li></ol>
                 <div class="budget"><span>已预留模型请求</span><b>文本 {{ selectedJob.budget.text_calls_reserved }}/{{ selectedJob.budget.max_text_calls }} <i>·</i> ASR {{ selectedJob.budget.asr_calls_reserved }}/{{ selectedJob.budget.max_asr_submissions }}</b><small>次数上限，不代表人民币费用</small></div>
 
                 <p v-if="selectedJob.status === 'FAILED' && !selectedJob.actions?.can_retry" class="help" role="status">{{ retryExplanation }}</p>
@@ -670,7 +829,7 @@ onUnmounted(() => { stopped = true; window.removeEventListener('storage', videoS
                 <p v-else-if="selectedJob.actions?.resume_from_asr_block_reason === 'PREPARATION_NOT_READY'" class="help">原任务的音频或转写尚未完成，暂时无法复用转写重新分析。</p>
                 <p v-else-if="selectedJob.actions?.resume_from_asr_block_reason === 'PREPARATION_SOURCE_INVALID'" class="help">原任务的音频或转写来源校验未通过，暂时无法复用，请检查源文件与已保存产物。</p>
                 <div class="actions"><button v-if="selectedJob.actions?.can_cancel" class="secondary" :disabled="!!pending" @click="action('cancel')">取消任务</button><button v-if="selectedJob.actions?.can_retry" class="secondary" :disabled="!!pending" @click="action('retry')">重试失败阶段</button><button class="text-button" :disabled="!!pending || editorsDirty || editorsPending" @click="openNewAnalysis">新建一次分析 →</button></div>
-                <p class="help">“新建一次分析”会从头处理视频，并重新提交 ASR。</p>
+                <p class="help">新建分析时可选择转写来源。</p>
               </template>
               <template v-else-if="videos.length">
                 <div v-if="continuation && !topicToolsAvailable" class="continue-analysis">
@@ -679,18 +838,45 @@ onUnmounted(() => { stopped = true; window.removeEventListener('storage', videoS
                   <button class="primary" :disabled="!!pending" @click="openTask(continuation.id)">{{ continuation.status === 'REVIEW_READY' ? '继续审核' : '查看进度' }} →</button>
                 </div>
                 <button v-if="continuation" class="text-button new-run-toggle" :aria-expanded="newRunSettings" aria-controls="analysis-new-settings" @click="newRunSettings = !newRunSettings">{{ newRunSettings ? '收起新分析设置' : '重新分析此视频' }}</button>
-                <div v-if="!continuation || newRunSettings" id="analysis-new-settings">
-                <p class="help">{{ continuation ? '新分析会重新提交语音转写。' : '开始分析后，可从原句选片、调整剪点并导出。' }}</p>
-                <details class="analysis-options"><summary>分析选项 <span>{{ visualProvider === 'ocr' ? '语音 + 画面文字' : '语音转写' }} · 文本上限 {{ maxTextCalls }} 次</span></summary>
-                <label class="field-label" for="visual-provider">画面证据</label><select id="visual-provider" v-model="visualProvider"><option value="ocr">本地 OCR · 识别画面文字</option><option value="none">仅使用语音转写</option></select>
+                <div v-if="!continuation || newRunSettings || srtReceipt" id="analysis-new-settings">
+                <p class="help">分析完成后，可从原句选片、调整剪点并导出。</p>
+                <div v-if="srtReceipt" class="analysis-srt-receipt" role="status">
+                  <b>字幕分析原提交待核对</b>
+                  <p class="help">原设置：文本上限 {{ srtReceipt.config.max_text_calls }} 次 · {{ 'ocr_max_frames' in srtReceipt.config ? `画面取样最多 ${srtReceipt.config.ocr_max_frames} 帧` : '使用 SRT 字幕' }}</p>
+                  <p v-if="absentSrtKey === srtReceipt.key" class="help">服务端暂未查到原记录。选择同一份 SRT 后，可按原设置重试。</p>
+                  <p v-else class="help">先读取原提交结果。核对会保留原请求标识。</p>
+                  <div class="actions">
+                    <button type="button" class="secondary" :disabled="!!pending || !online" @click="reconcileSrtJob()">{{ pending === 'srt-check' ? '正在核对…' : '核对原提交' }}</button>
+                    <template v-if="absentSrtKey === srtReceipt.key">
+                      <button type="button" class="primary" :disabled="!!pending || !online || !canReplaySrt" @click="submitSrtJob(true)">按原设置重试</button>
+                      <button type="button" class="text-button" :disabled="!!pending || !online" @click="reconcileSrtJob(true)">放弃原提交</button>
+                    </template>
+                  </div>
+                </div>
+                <fieldset class="analysis-transcript-mode" :disabled="!!pending || !!srtReceipt">
+                  <legend>转写来源</legend>
+                  <label><input v-model="transcriptMode" type="radio" name="analysis-transcript-mode" value="asr">自动语音转写</label>
+                  <label><input v-model="transcriptMode" type="radio" name="analysis-transcript-mode" value="srt">已有 SRT 字幕</label>
+                </fieldset>
+                <div v-if="transcriptMode === 'srt' || srtReceipt" class="analysis-srt-file">
+                  <label class="field-label" for="analysis-srt-file">选择 SRT 字幕</label>
+                  <input id="analysis-srt-file" :key="selectedVideoId" type="file" accept=".srt,application/x-subrip"
+                    :disabled="!!pending" aria-describedby="analysis-srt-help" @change="selectSrtFile">
+                  <p id="analysis-srt-help" class="help">选择与视频时间对应的 UTF-8 SRT 文件，最大 1 MiB。字幕用于话题分析和剪辑，不调用 ASR。</p>
+                  <p v-if="srtReading" class="help" role="status">正在读取字幕…</p>
+                  <p v-else-if="selectedSrt" class="help" role="status">已选 {{ selectedSrt.name }}</p>
+                  <p v-if="srtError" class="help" role="alert">{{ srtError }}</p>
+                </div>
+                <details v-if="!srtReceipt" class="analysis-options"><summary>分析选项 <span>{{ transcriptMode === 'srt' ? 'SRT 字幕' : '语音转写' }}{{ visualProvider === 'ocr' ? ' + 画面文字' : '' }} · 文本上限 {{ maxTextCalls }} 次</span></summary>
+                <label class="field-label" for="visual-provider">画面证据</label><select id="visual-provider" v-model="visualProvider" :disabled="!!pending || !!srtReceipt"><option value="ocr">本地 OCR · 识别画面文字</option><option value="none">仅使用{{ transcriptMode === 'srt' || srtReceipt ? ' SRT 字幕' : '语音转写' }}</option></select>
                 <template v-if="visualProvider === 'ocr'">
-                  <label class="field-label" for="ocr-frame-budget">画面取样上限</label><div class="number-field"><input id="ocr-frame-budget" v-model.number="maxOcrFrames" type="number" min="1" max="120" step="1"><span>帧 / 本次分析</span></div>
-                  <p class="help">按视频时长在整段取样，用画面文字辅助语音判断。提高上限会增加本地识别耗时，也可能增加模型输入；取样不代表全程视觉核验。</p>
+                  <label class="field-label" for="ocr-frame-budget">画面取样上限</label><div class="number-field"><input id="ocr-frame-budget" v-model.number="maxOcrFrames" type="number" min="1" max="120" step="1" :disabled="!!pending || !!srtReceipt"><span>帧 / 本次分析</span></div>
+                  <p class="help">按视频时长在整段取样，用画面文字辅助内容判断。提高上限会增加本地识别耗时，也可能增加模型输入。</p>
                 </template>
-                <label class="field-label" for="text-budget">文本请求上限</label><div class="number-field"><input id="text-budget" v-model.number="maxTextCalls" type="number" min="1" max="100" step="1"><span>次 / 本次分析</span></div><p class="help">每 10 分钟语音窗口通常需要 1 次文本请求，格式修复最多再请求 1 次。短暂服务故障会自动恢复，恢复请求也计入次数。默认上限 24 次；超长视频可提高。ASR 默认最多提交 1 次。</p>
+                <label class="field-label" for="text-budget">文本请求上限</label><div class="number-field"><input id="text-budget" v-model.number="maxTextCalls" type="number" min="1" max="100" step="1" :disabled="!!pending || !!srtReceipt"><span>次 / 本次分析</span></div><p class="help">每 10 分钟转写窗口通常需要 1 次文本请求，自动恢复和格式修复计入上限。默认 24 次。{{ transcriptMode === 'srt' || srtReceipt ? '本次 ASR 上限为 0 次。' : 'ASR 默认最多提交 1 次。' }}</p>
                 </details>
-                <AnalysisReadiness v-if="currentVideo && online" :state="setupExecutorState" :use-ocr="visualProvider === 'ocr'" />
-                <button class="primary create-button" :disabled="!selectedVideoId || !!pending || !online" @click="createJob">{{ pending === 'create' ? '正在创建…' : '创建分析任务' }} <span>→</span></button>
+                <AnalysisReadiness v-if="currentVideo && online" :state="setupExecutorState" :use-ocr="(srtReceipt?.config.visual_provider ?? visualProvider) === 'ocr'" :reuse-asr="transcriptMode === 'srt' || !!srtReceipt" />
+                <button class="primary create-button" :disabled="!selectedVideoId || !!pending || !online || !!srtReceipt || transcriptMode === 'srt' && (!selectedSrt || srtReading)" @click="createJob">{{ pending === 'create' ? '正在创建…' : '创建分析任务' }} <span>→</span></button>
                 <p class="footnote">关闭页面后，任务仍在后台运行。</p>
                 </div>
               </template>

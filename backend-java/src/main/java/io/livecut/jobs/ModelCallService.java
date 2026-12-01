@@ -88,6 +88,9 @@ public class ModelCallService {
                 throw error(HttpStatus.CONFLICT, "MODEL_KIND_CONFLICT", "Model operation is not allowed in this stage");
             }
             String configJson = jdbc.queryForObject("SELECT config_json FROM analysis_job WHERE id = ?", String.class, active.jobId());
+            if ("ASR".equals(request.kind()) && UploadedSubtitles.SOURCE.equals(json.readTree(configJson).path("transcript_source").asText())) {
+                throw error(HttpStatus.CONFLICT, "MODEL_CALL_FORBIDDEN", "Uploaded subtitles do not permit cloud ASR");
+            }
             String modelField = "TEXT".equals(request.kind()) ? "text_model" : "asr_model";
             String expectedModel=ownedText?jdbc.queryForObject("SELECT text_model_id FROM "+textTable+" WHERE id=?",String.class,active.stage().ownerId()):json.readTree(configJson).path(modelField).asText();
             List<String> fallbackModels=List.of();

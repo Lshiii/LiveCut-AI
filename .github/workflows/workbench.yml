@@ -99,11 +99,14 @@ jobs:
           LIVECUT_DB_PASSWORD=livecut-ci-workbench-db
           LIVECUT_DB_ROOT_PASSWORD=livecut-ci-workbench-root
           LIVECUT_WORKER_API_KEY=livecut-ci-workbench-worker-only
-          DASHSCOPE_API_KEY=livecut-ci-placeholder-never-dispatched
+          DASHSCOPE_API_KEY=
+          LIVECUT_TEXT_API_STYLE=openai
+          LIVECUT_TEXT_BASE_URL=https://planner.invalid/v1
+          LIVECUT_TEXT_API_KEY=livecut-ci-placeholder-never-dispatched
           ENV
       - name: Install FFmpeg
         run: bash .github/scripts/install-ffmpeg.sh
-      - name: Verify the real-video workbench and persistence without provider calls
+      - name: Verify SRT analysis and workbench persistence without provider calls
         run: |
           python3 scripts/tests/compose-workbench-smoke.py --env-file "$RUNNER_TEMP/livecut-workbench-ci.env"
       - name: Inspect workbench on failure
