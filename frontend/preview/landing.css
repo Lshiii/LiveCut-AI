@@ -129,6 +129,8 @@ h3 { font-size: 1.3rem; }
   padding-block: clamp(2.75rem, 5vw, 4.5rem);
 }
 .proof-context p { margin-top: .85rem; max-width: 43rem; color: var(--muted); }
+.proof-context p a { color: var(--mint); text-underline-offset: .2em; }
+.proof-context p a:hover { color: #ecffed; }
 .proof-context .example-request {
   margin-top: 1.15rem;
   padding-inline-start: .85rem;
@@ -146,6 +148,25 @@ h3 { font-size: 1.3rem; }
   text-underline-offset: .22em;
 }
 .text-link:hover { color: #ecffed; }
+.case-frames {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr));
+  gap: .5rem;
+  margin: .9rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.case-frames li {
+  display: grid;
+  gap: .05rem;
+  padding: .35rem .55rem;
+  border: 1px solid var(--line);
+  border-radius: .35rem;
+  font-size: .9375rem;
+}
+.case-frames .timecode { font-size: .875rem; overflow-wrap: anywhere; }
+.case-frame-red { color: #ffc4b4; }
+.case-frame-blue { color: #b4d4ff; }
 .proof-result { min-width: 0; padding-block: .5rem; }
 .proof-result > p { margin-top: .95rem; color: var(--muted); }
 .case-media {
@@ -227,7 +248,6 @@ h3 { font-size: 1.3rem; }
 
 @media (max-width: 32rem) {
   .page-width { width: calc(100% - 2rem); }
-  .header-links .nav-github { display: none; }
   .header-links { gap: .2rem .75rem; }
   .hero { padding-top: 2.4rem; }
   .hero-actions { display: grid; grid-template-columns: minmax(0, 1fr); }

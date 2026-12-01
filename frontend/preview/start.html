@@ -31,7 +31,7 @@
       <span class="wordmark"><span class="brand-mark" aria-hidden="true">L</span>LiveCut AI</span>
       <nav class="header-links" aria-label="项目导航">
         <a href="#case-study">实测记录</a>
-        <a class="nav-github" href="https://github.com/Lshiii/LiveCut-AI">GitHub</a>
+        <a href="https://github.com/Lshiii/LiveCut-AI">GitHub</a>
         <a class="language-link" href="./start.en.html" lang="en" hreflang="en">English</a>
       </nav>
     </header>
@@ -56,31 +56,37 @@
       <section class="proof" id="case-study" aria-labelledby="proof-title">
         <div class="page-width proof-layout">
           <div class="proof-context">
-            <h2 id="proof-title">从两小时课程里找到一次变色</h2>
-            <p class="example-request">找到演示中画面从红色变为蓝色的一段，保留变色前后。</p>
-            <p>实测使用一节 CS50 课程的 2,350 条官方字幕和预先整理的 9 个章节。执行器用两次文本请求定位候选，在短段内扫描变化。</p>
-            <p>送检的两张原片截图来自 <span class="timecode">01:29:44.833</span> 和 <span class="timecode">01:29:45.333</span>，相隔 0.500 秒。一次视觉请求核验到浏览器缩窄，背景由红变蓝。</p>
-            <a class="text-link" href="https://github.com/Lshiii/LiveCut-AI/blob/main/docs/37-按需求检索与剪辑方案.md#按需核验画面">查看实测时间点与调用记录</a>
+            <h2 id="proof-title">从两小时课程里找对第二次演示</h2>
+            <p class="example-request">只保留第一次红变蓝后，紧接着拖窄再拉宽窗口、背景红→蓝→红的一轮，15 秒以内。</p>
+            <p>实测复用了 CS50 课程的 2,350 条官方字幕和预先整理的 9 个章节。旧版选错了演示，只选中第一次红变蓝。<a href="https://video.cs50.io/zFZrkCIc2Oc?screen=HbCJtscq-U8&amp;start=5375.8&amp;end=5388.7">回看旧版选段 <span class="timecode">01:29:35.800–01:29:48.700</span></a></p>
+            <p>新版用两次文本请求找到后一次演示，再用一次视觉请求核验四张原片截图。</p>
+            <ol class="case-frames" aria-label="送检截图的原片时间和背景色">
+              <li><b class="case-frame-red">红色</b><span class="timecode">01:29:52.708</span></li>
+              <li><b class="case-frame-blue">蓝色</b><span class="timecode">01:29:53.208</span></li>
+              <li><b class="case-frame-blue">蓝色</b><span class="timecode">01:29:55.208</span></li>
+              <li><b class="case-frame-red">红色</b><span class="timecode">01:29:55.708</span></li>
+            </ol>
+            <a class="text-link" href="https://github.com/Lshiii/LiveCut-AI/blob/main/docs/37-按需求检索与剪辑方案.md#复跑第二轮演示">复跑这条案例</a>
           </div>
           <div class="proof-result">
             <figure class="case-media">
               <figcaption id="case-video-label">
-                <strong>回看官方原片</strong>
-                <span class="timecode">01:29:35.800–01:29:48.700</span>
+                <strong>回看新版保留的官方原片</strong>
+                <span class="timecode">01:29:51.670–01:29:56.120</span>
               </figcaption>
               <video controls preload="none" playsinline width="640" height="360" aria-labelledby="case-video-label">
-                <source src="https://cdn.cs50.net/web/2020/spring/lectures/0/lecture0-360p.mp4#t=5375.8,5388.7" type="video/mp4" />
+                <source src="https://cdn.cs50.net/web/2020/spring/lectures/0/lecture0-360p.mp4#t=5391.67,5396.12" type="video/mp4" />
               </video>
               <div class="case-media-links">
-                <a href="https://video.cs50.io/zFZrkCIc2Oc?screen=HbCJtscq-U8&amp;start=5375.8&amp;end=5388.7">在 CS50 播放器打开此段</a>
+                <a href="https://video.cs50.io/zFZrkCIc2Oc?screen=HbCJtscq-U8&amp;start=5391.67&amp;end=5396.12">在 CS50 播放器打开此段</a>
                 <a href="https://cs50.harvard.edu/web/weeks/0/">课程来源</a>
               </div>
             </figure>
             <dl class="proof-times">
               <div><dt>课程原片</dt><dd>2:03:31.625</dd></div>
-              <div><dt>导出样片</dt><dd>00:12.917</dd></div>
+              <div><dt>人工确认后导出的 MP4</dt><dd>00:04.458</dd></div>
             </dl>
-            <p>人工确认后导出 H.264/AAC MP4，成片在第 <span class="timecode">9.500</span> 秒变色，前后各保留超过一秒。这是单条课程的实测结果。</p>
+            <p>成片通过完整解码。逐帧检查确认了红、蓝、红三个连续背景状态。本次验收覆盖这一节课的一个重复演示。</p>
           </div>
         </div>
       </section>

@@ -112,8 +112,11 @@ jobs:
               assert len(page.videos) == 1, (name, "Expected one native proof video")
               video = page.videos[0]
               assert {"controls", "playsinline"} <= video.keys() and video.get("preload", "").lower() == "none", name
-              assert page.sources == ["https://cdn.cs50.net/web/2020/spring/lectures/0/lecture0-360p.mp4#t=5375.8,5388.7"], (name, "Unexpected proof media URL")
-              assert page.links.count("https://video.cs50.io/zFZrkCIc2Oc?screen=HbCJtscq-U8&start=5375.8&end=5388.7") == 1, (name, "Missing official fallback")
+              assert page.sources == ["https://cdn.cs50.net/web/2020/spring/lectures/0/lecture0-360p.mp4#t=5391.67,5396.12"], (name, "Unexpected retained source interval")
+              for start, end in (("5391.67", "5396.12"), ("5375.8", "5388.7")):
+                  url = f"https://video.cs50.io/zFZrkCIc2Oc?screen=HbCJtscq-U8&start={start}&end={end}"
+                  assert page.links.count(url) == 1, (name, "Missing or duplicated official source link", url)
+              assert all(stamp in html for stamp in ("01:29:52.708", "01:29:53.208", "01:29:55.208", "01:29:55.708")), name
               assert len(page.policies) == 1, (name, "Expected one default-deny CSP")
               parts = [item.split() for item in page.policies[0].split(";") if item.strip()]
               csp = {item[0].lower(): item[1:] for item in parts}

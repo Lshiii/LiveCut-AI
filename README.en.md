@@ -4,7 +4,7 @@
 
 **Find the part of a long video you want to keep, check the quoted evidence, and export the cut.**
 
-On a **2-hour, 3-minute** CS50 lecture, LiveCut located the browser's color change and checked two frames with one vision request. Human confirmation led to a **12.917-second** export. [Watch the selected interval and read the test record](https://lshiii.github.io/LiveCut-AI/start.en.html#case-study)
+Given a **2-hour, 3-minute** CS50 lecture, we asked LiveCut to keep only the second browser resize demo. Rough-cut planning used two text requests and checked four screenshots in one vision request. After human confirmation, the **4.458-second** export showed the background change from red to blue and back. [Compare the earlier pick with the retained source interval](https://lshiii.github.io/LiveCut-AI/start.en.html#case-study)
 
 **Try it on a sample.** Open the citation at **00:13.500**, keep the missing prerequisite, and watch the cut grow from **9 to 14 seconds**. Click **Render MP4** to download your edit. [Open the interactive demo](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short)
 
