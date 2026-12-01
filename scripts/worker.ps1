@@ -46,7 +46,8 @@ try {
     if ($selectedDispatch -eq 'kafka' -and $Once) { throw 'Kafka dispatch is continuous; omit -Once.' }
     $dependencyArgs = if ($MinimalDependencies) { @('run', '--no-dev') } else { @('run', '--extra', 'ocr') }
     if ($selectedDispatch -eq 'kafka') { $dependencyArgs += @('--extra', 'kafka') }
-    $launchArgs = $dependencyArgs + @('livecut', 'worker', '--dispatch-mode', $selectedDispatch, '--java-url', $JavaUrl,
+    # Use the Python module entry point, as the link-import launcher does.
+    $launchArgs = $dependencyArgs + @('python', '-m', 'livecut', 'worker', '--dispatch-mode', $selectedDispatch, '--java-url', $JavaUrl,
         '--worker-id', $WorkerId, '--storage-root', $storage,
         '--journal-dir', (Join-Path $repoRoot "data/worker-journals/$WorkerId"),
         '--registration-wait-seconds', $RegistrationWaitSeconds.ToString([Globalization.CultureInfo]::InvariantCulture),

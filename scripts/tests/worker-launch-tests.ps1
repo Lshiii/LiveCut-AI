@@ -66,6 +66,9 @@ try {
     Assert-WorkerFlag '--extra' 'ocr'
     & $launcher -EnvFile $configPath -DispatchMode poll -MinimalDependencies
     Assert-WorkerFlag '--dispatch-mode' 'poll'
+    Assert-WorkerFlag 'python' '-m'
+    Assert-WorkerFlag '-m' 'livecut'
+    Assert-WorkerFlag 'livecut' 'worker'
     if ($workerLaunchTestState.Arguments -contains '--extra' -or $workerLaunchTestState.Arguments -notcontains '--no-dev') {
         throw 'Minimal polling must skip the OCR extra and development dependencies.'
     }
