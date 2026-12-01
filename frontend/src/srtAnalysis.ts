@@ -1,5 +1,6 @@
 import type { AnalysisJob } from './api.ts'
 import { newAnalysisConfig } from './sampling.ts'
+import { webVttToSrt, WebVttError } from './webVtt.ts'
 
 export const SRT_TRANSCRIPT_SOURCE = 'uploaded_srt_v1'
 export const SRT_ASR_MODEL = 'uploaded-srt-v1'
@@ -26,8 +27,8 @@ export function supportsSrtAnalysis(value: unknown): boolean {
 }
 
 export async function readAnalysisSrt(file: File): Promise<AnalysisSrt> {
-  if (!/\.srt$/i.test(file.name)) throw new Error('请选择 .srt 字幕文件。')
-  if (file.size === 0 || file.size > MAX_ANALYSIS_SRT_BYTES) throw new Error('请选择非空且不超过 1 MiB 的 SRT 文件。')
+  if (!/\.(?:srt|vtt)$/i.test(file.name)) throw new Error('请选择 .srt 或 .vtt 字幕文件。')
+  if (file.size === 0 || file.size > MAX_ANALYSIS_SRT_BYTES) throw new Error('请选择非空且不超过 1 MiB 的字幕文件。')
   const bytes = await file.arrayBuffer()
   let text: string
   try {
@@ -35,7 +36,23 @@ export async function readAnalysisSrt(file: File): Promise<AnalysisSrt> {
     text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
   } catch { throw new Error('字幕文件须为 UTF-8 编码。') }
   if (!text.trim()) throw new Error('字幕文件没有内容。')
-  const hash = await crypto.subtle.digest('SHA-256', bytes)
+  const isVtt = /\.vtt$/i.test(file.name)
+  if (isVtt) {
+    try { text = webVttToSrt(text, { maxCues: 10_000, nonOverlapping: true }) }
+    catch (error) {
+      if (!(error instanceof WebVttError)) throw error
+      const cue = error.block ? `第 ${error.block} 条字幕` : '这份字幕'
+      throw new Error({
+        VTT_TOO_LARGE: '转换后的字幕文件不能超过 1 MiB。',
+        VTT_EMPTY: 'WebVTT 文件没有字幕条目。',
+        VTT_TOO_MANY_CUES: '分析最多支持 10,000 条字幕。',
+        VTT_INVALID_CUE: `${cue}的时间码或内容格式不受支持，请检查 WebVTT 文件。`,
+        VTT_OVERLAP: `${cue}与前一条重叠或顺序有误。用于分析的字幕需按时间顺序排列，且各条互不重叠。`,
+      }[error.code])
+    }
+  }
+  // Bind receipts to the exact SRT bytes sent to the existing API in either case.
+  const hash = await crypto.subtle.digest('SHA-256', isVtt ? new TextEncoder().encode(text) : bytes)
   const sha256 = [...new Uint8Array(hash)].map(value => value.toString(16).padStart(2, '0')).join('')
   return { name: file.name, text, sha256 }
 }

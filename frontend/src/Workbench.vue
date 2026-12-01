@@ -314,7 +314,7 @@ const importVideoTitles = computed(() => new Map(videos.value.map(video => [vide
 function videoSearchText(id: string) { return videoSearchName(originalVideoName(id), videoAliases.names.get(id)) }
 function stageLabel(type: string) {
   if (selectedJob.value?.resumed_from_job_id && type === 'MEDIA') return srtAnalysisJob.value ? '复用媒体准备' : '复用音频'
-  if (type === 'ASR' && srtAnalysisJob.value) return selectedJob.value?.resumed_from_job_id ? '复用 SRT 字幕转写' : '导入 SRT 字幕'
+  if (type === 'ASR' && srtAnalysisJob.value) return selectedJob.value?.resumed_from_job_id ? '复用已导入字幕' : '导入已有字幕'
   if (selectedJob.value?.resumed_from_job_id && type === 'ASR') return '复用语音转写'
   return type === 'SEGMENT' && topicMode.value ? '话题解析' : stageNames[type] ?? type
 }
@@ -333,9 +333,9 @@ function formatError(error: unknown) {
     JOB_NOT_RETRYABLE: '任务当前不可重试，请刷新状态。',
     JOB_NOT_CANCELLABLE: '任务当前不可取消，请刷新状态。',
     INVALID_SERVER_RESPONSE: '任务返回的数据不完整或不匹配，已保留上次有效状态。',
-    JOB_SRT_UNAVAILABLE: '当前服务未提供 SRT 字幕分析。可保留已选字幕，更新服务后重试。',
+    JOB_SRT_UNAVAILABLE: '当前服务未提供字幕分析。可保留已选字幕，更新服务后重试。',
     JOB_SRT_RECEIPT_PENDING: '这条素材有待核对的字幕分析提交，请先核对原提交。',
-    INVALID_SUBTITLE_SRT: '这份 SRT 未通过校验。请检查 UTF-8 编码和时间码，确保字幕按时间排列、各段互不重叠。',
+    INVALID_SUBTITLE_SRT: '这份字幕未通过校验。请检查 UTF-8 编码和时间码，确保字幕按时间排列、各段互不重叠。',
   }
   const message = translated[code] ?? `操作未完成：${code}`
   return error instanceof ApiError && error.requestId ? `${message}（请求 ${error.requestId}）` : message
@@ -517,7 +517,7 @@ async function selectSrtFile(event: Event) {
     const value = await readAnalysisSrt(file)
     if (stopped || version !== srtReadVersion) return
     selectedSrt.value = value
-    if (srtReceipt.value && value.sha256 !== srtReceipt.value.subtitle_sha256) srtError.value = '这份字幕与原提交不同。请重新选择原 SRT 文件。'
+    if (srtReceipt.value && value.sha256 !== srtReceipt.value.subtitle_sha256) srtError.value = '这份字幕与原提交不同。请重新选择原字幕文件。'
   } catch (error) {
     if (!stopped && version === srtReadVersion) srtError.value = error instanceof Error ? error.message : '无法读取这份字幕。'
   } finally {
@@ -563,7 +563,7 @@ async function acceptSrtJob(raw: unknown, video: VideoAsset, receipt: SrtAnalysi
       const url = new URL(location.href); url.searchParams.set('job', accepted.id); history.replaceState({}, '', url)
     }
   }
-  notice.value = '已核对字幕分析任务。使用已提交的 SRT，不会调用 ASR。'
+  notice.value = '已核对字幕分析任务。使用已提交的字幕，ASR 调用为 0 次。'
   await refresh()
 }
 async function submitSrtJob(replay = false) {
@@ -696,7 +696,7 @@ async function resumeFromAsr() {
     if (!editorsDirty.value && !editorsPending.value) {
       adoptHttpSnapshot(accepted)
       const url = new URL(location.href); url.searchParams.set('job', job.id); history.replaceState({}, '', url)
-      const preparation = source.config?.transcript_source === SRT_TRANSCRIPT_SOURCE ? '媒体准备与 SRT 字幕' : '音频与转写'
+      const preparation = source.config?.transcript_source === SRT_TRANSCRIPT_SOURCE ? '媒体准备与已有字幕' : '音频与转写'
       notice.value = `已创建新分析，文本请求上限 ${budget} 次。将复用${preparation}，ASR 调用为 0 次。原任务与调用记录保留。`
     } else notice.value = '新分析已创建。当前审核或剪辑草稿保持不变，可保存后从任务列表打开新分析。'
     await refresh()
@@ -819,7 +819,7 @@ onUnmounted(() => { stopped = true; window.removeEventListener('storage', videoS
                 <dl v-if="currentVideo && !selectedJob" class="asset-facts"><dt>文件大小</dt><dd>{{ (currentVideo.size_bytes / 1024 / 1024).toFixed(1) }} MB</dd><dt>入库时间</dt><dd>{{ date(currentVideo.created_at) }}</dd></dl>
               <template v-if="selectedJob">
                 <p class="help" aria-label="画面取证策略">{{ samplingLabel(selectedJob.config) }}</p>
-                <p v-if="selectedJob.resumed_from_job_id" class="help">本次分析继续自任务 #{{ selectedJob.resumed_from_job_id.slice(0, 8) }}。将复用已完成的{{ srtAnalysisJob ? '媒体准备与 SRT 字幕' : '音频与转写' }}。文本分析与预算独立，ASR 调用为 0 次。</p>
+                <p v-if="selectedJob.resumed_from_job_id" class="help">本次分析继续自任务 #{{ selectedJob.resumed_from_job_id.slice(0, 8) }}。将复用已完成的{{ srtAnalysisJob ? '媒体准备与已有字幕' : '音频与转写' }}。文本分析与预算独立，ASR 调用为 0 次。</p>
                 <div class="detail-status"><span class="status" :class="selectedJob.status.toLowerCase()">{{ names[selectedJob.status] ?? selectedJob.status }}</span><span>{{ completeCount }} / {{ selectedJob.stages.length }} 阶段完成</span></div>
                 <progress v-if="selectedJob.stages.length" class="stage-progress" :value="completeCount" :max="selectedJob.stages.length" aria-label="分析阶段完成进度"></progress>
                 <button v-if="resultsAvailable && !topicMode" class="primary create-button" @click="setTab(topicMode ? 'clips' : 'topics')">打开片段审核 →</button>
@@ -830,17 +830,17 @@ onUnmounted(() => { stopped = true; window.removeEventListener('storage', videoS
                 <p v-else-if="selectedJob.actions?.can_retry" class="help">重试仅恢复失败阶段，每阶段最多执行 {{ selectedJob.actions.max_attempts }} 次；模型请求仍受本任务原预算限制。</p>
                 <div v-if="selectedJob.actions?.can_resume_from_asr" class="analysis-recovery">
                   <label class="field-label" for="recovery-text-budget">新文本请求上限</label><div class="number-field"><input id="recovery-text-budget" v-model.number="recoveryBudget" type="number" min="1" max="100" step="1" :disabled="!!pending"><span>次 / 新分析</span></div>
-                  <p class="help">将复用已完成的{{ srtAnalysisJob ? '媒体准备与 SRT 字幕' : '音频与转写' }}。使用当前文本模型重新分析，按新上限计数。ASR 调用为 0 次，原任务、审核、导出与调用记录保留。</p>
+                  <p class="help">将复用已完成的{{ srtAnalysisJob ? '媒体准备与已有字幕' : '音频与转写' }}。使用当前文本模型重新分析，按新上限计数。ASR 调用为 0 次，原任务、审核、导出与调用记录保留。</p>
                   <AnalysisReadiness v-if="online" :state="setupExecutorState" :use-ocr="selectedJob.config?.visual_provider === 'ocr'" reuse-asr />
                   <button class="primary create-button" :disabled="!canResumeFromAsr || !online" @click="resumeFromAsr">{{ pending === 'resume' ? '正在创建新分析…' : '复用转写重新分析' }}</button>
                 </div>
                 <p v-else-if="selectedJob.actions?.resume_from_asr_block_reason === 'PREPARATION_NOT_READY'" class="help">原任务的媒体准备或转写尚未完成，暂时无法复用转写重新分析。</p>
                 <p v-else-if="selectedJob.actions?.resume_from_asr_block_reason === 'PREPARATION_SOURCE_INVALID'" class="help">原任务的媒体准备或转写来源校验未通过，暂时无法复用，请检查源文件与已保存产物。</p>
                 <div class="actions"><button v-if="selectedJob.actions?.can_cancel" class="secondary" :disabled="!!pending" @click="action('cancel')">取消任务</button><button v-if="selectedJob.actions?.can_retry" class="secondary" :disabled="!!pending" @click="action('retry')">重试失败阶段</button>
-                  <button v-if="missingSourceAudio" class="primary" :disabled="!!pending || editorsDirty || editorsPending" @click="openNewAnalysis(true)">使用已有 SRT 新建分析</button>
+                  <button v-if="missingSourceAudio" class="primary" :disabled="!!pending || editorsDirty || editorsPending" @click="openNewAnalysis(true)">使用已有字幕新建分析</button>
                   <button v-else class="text-button" :disabled="!!pending || editorsDirty || editorsPending" @click="openNewAnalysis()">新建一次分析 →</button>
                 </div>
-                <p v-if="missingSourceAudio" class="help">自动语音转写需要音轨。为这条无音轨的原片选择时间匹配的 SRT，即可用字幕开始新分析。</p>
+                <p v-if="missingSourceAudio" class="help">自动语音转写需要音轨。为这条无音轨的原片选择时间匹配的字幕，即可开始新分析。</p>
                 <p v-else class="help">新建分析时可选择转写来源。</p>
               </template>
               <template v-else-if="videos.length">
@@ -854,8 +854,8 @@ onUnmounted(() => { stopped = true; window.removeEventListener('storage', videoS
                 <p class="help">分析完成后，可从原句选片、调整剪点并导出。</p>
                 <div v-if="srtReceipt" class="analysis-srt-receipt" role="status">
                   <b>字幕分析原提交待核对</b>
-                  <p class="help">原设置：文本上限 {{ srtReceipt.config.max_text_calls }} 次 · {{ 'ocr_max_frames' in srtReceipt.config ? `画面取样最多 ${srtReceipt.config.ocr_max_frames} 帧` : '使用 SRT 字幕' }}</p>
-                  <p v-if="absentSrtKey === srtReceipt.key" class="help">服务端暂未查到原记录。选择同一份 SRT 后，可按原设置重试。</p>
+                  <p class="help">原设置：文本上限 {{ srtReceipt.config.max_text_calls }} 次 · {{ 'ocr_max_frames' in srtReceipt.config ? `画面取样最多 ${srtReceipt.config.ocr_max_frames} 帧` : '使用已有字幕' }}</p>
+                  <p v-if="absentSrtKey === srtReceipt.key" class="help">服务端暂未查到原记录。选择同一份字幕后，可按原设置重试。</p>
                   <p v-else class="help">先读取原提交结果。核对会保留原请求标识。</p>
                   <div class="actions">
                     <button type="button" class="secondary" :disabled="!!pending || !online" @click="reconcileSrtJob()">{{ pending === 'srt-check' ? '正在核对…' : '核对原提交' }}</button>
@@ -868,19 +868,19 @@ onUnmounted(() => { stopped = true; window.removeEventListener('storage', videoS
                 <fieldset class="analysis-transcript-mode" :disabled="!!pending || !!srtReceipt">
                   <legend>转写来源</legend>
                   <label><input v-model="transcriptMode" type="radio" name="analysis-transcript-mode" value="asr">自动语音转写</label>
-                  <label><input v-model="transcriptMode" type="radio" name="analysis-transcript-mode" value="srt">已有 SRT 字幕</label>
+                  <label><input v-model="transcriptMode" type="radio" name="analysis-transcript-mode" value="srt">已有字幕</label>
                 </fieldset>
                 <div v-if="transcriptMode === 'srt' || srtReceipt" class="analysis-srt-file">
-                  <label class="field-label" for="analysis-srt-file">选择 SRT 字幕</label>
-                  <input id="analysis-srt-file" :key="selectedVideoId" type="file" accept=".srt,application/x-subrip"
+                  <label class="field-label" for="analysis-srt-file">选择 SRT 或 WebVTT 字幕</label>
+                  <input id="analysis-srt-file" :key="selectedVideoId" type="file" accept=".srt,.vtt,application/x-subrip,text/vtt"
                     :disabled="!!pending" aria-describedby="analysis-srt-help" @change="selectSrtFile">
-                  <p id="analysis-srt-help" class="help">选择与原片时间对应的 UTF-8 SRT 文件，最大 1 MiB。新版执行器支持有音轨和无音轨的本地 MP4。字幕用于话题分析和剪辑，ASR 调用为 0 次。</p>
+                  <p id="analysis-srt-help" class="help">选择与原片时间对应的 UTF-8 字幕，最大 1 MiB。WebVTT 会在本机转为 SRT，分析用的字幕需按时间顺序排列且互不重叠。有音轨和无音轨的 MP4 都可以使用，ASR 调用为 0 次。</p>
                   <p v-if="srtReading" class="help" role="status">正在读取字幕…</p>
                   <p v-else-if="selectedSrt" class="help" role="status">已选 {{ selectedSrt.name }}</p>
                   <p v-if="srtError" class="help" role="alert">{{ srtError }}</p>
                 </div>
-                <details v-if="!srtReceipt" class="analysis-options"><summary>分析选项 <span>{{ transcriptMode === 'srt' ? 'SRT 字幕' : '语音转写' }}{{ visualProvider === 'ocr' ? ' + 画面文字' : '' }} · 文本上限 {{ maxTextCalls }} 次</span></summary>
-                <label class="field-label" for="visual-provider">画面证据</label><select id="visual-provider" v-model="visualProvider" :disabled="!!pending || !!srtReceipt"><option value="ocr">本地 OCR · 识别画面文字</option><option value="none">仅使用{{ transcriptMode === 'srt' || srtReceipt ? ' SRT 字幕' : '语音转写' }}</option></select>
+                <details v-if="!srtReceipt" class="analysis-options"><summary>分析选项 <span>{{ transcriptMode === 'srt' ? '已有字幕' : '语音转写' }}{{ visualProvider === 'ocr' ? ' + 画面文字' : '' }} · 文本上限 {{ maxTextCalls }} 次</span></summary>
+                <label class="field-label" for="visual-provider">画面证据</label><select id="visual-provider" v-model="visualProvider" :disabled="!!pending || !!srtReceipt"><option value="ocr">本地 OCR · 识别画面文字</option><option value="none">仅使用{{ transcriptMode === 'srt' || srtReceipt ? '已有字幕' : '语音转写' }}</option></select>
                 <template v-if="visualProvider === 'ocr'">
                   <label class="field-label" for="ocr-frame-budget">画面取样上限</label><div class="number-field"><input id="ocr-frame-budget" v-model.number="maxOcrFrames" type="number" min="1" max="120" step="1" :disabled="!!pending || !!srtReceipt"><span>帧 / 本次分析</span></div>
                   <p class="help">按视频时长在整段取样，用画面文字辅助内容判断。提高上限会增加本地识别耗时，也可能增加模型输入。</p>

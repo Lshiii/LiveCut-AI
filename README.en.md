@@ -16,7 +16,7 @@ The demo uses a synthetic lesson and fixed candidates. The browser seeks to the 
 | --- | --- |
 | Cut an MP4 you already have | Mark ranges or select subtitle cues. Export MP4, SRT, or OTIO in your browser. [Open the local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) |
 | See the full review and export workflow | Open the workbench with a built-in sample and a ready-to-review plan. [Run the Docker demo](#run-with-docker) |
-| Use AI to find moments in your own video | Start the workbench with Docker Compose, upload an MP4, then transcribe it or supply an existing SRT before describing the cut. [Set up the full workbench](docs/quickstart.en.md) |
+| Use AI to find moments in your own video | Start the workbench with Docker Compose, upload an MP4, then transcribe it or supply an SRT or WebVTT file before describing the cut. [Set up the full workbench](docs/quickstart.en.md) |
 
 ## What you can do
 
@@ -40,7 +40,7 @@ For further editing, click **Download timeline ZIP**. Extract `livecut-demo.otio
 
 Choose a browser-playable MP4. In **By time** mode, mark an in point and an out point with the source playhead or type the timecodes. Click **Add range** for each part you want to keep. The editor joins ranges in source order and merges adjacent or overlapping ranges. Your media stays in the browser. [Open the local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en)
 
-Add a UTF-8 SRT file up to 1 MiB to search and keep cues in **By subtitles** mode. Each mode keeps its own selection while the page is open. When you replace the source video, choose the subtitles for the new video.
+Add a UTF-8 SRT or WebVTT file up to 1 MiB to search and keep cues in **By subtitles** mode. The browser converts WebVTT to plain SRT for the edit. Each mode keeps its own selection while the page is open. When you replace the source video, choose the subtitles for the new video.
 
 To resume later, click **Download draft** and keep the JSON alongside the source MP4. When you return, choose the source and open the draft, then click **Apply draft**. The JSON includes both selections, any imported subtitle text, the playhead, and audio options. The browser checks the full SHA-256 of the chosen video, so you can restore from a renamed copy of the same file.
 
@@ -123,7 +123,7 @@ The demo opens on your local machine and uses no model API keys.
 
 The English quickstart covers Docker setup, MP4 upload, analysis, and your first export. It lists the exact Simplified Chinese labels used in the workbench. [Open the English quickstart](docs/quickstart.en.md)
 
-Analysis uses a configured text model and can start from cloud transcription or a matching UTF-8 SRT. Local silent screen recordings can also use the SRT workflow. Their MP4 and OTIO exports have a picture track only. Vision and OCR are optional. Public single-video link import supports YouTube, Bilibili, and Douyin. Availability depends on the platform and network. [Use an existing SRT](docs/quickstart.en.md#use-existing-subtitles) · [Link import details](docs/81-视频链接导入.md)
+Analysis uses a configured text model and can start from cloud transcription or matching UTF-8 SRT or WebVTT subtitles. Local silent screen recordings can also use the subtitle workflow. Their MP4 and OTIO exports have a picture track only. Vision and OCR are optional. Public single-video link import supports YouTube, Bilibili, and Douyin. Availability depends on the platform and network. [Use existing subtitles](docs/quickstart.en.md#use-existing-subtitles) · [Link import details](docs/81-视频链接导入.md)
 
 ## Implementation and verification
 

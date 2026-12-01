@@ -2,7 +2,7 @@
 
 Analyze a local MP4 and export your first cut. The full workbench uses Simplified Chinese. The clip steps show the original labels with English translations.
 
-Configure a text model. Add a DashScope key for automatic speech transcription or to use the default DashScope text model. If your video already has matching subtitles, you can start from its SRT with a separate text provider. For a quick trial with a synthetic lesson, use either demo. [Browser demo](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [Key-free Docker demo](../README.en.md#run-with-docker)
+Configure a text model. Add a DashScope key for automatic speech transcription or to use the default DashScope text model. If your video already has matching SRT or WebVTT subtitles, you can start from those with a separate text provider. For a quick trial with a synthetic lesson, use either demo. [Browser demo](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [Key-free Docker demo](../README.en.md#run-with-docker)
 
 ## Start with Docker
 
@@ -14,7 +14,7 @@ cd LiveCut-AI
 cp infra/.env.workbench.example .env.workbench
 ```
 
-Edit `.env.workbench` and use separate generated secrets for the application database password, the database administrator password, and the worker key. Set `DASHSCOPE_API_KEY` for automatic transcription and the default text model. With an SRT and a separate text provider, you can leave the DashScope key empty. [Environment variables](../infra/.env.workbench.example)
+Edit `.env.workbench` and use separate generated secrets for the application database password, the database administrator password, and the worker key. Set `DASHSCOPE_API_KEY` for automatic transcription and the default text model. With existing subtitles and a separate text provider, you can leave the DashScope key empty. [Environment variables](../infra/.env.workbench.example)
 
 ```sh
 docker compose --env-file .env.workbench -f infra/compose.workbench.yml up --build --wait
@@ -30,7 +30,7 @@ docker compose --env-file .env.workbench -f infra/compose.workbench.yml down
 
 ### Use existing subtitles
 
-Select the local MP4 and choose **已有 SRT 字幕** (existing SRT subtitles) in the analysis form. This works for MP4s with audio and silent recordings. Add a UTF-8 SRT file up to 1 MiB with ordered, non-overlapping timestamps aligned to the source video. The text provider receives subtitle passages to build chapters and find clips. The speech transcription budget is zero. Missing subtitle intervals leave gaps in the evidence. Automatic transcription requires an audio track.
+Select the local MP4 and choose **已有字幕** (existing subtitles) in the analysis form. This works for MP4s with audio and silent recordings. Add a UTF-8 SRT or WebVTT file up to 1 MiB with ordered, non-overlapping timestamps aligned to the source video. The browser converts WebVTT to plain SRT before submission. The text provider receives subtitle passages to build chapters and find clips. The speech transcription budget is zero. Missing subtitle intervals leave gaps in the evidence. Automatic transcription requires an audio track.
 
 ## Native development setup on Windows
 

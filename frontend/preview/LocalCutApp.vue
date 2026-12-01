@@ -4,11 +4,12 @@ import CutScrubber from '../src/CutScrubber.vue'
 import { editSpans, editToSource, sourceToEdit } from '../src/editTimeline'
 import { SequencePreview, type SequencePreviewState } from '../src/sequencePreview'
 import { topicTime } from '../src/topics'
+import { WebVttError, webVttToSrt } from '../src/webVtt'
 import LocalDraftPanel from './LocalDraftPanel.vue'
 import LocalManualRanges from './LocalManualRanges.vue'
 import LocalOfflinePanel from './LocalOfflinePanel.vue'
 import { localOtio } from './demoOtio'
-import { LocalSrtError, localCaptionTimeMs, localCutParts, localCutSrt, localSrtForParts, maxSrtBytes, parseLocalSrt, type LocalCue } from './localCut'
+import { LocalSrtError, localCaptionTimeMs, localCutParts, localCutSrt, localSrtForParts, maxSrtBytes, maxSrtCues, parseLocalSrt, type LocalCue } from './localCut'
 import { maxLocalMp4Ms, prepareLocalMp4 } from './localMp4'
 import { manualCutParts, type ManualCutEntry } from './manualCut'
 import { useLocalBrowserDraft } from './useLocalBrowserDraft'
@@ -20,15 +21,15 @@ const copy = {
   'zh-CN': {
     local: '本地剪辑', title: '试剪自己的视频', language: '显示语言', back: '返回演示样例',
     notices: '第三方许可', mediabunny: 'Mediabunny 源码',
-    intro: '选择本机 MP4，标记想保留的片段。也可以导入 SRT，按字幕选段。',
+    intro: '选择本机 MP4，标记想保留的片段。也可以导入字幕，按句选段。',
     privacy: '素材在此页面内处理。下载草稿可保留选段，下次重新选择原片即可恢复。',
-    files: '本地素材', mp4: 'MP4 视频', srt: 'SRT 字幕（可选）', choose: '选择文件', replace: '更换文件',
-    noVideo: '选择可在浏览器播放的 MP4。', noSrt: 'UTF-8 编码，最大 1 MiB。',
+    files: '本地素材', mp4: 'MP4 视频', srt: 'SRT 或 WebVTT 字幕（可选）', choose: '选择文件', replace: '更换文件',
+    noVideo: '选择可在浏览器播放的 MP4。', noSrt: 'UTF-8 编码，最大 1 MiB。WebVTT 在本机转为 SRT。',
     loadingVideo: '正在读取视频信息…', loadingSrt: '正在读取字幕…',
     invalidVideo: '请选择 MP4 视频。', unreadableVideo: '浏览器无法读取这个 MP4，请选择另一个视频。',
-    SRT_WRONG_TYPE: '请选择 .srt 字幕文件。', SRT_READ_ERROR: '字幕无法读取，请确认文件使用 UTF-8 编码。',
-    SRT_TOO_LARGE: 'SRT 字幕不能超过 1 MiB。', SRT_EMPTY: 'SRT 文件中没有字幕条目。',
-    SRT_TOO_MANY_CUES: 'SRT 字幕不能超过 3,000 条。',
+    SRT_WRONG_TYPE: '请选择 .srt 或 .vtt 字幕文件。', SRT_READ_ERROR: '字幕无法读取，请确认文件使用 UTF-8 编码。',
+    SRT_TOO_LARGE: '字幕不能超过 1 MiB。', SRT_EMPTY: '文件中没有字幕条目。',
+    SRT_TOO_MANY_CUES: '字幕不能超过 3,000 条。', invalidVtt: '请检查 WebVTT 文件头和字幕时间码。',
     badCue: (block: number) => `第 ${block} 个字幕条目的格式或时间不正确。`,
     monitor: '视频监看', chooseVideo: '选择 MP4 后可以预览原片。', source: '原片', cut: '成片',
     playSource: '播放原片', pauseSource: '暂停原片', sourcePosition: '原片播放位置',
@@ -36,7 +37,7 @@ const copy = {
     showSubtitles: '显示字幕',
     editMethod: '剪辑方式', byTime: '按时间', bySubtitles: '按字幕',
     transcript: '原片字幕', search: '搜索字幕', noMatches: '没有匹配的字幕。',
-    chooseSrt: '选择 SRT 后可以按字幕定位和选段。', needVideo: '选择 MP4 后可以定位和保留字幕。',
+    chooseSrt: '选择字幕文件后可以按句定位和选段。', needVideo: '选择 MP4 后可以定位和保留字幕。',
     count: (kept: number, total: number) => `保留 ${kept} / ${total} 条`,
     outside: (n: number) => `${n} 条字幕的起点在视频结尾之后，无法保留。`,
     clipped: (n: number) => `${n} 条字幕跨过视频结尾，剪辑会在视频结尾处截断。`,
@@ -70,15 +71,15 @@ const copy = {
   en: {
     local: 'Local editing', title: 'Cut your own video', language: 'Display language', back: 'Back to sample',
     notices: 'Third-party notices', mediabunny: 'Mediabunny source',
-    intro: 'Choose an MP4 and mark the parts you want to keep. Add an SRT to cut by subtitle.',
+    intro: 'Choose an MP4 and mark the parts you want to keep. Add a subtitle file to cut by subtitle.',
     privacy: 'Media stays in this tab. Download a draft to resume after reselecting the source video.',
-    files: 'Local media', mp4: 'MP4 video', srt: 'SRT subtitles (optional)', choose: 'Choose file', replace: 'Replace file',
-    noVideo: 'Choose an MP4 your browser can play.', noSrt: 'UTF-8 encoded, up to 1 MiB.',
+    files: 'Local media', mp4: 'MP4 video', srt: 'SRT or WebVTT subtitles (optional)', choose: 'Choose file', replace: 'Replace file',
+    noVideo: 'Choose an MP4 your browser can play.', noSrt: 'UTF-8 encoded, up to 1 MiB. WebVTT converts to SRT in your browser.',
     loadingVideo: 'Reading video information…', loadingSrt: 'Reading subtitles…',
     invalidVideo: 'Choose an MP4 video.', unreadableVideo: 'Your browser could not read this MP4. Choose another video.',
-    SRT_WRONG_TYPE: 'Choose an .srt subtitle file.', SRT_READ_ERROR: 'The subtitles could not be read. Check that the file is encoded in UTF-8.',
-    SRT_TOO_LARGE: 'The SRT file must be 1 MiB or smaller.', SRT_EMPTY: 'The SRT file has no subtitle cues.',
-    SRT_TOO_MANY_CUES: 'The SRT file must contain at most 3,000 subtitle cues.',
+    SRT_WRONG_TYPE: 'Choose an .srt or .vtt subtitle file.', SRT_READ_ERROR: 'The subtitles could not be read. Check that the file is encoded in UTF-8.',
+    SRT_TOO_LARGE: 'The subtitles must be 1 MiB or smaller.', SRT_EMPTY: 'The file has no subtitle cues.',
+    SRT_TOO_MANY_CUES: 'The file must contain at most 3,000 subtitle cues.', invalidVtt: 'Check the WEBVTT header and subtitle timestamps.',
     badCue: (block: number) => `Subtitle block ${block} has an invalid format or time range.`,
     monitor: 'Video monitor', chooseVideo: 'Choose an MP4 to preview it here.', source: 'Source', cut: 'Cut',
     playSource: 'Play source', pauseSource: 'Pause source', sourcePosition: 'Source playback position',
@@ -86,7 +87,7 @@ const copy = {
     showSubtitles: 'Show subtitles',
     editMethod: 'Cut by', byTime: 'By time', bySubtitles: 'By subtitles',
     transcript: 'Source subtitles', search: 'Search subtitles', noMatches: 'No matching subtitles.',
-    chooseSrt: 'Choose an SRT to seek and select by subtitle.', needVideo: 'Choose an MP4 to seek and keep subtitles.',
+    chooseSrt: 'Choose a subtitle file to seek and select by subtitle.', needVideo: 'Choose an MP4 to seek and keep subtitles.',
     count: (kept: number, total: number) => `Kept ${kept} of ${total}`,
     outside: (n: number) => `Subtitles starting at or after the video ends: ${n}. These cannot be kept.`,
     clipped: (n: number) => `Subtitles spanning the end of the video: ${n}. Their cuts end with the video.`,
@@ -121,6 +122,13 @@ const copy = {
 
 type Locale = keyof typeof copy
 type SrtIssue = { code: LocalSrtError['code'] | 'SRT_WRONG_TYPE' | 'SRT_READ_ERROR'; block?: number }
+const vttIssueCodes = {
+  VTT_TOO_LARGE: 'SRT_TOO_LARGE',
+  VTT_EMPTY: 'SRT_EMPTY',
+  VTT_TOO_MANY_CUES: 'SRT_TOO_MANY_CUES',
+  VTT_INVALID_CUE: 'SRT_INVALID_CUE',
+  VTT_OVERLAP: 'SRT_INVALID_CUE',
+} as const satisfies Record<WebVttError['code'], LocalSrtError['code']>
 type Media = { file: File; url: string }
 type Subtitles = { filename: string; text: string; cues: readonly LocalCue[] }
 type MonitorMode = 'source' | 'cut'
@@ -136,7 +144,8 @@ const srtIssue = shallowRef<SrtIssue | null>(null)
 const srtMessage = computed(() => {
   const issue = srtIssue.value
   if (!issue) return ''
-  return issue.code === 'SRT_INVALID_CUE' ? t.value.badCue(issue.block ?? 1) : t.value[issue.code]
+  if (issue.code !== 'SRT_INVALID_CUE') return t.value[issue.code]
+  return issue.block === undefined ? t.value.invalidVtt : t.value.badCue(issue.block)
 })
 const videoIssue = ref<'invalidVideo' | 'unreadableVideo' | null>(null)
 const readingSrt = ref(false)
@@ -320,7 +329,8 @@ async function chooseSrt(event: Event) {
   const modeAtRead = editMode.value
   srtIssue.value = null
   readingSrt.value = false
-  if (!/\.srt$/i.test(file.name)) {
+  const extension = /\.(srt|vtt)$/i.exec(file.name)?.[1]?.toLowerCase()
+  if (!extension) {
     srtIssue.value = { code: 'SRT_WRONG_TYPE' }
     return
   }
@@ -332,10 +342,11 @@ async function chooseSrt(event: Event) {
   try {
     const buffer = await file.arrayBuffer()
     if (read !== fileRead) return
-    const text = new TextDecoder('utf-8', { fatal: true }).decode(buffer)
+    const decoded = new TextDecoder('utf-8', { fatal: true }).decode(buffer)
+    const text = extension === 'vtt' ? webVttToSrt(decoded, { maxCues: maxSrtCues }) : decoded
     const parsed = parseLocalSrt(text)
     stopPlayback()
-    subtitles.value = { filename: file.name, text, cues: parsed }
+    subtitles.value = { filename: extension === 'vtt' ? file.name.replace(/\.vtt$/i, '.srt') : file.name, text, cues: parsed }
     showSubtitles.value = true
     monitorMode.value = 'source'
     kept.value = new Set()
@@ -345,7 +356,11 @@ async function chooseSrt(event: Event) {
     playbackIssue.value = false
     exportStatus.value = null
   } catch (error) {
-    if (read === fileRead) srtIssue.value = error instanceof LocalSrtError ? error : { code: 'SRT_READ_ERROR' }
+    if (read === fileRead) {
+      if (error instanceof LocalSrtError) srtIssue.value = error
+      else if (error instanceof WebVttError) srtIssue.value = { code: vttIssueCodes[error.code], block: error.block }
+      else srtIssue.value = { code: 'SRT_READ_ERROR' }
+    }
   } finally {
     if (read === fileRead) readingSrt.value = false
   }
@@ -580,7 +595,7 @@ onBeforeUnmount(() => {
           <label class="local-file-label" for="local-subtitles">{{ t.srt }}</label>
           <div class="local-picker">
             <span class="preview-button" aria-hidden="true">{{ subtitles ? t.replace : t.choose }}</span>
-            <input id="local-subtitles" class="local-file-input" type="file" accept=".srt,application/x-subrip"
+            <input id="local-subtitles" class="local-file-input" type="file" accept=".srt,.vtt,application/x-subrip,text/vtt"
               aria-describedby="local-subtitles-status" @change="chooseSrt">
           </div>
           <p id="local-subtitles-status" class="local-file-status" role="status">

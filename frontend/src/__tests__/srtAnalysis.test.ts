@@ -34,6 +34,19 @@ test('analysis SRT reads strict UTF-8 and keeps raw-byte identity including BOM 
   await assert.rejects(readAnalysisSrt(new File(['text'], 'other.txt')), /.srt/)
 })
 
+test('WebVTT jobs bind the receipt to converted SRT bytes and keep non-overlapping original timecodes', async () => {
+  const source = '\uFEFFWEBVTT\r\nKind: captions\r\nLanguage: en\r\n\r\nfragment-1\r\n01:02:03.456 --> 01:02:05.789 align:start\r\n<v Narrator>Start &amp; finish</v>\r\n'
+  const selected = await readAnalysisSrt(new File([source], 'lesson.VTT'))
+  assert.equal(selected.name, 'lesson.VTT')
+  assert.equal(selected.text, '1\n01:02:03,456 --> 01:02:05,789\nStart & finish\n\n')
+  assert.equal(selected.sha256, createHash('sha256').update(selected.text).digest('hex'))
+  assert.notEqual(selected.sha256, createHash('sha256').update(source).digest('hex'))
+  const reselected = await readAnalysisSrt(new File([source.replaceAll('\r\n', '\n')], 'lesson.VTT'))
+  assert.deepEqual(reselected, selected)
+  const overlap = source + '\r\n01:02:05.000 --> 01:02:08.000\r\nOverlap\r\n'
+  await assert.rejects(readAnalysisSrt(new File([overlap], 'lesson.vtt')), /第 2 条字幕.*重叠/)
+})
+
 test('only metadata persists in a source-bound SRT receipt and response settings must match its original values', () => {
   assert.equal(srtAnalysisStorageKey(video.id), 'livecut-srt-analysis-' + video.id)
   assert.deepEqual(parseSrtAnalysisReceipt(JSON.parse(JSON.stringify(receipt)), video), receipt)
