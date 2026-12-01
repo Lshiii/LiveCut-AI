@@ -9,8 +9,7 @@ COPY frontend/public ./public
 RUN npm run build
 
 FROM eclipse-temurin:21-jdk-jammy@sha256:d8f38a1b0dd10ea48bfdd161614157d29ef6154ca86371446dcd54cadcda8faf AS java-build
-RUN apt-get update && apt-get install -y --no-install-recommends curl unzip \
-    && rm -rf /var/lib/apt/lists/*
+# The Maven Wrapper can use wget and tar from the pinned JDK image.
 WORKDIR /build/backend-java
 COPY --chmod=0755 backend-java/mvnw ./mvnw
 COPY backend-java/pom.xml ./
@@ -25,7 +24,9 @@ FROM eclipse-temurin:21-jre-jammy@sha256:a1f290685211bdddc1bae17d9de360807e6e2c2
 FROM ghcr.io/astral-sh/uv:0.13.5@sha256:32a7bb39b496babbd997b0a39a4d66c126bdaf5661b302bf6f06abda8deca6ff AS uv
 
 FROM python:3.11-slim-bookworm@sha256:ef56ae98435cc40d8a27020b0b32a9941515acd5840f0fba34858bb34dd362d1
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+RUN sed -i 's|^URIs: http://deb.debian.org/|URIs: https://deb.debian.org/|' /etc/apt/sources.list.d/debian.sources \
+    && apt-get -o Acquire::Retries=2 -o Acquire::https::Timeout=20 update --error-on=any \
+    && apt-get -o Acquire::Retries=2 -o Acquire::https::Timeout=20 install -y --no-install-recommends ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=java-runtime /opt/java/openjdk /opt/java/openjdk
 COPY --from=uv /uv /usr/local/bin/uv

@@ -29,7 +29,24 @@ Click **Download timeline ZIP** below the cut timeline to export your current ed
 
 ### Run with Docker
 
-Install Git and **Docker with Compose**, and start the Linux container engine.
+Start **Docker with Compose** and a Linux container engine.
+
+#### Download the prebuilt package for Linux x64
+
+Sign in to GitHub, open [Docker demo downloads](https://github.com/Lshiii/LiveCut-AI/actions/workflows/demo-download.yml), and download `livecut-docker-demo-linux-amd64` from the **Summary** page of a successful run. Artifacts expire after 14 days.
+
+The package works with a Linux/amd64 container engine, including Docker Desktop in Linux container mode on Windows x64 and Docker on x64 Linux. Extract the bundle and run these commands from the folder containing `compose.json`.
+
+```sh
+docker image load -i livecut-demo-image.tar.gz
+docker compose -f compose.json up --no-build
+```
+
+Docker pulls the pinned MySQL image on first start if it is missing locally.
+
+#### Build from source
+
+To try the current checkout, install Git and build from source. The first build downloads dependencies.
 
 ```sh
 git clone https://github.com/Lshiii/LiveCut-AI.git
@@ -37,13 +54,11 @@ cd LiveCut-AI
 docker compose -f infra/compose.demo.yml up --build
 ```
 
-The first build downloads dependencies. When **Open the demo** appears in the terminal, follow the printed link to the sample. You can also open [127.0.0.1:18180](http://127.0.0.1:18180/) and pick the sample named **演示素材-缓存课程.mp4**. Set `LIVECUT_DEMO_HOST_PORT` before starting if the default port is in use.
+#### Open and stop the demo
 
-Java, Node.js, Python, and FFmpeg are handled by the container build and runtime. The demo uses temporary MySQL storage and publishes the workbench on `127.0.0.1`. Download any exports you want to keep before pressing Ctrl+C. Run `docker compose -f infra/compose.demo.yml down` to remove the demo containers and network.
+When **Open the demo** appears in the terminal, follow the printed link to the sample. You can also open [127.0.0.1:18180](http://127.0.0.1:18180/) and pick the sample named **演示素材-缓存课程.mp4**. Set `LIVECUT_DEMO_HOST_PORT` before starting if the default port is in use.
 
-To skip the image build, sign in to GitHub and open [Docker demo downloads](https://github.com/Lshiii/LiveCut-AI/actions/workflows/demo-download.yml). Download `livecut-docker-demo-linux-amd64` from a recent successful run with an available artifact. Artifacts expire after 14 days. Extract the download and follow its instructions for `docker load` and `docker compose -f compose.json up --no-build`.
-
-The package requires a Linux/amd64 container engine, such as Docker Desktop in Linux-container mode on Windows x64 or Docker on x64 Linux. Docker pulls the MySQL image on first use if needed. If the artifact has expired, build from source using the steps above.
+The container build and runtime handle Java, Node.js, Python, and FFmpeg. The demo uses temporary MySQL storage, synthetic footage, and fixed model responses, and publishes the workbench on `127.0.0.1`. Download any exports you want to keep before pressing Ctrl+C. To remove the demo containers and network, run `docker compose -f compose.json down` from the extracted bundle or `docker compose -f infra/compose.demo.yml down` from the source checkout.
 
 <details>
 <summary>Use an existing development environment</summary>

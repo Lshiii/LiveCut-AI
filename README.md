@@ -95,7 +95,24 @@ flowchart LR
 
 ### 用 Docker 启动
 
-安装 Git 和带 Compose 的 **Docker**，并启动 Linux 容器引擎。从终端执行。
+启动带 Compose 的 **Docker**，使用 Linux 容器引擎。
+
+#### 下载 Linux x64 预制包
+
+登录 GitHub，打开 [Docker 演示下载](https://github.com/Lshiii/LiveCut-AI/actions/workflows/demo-download.yml)，从一次成功运行的 **Summary** 页面下载 `livecut-docker-demo-linux-amd64`。制品保留 14 天。
+
+预制包适用于 Linux/amd64 容器引擎，包括 Windows x64 上使用 Linux 容器模式的 Docker Desktop，以及 x64 Linux 上的 Docker。解压后，在含有 `compose.json` 的目录执行。
+
+```sh
+docker image load -i livecut-demo-image.tar.gz
+docker compose -f compose.json up --no-build
+```
+
+如果本机缺少指定的 MySQL 镜像，Docker 会在首次启动时联网拉取。
+
+#### 从源码构建
+
+也可以从源码构建当前版本。安装 Git 后执行以下命令。首次构建会下载依赖。
 
 ```sh
 git clone https://github.com/Lshiii/LiveCut-AI.git
@@ -103,13 +120,11 @@ cd LiveCut-AI
 docker compose -f infra/compose.demo.yml up --build
 ```
 
-首次运行会下载构建依赖。终端打印「Open the demo」后，点击后面的链接进入已准备好的样例。也可打开 [127.0.0.1:18180](http://127.0.0.1:18180/)，在素材库选择「演示素材-缓存课程.mp4」。如果端口已被占用，启动前设置环境变量 `LIVECUT_DEMO_HOST_PORT`。
+#### 打开并停止演示
 
-本机无需安装 Java、Node.js、Python 或 FFmpeg。演示使用临时 MySQL、生成的素材和固定模型响应，网页端口绑定 `127.0.0.1`。请先把需要保留的成片下载到本机，再按 Ctrl+C 停止。运行 `docker compose -f infra/compose.demo.yml down` 移除演示容器和网络。
+终端打印「Open the demo」后，打开后面的链接进入已准备好的样例。也可打开 [127.0.0.1:18180](http://127.0.0.1:18180/)，在素材库选择「演示素材-缓存课程.mp4」。如果端口已被占用，启动前设置环境变量 `LIVECUT_DEMO_HOST_PORT`。
 
-想跳过镜像构建，可以登录 GitHub，打开 [Docker 演示下载](https://github.com/Lshiii/LiveCut-AI/actions/workflows/demo-download.yml)，在最近一次成功的运行中下载仍可用的 `livecut-docker-demo-linux-amd64`。制品保留 14 天。解压后按包内说明用 `docker load` 加载镜像，再用 `docker compose -f compose.json up --no-build` 启动。
-
-这个包适用于 Linux/amd64 容器引擎，例如 Windows x64 上使用 Linux 容器模式的 Docker Desktop，或 x64 Linux 上的 Docker。首次启动会按需拉取 MySQL 镜像。如果制品已过期，可按上面的步骤从源码构建。
+容器的构建和运行流程会准备所需的 Java、Node.js、Python 和 FFmpeg。演示使用临时 MySQL、合成素材和固定模型响应，网页端口绑定 `127.0.0.1`。下载要保留的成片后按 Ctrl+C 停止。预制包在解压目录运行 `docker compose -f compose.json down`，源码构建在仓库根目录运行 `docker compose -f infra/compose.demo.yml down`，即可移除演示容器和网络。
 
 <details>
 <summary>已有开发环境时，从本机脚本启动</summary>
