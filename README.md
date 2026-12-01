@@ -1,8 +1,10 @@
 # LiveCut AI
 
-[**在线试剪**](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short) · [剪自己的视频](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN) · [Docker 演示](#用-docker-启动) · [English](README.en.md)
+[**在线试剪**](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short) · [真实案例](https://lshiii.github.io/LiveCut-AI/start.html#case-study) · [剪自己的视频](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN) · [Docker 演示](#用-docker-启动) · [English](README.en.md)
 
 **用一句话从长视频找片段，沿原句核对剪辑理由，再导出成片。**
+
+在一条 **2 小时 3 分钟**的 CS50 课程中，Agent 从整片找到浏览器背景变色的演示，用一次视觉请求核对两张原片截图，人工确认后导出 **12.917 秒**的样片。 [从字幕找候选到成片](https://lshiii.github.io/LiveCut-AI/start.html#case-study)
 
 **先试一遍**。点击 **13.500 秒**的引用回看原片，保留漏掉的条件，成片就会从 **9 秒**变为 **14 秒**。点 **生成 MP4** 下载自己的剪辑结果。[进入在线试剪](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short)
 
@@ -117,6 +119,16 @@ flowchart LR
 
 启动带 Compose 的 **Docker**，使用 Linux 容器引擎。
 
+#### 下载免登录启动文件
+
+下载 [docker-demo.compose.json](https://lshiii.github.io/LiveCut-AI/docker-demo.compose.json)，在文件所在目录执行。首次启动时 Docker 从固定的公开源码提交构建演示镜像，并拉取所需依赖。
+
+```sh
+docker compose -f docker-demo.compose.json up --build --wait
+```
+
+启动后打开工作台，在素材库选择「演示素材-缓存课程.mp4」。停止后可以用 `docker compose -f docker-demo.compose.json down` 移除演示容器和网络。 [打开工作台](http://127.0.0.1:18180/)
+
 #### 下载 Linux x64 预制包
 
 登录 GitHub，打开 [Docker 演示下载](https://github.com/Lshiii/LiveCut-AI/actions/workflows/demo-download.yml)，从一次成功运行的 **Summary** 页面下载 `livecut-docker-demo-linux-amd64`。制品保留 14 天。
@@ -144,7 +156,7 @@ docker compose -f infra/compose.demo.yml up --build
 
 终端打印「Open the demo」后，打开后面的链接进入已准备好的样例。也可打开 [127.0.0.1:18180](http://127.0.0.1:18180/)，在素材库选择「演示素材-缓存课程.mp4」。如果端口已被占用，启动前设置环境变量 `LIVECUT_DEMO_HOST_PORT`。
 
-容器的构建和运行流程会准备所需的 Java、Node.js、Python 和 FFmpeg。演示使用临时 MySQL、合成素材和固定模型响应，网页端口绑定 `127.0.0.1`。下载要保留的成片后按 Ctrl+C 停止。预制包在解压目录运行 `docker compose -f compose.json down`，源码构建在仓库根目录运行 `docker compose -f infra/compose.demo.yml down`，即可移除演示容器和网络。
+容器的构建和运行流程会准备所需的 Java、Node.js、Python 和 FFmpeg。演示使用临时 MySQL、合成素材和固定模型响应，网页端口绑定 `127.0.0.1`。下载要保留的成片后可以停止演示。预制包在解压目录运行 `docker compose -f compose.json down`，源码构建在仓库根目录运行 `docker compose -f infra/compose.demo.yml down`，即可移除演示容器和网络。
 
 <details>
 <summary>已有开发环境时，从本机脚本启动</summary>

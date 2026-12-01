@@ -391,6 +391,7 @@ onBeforeUnmount(() => {
       <footer class="preview-footer">
         <p>{{ t.footer }}</p>
         <div class="preview-footer-links">
+          <a class="preview-link" :href="t.overviewUrl">{{ t.overview }}</a>
           <a class="preview-link" :href="t.dockerUrl">{{ t.docker }}</a>
           <a class="preview-link" href="./THIRD-PARTY-NOTICES.md">{{ t.notices }}</a>
           <a class="preview-link" href="https://github.com/Vanilagy/mediabunny/tree/52ca0157194bad6ae3f2a4238cf7cffaa7b8449a">{{ t.mediabunny }}</a>

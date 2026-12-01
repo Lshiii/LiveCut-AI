@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Turn a brief into a reviewable cut from a long video. Check the source, try the browser demo, and see how LiveCut AI was tested on a two-hour lecture." />
+    <meta name="theme-color" content="#101b17" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'" />
+    <link rel="canonical" href="https://lshiii.github.io/LiveCut-AI/start.en.html" />
+    <link rel="alternate" hreflang="zh-CN" href="https://lshiii.github.io/LiveCut-AI/start.html" />
+    <link rel="alternate" hreflang="en" href="https://lshiii.github.io/LiveCut-AI/start.en.html" />
+    <link rel="alternate" hreflang="x-default" href="https://lshiii.github.io/LiveCut-AI/start.en.html" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="LiveCut AI" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:url" content="https://lshiii.github.io/LiveCut-AI/start.en.html" />
+    <meta property="og:title" content="LiveCut AI · Rough-cut long videos from a brief" />
+    <meta property="og:description" content="Check the source before you export. Try the browser editor and see the test results from a two-hour lecture." />
+    <meta property="og:image" content="https://lshiii.github.io/LiveCut-AI/social-preview.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Browser demo screenshot showing the source video, candidate evidence, and selectable transcript lines." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="../public/favicon.svg?inline" />
+    <link rel="stylesheet" href="./landing.css" />
+    <title>LiveCut AI · Rough-cut long videos from a brief</title>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header page-width">
+      <span class="wordmark"><span class="brand-mark" aria-hidden="true">L</span>LiveCut AI</span>
+      <nav class="header-links" aria-label="Project navigation">
+        <a href="#case-study">Test results</a>
+        <a class="nav-github" href="https://github.com/Lshiii/LiveCut-AI">GitHub</a>
+        <a class="language-link" href="./start.html" lang="zh-CN" hreflang="zh-CN">简体中文</a>
+      </nav>
+    </header>
+
+    <main id="main" tabindex="-1">
+      <section class="hero page-width" aria-labelledby="headline">
+        <div class="hero-copy">
+          <h1 id="headline">Rough-cut long videos from a brief</h1>
+          <p class="lead">Describe what to keep. LiveCut AI searches the recording for a candidate, links to its source lines, and can check frames on demand. Review the source and adjust the cut before export.</p>
+          <div class="hero-actions">
+            <a class="button button-primary" href="./?lang=en&amp;case=short">Try the browser demo</a>
+            <a class="button button-secondary" href="./local.html?lang=en">Manually cut a local MP4</a>
+          </div>
+          <p class="hero-note">The demo uses a synthetic video and fixed candidates. Add a missing sentence and render a 14-second MP4 yourself.</p>
+        </div>
+        <figure class="sample-view">
+          <img src="./social-preview.jpg" width="1200" height="630" alt="The browser demo flags a missing prerequisite on the left, displays the source video in the middle, and shows selectable transcript lines on the right." fetchpriority="high" />
+          <figcaption><span class="timecode">00:13.500</span><span>Browser demo · Follow a citation to the source</span></figcaption>
+        </figure>
+      </section>
+
+      <section class="proof" id="case-study" aria-labelledby="proof-title">
+        <div class="page-width proof-layout">
+          <div class="proof-context">
+            <h2 id="proof-title">Finding one color change in a two-hour lecture</h2>
+            <p class="example-request">Find where the demo changes from red to blue, and keep enough of the video to show both colors.</p>
+            <p>We used a CS50 lecture with 2,350 official subtitle cues and nine prepared chapters. The worker found a candidate in two text requests and checked two source frames in one vision request. After a human reviewed and confirmed the cut, the workbench exported an H.264/AAC MP4.</p>
+            <a class="text-link" href="https://github.com/Lshiii/LiveCut-AI/blob/main/docs/37-按需求检索与剪辑方案.md#按需核验画面">Read the test record (Chinese)</a>
+          </div>
+          <div class="proof-result">
+            <dl class="proof-times">
+              <div><dt>Source lecture</dt><dd>2:03:31.625</dd></div>
+              <div><dt>Exported cut</dt><dd>00:12.917</dd></div>
+            </dl>
+            <p>The candidate ran from <span class="timecode">01:29:35.800</span> to <span class="timecode">01:29:48.700</span> in the source.</p>
+            <p>Frame-by-frame inspection found the red-to-blue change at <span class="timecode">9.500</span> seconds in the cut, with more than a second on either side. This result comes from a single lecture.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="get-started page-width" aria-labelledby="start-title">
+        <h2 id="start-title">Run the full workbench</h2>
+        <div class="run-options">
+          <article>
+            <h3>Use AI to cut your own video</h3>
+            <p>Start with Docker Compose, configure a text model, upload an MP4, and describe your cut. Supply a matching SRT to skip speech transcription. Optional frame verification requires a vision model.</p>
+            <a class="text-link" href="https://github.com/Lshiii/LiveCut-AI/blob/main/docs/quickstart.en.md">Open the full workbench guide</a>
+          </article>
+          <article>
+            <h3>Try the workbench with Docker</h3>
+            <p>Review, confirm, and export a cut using the included sample. With Docker installed, download the Compose file and run this command from the download folder. No GitHub login or model key is required.</p>
+            <a class="text-link" href="./docker-demo.compose.json" download>Download the Docker Compose file</a>
+            <pre><code>docker compose -f docker-demo.compose.json up --build --wait</code></pre>
+            <p>The first build needs an internet connection. When it’s ready, open <a href="http://127.0.0.1:18180/">127.0.0.1:18180</a>. To stop it, run <code>docker compose -f docker-demo.compose.json down</code>.</p>
+          </article>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer page-width">
+      <a href="https://github.com/Lshiii/LiveCut-AI">Source code and docs</a>
+      <a href="https://cs50.harvard.edu/web/weeks/0/">CS50 lecture and subtitles</a>
+    </footer>
+  </body>
+</html>

@@ -22,7 +22,13 @@ npm --prefix frontend run build:demo
 npm --prefix frontend run serve:demo -- --base /LiveCut-AI/
 ```
 
-打开终端打印的本机地址。内置合成示例是 `index.html`，本机剪辑页是 `local.html`。构建输出在 `frontend/preview/dist`。Pages 构建仅上传这个目录，包含静态页面、合成课程、分享预览图和打包依赖的许可声明。分享图取自英文工作台在 **13.500 秒**的实际界面。
+打开终端打印的本机地址。内置合成示例是 `index.html`，本机剪辑页是 `local.html`，中英文项目导览是 `start.html` 和 `start.en.html`。构建输出在 `frontend/preview/dist`。Pages 工作流生成固定源码版本的 Docker Compose 启动文件，从独立目录验证启动和 MP4 导出，再发布这份文件和构建输出。分享图取自英文工作台在 **13.500 秒**的实际界面。
+
+本地需要验证导览页的 Docker 下载时，可在浏览器打包后从仓库根目录执行生成命令。生成步骤需要 Compose 命令行。
+
+```sh
+python scripts/make-public-demo-compose.py --output frontend/preview/dist/docker-demo.compose.json
+```
 
 本机剪辑页可用原片播放位置或时间码设置手动剪点，也可读取 UTF-8 SRT 按字幕选段。视频使用对象 URL，字幕在浏览器中解析。手动模式将原片字幕按保留区间裁切，字幕模式使用用户勾选的原句。成片 SRT 与 OTIO 共用剪辑后的时间轴。OTIO 用相对地址引用原片，可与原片放在同一目录。页面的内容安全策略禁用网络连接，视频元素只接受本地对象 URL。
 

@@ -3,9 +3,9 @@ name: Browser demo
 on:
   push:
     branches: [main]
-    paths: ['frontend/**', '.github/workflows/browser-demo.yml']
+    paths: ['frontend/**', 'infra/compose.demo.yml', 'infra/demo-launch.revision', 'scripts/make-public-demo-compose.py', '.github/workflows/browser-demo.yml']
   pull_request:
-    paths: ['frontend/**', '.github/workflows/browser-demo.yml']
+    paths: ['frontend/**', 'infra/compose.demo.yml', 'infra/demo-launch.revision', 'scripts/make-public-demo-compose.py', '.github/workflows/browser-demo.yml']
   workflow_dispatch:
 
 permissions:
@@ -18,9 +18,14 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     outputs:
       html_sha256: ${{ steps.artifact.outputs.html_sha256 }}
       local_html_sha256: ${{ steps.artifact.outputs.local_html_sha256 }}
+      start_html_sha256: ${{ steps.artifact.outputs.start_html_sha256 }}
+      start_en_html_sha256: ${{ steps.artifact.outputs.start_en_html_sha256 }}
+      compose_sha256: ${{ steps.artifact.outputs.compose_sha256 }}
+      sitemap_sha256: ${{ steps.artifact.outputs.sitemap_sha256 }}
       offline_worker_sha256: ${{ steps.artifact.outputs.offline_worker_sha256 }}
       image_sha256: ${{ steps.artifact.outputs.image_sha256 }}
       lesson_sha256: ${{ steps.artifact.outputs.lesson_sha256 }}
@@ -29,6 +34,8 @@ jobs:
         working-directory: frontend
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: '24.14.1'
@@ -36,7 +43,38 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - run: npm run build:demo
-      # Restrict the public artifact to the browser bundle and the generated lesson.
+      - name: Generate the pinned Docker demo launcher
+        run: python3 ../scripts/make-public-demo-compose.py --output preview/dist/docker-demo.compose.json
+      - name: Start and export with the anonymous Docker launcher
+        if: github.repository == 'Lshiii/LiveCut-AI' && github.ref == 'refs/heads/main'
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+          LIVECUT_DEMO_HOST_PORT: '18180'
+        run: |
+          mkdir "$RUNNER_TEMP/livecut-public-demo"
+          cp preview/dist/docker-demo.compose.json "$RUNNER_TEMP/livecut-public-demo/"
+          cd "$RUNNER_TEMP/livecut-public-demo"
+          export COMPOSE_FILE=docker-demo.compose.json
+          cleanup() {
+            result=$?
+            if [ "$result" -ne 0 ]; then docker compose logs --no-color; fi
+            docker compose down
+          }
+          trap cleanup EXIT
+          docker compose up --build --wait --wait-timeout 160
+          revision="$(python3 -c 'import json; print(json.load(open("docker-demo.compose.json"))["services"]["demo"]["build"]["labels"]["org.opencontainers.image.revision"])')"
+          image="$(docker compose images -q demo)"
+          test "$(docker image inspect "$image" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$revision"
+          path="$(docker compose exec -T demo cat /tmp/livecut-demo-ready)"
+          job="$(python3 -c 'from uuid import UUID; import sys; assert sys.argv[1].startswith("/?job="); print(UUID(sys.argv[1][6:]))' "$path")"
+          base="http://127.0.0.1:18180"
+          curl --fail --silent --show-error --max-time 15 "$base$path" | grep -F 'type="module"'
+          curl --fail --silent --show-error --max-time 15 "$base/api/jobs/$job/clip-requests" |
+            python3 -c 'import json,sys; [plan]=json.load(sys.stdin)["items"]; assert [row["status"] for row in plan["plan"]["outputs"]]==["FOUND","NEEDS_REVIEW"]'
+          docker compose down
+          docker compose up --no-build --wait --wait-timeout 120 mysql
+          docker compose run --rm --no-deps --pull never demo --smoke
+      # Restrict the public artifact to the browser bundle, guides, launcher and synthetic lesson.
       - name: Verify the Pages artifact
         id: artifact
         run: |
@@ -49,7 +87,8 @@ jobs:
 
           root = Path("preview/dist")
           worker = "local-offline-worker.js"
-          required = {"index.html", "local.html", worker, "THIRD-PARTY-NOTICES.md", "sample/lesson.mp4", "social-preview.jpg"}
+          required = {"index.html", "local.html", "start.html", "start.en.html", "docker-demo.compose.json",
+                      "sitemap.xml", worker, "THIRD-PARTY-NOTICES.md", "sample/lesson.mp4", "social-preview.jpg"}
           for name in required:
               assert (root / name).is_file() and (root / name).stat().st_size, name
           allowed = required | {"sample/lesson.jpg"}
@@ -74,6 +113,10 @@ jobs:
               expected = (
                   ("html_sha256", "index.html"),
                   ("local_html_sha256", "local.html"),
+                  ("start_html_sha256", "start.html"),
+                  ("start_en_html_sha256", "start.en.html"),
+                  ("compose_sha256", "docker-demo.compose.json"),
+                  ("sitemap_sha256", "sitemap.xml"),
                   ("offline_worker_sha256", worker),
                   ("image_sha256", "social-preview.jpg"),
                   ("lesson_sha256", "sample/lesson.mp4"),
@@ -100,12 +143,16 @@ jobs:
     steps:
       - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         id: pages
-      - name: Verify both public pages, offline worker, share image, and lesson video
+      - name: Verify the public pages, launcher and sample assets
         shell: bash
         env:
           PAGE_URL: ${{ steps.pages.outputs.page_url }}
           HTML_SHA256: ${{ needs.build.outputs.html_sha256 }}
           LOCAL_HTML_SHA256: ${{ needs.build.outputs.local_html_sha256 }}
+          START_HTML_SHA256: ${{ needs.build.outputs.start_html_sha256 }}
+          START_EN_HTML_SHA256: ${{ needs.build.outputs.start_en_html_sha256 }}
+          COMPOSE_SHA256: ${{ needs.build.outputs.compose_sha256 }}
+          SITEMAP_SHA256: ${{ needs.build.outputs.sitemap_sha256 }}
           OFFLINE_WORKER_SHA256: ${{ needs.build.outputs.offline_worker_sha256 }}
           IMAGE_SHA256: ${{ needs.build.outputs.image_sha256 }}
           LESSON_SHA256: ${{ needs.build.outputs.lesson_sha256 }}
@@ -114,10 +161,16 @@ jobs:
           for attempt in {1..8}; do
             if curl --fail --silent --show-error --compressed --max-time 8 "${base}?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/demo.html" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}local.html?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/local.html" &&
+               curl --fail --silent --show-error --compressed --max-time 8 "${base}start.html?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/start.html" &&
+               curl --fail --silent --show-error --compressed --max-time 8 "${base}start.en.html?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/start.en.html" &&
+               curl --fail --silent --show-error --compressed --max-time 8 "${base}docker-demo.compose.json?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/docker-demo.compose.json" &&
+               curl --fail --silent --show-error --compressed --max-time 8 "${base}sitemap.xml?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/sitemap.xml" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}local-offline-worker.js?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/local-offline-worker.js" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}social-preview.jpg?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/demo-cover.jpg" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}sample/lesson.mp4?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/demo-lesson.mp4" &&
                printf '%s  %s\n' "$HTML_SHA256" "$RUNNER_TEMP/demo.html" "$LOCAL_HTML_SHA256" "$RUNNER_TEMP/local.html" \
+                 "$START_HTML_SHA256" "$RUNNER_TEMP/start.html" "$START_EN_HTML_SHA256" "$RUNNER_TEMP/start.en.html" \
+                 "$COMPOSE_SHA256" "$RUNNER_TEMP/docker-demo.compose.json" "$SITEMAP_SHA256" "$RUNNER_TEMP/sitemap.xml" \
                  "$OFFLINE_WORKER_SHA256" "$RUNNER_TEMP/local-offline-worker.js" \
                  "$IMAGE_SHA256" "$RUNNER_TEMP/demo-cover.jpg" "$LESSON_SHA256" "$RUNNER_TEMP/demo-lesson.mp4" | sha256sum --check; then
               exit 0

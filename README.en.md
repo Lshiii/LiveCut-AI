@@ -1,8 +1,10 @@
 # LiveCut AI
 
-[**Try in your browser**](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [Edit your own video](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) · [Docker demo](#run-with-docker) · [简体中文](README.md)
+[**Try in your browser**](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [See a real case](https://lshiii.github.io/LiveCut-AI/start.en.html#case-study) · [Edit your own video](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) · [Docker demo](#run-with-docker) · [简体中文](README.md)
 
 **Find the part of a long video you want to keep, check the quoted evidence, and export the cut.**
+
+On a **2-hour, 3-minute** CS50 lecture, LiveCut located the browser's color change and checked two frames with one vision request. Human confirmation led to a **12.917-second** export. [See the verified workflow](https://lshiii.github.io/LiveCut-AI/start.en.html#case-study)
 
 **Try it on a sample.** Open the citation at **00:13.500**, keep the missing prerequisite, and watch the cut grow from **9 to 14 seconds**. Click **Render MP4** to download your edit. [Open the interactive demo](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short)
 
@@ -52,6 +54,16 @@ For further editing, download the OTIO file, keep it beside the original MP4, an
 
 Start **Docker with Compose** and a Linux container engine.
 
+#### Download the standalone launcher
+
+Download [docker-demo.compose.json](https://lshiii.github.io/LiveCut-AI/docker-demo.compose.json). In the download folder, run this command. Docker builds the demo from a pinned public source commit and retrieves its dependencies on first start.
+
+```sh
+docker compose -f docker-demo.compose.json up --build --wait
+```
+
+Open the workbench and select **演示素材-缓存课程.mp4** in the library. To stop the demo and remove its containers, run `docker compose -f docker-demo.compose.json down`. [Open the workbench](http://127.0.0.1:18180/)
+
 #### Download the prebuilt package for Linux x64
 
 Sign in to GitHub, open [Docker demo downloads](https://github.com/Lshiii/LiveCut-AI/actions/workflows/demo-download.yml), and download `livecut-docker-demo-linux-amd64` from the **Summary** page of a successful run. Artifacts expire after 14 days.
@@ -79,7 +91,7 @@ docker compose -f infra/compose.demo.yml up --build
 
 When **Open the demo** appears in the terminal, follow the printed link to the sample. You can also open [127.0.0.1:18180](http://127.0.0.1:18180/) and pick the sample named **演示素材-缓存课程.mp4**. Set `LIVECUT_DEMO_HOST_PORT` before starting if the default port is in use.
 
-The container build and runtime handle Java, Node.js, Python, and FFmpeg. The demo uses temporary MySQL storage, synthetic footage, and fixed model responses, and publishes the workbench on `127.0.0.1`. Download any exports you want to keep before pressing Ctrl+C. To remove the demo containers and network, run `docker compose -f compose.json down` from the extracted bundle or `docker compose -f infra/compose.demo.yml down` from the source checkout.
+The container build and runtime handle Java, Node.js, Python, and FFmpeg. The demo uses temporary MySQL storage, synthetic footage, and fixed model responses, and publishes the workbench on `127.0.0.1`. Download any exports you want to keep before stopping. To remove the demo containers and network, run `docker compose -f compose.json down` from the extracted bundle or `docker compose -f infra/compose.demo.yml down` from the source checkout.
 
 <details>
 <summary>Use an existing development environment</summary>

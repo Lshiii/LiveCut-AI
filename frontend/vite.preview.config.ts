@@ -51,7 +51,7 @@ function localOfflineWorker(): Plugin {
 
 export default defineConfig({
   root: fileURLToPath(new URL('./preview/', import.meta.url)),
-  input: ['index.html', 'local.html'],
+  input: ['index.html', 'local.html', 'start.html', 'start.en.html'],
   base: './',
   plugins: [vue(), localOfflineWorker()],
   define: {
