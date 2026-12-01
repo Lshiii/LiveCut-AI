@@ -6,7 +6,8 @@ import { SequencePreview, type SequencePreviewState } from '../src/sequencePrevi
 import { topicTime } from '../src/topics'
 import { localOtio } from './demoOtio'
 import { LocalSrtError, localCaptionTimeMs, localCutParts, localCutSrt, maxSrtBytes, parseLocalSrt, type LocalCue } from './localCut'
-import { LocalMp4Error, localMp4Available, maxLocalMp4Ms, prepareLocalMp4, renderLocalMp4 } from './localMp4'
+import { maxLocalMp4Ms, prepareLocalMp4 } from './localMp4'
+import { downloadBlob, useMp4Export } from './useMp4Export'
 import './preview.css'
 import './local-cut.css'
 
@@ -50,6 +51,7 @@ const copy = {
     mp4VideoError: '当前浏览器无法解码原片或编码 H.264。可以下载 OTIO，在支持该格式的剪辑器中生成 MP4。',
     mp4AudioError: '当前浏览器无法处理此音频或编码 AAC。取消勾选「保留音频」可生成无声 MP4，也可下载 OTIO 和成片 SRT。',
     mp4CutError: '无法导出这些区间，请检查保留的字幕并重试。',
+    mp4SourceError: '无法读取原片，请重新选择 MP4。',
     mp4Failed: 'MP4 生成失败，请重试。也可以下载 OTIO 和成片 SRT。',
     downloadSrt: '下载成片 SRT', srtHandoff: '成片 SRT 使用剪辑后的时间轴。',
     handoff: '将时间线与原 MP4 放在同一目录，在支持 OpenTimelineIO 的剪辑器中打开。如需重新链接，选择原 MP4。',
@@ -95,6 +97,7 @@ const copy = {
     mp4VideoError: 'This browser cannot decode the source video or encode H.264. Download OTIO to render in a compatible editor.',
     mp4AudioError: 'This browser cannot process the audio or encode AAC. Uncheck Keep audio to render a silent MP4, or download OTIO and the cut SRT.',
     mp4CutError: 'These intervals could not be exported. Check the retained subtitles and try again.',
+    mp4SourceError: 'The source video could not be read. Choose the MP4 again.',
     mp4Failed: 'The MP4 could not be rendered. Try again, or download OTIO and the cut SRT.',
     downloadSrt: 'Download cut SRT', srtHandoff: 'The cut SRT follows the edited timeline.',
     handoff: 'Put the timeline beside the original MP4 and open it in an editor that supports OpenTimelineIO. Relink the MP4 if prompted.',
@@ -108,15 +111,6 @@ type SrtIssue = { code: LocalSrtError['code'] | 'SRT_WRONG_TYPE' | 'SRT_READ_ERR
 type Media = { file: File; url: string }
 type Subtitles = { filename: string; cues: readonly LocalCue[] }
 type MonitorMode = 'source' | 'cut'
-const mp4Errors = {
-  MP4_UNSUPPORTED_VIDEO: 'mp4VideoError',
-  MP4_UNSUPPORTED_AUDIO: 'mp4AudioError',
-  MP4_INVALID_CUT: 'mp4CutError',
-} as const
-type Mp4Feedback = {
-  key: typeof mp4Errors[keyof typeof mp4Errors] | 'mp4Failed' | 'mp4Downloaded' | 'mp4Canceled' | 'mp4DraftChanged'
-  error?: true
-}
 const requestedLocale = new URL(location.href).searchParams.get('lang')
 const locale = ref<Locale>(requestedLocale === 'en' || requestedLocale === 'zh-CN'
   ? requestedLocale : /^zh(?:-|$)/i.test(navigator.language) ? 'zh-CN' : 'en')
@@ -146,12 +140,11 @@ const playbackIssue = ref(false)
 const previewStatus = ref<'more' | 'finished' | null>(null)
 const exportStatus = ref<'downloaded' | 'failedDownload' | 'downloadedSrt' | 'failedSrtDownload' | null>(null)
 const includeAudio = ref(true)
-const mp4Supported = localMp4Available()
+const {
+  supported: mp4Supported, progress: mp4Progress, stopping: mp4Stopping, feedback: mp4Feedback,
+  start: startMp4, cancel: cancelMp4,
+} = useMp4Export()
 const mp4Minutes = maxLocalMp4Ms / 60_000
-const mp4Progress = ref<number | null>(null)
-const mp4Stopping = ref(false)
-const mp4Feedback = shallowRef<Mp4Feedback | null>(null)
-let mp4Job: AbortController | null = null
 let playAttempt = 0
 let editStart = 0, editEnd = 0
 const finishedAt = ref<number | null>(null)
@@ -422,22 +415,13 @@ function toggleCue(cue: LocalCue, event: Event) {
   kept.value = next
   exportStatus.value = null
 }
-function downloadFile(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob)
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = filename
-  document.body.append(link)
-  try { link.click() } finally { link.remove() }
-}
 function downloadOtio() {
   if (!media.value || !total.value) return
   try {
     const filename = media.value.file.name
     const title = filename.slice(0, -4).trim() || t.value.defaultTimeline
     const json = localOtio(parts.value, title, { filename, durationMs: durationMs.value, includeAudio: includeAudio.value })
-    downloadFile(new Blob([json], { type: 'application/json;charset=utf-8' }), 'livecut-timeline.otio')
+    downloadBlob(new Blob([json], { type: 'application/json;charset=utf-8' }), 'livecut-timeline.otio')
     exportStatus.value = 'downloaded'
   } catch { exportStatus.value = 'failedDownload' }
 }
@@ -449,58 +433,19 @@ function downloadSrt() {
       exportStatus.value = 'failedSrtDownload'
       return
     }
-    downloadFile(new Blob([srt], { type: 'application/x-subrip;charset=utf-8' }), 'livecut-subtitles.srt')
+    downloadBlob(new Blob([srt], { type: 'application/x-subrip;charset=utf-8' }), 'livecut-subtitles.srt')
     exportStatus.value = 'downloadedSrt'
   } catch { exportStatus.value = 'failedSrtDownload' }
 }
-function cancelMp4(key: 'mp4Canceled' | 'mp4DraftChanged' = 'mp4Canceled') {
-  if (!mp4Job) { mp4Feedback.value = null; return }
-  if (mp4Job.signal.aborted) return
-  mp4Stopping.value = true
-  mp4Feedback.value = { key }
-  mp4Job.abort()
-}
-async function downloadMp4() {
-  if (mp4Job || !media.value || !canRenderMp4.value) return
-  const file = media.value.file
-  const selection = parts.value.map(part => ({ ...part }))
-  const audio = includeAudio.value
-  const job = new AbortController()
-  mp4Job = job
-  mp4Feedback.value = null
-  mp4Progress.value = 0
-  try {
-    const blob = await renderLocalMp4(file, selection, {
-      includeAudio: audio,
-      signal: job.signal,
-      onProgress(percent) {
-        if (mp4Job !== job || job.signal.aborted || !Number.isFinite(percent)) return
-        mp4Progress.value = Math.max(mp4Progress.value ?? 0, Math.min(100, Math.floor(percent)))
-      },
-    })
-    if (mp4Job !== job || job.signal.aborted) return
-    downloadFile(blob, 'livecut-cut.mp4')
-    mp4Feedback.value = { key: 'mp4Downloaded' }
-  } catch (error) {
-    if (mp4Job !== job || job.signal.aborted) return
-    const key = error instanceof LocalMp4Error ? mp4Errors[error.code] : 'mp4Failed'
-    mp4Feedback.value = { key, error: true }
-  } finally {
-    if (mp4Job === job) {
-      mp4Job = null
-      mp4Progress.value = null
-      mp4Stopping.value = false
-    }
-  }
+function downloadMp4() {
+  if (!media.value || !canRenderMp4.value) return
+  void startMp4({ source: media.value.file, parts: parts.value, includeAudio: includeAudio.value, filename: 'livecut-cut.mp4' })
 }
 onMounted(() => {
   if (mp4Supported) void prepareLocalMp4().catch(() => {})
 })
 onBeforeUnmount(() => {
   fileRead++
-  const job = mp4Job
-  mp4Job = null
-  job?.abort()
   removeVideo()
 })
 </script>

@@ -6,10 +6,7 @@ import { demoOtio } from './demoOtio'
 declare const __DEMO_LESSON_SIZE__: number
 declare const __DEMO_LESSON_SHA256__: string
 
-export async function prepareDemoHandoff(
-  parts: readonly SequencePreviewPart[], title: string, signal: AbortSignal,
-): Promise<Blob> {
-  const timeline = demoOtio(parts, title)
+export async function loadVerifiedDemoVideo(signal: AbortSignal): Promise<ArrayBuffer> {
   signal.throwIfAborted()
   const request = new AbortController()
   const cancel = () => request.abort()
@@ -26,13 +23,22 @@ export async function prepareDemoHandoff(
     const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
     if (hash !== __DEMO_LESSON_SHA256__) throw new Error('The sample video does not match the demo.')
     request.signal.throwIfAborted()
-    const archive = zipSync({
-      'livecut-demo.otio': strToU8(timeline),
-      [demoMediaFilename]: new Uint8Array(source),
-    }, { level: 0 })
-    return new Blob([archive], { type: 'application/zip' })
+    return source
   } finally {
     window.clearTimeout(timer)
     signal.removeEventListener('abort', cancel)
   }
+}
+
+export async function prepareDemoHandoff(
+  parts: readonly SequencePreviewPart[], title: string, signal: AbortSignal,
+): Promise<Blob> {
+  const timeline = demoOtio(parts, title)
+  const source = await loadVerifiedDemoVideo(signal)
+  signal.throwIfAborted()
+  const archive = zipSync({
+    'livecut-demo.otio': strToU8(timeline),
+    [demoMediaFilename]: new Uint8Array(source),
+  }, { level: 0 })
+  return new Blob([archive], { type: 'application/zip' })
 }

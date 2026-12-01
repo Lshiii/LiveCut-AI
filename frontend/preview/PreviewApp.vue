@@ -5,8 +5,9 @@ import { editSpans, editToSource, sourceToEdit } from '../src/editTimeline'
 import { SequencePreview, type SequencePreviewPart, type SequencePreviewState } from '../src/sequencePreview'
 import { topicTime } from '../src/topics'
 import { demoCandidates, demoDurationMs, demoLines, demoPoster, demoVideo, type DemoCandidate, type DemoLineId } from './demoFixture'
-import { prepareDemoHandoff } from './demoHandoff'
+import { loadVerifiedDemoVideo, prepareDemoHandoff } from './demoHandoff'
 import { previewCopy } from './previewCopy'
+import { downloadBlob, useMp4Export } from './useMp4Export'
 import { usePreviewLocation } from './previewLocation'
 import './preview.css'
 
@@ -31,9 +32,14 @@ const feedbackMessage = computed(() => {
 const manualShare = ref(false)
 const shareField = ref<HTMLInputElement | null>(null)
 const shareButton = ref<HTMLButtonElement | null>(null)
+const exportArea = ref<HTMLElement | null>(null)
 let shareAttempt = 0
 const handoffStatus = ref<'handoffPreparing' | 'handoffStarted' | 'handoffFailed' | null>(null)
 let handoffJob: AbortController | null = null
+const {
+  supported: mp4Supported, progress: mp4Progress, loadingSource: mp4Loading, stopping: mp4Stopping,
+  feedback: mp4Feedback, start: startMp4, cancel: cancelMp4,
+} = useMp4Export()
 const draftTimeline = ref(0)
 const playbackStart = ref(0), attainedEnd = ref(false)
 let playbackAttempt = 0
@@ -154,6 +160,7 @@ function resetPreview() {
 }
 const keptKey = computed(() => lineIds.value.join(','))
 watch([caseId, keptKey], ([nextCase], [previousCase]) => {
+  cancelMp4('mp4DraftChanged')
   if (nextCase !== previousCase) {
     resetPreview()
     feedback.value = { type: 'opened', candidate: candidate.value }
@@ -201,6 +208,11 @@ function closeShare() {
   manualShare.value = false
   shareButton.value?.focus()
 }
+function focusExport(event: MouseEvent) {
+  if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+  event.preventDefault()
+  exportArea.value?.focus()
+}
 watch(shareUrl, () => {
   shareAttempt++
   if (feedback.value?.type === 'copied') feedback.value = null
@@ -220,19 +232,21 @@ async function downloadTimeline() {
     const zip = await prepareDemoHandoff(selection, title, job.signal)
     if (handoffJob !== job || job.signal.aborted) return
 
-    const link = document.createElement('a')
-    const url = URL.createObjectURL(zip)
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-    link.href = url
-    link.download = 'livecut-demo.zip'
-    document.body.append(link)
-    try { link.click() } finally { link.remove() }
+    downloadBlob(zip, 'livecut-demo.zip')
     handoffStatus.value = 'handoffStarted'
   } catch {
     if (handoffJob === job && !job.signal.aborted) handoffStatus.value = 'handoffFailed'
   } finally {
     if (handoffJob === job) handoffJob = null
   }
+}
+function renderMp4() {
+  return startMp4({
+    source: async signal => new Blob([await loadVerifiedDemoVideo(signal)], { type: 'video/mp4' }),
+    parts: parts.value,
+    includeAudio: false,
+    filename: 'livecut-demo.mp4',
+  })
 }
 function timeLabel(ms: number) {
   return topicTime(ms).replace('.000', '')
@@ -263,7 +277,9 @@ onBeforeUnmount(() => {
         <div>
           <p class="preview-kicker">{{ t.sample(demoDurationMs / 1000) }}</p>
           <h1>{{ t.heading }}</h1>
-          <p class="preview-description">{{ t.introduction }}</p>
+          <p class="preview-description">{{ t.introduction }}
+            <a class="preview-link" href="#preview-export" @click="focusExport">{{ t.exportLink }}</a>
+          </p>
         </div>
         <div class="preview-intro-actions">
           <button ref="shareButton" type="button" class="preview-button" @click="shareDemo">{{ t.share }}</button>
@@ -331,31 +347,51 @@ onBeforeUnmount(() => {
           </ol>
         </section>
 
-        <section class="preview-panel preview-timeline">
-          <header class="preview-panel-heading"><h2>{{ t.timeline }}</h2><span class="preview-panel-count">{{ touched ? t.edited : t.draft }}</span></header>
+        <section class="preview-panel preview-timeline" aria-labelledby="preview-cut-heading">
+          <header class="preview-panel-heading"><h2 id="preview-cut-heading">{{ t.timeline }}</h2><span class="preview-panel-count">{{ touched ? t.edited : t.draft }}</span></header>
           <div class="preview-timeline-body">
             <CutScrubber v-if="total" :key="draftTimeline" :parts="parts" :position-ms="positionMs" :disabled="!ready" :locale="locale"
               :video-url="demoVideo" :source-aspect="aspect" @seek="seekCut" />
             <p v-else class="preview-empty">{{ t.empty }}</p>
           </div>
-          <div class="preview-handoff">
+          <div id="preview-export" ref="exportArea" class="preview-handoff" role="group" aria-labelledby="preview-export-heading" tabindex="-1">
             <div class="preview-handoff-copy">
+              <h3 id="preview-export-heading">{{ t.exportGroup }}</h3>
               <p id="preview-handoff-instructions">{{ t.handoffInstructions }}</p>
               <p class="preview-handoff-status" :data-error="handoffStatus === 'handoffFailed'" role="status"
                 :class="{ 'preview-screen-reader': !handoffStatus }">{{ handoffStatus ? t[handoffStatus] : '' }}</p>
+              <p v-if="!mp4Supported" id="preview-mp4-unavailable" class="preview-export-note">{{ t.mp4Unavailable }}</p>
+              <div v-if="mp4Progress !== null" class="preview-mp4-progress">
+                <p role="status">{{ mp4Stopping ? t.mp4Stopping : mp4Loading ? t.mp4LoadingSource : t.mp4Rendering }}</p>
+                <progress :aria-label="t.mp4Progress" max="100" :value="mp4Progress"></progress>
+                <span aria-hidden="true">{{ mp4Progress }}%</span>
+              </div>
+              <p v-else-if="mp4Feedback" class="preview-handoff-status" :data-error="!!mp4Feedback.error" role="status">
+                {{ t[mp4Feedback.key] }}
+              </p>
             </div>
-            <button type="button" class="preview-button preview-primary" :disabled="!total"
-              :aria-disabled="handoffStatus === 'handoffPreparing' || undefined" :aria-busy="handoffStatus === 'handoffPreparing'"
-              aria-describedby="preview-handoff-instructions" @click="downloadTimeline">
-              {{ handoffStatus === 'handoffFailed' ? t.handoffRetry : t.handoffDownload }}
-            </button>
+            <div class="preview-handoff-actions">
+              <button type="button" class="preview-button preview-primary" :disabled="!total || !mp4Supported"
+                :aria-disabled="mp4Progress !== null || undefined" :aria-busy="mp4Progress !== null"
+                :aria-describedby="mp4Supported ? undefined : 'preview-mp4-unavailable'" @click="renderMp4">{{ t.renderMp4 }}</button>
+              <button v-if="mp4Progress !== null" type="button" class="preview-button" :disabled="mp4Stopping" @click="cancelMp4()">{{ t.cancelMp4 }}</button>
+              <button type="button" class="preview-button" :disabled="!total"
+                :aria-disabled="handoffStatus === 'handoffPreparing' || undefined" :aria-busy="handoffStatus === 'handoffPreparing'"
+                aria-describedby="preview-handoff-instructions" @click="downloadTimeline">
+                {{ handoffStatus === 'handoffFailed' ? t.handoffRetry : t.handoffDownload }}
+              </button>
+            </div>
           </div>
         </section>
       </div>
 
       <footer class="preview-footer">
         <p>{{ t.footer }}</p>
-        <a class="preview-link" :href="t.dockerUrl">{{ t.docker }}</a>
+        <div class="preview-footer-links">
+          <a class="preview-link" :href="t.dockerUrl">{{ t.docker }}</a>
+          <a class="preview-link" href="./THIRD-PARTY-NOTICES.md">{{ t.notices }}</a>
+          <a class="preview-link" href="https://github.com/Vanilagy/mediabunny/tree/52ca0157194bad6ae3f2a4238cf7cffaa7b8449a">{{ t.mediabunny }}</a>
+        </div>
       </footer>
     </main>
   </div>

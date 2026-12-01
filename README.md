@@ -89,9 +89,9 @@ flowchart LR
 
 ### 在线试剪
 
-直接打开[在线试剪](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short)。点击候选漏掉的原句跳到 **13.500 秒**，将这句保留后，成片由 **9 秒**变为 **14 秒**。可以拖动时间轴或播放拼接后的区间。点 **分享链接** 可以把当前保留的原句、候选和语言一起分享给别人。[打开已经补齐条件的 14 秒版本](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short&keep=stale-while-refresh%2Cbackground%2Csame-schema)
+打开在线试剪，点击候选漏掉的原句跳到 **13.500 秒**，再点 **保留这条原句**。成片会从 **9 秒**变为 **14 秒**。在成片时间轴下点 **生成 MP4**，用支持 H.264 编码的浏览器即可下载当前剪辑。点 **分享链接** 可把保留的原句、候选和语言一起分享给别人。[开始在线试剪](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short) · [直接打开 14 秒版本](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short&keep=stale-while-refresh%2Cbackground%2Csame-schema)
 
-点击成片时间轴下方的 **下载时间线 ZIP**，将当前剪辑导出为 `livecut-demo.zip`。把包内的 `livecut-demo.otio` 和原片 `lesson.mp4` 解压到同一文件夹，在支持 OpenTimelineIO 的剪辑器中打开 `livecut-demo.otio`。如果剪辑器提示素材离线，选择同一文件夹里的 `lesson.mp4` 重新链接。实际 MP4 导出可用下面的 Docker 演示。
+想继续精剪，可以点 **下载时间线 ZIP**。把包内的 `livecut-demo.otio` 和原片 `lesson.mp4` 解压到同一文件夹，在支持 OpenTimelineIO 的剪辑器中打开时间线。如需重新链接素材，选择同一目录里的 `lesson.mp4`。
 
 ### 用本机 MP4 和 SRT 试剪
 
