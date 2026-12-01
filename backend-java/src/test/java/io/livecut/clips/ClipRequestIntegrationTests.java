@@ -25,7 +25,7 @@ import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -344,8 +344,8 @@ class ClipRequestIntegrationTests {
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void visualRoughCutFramesRequireCompletedLedgerAndRemainBoundToOriginalPlan(boolean silentSource) throws Exception {
+    @CsvSource({"false, 2", "true, 2", "false, 4", "true, 4"})
+    void visualRoughCutFramesRequireCompletedLedgerAndRemainBoundToOriginalPlan(boolean silentSource,int frameCount) throws Exception {
         var fixture=fixture();
         if(silentSource) fixtureSilentMedia(fixture);
         var previous=org.springframework.test.util.ReflectionTestUtils.getField(clips,"configuredVisualModel");
@@ -354,7 +354,9 @@ class ClipRequestIntegrationTests {
             var input=new ClipRequestModels.CreateRequest("保留画面变化",3,null,null,ClipVisualReview.POLICY);
             var request=clips.create(fixture.job(),input,"visual-"+UUID.randomUUID());
             var lease=claimVisual(request);
-            var jpeg=List.of(visualJpeg(java.awt.Color.RED),visualJpeg(java.awt.Color.BLUE));
+            var colors=List.of(java.awt.Color.RED,java.awt.Color.BLUE,java.awt.Color.GREEN,java.awt.Color.ORANGE);
+            var jpeg=new ArrayList<byte[]>(frameCount);
+            for(var color:colors.subList(0,frameCount))jpeg.add(visualJpeg(color));
             var initial=publishVisualPlan(fixture,request,lease,jpeg,"SUPPORTED","FOUND");
             assertEquals("INVALID_CLIP_PLAN",failure(()->jobs.complete(lease.stageId(),initial)));
             var call=visualReservation(lease,"clip-vision-"+"c".repeat(64),"qwen-plus");
@@ -370,16 +372,19 @@ class ClipRequestIntegrationTests {
             var correct=publishVisualPlan(fixture,request,lease,jpeg,"SUPPORTED","FOUND");
             assertEquals("ACCEPTED",jobs.complete(lease.stageId(),correct).outcome());
             var ready=clips.get(request.id());
+            assertEquals(frameCount,ready.plan().path("provenance").path("visual_review").path("frames").size());
             String basePath="/api/clip-requests/"+request.id()+"/visual-frames/";
-            var served=send("GET",basePath+"f0001",null,null,false);
-            assertEquals(200,served.statusCode());
-            assertEquals("image/jpeg",served.headers().firstValue("content-type").orElseThrow());
-            assertEquals("no-store",served.headers().firstValue("cache-control").orElseThrow());
-            assertArrayEquals(jpeg.getFirst(),served.body());
-            assertEquals(404,send("GET",basePath+"f0003",null,null,false).statusCode());
+            for(int i=0;i<frameCount;i++){
+                var served=send("GET",basePath+"f000"+(i+1),null,null,false);
+                assertEquals(200,served.statusCode());
+                assertEquals("image/jpeg",served.headers().firstValue("content-type").orElseThrow());
+                assertEquals("no-store",served.headers().firstValue("cache-control").orElseThrow());
+                assertArrayEquals(jpeg.get(i),served.body());
+            }
+            assertEquals(404,send("GET",basePath+"f000"+(frameCount+1),null,null,false).statusCode());
             var edited=select(ready);
             assertEquals(ready.plan().path("provenance"),edited.plan().path("provenance"));
-            assertArrayEquals(jpeg.get(1),send("GET",basePath+"f0002",null,null,false).body());
+            assertArrayEquals(jpeg.getLast(),send("GET",basePath+"f000"+frameCount,null,null,false).body());
             assertTrue(edited.confirmedRevisions().isEmpty());
             write(prefix(lease)+"visual-frames/f0001.jpg",jpeg.get(1));
             assertNotEquals(200,send("GET",basePath+"f0001",null,null,false).statusCode());
@@ -441,7 +446,7 @@ class ClipRequestIntegrationTests {
             review.putObject("candidate").put("start_ms",0).put("end_ms",3000);
             var observations=review.putArray("frames");
             for(int i=0;i<frames.size();i++){
-                byte[] frame=frames.get(i);int timestamp=100+i*2100;
+                byte[] frame=frames.get(i);int timestamp=100+i*2100/(frames.size()-1);
                 observations.addObject().put("frame_id","f000"+(i+1))
                     .put("requested_ms",timestamp).put("timestamp_ms",timestamp).put("source_pts",timestamp)
                     .put("source_time_base","1/1000").put("sha256",hashes.get(i)).put("bytes",frame.length)

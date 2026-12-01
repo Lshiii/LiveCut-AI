@@ -132,6 +132,30 @@ let stopped = false, selectionVersion = 0, focusVersion = 0
 const pendingCreate = ref<IntentCreateReceipt | null>(null)
 const inputAnswerBinding = computed(() => answerSelection.value?.binding ?? pendingCreate.value?.source_answer ?? null)
 const pendingCreatePayload = computed(() => pendingCreate.value ? parseIntentCreatePayload(JSON.parse(pendingCreate.value.input)) : null)
+const visualReadinessCopy = {
+  idle: '',
+  checking: '正在检查视觉服务配置…',
+  enabled: '服务端已启用画面核验。',
+  disabled: '服务端尚未启用画面核验。',
+  unconfirmed: '暂时无法读取视觉配置。提交时会再次检查。',
+}
+const visualReadiness = ref<keyof typeof visualReadinessCopy>('idle')
+const showVisualReadiness = computed(() => props.active !== false && intentView.value === 'compose'
+  && wholeVideoRoughCut.value && visualRoughCut.value && !pendingCreate.value && !inputAnswerBinding.value)
+watch([showVisualReadiness, () => props.jobId], async ([visible], _previous, onCleanup) => {
+  visualReadiness.value = visible ? 'checking' : 'idle'
+  if (!visible) return
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  try {
+    const capability = await api<unknown>('/api/clip-capabilities/visual-rough-cut', { signal: controller.signal })
+    if (controller.signal.aborted) return
+    visualReadiness.value = supportsVisualRoughCut(capability) ? 'enabled'
+      : supportsVisualRoughCut(capability, true) ? 'disabled' : 'unconfirmed'
+  } catch {
+    if (!controller.signal.aborted) visualReadiness.value = 'unconfirmed'
+  }
+}, { flush: 'sync' })
 const pendingResumes = new Map<string, IntentResumeReceipt>()
 const pending = computed(() => !!action.value || !!manualReviewEditor.value?.pending)
 const hasUnsubmittedInput = computed(() => !!instruction.value.trim() || independentReview.value || wholeVideoRoughCut.value
@@ -1228,10 +1252,10 @@ onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose()
               </label>
               <label v-if="wholeVideoRoughCut" class="intent-review-toggle intent-visual-option">
                 <input v-model="visualRoughCut" type="checkbox" aria-label="按需核验画面"
-                  :aria-describedby="`intent-visual-rough-cut-help-${jobId}`" :disabled="pending || manualReviewProtected">
+                  :aria-describedby="`intent-visual-rough-cut-help-${jobId} intent-visual-readiness-${jobId}`" :disabled="pending || manualReviewProtected">
                 <span><strong>按需核验画面</strong><small :id="`intent-visual-rough-cut-help-${jobId}`">
-                  执行器判断需要画面时，会先在本地以低分辨率扫描一个不超过 15 秒的候选，以便选中片段中途变化前后的截图。最多发起 1 次视觉调用，发送两张清晰截图。无需画面时不调用。开启后模型请求上限至少为 3 次。
-                </small></span>
+                  执行器按需在本地扫描一个不超过 15 秒的候选。最多调用 1 次视觉模型，通常发送 2 张截图，两处相隔的变化最多发送 4 张。无需画面时不调用。开启后模型请求上限至少为 3 次。
+                </small><small :id="`intent-visual-readiness-${jobId}`" role="status">{{ visualReadinessCopy[visualReadiness] }}</small></span>
               </label>
             </div>
             <label :for="`intent-instruction-${jobId}`">剪辑要求</label>

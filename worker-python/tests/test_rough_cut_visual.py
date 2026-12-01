@@ -228,19 +228,33 @@ def test_visual_retrieval_includes_later_action_after_a_chapter_hit(tmp_path):
     assert {"u20", "u21"}.issubset({row["utterance_id"] for row in candidates["v001"]["utterances"]})
 
 
-def test_transient_interior_change_reaches_two_real_jpegs_in_one_visual_call_and_replays(tmp_path, monkeypatch):
+@pytest.mark.parametrize("scenario,count", [("quiet", 2), ("one-change", 2), ("nearby-changes", 2), ("transient", 4), ("frozen-two", 2),
+                                            ("distractor-and-target", 4), ("invalid-wider-pack", 2)])
+def test_adaptive_real_jpeg_coverage_is_bounded_to_one_visual_call_and_replays(tmp_path, monkeypatch, scenario, count):
     import shutil
     import subprocess
 
-    from livecut.agent_frames import validate_frame
+    from livecut.agent_frames import FrameStore, validate_frame
+    from livecut.rough_cut_visual import _scout_transition
+    from livecut.vision import VisionError
 
     ffmpeg, ffprobe = shutil.which("ffmpeg"), shutil.which("ffprobe")
     if not ffmpeg or not ffprobe:
         pytest.skip("Real FFmpeg tools are required for transient visual sampling")
-    source = tmp_path / "red-blue-red.mp4"
+    distractor = scenario in {"distractor-and-target", "invalid-wider-pack"}
+    background = "black" if distractor else "red"
+    filters = {
+        "quiet": "null",
+        "one-change": "drawbox=x=0:y=0:w=iw:h=ih:color=blue:t=fill:enable='gte(t,7)'",
+        "nearby-changes": "drawbox=x=0:y=0:w=iw:h=ih:color=blue:t=fill:enable='gte(t,4)*lt(t,4.5)'",
+        "transient": "drawbox=x=0:y=0:w=iw:h=ih:color=blue:t=fill:enable='gte(t,4)*lt(t,7)'",
+        "frozen-two": "drawbox=x=0:y=0:w=iw:h=ih:color=blue:t=fill:enable='gte(t,4)*lt(t,7)'",
+    }.get(scenario, "drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='gte(t,4)',"
+                   "drawbox=x=0:y=0:w=iw:h=ih:color=blue:t=fill:enable='gte(t,8)'")
+    source = tmp_path / "synthetic-changes.mp4"
     subprocess.run([
-        ffmpeg, "-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=c=red:s=160x90:r=24:d=14",
-        "-vf", "drawbox=x=0:y=0:w=iw:h=ih:color=blue:t=fill:enable='gte(t,4)*lt(t,7)'",
+        ffmpeg, "-v", "error", "-nostdin", "-f", "lavfi", "-i", f"color=c={background}:s=160x90:r=24:d=14",
+        "-vf", filters,
         "-an", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(source),
     ], check=True, capture_output=True, timeout=30)
 
@@ -259,6 +273,10 @@ def test_transient_interior_change_reaches_two_real_jpegs_in_one_visual_call_and
     def color(pixel):
         assert len(pixel) == 3
         red, green, blue = pixel
+        if max(pixel) < 30:
+            return "black"
+        if min(pixel) > 220:
+            return "white"
         if red > 150 and red > blue + 100 and green < 80:
             return "red"
         if blue > 150 and blue > red + 100 and green < 80:
@@ -266,16 +284,30 @@ def test_transient_interior_change_reaches_two_real_jpegs_in_one_visual_call_and
         pytest.fail(f"Synthetic source produced an unexpected RGB color: {tuple(pixel)}")
 
     start, end = 340, 13660
-    # The previous endpoint policy misses the blue interior of this nonzero source window.
-    assert [color(pixel_at(stamp)) for stamp in (start + 1000, end - 1000)] == ["red", "red"]
-    assert color(pixel_at(5000)) == "blue"
+    # Endpoints miss a transient interior; strongest-only sampling misses the later target after a distractor.
+    if scenario == "transient":
+        assert [color(pixel_at(stamp)) for stamp in (start + 1000, end - 1000)] == ["red", "red"]
+        assert color(pixel_at(5000)) == "blue"
+    if scenario == "invalid-wider-pack":
+        original = FrameStore.inspect
+        def fail_four(store, name, arguments, **kwargs):
+            if len(arguments["timestamps_ms"]) == 4:
+                raise VisionError("DUPLICATE_VISUAL_PTS", "Synthetic wider-pack PTS collision before publication")
+            return original(store, name, arguments, **kwargs)
+        monkeypatch.setattr(FrameStore, "inspect", fail_four)
+    if scenario == "frozen-two":
+        def old_strongest_only(*args, **kwargs):
+            sampled = _scout_transition(*args, **kwargs)
+            assert len(sampled["timestamps_ms"]) == 4
+            return {"timestamps_ms": sampled["fallback_timestamps_ms"]}
+        monkeypatch.setattr("livecut.rough_cut_visual._scout_transition", old_strongest_only)
     image_calls = []
 
     def visual_provider(request):
         image_calls.append(json.loads(request.content))
         assert len(image_calls) == 1 and request.url.path == "/v1/chat/completions"
         return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": json.dumps({
-            "status": "SUPPORTED", "summary": "合成素材的两张采样图分别为红色与蓝色。", "frame_ids": ["f0001", "f0002"],
+            "status": "SUPPORTED", "summary": "这是采样流程的模拟视觉响应，不评测模型判断。", "frame_ids": ["f0001", "f0002"],
         })}}]})
 
     candidate = {"goal_id": "demo", "start_ms": start, "end_ms": end, "utterances": [
@@ -285,19 +317,19 @@ def test_transient_interior_change_reaches_two_real_jpegs_in_one_visual_call_and
     options = dict(source=source, output_dir=tmp_path, source_hash=hashlib.sha256(source.read_bytes()).hexdigest(),
                    duration_ms=14000, model="mock-vlm", api_key="mock-vision-key", base_url="https://visual.invalid/v1",
                    ffmpeg_path=ffmpeg, ffprobe_path=ffprobe)
-    args = ("核对候选中的画面变化。", goal, candidate, "两张采样图能否看到红色和蓝色背景？")
+    args = ("核对候选中的画面。", goal, candidate, "采样图中能看到哪些背景？")
     with httpx.Client(transport=httpx.MockTransport(visual_provider)) as vision:
         observed = build_visual_tool(client=vision, **options)(*args)
-    assert observed["status"] == "SUPPORTED" and len(observed["frames"]) == 2 and len(image_calls) == 1
+    assert observed["status"] == "SUPPORTED" and len(observed["frames"]) == count and len(image_calls) == 1
     contents = image_calls[0]["messages"][1]["content"]
     photos = [part for part in contents if part["type"] == "image_url"]
-    assert len(photos) == 2
+    assert len(photos) == count
     observed_colors = []
     previous = -1
     for frame, photo in zip(observed["frames"], photos, strict=True):
         validate_frame(frame, 14000)
         actual_ms = actual_position(frame) * 1000
-        assert frame["requested_ms"] <= actual_ms < frame["requested_ms"] + 1
+        assert frame["requested_ms"] <= actual_ms < frame["requested_ms"] + (42 if scenario == "quiet" else 1)
         assert start <= actual_ms < end and actual_ms > previous
         previous = actual_ms
         data = base64.b64decode(photo["image_url"]["url"].split(",", 1)[1], validate=True)
@@ -306,15 +338,35 @@ def test_transient_interior_change_reaches_two_real_jpegs_in_one_visual_call_and
         assert any(part["type"] == "text" and f"FRAME {frame['frame_id']} actual_timestamp_ms={frame['timestamp_ms']}" in part["text"]
                    for part in contents)
         actual_color = color(jpeg_pixel(data))
-        assert actual_color == ("blue" if 4000 <= actual_ms < 7000 else "red")
+        if distractor:
+            expected = "black" if actual_ms < 4000 else "white" if actual_ms < 8000 else "blue"
+        else:
+            blue = (scenario == "one-change" and actual_ms >= 7000
+                    or scenario in {"transient", "frozen-two"} and 4000 <= actual_ms < 7000
+                    or scenario == "nearby-changes" and 4000 <= actual_ms < 4500)
+            expected = "blue" if blue else "red"
+        assert actual_color == expected
         observed_colors.append(actual_color)
-    assert set(observed_colors) == {"red", "blue"}
+    expected_colors = {"black", "white", "blue"} if distractor else {"red", "blue"}
+    if scenario == "quiet":
+        expected_colors = {"red"}
+    if scenario == "invalid-wider-pack":
+        expected_colors = {"black", "white"}
+    assert set(observed_colors) == expected_colors
+    state_path = tmp_path / "rough-cut-visual" / "state.json"
+    checkpoint = json.loads(state_path.read_text(encoding="utf-8"))
+    if scenario == "distractor-and-target":
+        by_time = {frame["requested_ms"]: value for frame, value in zip(observed["frames"], observed_colors, strict=True)}
+        assert [by_time[stamp] for stamp in checkpoint["fallback_timestamps_ms"]] == ["black", "white"]
+    if count == 2:
+        assert "fallback_timestamps_ms" not in checkpoint and "sample_positions_ms" not in checkpoint
 
     def never_dispatch(_):
         pytest.fail("A checkpoint replay must not dispatch another visual request")
 
     monkeypatch.setattr("livecut.agent_frames._extract_frame", lambda *a, **k: pytest.fail("A cached JPEG was regenerated"))
+    monkeypatch.setattr("livecut.rough_cut_visual._scout_transition", lambda *a, **k: pytest.fail("Frozen sampling was recomputed"))
     with httpx.Client(transport=httpx.MockTransport(never_dispatch)) as replay:
         assert build_visual_tool(client=replay, **options)(*args) == observed
-    checkpoint = json.loads((tmp_path / "rough-cut-visual" / "state.json").read_text(encoding="utf-8"))
+    checkpoint = json.loads(state_path.read_text(encoding="utf-8"))
     assert len(checkpoint["calls"]) == len(image_calls) == 1

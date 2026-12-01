@@ -112,8 +112,8 @@ def _verdict(raw, frames):
         return {"status": "UNAVAILABLE", "summary": "视觉模型未返回可核对的画面结论。", "frames": []}
 
 
-def _scout_transition(source, start, end, *, ffmpeg_path, guard) -> list[int] | None:
-    """Suggest two seeks around a local pixel change; only FrameStore can produce evidence."""
+def _scout_transition(source, start, end, *, ffmpeg_path, guard) -> dict | None:
+    """Suggest one or two separated changes; only FrameStore can produce evidence."""
     if end - start < 1500:
         return None
     filters = (r"select=isnan(prev_selected_t)+gte(t-prev_selected_t\,0.5),showinfo,"
@@ -147,17 +147,27 @@ def _scout_transition(source, start, end, *, ffmpeg_path, guard) -> list[int] | 
         return None
 
     # RGB differences retain color-only changes and ignore metadata. Earliest ties are deterministic.
-    best = None
-    highest = _SCOUT_MIN_DIFFERENCE
+    changes = []
     views = memoryview(pixels)
     for index in range(1, len(positions)):
         offset = index * _SCOUT_BYTES
         earlier, later = views[offset - _SCOUT_BYTES:offset], views[offset:offset + _SCOUT_BYTES]
         score = sum(abs(a - b) for a, b in zip(earlier, later, strict=True))
-        if score > highest:
-            highest, best = score, [int(positions[index - 1]), int(positions[index])]
+        if score > _SCOUT_MIN_DIFFERENCE:
+            changes.append((score, index))
     guard()
-    return best
+    if not changes:
+        return None
+    ranked = sorted(changes, key=lambda change: (-change[0], change[1]))
+    strongest = ranked[0][1]
+    best = [int(positions[strongest - 1]), int(positions[strongest])]
+    second = next((index for _, index in ranked[1:] if abs(index - strongest) >= 2
+                   and abs(positions[index] - positions[strongest]) >= 1000), None)
+    if second is None:
+        return {"timestamps_ms": best}
+    selected = sorted((strongest - 1, strongest, second - 1, second))
+    return {"timestamps_ms": [int(positions[index]) for index in selected], "fallback_timestamps_ms": best,
+            "sample_positions_ms": [str(positions[index]) for index in selected]}
 
 
 def build_visual_tool(*, source, output_dir, source_hash: str, duration_ms: int, client: httpx.Client,
@@ -211,12 +221,29 @@ def build_visual_tool(*, source, output_dir, source_hash: str, duration_ms: int,
                                    ffprobe_path=ffprobe_path, media_info=media_info, guard=guard)
                 if not resumed:
                     # Old checkpoints keep their original endpoint input on replay.
-                    timestamps = _scout_transition(source, start, end, ffmpeg_path=ffmpeg_path, guard=guard) or timestamps
-                    checkpoint["timestamps_ms"] = timestamps
+                    checkpoint.update(_scout_transition(source, start, end, ffmpeg_path=ffmpeg_path, guard=guard)
+                                      or {"timestamps_ms": timestamps})
+                    timestamps = checkpoint["timestamps_ms"]
                     guard()
                     _save(checkpoint_path, checkpoint)
                 args = visual_arguments("inspect_frames", {"timestamps_ms": timestamps}, duration_ms)
-                frames = store.inspect("inspect_frames", args)
+                expected = ({stamp: Fraction(position) / 1000 for stamp, position in
+                             zip(timestamps, checkpoint["sample_positions_ms"], strict=True)}
+                            if "sample_positions_ms" in checkpoint else None)
+                try:
+                    # Exact scout PTS makes a wider-pack mismatch fail before FrameStore publication.
+                    frames = store.inspect("inspect_frames", args, expected_positions=expected)
+                except VisionError:
+                    if (len(timestamps) != 4 or "fallback_timestamps_ms" not in checkpoint
+                            or checkpoint["payload_sha256"] is not None or checkpoint["calls"]):
+                        raise
+                    timestamps = checkpoint["fallback_timestamps_ms"]
+                    checkpoint["timestamps_ms"] = timestamps
+                    del checkpoint["fallback_timestamps_ms"], checkpoint["sample_positions_ms"]
+                    guard()
+                    _save(checkpoint_path, checkpoint)
+                    args = visual_arguments("inspect_frames", {"timestamps_ms": timestamps}, duration_ms)
+                    frames = store.inspect("inspect_frames", args)
             except VisionError:
                 return unavailable("候选区间未能取到可验证的画面。")
             except SegmentationError as exc:
@@ -254,7 +281,8 @@ def build_visual_tool(*, source, output_dir, source_hash: str, duration_ms: int,
 
 
 def _validate_checkpoint(state, binding, start, end):
-    if (not isinstance(state, dict) or set(state) - {"unavailable", "timestamps_ms"} != {"config_hash", "calls", "payload_sha256"}
+    if (not isinstance(state, dict) or set(state) - {"unavailable", "timestamps_ms", "fallback_timestamps_ms", "sample_positions_ms"}
+            != {"config_hash", "calls", "payload_sha256"}
             or state["config_hash"] != binding or not isinstance(state["calls"], list) or len(state["calls"]) > 1
             or state["payload_sha256"] is not None and (not isinstance(state["payload_sha256"], str)
                                                        or not re.fullmatch(r"[a-f0-9]{64}", state["payload_sha256"]))
@@ -262,8 +290,19 @@ def _validate_checkpoint(state, binding, start, end):
         raise ValueError
     if "timestamps_ms" in state:
         times = state["timestamps_ms"]
-        if (not isinstance(times, list) or len(times) != 2 or any(type(time) is not int for time in times)
-                or not start <= times[0] < times[1] < end):
+        if (not isinstance(times, list) or len(times) not in (2, 4) or any(type(time) is not int for time in times)
+                or times != sorted(set(times)) or not start <= times[0] < times[-1] < end):
+            raise ValueError
+    if "fallback_timestamps_ms" in state or "sample_positions_ms" in state:
+        times, fallback, positions = state.get("timestamps_ms"), state.get("fallback_timestamps_ms"), state.get("sample_positions_ms")
+        if (not isinstance(times, list) or len(times) != 4 or not isinstance(fallback, list) or len(fallback) != 2
+                or any(type(stamp) is not int for stamp in fallback) or fallback not in (times[:2], times[2:])
+                or not isinstance(positions, list) or len(positions) != 4
+                or any(not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,16}(?:/[1-9][0-9]{0,9})?", value) for value in positions)):
+            raise ValueError
+        actual = [Fraction(value) for value in positions]
+        if (actual != sorted(set(actual)) or not start <= actual[0] < actual[-1] < end or actual[3] - actual[1] < 1000
+                or [int(value) for value in actual] != times):
             raise ValueError
     if state["calls"]:
         call = state["calls"][0]
