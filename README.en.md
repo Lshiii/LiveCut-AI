@@ -40,7 +40,7 @@ For further editing, click **Download timeline ZIP**. Extract `livecut-demo.otio
 
 Choose an MP4, MOV, or WebM your browser can play. In **By time** mode, mark an in point and an out point with the source playhead or type the timecodes. Click **Add range** for each part you want to keep. The editor joins ranges in source order and merges adjacent or overlapping ranges. Your media stays in the browser. [Open the local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en)
 
-The cut keeps its own preview position while you inspect the source or click subtitles. **Preview cut** starts at the first kept range the first time. Scrub the cut timeline to start somewhere else.
+Select the source timecode, enter a time such as `1:29:35.800`, then select **Go** or press Enter. Use **−1s** and **+1s** to inspect nearby frames before marking the cut. The cut keeps its own preview position while you inspect the source or click subtitles. **Preview cut** starts at the first kept range the first time. Scrub the cut timeline to start somewhere else.
 
 Add a UTF-8 SRT or WebVTT file up to 1 MiB to search and keep cues in **By subtitles** mode. Select **Refine cut by time** to copy the retained ranges and adjust their in and out points. The editor asks before replacing existing time ranges. Switch back to **By subtitles** to revisit your cue selection. In time mode, the exported SRT includes subtitle cues that intersect the retained ranges.
 

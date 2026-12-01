@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 import CutScrubber from '../src/CutScrubber.vue'
 import { editSpans, editToSource } from '../src/editTimeline'
 import { SequencePreview, type SequencePreviewPart, type SequencePreviewPlayer, type SequencePreviewState } from '../src/sequencePreview'
-import { topicTime } from '../src/topics'
+import { parseTopicTime, topicTime } from '../src/topics'
 import { WebVttError, webVttToSrt } from '../src/webVtt'
 import LocalDraftPanel from './LocalDraftPanel.vue'
 import LocalManualRanges from './LocalManualRanges.vue'
@@ -38,6 +38,10 @@ const copy = {
     badCue: (block: number) => `第 ${block} 个字幕条目的格式或时间不正确。`,
     monitor: '视频监看', chooseVideo: '选择视频后可以预览原片。', source: '原片', cut: '成片',
     playSource: '播放原片', pauseSource: '暂停原片', sourcePosition: '原片播放位置',
+    goToSourceTime: '定位原片时间', sourceTime: '原片时间', go: '跳转', cancelSourceSeek: '取消定位',
+    sourceTimeInvalid: '请输入有效的原片时间，例如 01:29:44.833。',
+    sourceTimeOutside: (end: string) => `请输入从 00:00.000 到 ${end} 的原片时间。`,
+    nudgeSource: '微调原片位置', sourceBack: '原片后退 1 秒', sourceForward: '原片快进 1 秒', backSecond: '−1 秒', forwardSecond: '+1 秒',
     playCut: '预览成片', pauseCut: '暂停成片', failedPlayback: '暂时无法播放，请调整播放位置后重试。',
     showSubtitles: '显示字幕',
     editMethod: '剪辑方式', byTime: '按时间', bySubtitles: '按字幕',
@@ -94,6 +98,10 @@ const copy = {
     badCue: (block: number) => `Subtitle block ${block} has an invalid format or time range.`,
     monitor: 'Video monitor', chooseVideo: 'Choose a video to preview it here.', source: 'Source', cut: 'Cut',
     playSource: 'Play source', pauseSource: 'Pause source', sourcePosition: 'Source playback position',
+    goToSourceTime: 'Go to source time', sourceTime: 'Source time', go: 'Go', cancelSourceSeek: 'Cancel source seek',
+    sourceTimeInvalid: 'Enter a valid source time, for example 01:29:44.833.',
+    sourceTimeOutside: (end: string) => `Enter a source time from 00:00.000 to ${end}.`,
+    nudgeSource: 'Adjust source position', sourceBack: 'Back 1 second in source', sourceForward: 'Forward 1 second in source', backSecond: '−1s', forwardSecond: '+1s',
     playCut: 'Preview cut', pauseCut: 'Pause cut', failedPlayback: 'Playback failed. Seek to another position and try again.',
     showSubtitles: 'Show subtitles',
     editMethod: 'Cut by', byTime: 'By time', bySubtitles: 'By subtitles',
@@ -170,6 +178,10 @@ let fileRead = 0
 
 const player = ref<HTMLVideoElement | null>(null)
 const durationMs = ref(0), sourceMs = ref(0), sourceAspect = ref(0)
+const sourceTimeClock = ref<HTMLButtonElement | null>(null)
+const sourceTimeInput = ref<HTMLInputElement | null>(null)
+const sourceTimeDraft = ref<string | null>(null)
+const sourceTimeIssue = ref<'invalid' | 'outside' | null>(null)
 const captionMs = ref(0)
 const monitorMode = ref<MonitorMode>('source')
 const showSubtitles = ref(false)
@@ -207,6 +219,7 @@ const cutPlayer = computed<SequencePreviewPlayer | null>(() => {
   }
 })
 const ready = computed(() => durationMs.value > 0)
+const sourceSeekReady = computed(() => ready.value && !pendingVideo.value)
 
 const cues = computed(() => subtitles.value?.cues ?? [])
 const kept = shallowRef<ReadonlySet<number>>(new Set())
@@ -287,6 +300,7 @@ watch([media, durationMs, subtitles, readingSrt, kept, manualRanges, editMode, i
   () => cancelDraft('changed'), { flush: 'sync' })
 watch([media, pendingVideo, durationMs, subtitles, readingSrt, kept, manualRanges, editMode, includeAudio, otioDisabled],
   () => cancelOtio('changed'), { flush: 'sync' })
+watch([media, pendingVideo, durationMs], () => closeSourceTime(), { flush: 'sync' })
 watch([media, pendingVideo, durationMs, ready, subtitles, readingSrt, kept, manualRanges, editMode], () => {
   pendingTimeRefinement.value = null
   timeRefinementComplete.value = false
@@ -594,6 +608,38 @@ function seekSource(ms: number, mode: MonitorMode = 'source') {
     readPosition(video)
   } catch { playbackIssue.value = true }
 }
+function openSourceTime() {
+  if (!sourceSeekReady.value) return
+  if (sourceTimeDraft.value === null) sourceTimeDraft.value = topicTime(readPlayhead())
+  void nextTick(() => {
+    sourceTimeInput.value?.focus()
+    sourceTimeInput.value?.select()
+  })
+}
+function closeSourceTime(restoreFocus = false) {
+  sourceTimeDraft.value = null
+  sourceTimeIssue.value = null
+  if (restoreFocus) void nextTick(() => {
+    if (sourceSeekReady.value && sourceTimeDraft.value === null) sourceTimeClock.value?.focus()
+  })
+}
+function submitSourceTime() {
+  if (!sourceSeekReady.value || sourceTimeDraft.value === null) return
+  const ms = parseTopicTime(sourceTimeDraft.value)
+  if (ms === null || ms > durationMs.value) {
+    sourceTimeIssue.value = ms === null ? 'invalid' : 'outside'
+    sourceTimeInput.value?.focus()
+    return
+  }
+  seekSource(ms)
+  closeSourceTime(true)
+}
+function nudgeSource(offsetMs: number) {
+  if (sourceSeekReady.value) seekSource(readPlayhead() + offsetMs)
+}
+function clearHiddenSourceTime() {
+  if (document.hidden) closeSourceTime()
+}
 function seekCut(ms: number) {
   const position = editToSource(parts.value, ms)
   if (!position || !ready.value || !player.value) return
@@ -714,9 +760,11 @@ function downloadMp4() {
   void startMp4({ source: media.value.file, parts: parts.value, includeAudio: includeAudio.value, filename: 'livecut-cut.mp4' })
 }
 onMounted(() => {
+  globalThis.document?.addEventListener?.('visibilitychange', clearHiddenSourceTime)
   if (mp4Supported) void prepareLocalMp4().catch(() => {})
 })
 onBeforeUnmount(() => {
+  globalThis.document?.removeEventListener?.('visibilitychange', clearHiddenSourceTime)
   cancelVideoRead()
   fileRead++
   removeVideo()
@@ -796,8 +844,26 @@ onBeforeUnmount(() => {
             <input type="range" min="0" :max="durationMs" step="1" :value="sourceMs" :disabled="!ready"
               :aria-label="t.sourcePosition" :aria-valuetext="topicTime(sourceMs)"
               @input="seekSource(($event.target as HTMLInputElement).valueAsNumber)">
-            <span class="preview-clock"><b>{{ topicTime(sourceMs) }}</b> / {{ topicTime(durationMs) }}</span>
+            <div class="local-source-times">
+              <span class="preview-clock"><button id="local-source-clock" ref="sourceTimeClock" class="local-source-jump" type="button"
+                :disabled="!sourceSeekReady" :aria-label="`${t.goToSourceTime} ${topicTime(sourceMs)}`" :aria-expanded="sourceTimeDraft !== null"
+                aria-controls="local-source-seek" :title="t.goToSourceTime" @click="openSourceTime">{{ topicTime(sourceMs) }}</button> / {{ topicTime(durationMs) }}</span>
+              <div class="local-source-nudges" role="group" :aria-label="t.nudgeSource">
+                <button class="preview-button" type="button" :disabled="!sourceSeekReady || sourceMs <= 0" :aria-label="t.sourceBack" @click="nudgeSource(-1000)">{{ t.backSecond }}</button>
+                <button class="preview-button" type="button" :disabled="!sourceSeekReady || sourceMs >= durationMs" :aria-label="t.sourceForward" @click="nudgeSource(1000)">{{ t.forwardSecond }}</button>
+              </div>
+            </div>
           </div>
+          <form v-if="sourceTimeDraft !== null" id="local-source-seek" class="local-source-seek" @submit.prevent="submitSourceTime" @keydown.esc.prevent.stop="closeSourceTime(true)">
+            <label for="local-source-time">{{ t.sourceTime }}</label>
+            <input id="local-source-time" ref="sourceTimeInput" v-model="sourceTimeDraft" type="text" enterkeyhint="go" autocomplete="off" spellcheck="false"
+              :aria-invalid="sourceTimeIssue ? true : undefined" :aria-describedby="sourceTimeIssue ? 'local-source-time-error' : undefined" @input="sourceTimeIssue = null">
+            <button type="submit" class="preview-button preview-primary">{{ t.go }}</button>
+            <button type="button" class="preview-button" :aria-label="t.cancelSourceSeek" @click="closeSourceTime(true)">{{ t.cancelRefine }}</button>
+            <p v-if="sourceTimeIssue" id="local-source-time-error" class="local-source-seek-error local-error" role="alert">
+              {{ sourceTimeIssue === 'invalid' ? t.sourceTimeInvalid : t.sourceTimeOutside(topicTime(durationMs)) }}
+            </p>
+          </form>
           <div class="preview-transport local-transport">
             <button type="button" class="preview-button preview-primary" :disabled="!ready || !total" @click="playCut">{{ sequence ? t.pauseCut : t.playCut }}</button>
             <button type="button" class="preview-button" :disabled="!ready" @click="playSource">{{ sourcePlaying && !sequence ? t.pauseSource : t.playSource }}</button>
