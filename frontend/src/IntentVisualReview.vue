@@ -8,8 +8,8 @@ const emit = defineEmits<{ locate: [sourceMs: number] }>()
 const failedImages = ref<Set<string>>(new Set())
 const labels = {
   SKIPPED: '本次未触发',
-  SUPPORTED: '抽样画面支持',
-  MISMATCH: '抽样画面与要求不符',
+  SUPPORTED: '画面问题有截图支持',
+  MISMATCH: '抽样画面与核验问题不符',
   INSUFFICIENT: '抽样证据不足',
   UNAVAILABLE: '本次未能核验',
 }
@@ -23,7 +23,7 @@ function markImageFailed(id: string) {
     <h4>画面核验 <span :data-verdict="review.status">初稿 · {{ labels[review.status] }}</span></h4>
     <p v-if="review.status === 'SKIPPED'">本次未发起视觉模型请求。</p>
     <template v-else>
-      <p class="visual-check-question">{{ review.question }}</p>
+      <p class="visual-check-question">核验问题 · {{ review.question }}</p>
       <p>{{ review.summary }}</p>
       <small>原片 {{ topicTime(review.candidate.start_ms) }} → {{ topicTime(review.candidate.end_ms) }}</small>
       <ul v-if="review.frames.length" class="intent-visual-frames">

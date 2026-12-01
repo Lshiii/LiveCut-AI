@@ -11,7 +11,7 @@ from bisect import bisect_right
 from decimal import Decimal
 from itertools import product
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
 from urllib.parse import urlsplit
 
 import httpx
@@ -118,6 +118,18 @@ visual_check 仅能是 null（跳过），或 {"goal_id":"已有目标ID","candi
 候选只能从 visual_candidates 中选择，列表靠前的候选优先考虑。对比候选首尾原句，优先选讲者描述眼前操作或结果的区间。演示前的代码和口头说明只能用来定位。
 question 最长300个UTF-16单位，只询问两张采样图可能支持的具体画面事实。首次发生、持续秒数等条件要留给复核，不能仅靠两帧断定。没有需要核对的画面，或者没有合适候选，省略 visual_check。
 候选的时间、章节和原句仅用于定位，没有图片前不得声称看到内容。即使需要看图，也必须先按原句完成可回看的草稿。"""
+_ROUGH_GOAL_SYSTEM_V3 = _ROUGH_GOAL_SYSTEM + """
+goals 只列最终要保留的素材，不列执行、检查或交付动作。“用截图核对”“检查两次变化”由后续 visual_check 执行，不要求视频中有人说出检查要求。
+一项连续演示中的多个状态或变化仍是一个素材目标，完整保留它的先后、次数、对象及范围限定。较早发生的事情若只是定位锚点，不另列为保留目标。
+例如“首次提示消失后，紧接着打开再关闭侧栏的那一次，截图检查开关两次变化”，只列一个带完整先后限定的侧栏演示目标；首次提示和截图检查均不是额外素材。"""
+_ROUGH_VISUAL_SUFFIX_V3 = """
+先根据原句完成 outputs 草稿。画面条件尚未核对时标记 NEEDS_REVIEW，不要求每个视觉动作都在口播中被描述。
+需要看图时，visual_check 为 {"goal_id":"已有目标ID","candidate_id":"该目标的候选ID","question":"完整的画面核对问题"}；否则为 null 或省略。
+比较各候选是否覆盖目标完整范围和先后限定，候选排列顺序不表示优先级。定位锚点的较早演示不能替代用户明确要保留的后续那一次。
+带 parent_candidate_id 的候选是同一窗口按真实原句边界右移起点的子区间。用户明确“之后只保留”时，优先选择完整覆盖所需事实且位于定位锚点之后的子区间；所有备选也必须遵守该范围。
+question 最长300个UTF-16单位，保留目标全部视觉谓词、顺序与变化方向；不能把“打开又关闭”缩成只核对“打开”。截图检查是执行动作，不是待检索的口播素材。
+当一段连续片段必须覆盖两处独立视觉变化时，必须增加 alternate_candidate_ids 字段；没有备选也须给空列表，以启用两组变化的证据检查。例如 {"visual_check":{"goal_id":"panel","candidate_id":"v003","question":"画面中侧栏是否先打开又关闭？","alternate_candidate_ids":[]}}。值为零至两个同目标的其他候选ID，按比较优先顺序排列；程序只做本地变化定位，再对最终一个候选进行一次视觉请求。
+一次变化或静态状态检查不得增加该字段。原句、章节、像素变化定位均不是图像语义证据；未提供图片前不得声称看过画面。离散采样不能证明连续动作或全片首次发生。"""
 _VISUAL_SPEECH_CUES = re.compile(
     r"\b(?:see|watch|notice|look(?:s|ing)?|show(?:s|ing)?|appear(?:s|ed|ing)?|turn(?:s|ed|ing)?|"
     r"click(?:s|ed|ing)?|drag(?:s|ged|ging)?|mov(?:e|es|ed|ing)|resiz(?:e|es|ed|ing))\b"
@@ -547,7 +559,7 @@ def _rough_cut_time_windows(utterances, order, goal, topics, share, maximum):
              "suggested_ranges": _suggested_ranges(run, anchor, share, maximum)} for _, _, run, anchor in windows[:3]]
 
 
-def _visual_candidates(goals, retrieval, items, topic_by_id, maximum):
+def _visual_candidates(goals, retrieval, items, topic_by_id, maximum, *, right_refinements=False):
     from .rough_cut_visual import MAX_CANDIDATE_MS
 
     limit = min(MAX_CANDIDATE_MS, maximum if maximum is not None else MAX_CANDIDATE_MS)
@@ -590,23 +602,108 @@ def _visual_candidates(goals, retrieval, items, topic_by_id, maximum):
             included.append((start, end))
             if len(included) == 6:
                 break
+        if right_refinements:
+            parents = [candidate for candidate in candidates.values() if candidate["goal_id"] == gid]
+            for parent in parents:
+                for shift in dict.fromkeys((1, len(parent["utterances"]) - 1)):
+                    rows = parent["utterances"][shift:]
+                    if (not rows or parent["end_ms"] - rows[0]["start_ms"] < 1000
+                            or any(candidate["goal_id"] == gid and candidate["start_ms"] == rows[0]["start_ms"]
+                                   and candidate["end_ms"] == parent["end_ms"] for candidate in candidates.values())):
+                        continue
+                    identifier = f"v{len(candidates) + 1:03d}"
+                    candidates[identifier] = {**parent, "candidate_id": identifier, "parent_candidate_id": parent["candidate_id"],
+                                             "start_utterance_id": rows[0]["utterance_id"], "start_ms": rows[0]["start_ms"],
+                                             "utterances": rows}
     return candidates
 
 
-def _visual_request(value, candidates):
+def _visual_request(value, candidates, *, allow_alternates=False):
     from .rough_cut_visual import MAX_QUESTION, bounded_text
 
     if value is None:
         return None
-    if (not isinstance(value, dict) or set(value) != {"goal_id", "candidate_id", "question"}
+    fields = {"goal_id", "candidate_id", "question"}
+    if allow_alternates and isinstance(value, dict) and "alternate_candidate_ids" in value:
+        fields.add("alternate_candidate_ids")
+    if (not isinstance(value, dict) or set(value) != fields
             or not isinstance(value["candidate_id"], str) or value["candidate_id"] not in candidates
             or value["goal_id"] != candidates[value["candidate_id"]]["goal_id"]
             or not bounded_text(value["question"], MAX_QUESTION)):
         raise _InvalidOutput("ROUGH_CUT_VISUAL_REQUEST")
+    if "alternate_candidate_ids" in fields:
+        alternatives = value["alternate_candidate_ids"]
+        if (not isinstance(alternatives, list) or len(alternatives) > 2
+                or any(not isinstance(identifier, str) or identifier not in candidates
+                       or identifier == value["candidate_id"] or candidates[identifier]["goal_id"] != value["goal_id"]
+                       for identifier in alternatives) or len(alternatives) != len(set(alternatives))):
+            raise _InvalidOutput("ROUGH_CUT_VISUAL_REQUEST")
+        return candidates[value["candidate_id"]], value["question"].strip(), alternatives
     return candidates[value["candidate_id"]], value["question"].strip()
 
 
-def _review_rough_cut_visual(tool, request, selected, original, goals, items, instruction, maximum, duration_ms):
+def _two_visual_changes(scout, candidate):
+    proposal = scout(candidate["start_ms"], candidate["end_ms"])
+    times = proposal.get("timestamps_ms") if isinstance(proposal, dict) else None
+    if (not isinstance(times, list) or len(times) != 4 or any(type(stamp) is not int for stamp in times)
+            or times != sorted(set(times)) or not candidate["start_ms"] <= times[0] < times[-1] < candidate["end_ms"]
+            or times[3] - times[1] < 1000):
+        return None
+    return times[0] + times[1], times[2] + times[3]
+
+
+def _select_visual_request(request, candidates, directory, fingerprint, scout, *, allow_tightening=False):
+    primary, question = request[:2]
+    two_changes = len(request) == 3
+    shortlist = [primary, *(candidates[identifier] for identifier in request[2])] if two_changes else [primary]
+    shortlist_ids = {candidate["candidate_id"] for candidate in shortlist}
+    children = sorted((candidate for candidate in candidates.values()
+                       if two_changes and allow_tightening and candidate.get("parent_candidate_id") in shortlist_ids),
+                      key=lambda candidate: (candidate["end_ms"] - candidate["start_ms"], candidate["candidate_id"]))
+    child_ids = {candidate["candidate_id"] for candidate in children}
+    binding = {"config_hash": fingerprint, "question": question, "two_changes": two_changes,
+               "shortlist": [{key: candidate[key] for key in ("candidate_id", "goal_id", "start_ms", "end_ms")}
+                             for candidate in shortlist],
+               "tightening_ids": sorted(child_ids)}
+    path = directory / "visual-selection.json"
+    if path.exists():
+        try:
+            if path.stat().st_size > 16_384:
+                raise ValueError
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            if (not isinstance(saved, dict) or set(saved) != {"binding", "selected_candidate_id"}
+                    or saved["binding"] != binding or not isinstance(saved["selected_candidate_id"], str)
+                    or saved["selected_candidate_id"] not in shortlist_ids | child_ids):
+                raise ValueError
+        except (ValueError, OSError):
+            raise SegmentationError("INVALID_VISUAL_CACHE", "Frozen visual candidate selection changed") from None
+        chosen = saved["selected_candidate_id"]
+    else:
+        chosen = primary["candidate_id"]
+        if two_changes and scout is not None:
+            scans = 0
+            sampled_changes = None
+            for candidate in shortlist:
+                scans += 1
+                sampled_changes = _two_visual_changes(scout, candidate)
+                if sampled_changes is not None:
+                    chosen = candidate["candidate_id"]
+                    break
+            if sampled_changes is not None:
+                variants = [candidate for candidate in children if candidate["parent_candidate_id"] == chosen]
+                for candidate in variants[:3 - scans]:
+                    shorter_changes = _two_visual_changes(scout, candidate)
+                    # Compare both sample midpoints within one 2fps sample step.
+                    if shorter_changes is not None and all(abs(before - after) <= 1000
+                            for before, after in zip(sampled_changes, shorter_changes, strict=True)):
+                        chosen = candidate["candidate_id"]
+                        break
+        _save(path, {"binding": binding, "selected_candidate_id": chosen})
+    return (candidates[chosen], question), two_changes
+
+
+def _review_rough_cut_visual(tool, request, selected, original, goals, items, instruction, maximum, duration_ms,
+                             *, require_two_changes=False):
     from .rough_cut_visual import valid_observation
 
     candidate, question = request
@@ -620,6 +717,8 @@ def _review_rough_cut_visual(tool, request, selected, original, goals, items, in
         observed = None
     if not valid_observation(observed, duration_ms) or observed["status"] == "SKIPPED":
         observed = observation | {"status": "UNAVAILABLE", "summary": "未能核对这段画面，保留文字候选。", "frames": []}
+    if require_two_changes and observed["status"] == "SUPPORTED" and len(observed["frames"]) != 4:
+        observed = {**observed, "status": "INSUFFICIENT", "summary": "未取得两组独立变化的采样图，无法核对两处视觉变化，请回看原片。"}
 
     current = next(row for row in selected if row["goal_id"] == gid)
     warning = "抽样画面未能支持所需判断，请核对保留片段。"
@@ -813,7 +912,9 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                     index_cache_dir: str | Path | None = None, output_policy: str | None = None,
                     component_candidates_enabled: bool = False, review_model: str | None = None,
                     review_endpoint: str | None = None, review_key: str | None = None,
-                    topic_hints: list[dict] | None = None, visual_tool: VisualTool | None = None) -> dict:
+                    topic_hints: list[dict] | None = None, visual_tool: VisualTool | None = None,
+                    visual_guidance_version: int = 2,
+                    visual_scout: Callable[[int, int], dict | None] | None = None) -> dict:
     items = _inputs(utterances, duration_ms)
     if (not isinstance(instruction, str) or not 1 <= len(instruction.strip()) <= 2000
             or any(not isinstance(v, str) or not _ID.fullmatch(v) for v in (request_id, job_id, video_id, model))
@@ -831,7 +932,10 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
     rough = visual or output_policy == ROUGH_CUT_POLICY
     montage = output_policy == "single_montage_v1" or rough
     if ((topic_hints is not None and not rough) or (rough and component_candidates_enabled)
-            or visual_tool is not None and (not visual or not callable(visual_tool)) or visual and max_calls < 3):
+            or visual_tool is not None and (not visual or not callable(visual_tool)) or visual and max_calls < 3
+            or type(visual_guidance_version) is not int or visual_guidance_version not in (2, 3)
+            or visual_guidance_version == 3 and not visual
+            or visual_scout is not None and (not visual or visual_guidance_version != 3 or not callable(visual_scout))):
         raise SegmentationError("INVALID_INPUT", "Unsupported clip option for this output policy")
     topics = _rough_cut_topics(topic_hints, items) if rough else []
     topic_by_id = {topic["segment_id"]: topic for topic in topics}
@@ -858,8 +962,10 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
         if explicit_cap is not None:
             config["duration_guidance_version"] = 3
     if visual:
-        config["visual_guidance_version"] = 2
+        config["visual_guidance_version"] = visual_guidance_version
         config["visual_tool_configured"] = visual_tool is not None
+        if visual_guidance_version == 3:
+            config["visual_scout_configured"] = visual_scout is not None
     if review_model is not None:
         config["review"] = {"mode": REVIEW_MODE, "model": review_model, "endpoint": review_endpoint}
     fingerprint = hashlib.sha256(_json(config).encode()).hexdigest()
@@ -950,13 +1056,13 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
             goal_system = _GOAL_SYSTEM
             plan_system = _PLAN_SYSTEM
             if rough:
-                goal_system = _ROUGH_GOAL_SYSTEM
+                goal_system = _ROUGH_GOAL_SYSTEM_V3 if visual and visual_guidance_version == 3 else _ROUGH_GOAL_SYSTEM
                 plan_system += _ROUGH_PLAN_SUFFIX
                 if explicit_cap is not None:
                     plan_system += _ROUGH_DURATION_SUFFIX
                 if visual:
                     goal_system += "\n用户语言与章节使用的语言不同时，至少给出一条与原片同语言的简短查询。"
-                    plan_system += _ROUGH_VISUAL_SUFFIX
+                    plan_system += _ROUGH_VISUAL_SUFFIX_V3 if visual_guidance_version == 3 else _ROUGH_VISUAL_SUFFIX
             elif montage:
                 goal_system += ("\n用户明确要求一条合辑。每项素材分别列一个检索目标，最终由程序合并。"
                                 "保留每项自己的位置限定，例如开头。为模型名称尝试不同的短查询，"
@@ -1005,7 +1111,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                                                    "goals": retrieval})
             visible = {gid: {u["utterance_id"] for u in evidence["utterances"]} for gid, evidence in retrieval.items()}
             components = []
-            visual_candidates = _visual_candidates(demand["goals"], retrieval, items, topic_by_id, explicit_cap) if visual else {}
+            visual_candidates = (_visual_candidates(demand["goals"], retrieval, items, topic_by_id, explicit_cap,
+                                                    right_refinements=visual_guidance_version == 3) if visual else {})
             requested_check = None
             visual_rows = None
             visual_original = None
@@ -1037,7 +1144,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                         allowed.add("visual_check")
                     if set(value) - allowed != {"outputs"}:
                         raise _InvalidOutput("OUTPUT_STRUCTURE")
-                    check = _visual_request(value.get("visual_check"), visual_candidates) if visual else None
+                    check = (_visual_request(value.get("visual_check"), visual_candidates,
+                                             allow_alternates=visual_guidance_version == 3) if visual else None)
                     rows = _rows(value["outputs"], demand["goals"], items, timed=False, visible=visible,
                                  normalize_source_order=capped)
                     original = rows
@@ -1076,8 +1184,15 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                                                                           share, explicit_cap)
                 outputs = phase(1, plan_system, payload, parse_plan)
                 if requested_check is not None and visual_rows is not None:
+                    require_two_changes = False
+                    if visual_guidance_version == 3:
+                        visual_goal = requested_check[0]["goal_id"]
+                        requested_check, require_two_changes = _select_visual_request(
+                            requested_check, visual_candidates, directory, fingerprint, visual_scout,
+                            allow_tightening=not next(row["parts"] for row in visual_rows if row["goal_id"] == visual_goal))
                     combined, visual_review = _review_rough_cut_visual(visual_tool, requested_check, visual_rows, visual_original,
-                                                                      demand["goals"], items, instruction, explicit_cap, duration_ms)
+                                                                      demand["goals"], items, instruction, explicit_cap, duration_ms,
+                                                                      require_two_changes=require_two_changes)
                     outputs = [combined]
             goals = [{"goal_id": g["goal_id"], "description": g["description"]} for g in demand["goals"]]
             if montage:

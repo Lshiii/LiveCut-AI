@@ -1,14 +1,16 @@
 """A separate, one-attempt image route must not become a text fallback."""
+import hashlib
 import threading
 
 import httpx
 import pytest
 from livecut.clip_vision_provider import VISUAL_ROUGH_CUT_POLICY, VISUAL_ROUGH_CUT_STAGE
 from livecut.model_budget import BudgetTransport, ModelBudgetError
-from livecut.worker import Lease, LeaseGuard, StageContext, WorkerError
-from livecut.worker_client import WorkerClient
+from livecut.worker import AnalysisStageExecutor, Lease, LeaseGuard, StageContext, WorkerError
+from livecut.worker_client import WorkerClient, WorkerClientError
 from test_model_budget import BudgetClient
 from test_worker import claim
+from test_worker_presence import PresenceClient, worker
 
 VISION_URL = "https://vision.example/v1/chat/completions"
 MODEL = "shared-model"
@@ -24,9 +26,12 @@ def configured(monkeypatch):
 
 @pytest.mark.parametrize("stage,protocol,budget,valid", [
     (VISUAL_ROUGH_CUT_STAGE, 11, 3, True),
+    (VISUAL_ROUGH_CUT_STAGE, 14, 3, True),
     ("SEGMENT", 11, 3, False),
+    ("SEGMENT", 14, 3, False),
     (VISUAL_ROUGH_CUT_STAGE, 10, 3, False),
     (VISUAL_ROUGH_CUT_STAGE, 11, 2, False),
+    (VISUAL_ROUGH_CUT_STAGE, 14, 2, False),
 ])
 def test_visual_policy_is_bound_to_stage_protocol_and_minimum_budget(stage, protocol, budget, valid):
     wire = claim(stage_type=stage, required_worker_protocol=protocol, config={"clip_request": CLIP | {"max_text_calls": budget}})
@@ -37,23 +42,143 @@ def test_visual_policy_is_bound_to_stage_protocol_and_minimum_budget(stage, prot
             Lease.parse(wire)
 
 
-@pytest.mark.parametrize("server_ready", [True, False])
-def test_visual_capability_is_negotiated_independently(configured, server_ready):
+@pytest.mark.parametrize("server_ready,guidance_ready,versions", [
+    (False, True, (1, 2)),
+    (True, None, (1, 2, 11)),
+    (True, False, (1, 2, 11)),
+    (True, True, (1, 2, 11, 14)),
+])
+def test_visual_guidance_is_negotiated_after_legacy_support(configured, server_ready, guidance_ready, versions):
+    probes = []
+
     def route(request):
-        if request.url.path.endswith("speech-lookup"):
+        path = request.url.path
+        if path.endswith("speech-lookup"):
             return httpx.Response(200, json={"speech_lookup_supported": True, "worker_protocol": 2})
-        if request.url.path.endswith("visual-rough-cut"):
+        if path.endswith("visual-rough-cut"):
+            probes.append("legacy")
             return httpx.Response(200, json={"visual_rough_cut_supported": server_ready, "worker_protocol": 11})
+        if path.endswith("visual-rough-cut-guidance"):
+            probes.append("guidance")
+            if guidance_ready is not None:
+                return httpx.Response(200, json={"visual_rough_cut_guidance_supported": guidance_ready, "worker_protocol": 14})
         return httpx.Response(404)
     api = WorkerClient("http://localhost", "test-key", transport=httpx.MockTransport(route))
     try:
-        assert api.worker_protocol_versions() == ((1, 2, 11) if server_ready else (1, 2))
+        assert api.worker_protocol_versions() == versions
+        assert probes == (["legacy", "guidance"] if server_ready else ["legacy"])
     finally:
         api.close()
 
 
-def _context(tmp_path):
-    lease = Lease.parse(claim(stage_type=VISUAL_ROUGH_CUT_STAGE, required_worker_protocol=11, config={"clip_request": CLIP}))
+def test_unconfigured_worker_does_not_probe_visual_capabilities(monkeypatch):
+    monkeypatch.delenv("LIVECUT_AGENT_VISUAL_API_KEY", raising=False)
+
+    def route(request):
+        path = request.url.path
+        assert "visual-rough-cut" not in path
+        if path.endswith("speech-lookup"):
+            return httpx.Response(200, json={"speech_lookup_supported": True, "worker_protocol": 2})
+        return httpx.Response(404)
+
+    api = WorkerClient("http://localhost", "test-key", transport=httpx.MockTransport(route))
+    try:
+        assert api.worker_protocol_versions() == (1, 2)
+    finally:
+        api.close()
+
+
+def test_visual_guidance_rejects_a_legacy_protocol_on_new_endpoint():
+    api = WorkerClient("http://localhost", "test-key", transport=httpx.MockTransport(lambda _: httpx.Response(
+        200, json={"visual_rough_cut_guidance_supported": True, "worker_protocol": 11})))
+    try:
+        with pytest.raises(WorkerClientError, match="INVALID_WORKER_PROTOCOL_CAPABILITY"):
+            api.visual_rough_cut_guidance_supported()
+    finally:
+        api.close()
+
+
+def test_visual_guidance_registration_keeps_srt_protocols_sorted(tmp_path, configured):
+    client = PresenceClient(idle=True)
+    client.worker_protocol_versions = lambda: (1, 2, 11, 14)
+    client.srt_transcript_supported = lambda: True
+    client.silent_srt_transcript_supported = lambda: True
+    worker(tmp_path, client, []).run_once()
+    _, _, stages, options = client.registrations[0]
+    assert VISUAL_ROUGH_CUT_STAGE in stages
+    assert options["supported_protocol_versions"] == [1, 2, 11, 12, 13, 14]
+
+
+@pytest.mark.parametrize("protocol", [11, 14])
+def test_executor_shares_only_guided_scouts_with_visual_tool(tmp_path, configured, monkeypatch, protocol):
+    source = tmp_path / "videos" / "video.mp4"
+    source.parent.mkdir()
+    source.write_bytes(b"source")
+    transcript = tmp_path / "transcript.json"
+    transcript.write_text("[]", encoding="utf-8")
+    media = tmp_path / "media.json"
+    media.write_text('{"duration_ms":20000}', encoding="utf-8")
+    directory = tmp_path / "attempt"
+    directory.mkdir()
+    config = CLIP | {"request_id": "cut-1", "instruction": "Find the second color change.",
+        "source_job_id": "job-1", "source_transcript_key": "transcript.json",
+        "source_transcript_hash": hashlib.sha256(transcript.read_bytes()).hexdigest(),
+        "duration_ms": 20000, "text_model_id": "text"}
+    lease = Lease.parse(claim(stage_type=VISUAL_ROUGH_CUT_STAGE, required_worker_protocol=protocol,
+                             source_hash=hashlib.sha256(source.read_bytes()).hexdigest(),
+                             config={"clip_request": config}))
+    stop = threading.Event()
+    context = StageContext(lease, tmp_path, directory, LeaseGuard(lease, stop))
+    monkeypatch.setattr(context, "predecessor", lambda stage, _kind: {"ASR": transcript, "MEDIA": media}[stage])
+    monkeypatch.delenv("LIVECUT_INTENT_EMBEDDING_DIR", raising=False)
+    scanned = []
+
+    def scan(path, start, end, *, ffmpeg_path, guard):
+        assert path.read_bytes() == source.read_bytes() and ffmpeg_path == "fixture-ffmpeg"
+        guard()
+        scanned.append((start, end))
+        return {"timestamps_ms": [start, end - 1]} if start < 1000 else None
+
+    def visual_tool(*, scout, **_kwargs):
+        if protocol == 14:
+            assert scout(500, 2500) == {"timestamps_ms": [500, 2499]}
+        else:
+            assert scout is None
+        return lambda *_args: None
+
+    def plan(_transcript, _duration, _brief, output_dir, **options):
+        if protocol == 14:
+            assert options["visual_guidance_version"] == 3
+            scout = options["visual_scout"]
+            scout(500, 2500)["timestamps_ms"].append(0)
+            assert scout(1000, 3000) is None and scout(1000, 3000) is None
+            with pytest.raises(WorkerError, match="INVALID_VISUAL_ROUGH_CUT_INPUT"):
+                scout(0, 15001)
+            stop.set()
+            try:
+                with pytest.raises(WorkerError, match="WORKER_STOPPED"):
+                    scout(500, 2500)
+            finally:
+                stop.clear()
+        else:
+            assert "visual_scout" not in options and "visual_guidance_version" not in options
+        options["visual_tool"]("brief", {}, {}, "question")
+        for filename in ("clip-plan.json", "retrieval-index.json", "retrieval-trace.json"):
+            (output_dir / filename).write_text("{}", encoding="utf-8")
+        return {"provenance": {"visual_review": {"frames": []}}}
+
+    monkeypatch.setattr("livecut.rough_cut_visual._scout_transition", scan)
+    monkeypatch.setattr("livecut.rough_cut_visual.build_visual_tool", visual_tool)
+    monkeypatch.setattr("livecut.intent.build_clip_plan", plan)
+    executor = AnalysisStageExecutor(ffmpeg_path="fixture-ffmpeg", transport_factory=lambda *_: httpx.MockTransport(
+        lambda _request: pytest.fail("A mocked planning adapter must not call a provider")))
+    result = executor(context)
+    assert result["stage_type"] == VISUAL_ROUGH_CUT_STAGE
+    assert scanned == ([(500, 2500), (1000, 3000)] if protocol == 14 else [])
+
+
+def _context(tmp_path, protocol=11):
+    lease = Lease.parse(claim(stage_type=VISUAL_ROUGH_CUT_STAGE, required_worker_protocol=protocol, config={"clip_request": CLIP}))
     return StageContext(lease, tmp_path, tmp_path / "attempt", LeaseGuard(lease, threading.Event()))
 
 
@@ -62,7 +187,8 @@ def _pictures(count=2):
     return {"model": MODEL, "messages": [{"role": "user", "content": content}]}
 
 
-def test_image_role_freezes_endpoint_model_count_and_operation_identity(tmp_path, configured):
+@pytest.mark.parametrize("protocol,count", [(11, 2), (14, 4)])
+def test_image_role_freezes_endpoint_model_count_and_operation_identity(tmp_path, configured, protocol, count):
     events = []
     ledger = BudgetClient(events)
 
@@ -71,14 +197,14 @@ def test_image_role_freezes_endpoint_model_count_and_operation_identity(tmp_path
         return httpx.Response(200, json={"choices": [{"finish_reason": "stop"}]})
 
     headers = {"Authorization": "Bearer synthetic-vision"}
-    with httpx.Client(transport=BudgetTransport(ledger, _context(tmp_path), clip_vision=True,
+    with httpx.Client(transport=BudgetTransport(ledger, _context(tmp_path, protocol), clip_vision=True,
                                                inner=httpx.MockTransport(provider))) as client:
         for url, body in ((VISION_URL, _pictures(5)), (VISION_URL, _pictures(1)), ("https://other.example/v1/chat/completions", _pictures())):
             with pytest.raises(ModelBudgetError, match="INVALID_CLIP_VISION_REQUEST"):
                 client.post(url, headers=headers, json=body)
         assert not events
         for _ in range(2):
-            assert client.post(VISION_URL, headers=headers, json=_pictures()).status_code == 200
+            assert client.post(VISION_URL, headers=headers, json=_pictures(count)).status_code == 200
     assert events == ["reserve", "DISPATCHING", "provider", "SUCCEEDED", "reserve"]
     assert all(row["kind"] == "TEXT" and row["operation_key"] == "clip-vision-" + row["input_hash"]
                for row in ledger.reservations)

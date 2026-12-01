@@ -90,6 +90,12 @@ def test_silent_srt_preparation_protocol_wakeup(stage):
     assert validate_wakeup(encoded(value), key=value["job_id"].encode()) == value
 
 
+@pytest.mark.parametrize("protocol", [11, 14])
+def test_visual_rough_cut_protocol_wakeup(protocol):
+    value = event(stage_type="VISUAL_ROUGH_CUT", required_worker_protocol=protocol)
+    assert validate_wakeup(encoded(value), key=value["job_id"].encode()) == value
+
+
 @pytest.mark.parametrize("changes", [
     {"extra": 1}, {"schema_version": "2.0"}, {"event_type": "EXECUTE"},
     {"stage_id": "not-a-uuid"}, {"event_id": str(uuid4()).upper()},

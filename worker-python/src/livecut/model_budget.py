@@ -15,7 +15,7 @@ from urllib.parse import unquote
 import httpx
 
 from .clip_vision_provider import (
-    VISUAL_ROUGH_CUT_PROTOCOL,
+    VISUAL_ROUGH_CUT_PROTOCOLS,
     VISUAL_ROUGH_CUT_STAGE,
     configured_clip_vision,
 )
@@ -336,7 +336,7 @@ class BudgetTransport(httpx.BaseTransport):
             raise ModelBudgetError("MODEL_OPERATION_NOT_ALLOWED")
         path = request.url.path.rstrip("/")
         visual_cut = self.context.lease.stage_type == VISUAL_ROUGH_CUT_STAGE
-        if self.clip_vision and (not visual_cut or self.context.lease.required_worker_protocol != VISUAL_ROUGH_CUT_PROTOCOL
+        if self.clip_vision and (not visual_cut or self.context.lease.required_worker_protocol not in VISUAL_ROUGH_CUT_PROTOCOLS
                                  or request.method != "POST" or not path.endswith("/chat/completions")):
             raise ModelBudgetError("MODEL_OPERATION_NOT_ALLOWED")
         if self.context.lease.stage_type in {"AGENT_VISUAL", "AGENT_VISUAL_FOCUS", "AGENT_EVIDENCE"} and (request.method != "POST" or not path.endswith("/chat/completions")):

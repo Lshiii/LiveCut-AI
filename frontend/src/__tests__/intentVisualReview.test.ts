@@ -23,6 +23,7 @@ test('the original visual review links verified frame ids to their actual source
   try {
     await render(report, true)
     assert.match(hostText(root), /初稿 · 抽样证据不足/)
+    assert.match(hostText(root), /核验问题 · 流程图中有两个分支吗？/)
     assert.match(hostText(root), /本次视觉核验使用了 4 张原片截图/)
     assert.deepEqual(nodes().filter(node => node.type === 'img').map(node => node.props.src),
       frames.map(frame => `/api/clip-requests/${requestId}/visual-frames/${frame.frame_id}`))
@@ -36,6 +37,8 @@ test('the original visual review links verified frame ids to their actual source
     assert.deepEqual(locates, [1200])
     await render(report, false)
     assert.equal(locate.props.disabled, true)
+    await render({ ...report, status: 'SUPPORTED' }, true)
+    assert.match(hostText(root), /初稿 · 画面问题有截图支持/)
     await render({ status: 'SKIPPED', question: null, summary: null, candidate: null, frames: [] }, true)
     assert.match(hostText(root), /本次未发起视觉模型请求/)
     assert.equal(nodes().some(node => node.type === 'img'), false)

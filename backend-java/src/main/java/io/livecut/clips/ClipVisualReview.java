@@ -15,13 +15,18 @@ import tools.jackson.databind.JsonNode;
 public final class ClipVisualReview {
     public static final String POLICY="whole_video_visual_rough_cut_v1";
     public static final String STAGE="VISUAL_ROUGH_CUT";
-    public static final int PROTOCOL=11;
+    public static final int LEGACY_PROTOCOL=11;
+    public static final int GUIDANCE_PROTOCOL=14;
     public static final String OPERATION_PREFIX="clip-vision-";
     static final String PROMPT="rough-cut-visual-v1", FIELD="visual_review";
     static final String FRAME_KIND="clip_visual_frame";
     private static final Set<String> REVIEW_REQUIRED=Set.of("MISMATCH","INSUFFICIENT","UNAVAILABLE");
 
     private ClipVisualReview() {}
+
+    public static boolean supportsProtocol(int protocol) {
+        return protocol==LEGACY_PROTOCOL || protocol==GUIDANCE_PROTOCOL;
+    }
 
     static void validate(JsonNode plan,Map<String,Object> owner,long duration,boolean initial) {
         JsonNode review=plan.path("provenance").path(FIELD);

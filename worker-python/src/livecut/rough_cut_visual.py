@@ -172,7 +172,7 @@ def _scout_transition(source, start, end, *, ffmpeg_path, guard) -> dict | None:
 
 def build_visual_tool(*, source, output_dir, source_hash: str, duration_ms: int, client: httpx.Client,
                       model: str, api_key: str, base_url: str, guard=lambda: None, ffmpeg_path="ffmpeg",
-                      ffprobe_path="ffprobe", media_info=None) -> VisualTool:
+                      ffprobe_path="ffprobe", media_info=None, scout: Callable[[int, int], dict | None] | None = None) -> VisualTool:
     """Build a lazy one-request tool. The supplied route must be durably budgeted and must never fall back."""
     target = endpoint(base_url)
     if (client is None or not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}", model)
@@ -221,8 +221,9 @@ def build_visual_tool(*, source, output_dir, source_hash: str, duration_ms: int,
                                    ffprobe_path=ffprobe_path, media_info=media_info, guard=guard)
                 if not resumed:
                     # Old checkpoints keep their original endpoint input on replay.
-                    checkpoint.update(_scout_transition(source, start, end, ffmpeg_path=ffmpeg_path, guard=guard)
-                                      or {"timestamps_ms": timestamps})
+                    sampled = (scout(start, end) if scout is not None
+                               else _scout_transition(source, start, end, ffmpeg_path=ffmpeg_path, guard=guard))
+                    checkpoint.update(sampled or {"timestamps_ms": timestamps})
                     timestamps = checkpoint["timestamps_ms"]
                     guard()
                     _save(checkpoint_path, checkpoint)

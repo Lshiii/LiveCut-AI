@@ -1,5 +1,6 @@
 package io.livecut.jobs;
 
+import io.livecut.clips.ClipVisualReview;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.*;
@@ -19,7 +20,7 @@ import static io.livecut.jobs.WorkerModels.*;
 /** Instance liveness and conservative stage capacity; not a provider-side concurrency guarantee. */
 @Service
 public class WorkerCapacityService {
-    static final int MAX_WORKER_PROTOCOL = UploadedSubtitles.SILENT_MEDIA_PROTOCOL;
+    static final int MAX_WORKER_PROTOCOL = ClipVisualReview.GUIDANCE_PROTOCOL;
     static final List<String> TYPES = List.of("MEDIA", "ASR", "SEGMENT", "TIMELINE", "EXPORT_CLIP", "CAPTION_PROOFREAD","ANCHOR_CLIP","AGENT_VISUAL","AGENT_VISUAL_FOCUS","AGENT_EVIDENCE","VISUAL_ROUGH_CUT");
     private static final ObjectMapper JSON = new ObjectMapper();
     private final JdbcTemplate jdbc;

@@ -1365,16 +1365,16 @@ onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose()
                 </div>
               </details>
             </template>
+            <details class="intent-reason-details" :open="output.status !== 'FOUND'"><summary>{{ output.title.trim() !== goal(output) ? '完整要求与选段说明' : '选段说明' }}</summary><p v-if="output.title.trim() !== goal(output)" class="intent-original">{{ goal(output) }}</p><p class="intent-reason">{{ output.reason }}</p></details>
             <div v-if="output.parts.length" class="intent-edit-tools">
               <button v-if="snapshot.output_policy" type="button" class="primary"
-                :disabled="!canPreviewSequence(output)" @click="previewSequence(output)">{{ sequenceSelected(output) ? '停止预览粗剪样片' : '预览粗剪样片' }}</button>
+                :disabled="!canPreviewSequence(output)" @click="previewSequence(output)">{{ sequenceSelected(output) ? '停止预览' : output.status === 'NEEDS_REVIEW' ? '回看待核对候选' : '预览粗剪样片' }}</button>
               <button v-if="output.status === 'FOUND'" class="secondary" :class="{ 'intent-edit-main': !snapshot.output_policy }" :disabled="pending || manualReviewProtected || saveNeedsCheck || planRevisionConflict" @click="openPaperCut(output, $event)">逐句粗剪</button>
               <button v-if="!snapshot.output_policy" class="secondary" :disabled="!canPreviewSequence(output)" :aria-label="`${sequenceSelected(output) ? '停止预览' : '预览'}目标 ${index + 1} 全部区间`" @click="previewSequence(output)">{{ sequenceSelected(output) ? '停止预览' : '预览全部区间' }}</button>
             </div>
             <IntentVisualReviewPanel v-if="snapshot.plan.provenance.visual_review" :key="snapshot.id"
               :review="snapshot.plan.provenance.visual_review" :request-id="snapshot.id"
               :active="mediaActive('review') && !pending" @locate="locateTime" />
-            <details class="intent-reason-details" :open="output.status !== 'FOUND'"><summary>{{ output.title.trim() !== goal(output) ? '完整要求与选段说明' : '选段说明' }}</summary><p v-if="output.title.trim() !== goal(output)" class="intent-original">{{ goal(output) }}</p><p class="intent-reason">{{ output.reason }}</p></details>
             <EditJoinTimeline :key="`${snapshot.id}:${snapshot.revision}:${output.output_id}`" :parts="partsForPreview(output) ?? []"
               :video-url="videoUrl" :disabled="!canPreviewSequence(output)" :active-join="activeJoin(output)" :can-adjust="canAdjustRange(output)"
               :position-ms="timelinePosition(output)" :show-frame="compactContext && timelineSeek?.outputId === output.output_id"

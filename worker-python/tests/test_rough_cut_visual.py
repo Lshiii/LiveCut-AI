@@ -10,7 +10,9 @@ from livecut.agent_frames import actual_position
 from livecut.intent import (
     VISUAL_ROUGH_CUT_POLICY,
     VISUAL_ROUGH_CUT_VERSION,
+    _select_visual_request,
     _visual_candidates,
+    _visual_request,
     build_clip_plan,
     validate_clip_plan,
 )
@@ -370,3 +372,175 @@ def test_adaptive_real_jpeg_coverage_is_bounded_to_one_visual_call_and_replays(t
         assert build_visual_tool(client=replay, **options)(*args) == observed
     checkpoint = json.loads(state_path.read_text(encoding="utf-8"))
     assert len(checkpoint["calls"]) == len(image_calls) == 1
+
+
+@pytest.mark.parametrize("alternatives", [None, "v002", ["v002", "v002"], ["v001"], ["foreign"],
+                                          ["unseen"], [False], [{}], [["v002"]], ["v002"] * 3])
+def test_v3_alternatives_reject_wrong_types_duplicates_primary_and_foreign_goals(alternatives):
+    candidates = {identifier: {"candidate_id": identifier, "goal_id": goal} for identifier, goal in
+                  (("v001", "one"), ("v002", "one"), ("foreign", "other"))}
+    request = {"goal_id": "one", "candidate_id": "v001", "question": "Does the panel open then close?",
+               "alternate_candidate_ids": alternatives}
+    with pytest.raises(SegmentationError, match="ROUGH_CUT_VISUAL_REQUEST"):
+        _visual_request(request, candidates, allow_alternates=True)
+
+
+def test_v2_rejects_new_fields_and_v3_accepts_only_exact_same_goal_shortlist():
+    candidates = {identifier: {"candidate_id": identifier, "goal_id": "one"} for identifier in ("v001", "v002", "v003")}
+    request = {"goal_id": "one", "candidate_id": "v001", "question": "Open then close?", "alternate_candidate_ids": ["v002", "v003"]}
+    with pytest.raises(SegmentationError, match="ROUGH_CUT_VISUAL_REQUEST"):
+        _visual_request(request, candidates)
+    assert _visual_request(request, candidates, allow_alternates=True)[2] == ["v002", "v003"]
+    assert _visual_request(request | {"alternate_candidate_ids": []}, candidates, allow_alternates=True)[2] == []
+    with pytest.raises(SegmentationError, match="ROUGH_CUT_VISUAL_REQUEST"):
+        _visual_request(request | {"other": 1}, candidates, allow_alternates=True)
+
+
+def test_v3_no_qualified_change_pack_keeps_primary_and_replay_binds_shortlist_order(tmp_path):
+    candidates = {identifier: {"candidate_id": identifier, "goal_id": "one", "start_ms": index * 4000,
+                               "end_ms": (index + 1) * 4000} for index, identifier in enumerate(("v001", "v002", "v003"))}
+    request = candidates["v001"], "Does it open then close?", ["v002", "v003"]
+    calls = []
+    def scout(start, end):
+        calls.append((start, end))
+        # Four images without two separated transitions are not a qualifying proposal.
+        return {"timestamps_ms": [start, start + 100, start + 200, start + 300]}
+    chosen, required = _select_visual_request(request, candidates, tmp_path, "binding", scout)
+    assert chosen == request[:2] and required and len(calls) == 3
+    def never(*args):
+        pytest.fail("A frozen ordered selection must not scout again")
+    assert _select_visual_request(request, candidates, tmp_path, "binding", never) == (chosen, required)
+    with pytest.raises(SegmentationError, match="Frozen visual candidate selection changed"):
+        _select_visual_request((request[0], request[1], ["v003", "v002"]), candidates, tmp_path, "binding", never)
+
+
+def test_v3_tightens_empty_text_draft_only_when_both_change_positions_survive(tmp_path):
+    primary = {"candidate_id": "v001", "goal_id": "panel", "start_ms": 0, "end_ms": 12000}
+    early_motion = {"candidate_id": "v002", "goal_id": "panel", "start_ms": 3000, "end_ms": 12000,
+                    "parent_candidate_id": "v001"}
+    same_late_motion = {"candidate_id": "v003", "goal_id": "panel", "start_ms": 6000, "end_ms": 12000,
+                        "parent_candidate_id": "v001"}
+    candidates = {candidate["candidate_id"]: candidate for candidate in (primary, early_motion, same_late_motion)}
+    shifts = {0: [6800, 7300, 9800, 10300], 3000: [4500, 5000, 6800, 7300],
+              6000: [6950, 7450, 9600, 10100]}
+    calls = []
+
+    def scout(start, end):
+        calls.append((start, end))
+        return {"timestamps_ms": shifts[start]}
+
+    request = (primary, "Do we see the later panel open, then close?", [])
+    picked, needs_four = _select_visual_request(request, candidates, tmp_path, "current", scout, allow_tightening=True)
+    assert picked == (same_late_motion, request[1]) and needs_four
+    assert calls == [(0, 12000), (6000, 12000)]
+    assert _select_visual_request(request, candidates, tmp_path, "current", scout, allow_tightening=True) == (picked, needs_four)
+    assert len(calls) == 2
+
+    shifts[6000] = [6200, 6700, 8250, 8750]
+    different = tmp_path / "different"
+    different.mkdir()
+    picked, needs_four = _select_visual_request(request, candidates, different, "current", scout, allow_tightening=True)
+    assert picked == request[:2] and needs_four
+    assert calls[-3:] == [(0, 12000), (6000, 12000), (3000, 12000)]
+
+    still = tmp_path / "still"
+    still.mkdir()
+    unchanged = (primary, "Is the panel open?")
+    picked, needs_four = _select_visual_request(unchanged, candidates, still, "current", scout, allow_tightening=True)
+    assert picked == unchanged and not needs_four and len(calls) == 5
+
+
+def test_v3_contained_candidates_only_shift_verified_start_to_next_or_final_utterance():
+    rows = [{"utterance_id": f"source_{index}", "start_ms": index * 4000, "end_ms": (index + 1) * 4000,
+             "text": text, "source_chunk_id": "chunk"} for index, text in enumerate((
+                 "Notice the panel.", "Watch the operation.", "Look at the screen."))]
+    goals = [{"goal_id": "panel", "queries": ["panel operation"]}]
+    retrieval = {"panel": {"utterances": rows}}
+    legacy = _visual_candidates(goals, retrieval, rows, {}, 15000)
+    refined = _visual_candidates(goals, retrieval, rows, {}, 15000, right_refinements=True)
+    assert {identifier: refined[identifier] for identifier in legacy} == legacy
+    assert 0 < len(refined) - len(legacy) <= 2 * len(legacy)
+    for identifier in refined.keys() - legacy.keys():
+        candidate = refined[identifier]
+        parent = legacy[candidate["parent_candidate_id"]]
+        assert parent["start_ms"] < candidate["start_ms"] < candidate["end_ms"] == parent["end_ms"]
+        assert candidate["start_utterance_id"] in {parent["utterances"][1]["utterance_id"], parent["utterances"][-1]["utterance_id"]}
+        assert candidate["utterances"] == [row for row in parent["utterances"] if row["start_ms"] >= candidate["start_ms"]]
+    assert any(candidate["start_utterance_id"] == candidate["end_utterance_id"] == "source_2" for candidate in refined.values())
+
+
+def test_default_and_explicit_v2_keep_identical_paid_payloads_and_config_hash(tmp_path):
+    saved = []
+    for name, options in (("default", {}), ("explicit", {"visual_guidance_version": 2})):
+        records = []
+        directory = tmp_path / name
+        with httpx.Client(transport=httpx.MockTransport(reply_text(records, lambda _: None))) as client:
+            build_clip_plan(**plan_options(directory, client=client, max_calls=3, **options))
+        saved.append((json.loads((directory / "intent/state.json").read_text())["config_hash"],
+                      [(directory / f"intent/phase-{phase}-input.json").read_bytes() for phase in (0, 1)]))
+        assert not (directory / "intent/visual-selection.json").exists()
+    assert saved[0] == saved[1]
+
+
+@pytest.mark.parametrize("frame_count", [2, 4])
+def test_v3_scouts_after_paid_plan_selects_later_contained_range_and_freezes_replay(tmp_path, request, monkeypatch, frame_count):
+    source = request.getfixturevalue("real_source")
+    rows = [{"utterance_id": f"line_{index}", "start_ms": index * 4000, "end_ms": (index + 1) * 4000,
+             "text": text, "source_chunk_id": "chunk"} for index, text in enumerate((
+                 "Notice the earlier panel operation.", "The first demonstration ends here.",
+                 "Look at the next panel opening and closing."))]
+    brief = "只保留前一次结束后紧接着那一次侧栏打开再关闭，15秒以内。用截图核对两处变化。"
+    text_calls, vision_calls, scout_calls, picked = [], [], [], {}
+    replaying = False
+    def text_provider(request):
+        body = json.loads(request.content)
+        text_calls.append(body)
+        messages = body["input"]["messages"]
+        payload = json.loads(messages[1]["content"])
+        if len(text_calls) == 1:
+            assert "goals 只列最终要保留的素材" in messages[0]["content"]
+            return httpx.Response(200, json=raw({"goals": [{"goal_id": "panel", "description": brief,
+                "queries": ["panel operation"]}], "constraints": {"keep_explanation_complete": True, "exclude": []}}))
+        assert "候选排列顺序不表示优先级" in messages[0]["content"]
+        assert payload["duration_budget"]["goals"] == [{"goal_number": 1, "goal_id": "panel", "soft_share_ms": 15000}]
+        primary = min(payload["visual_candidates"], key=lambda candidate: candidate["start_ms"])
+        later = next(candidate for candidate in payload["visual_candidates"] if candidate["start_ms"] == 8000 and candidate["end_ms"] == 12000)
+        picked.update(primary=primary, later=later)
+        return httpx.Response(200, json=raw({"outputs": [output("panel", [("line_2", "line_2")], ["line_2"])],
+            "visual_check": {"goal_id": "panel", "candidate_id": primary["candidate_id"],
+                "question": "Does the later panel open and then close?", "alternate_candidate_ids": [later["candidate_id"]]}}))
+    def scout(start, end):
+        assert not replaying and len(text_calls) == 2
+        before = (tmp_path / "intent/phase-1-input.json").read_bytes()
+        scout_calls.append((start, end))
+        stamps = [start, start + 500] if start != 8000 else [start, start + 500, start + 1500, start + 2000]
+        assert (tmp_path / "intent/phase-1-input.json").read_bytes() == before
+        return {"timestamps_ms": stamps}
+    def tool_samples(source, start, end, **kwargs):
+        return {"timestamps_ms": ([start, start + 500] if frame_count == 2 else [start, start + 500, start + 1500, start + 2000])}
+    monkeypatch.setattr("livecut.rough_cut_visual._scout_transition", tool_samples)
+    def visual_provider(request):
+        frozen = json.loads((tmp_path / "intent/visual-selection.json").read_text())
+        assert frozen["selected_candidate_id"] == picked["later"]["candidate_id"]
+        vision_calls.append(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": json.dumps({
+            "status": "SUPPORTED", "summary": "Mock verdict tests orchestration, not visual accuracy.", "frame_ids": ["f0001", "f0002"]})}}]})
+    source_hash = hashlib.sha256(source.read_bytes()).hexdigest()
+    with (httpx.Client(transport=httpx.MockTransport(text_provider)) as text_client,
+          httpx.Client(transport=httpx.MockTransport(visual_provider)) as vision_client):
+        tool = build_visual_tool(source=source, output_dir=tmp_path, source_hash=source_hash, duration_ms=20000,
+            client=vision_client, model="mock-vlm", api_key="fixture-key", base_url="https://visual.invalid/v1")
+        options = plan_options(tmp_path, client=text_client, max_calls=3, utterances=rows, source_hash=source_hash,
+            instruction=brief, visual_tool=tool, visual_guidance_version=3, visual_scout=scout)
+        result = build_clip_plan(**options)
+        assert scout_calls == [(picked["primary"]["start_ms"], picked["primary"]["end_ms"]), (8000, 12000)]
+        review = result["provenance"]["visual_review"]
+        assert review["candidate"] == {"start_ms": 8000, "end_ms": 12000}
+        assert review["status"] == ("SUPPORTED" if frame_count == 4 else "INSUFFICIENT")
+        if frame_count == 2:
+            assert result["outputs"][0]["status"] == "NEEDS_REVIEW"
+        replaying = True
+        monkeypatch.setattr("livecut.rough_cut_visual._scout_transition", lambda *a, **k: pytest.fail("Replay rescanned source"))
+        assert build_clip_plan(**options) == result
+    assert len(text_calls) == 2 and len(vision_calls) == 1
+    validate_clip_plan(result, rows)

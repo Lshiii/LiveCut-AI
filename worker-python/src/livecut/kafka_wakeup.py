@@ -17,6 +17,11 @@ from datetime import datetime
 from typing import Callable
 from uuid import UUID
 
+from .clip_vision_provider import (
+    VISUAL_ROUGH_CUT_GUIDANCE_PROTOCOL,
+    VISUAL_ROUGH_CUT_PROTOCOLS,
+    VISUAL_ROUGH_CUT_STAGE,
+)
 from .srt_transcript import SILENT_SRT_PROTOCOL, UPLOADED_SRT_PROTOCOL
 
 STAGE_TYPES = frozenset(("MEDIA", "ASR", "SEGMENT", "CAPTION_PROOFREAD", "ANCHOR_CLIP",
@@ -53,7 +58,8 @@ def validate_wakeup(raw: bytes, *, key: bytes | None = None) -> dict:
         if (value["schema_version"] != "1.0" or value["event_type"] != "STAGE_WAKEUP"
                 or value["stage_type"] not in STAGE_TYPES
                 or type(value["required_worker_protocol"]) is not int
-                or not 1 <= value["required_worker_protocol"] <= SILENT_SRT_PROTOCOL
+                or not 1 <= value["required_worker_protocol"] <= VISUAL_ROUGH_CUT_GUIDANCE_PROTOCOL
+                or (value["required_worker_protocol"] in VISUAL_ROUGH_CUT_PROTOCOLS) != (value["stage_type"] == VISUAL_ROUGH_CUT_STAGE)
                 or value["required_worker_protocol"] == UPLOADED_SRT_PROTOCOL and value["stage_type"] != "ASR"
                 or value["required_worker_protocol"] == SILENT_SRT_PROTOCOL and value["stage_type"] not in {"MEDIA", "ASR"}
                 or value["reason"] not in {"READY", "CAPACITY_RELEASED"}):

@@ -27,8 +27,10 @@ import httpx
 
 from .asr import transcribe_file
 from .clip_vision_provider import (
+    VISUAL_ROUGH_CUT_GUIDANCE_PROTOCOL,
     VISUAL_ROUGH_CUT_POLICY,
     VISUAL_ROUGH_CUT_PROTOCOL,
+    VISUAL_ROUGH_CUT_PROTOCOLS,
     VISUAL_ROUGH_CUT_STAGE,
     configured_clip_vision,
 )
@@ -209,14 +211,14 @@ class Lease:
         anchor_v2 = isinstance(anchor_source, dict) and anchor_source.get("schema_version") == "1.1"
         qa_policy = turn.get("qa_policy") if isinstance(turn, dict) else None
         paper = isinstance(turn, dict) and turn.get("kind") == "PAPER_CUT"
-        if (type(protocol) is not int or not 1 <= protocol <= SILENT_SRT_PROTOCOL
+        if (type(protocol) is not int or not 1 <= protocol <= VISUAL_ROUGH_CUT_GUIDANCE_PROTOCOL
                 or "required_worker_protocol" in value and protocol == 1
                 or not srt_claim_matches(value["config"], value["stage_type"], protocol)
                 or has_output_policy and output_policy not in ("single_montage_v1", "whole_video_rough_cut_v1", VISUAL_ROUGH_CUT_POLICY)
                 or protocol == 7 and output_policy != "single_montage_v1"
                 or output_policy == "single_montage_v1" and protocol not in {7, 9}
                 or rough_cut != (protocol == 10)
-                or visual_cut != (protocol == VISUAL_ROUGH_CUT_PROTOCOL) or visual_cut != (value["stage_type"] == VISUAL_ROUGH_CUT_STAGE)
+                or visual_cut != (protocol in VISUAL_ROUGH_CUT_PROTOCOLS) or visual_cut != (value["stage_type"] == VISUAL_ROUGH_CUT_STAGE)
                 or isinstance(clip, dict) and ("visual_model_id" in clip) != visual_cut
                 or visual_cut and (not isinstance(clip.get("visual_model_id"), str)
                     or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}", clip["visual_model_id"])
@@ -749,7 +751,8 @@ class StageWorker:
                 if (not isinstance(protocols, tuple) or any(type(v) is not int for v in protocols)
                         or protocols not in {(1,), (3,)} and (protocols[:2] != (1, 2)
                             or protocols != tuple(sorted(set(protocols)))
-                            or any(not 1 <= v <= VISUAL_ROUGH_CUT_PROTOCOL for v in protocols))):
+                            or any(not 1 <= v <= VISUAL_ROUGH_CUT_GUIDANCE_PROTOCOL for v in protocols)
+                            or VISUAL_ROUGH_CUT_GUIDANCE_PROTOCOL in protocols and VISUAL_ROUGH_CUT_PROTOCOL not in protocols)):
                     raise WorkerClientError("INVALID_WORKER_PROTOCOL_CAPABILITY")
                 self._evidence_protocol_versions = tuple(protocols)
             self._protocol_versions = self._evidence_protocol_versions
@@ -774,7 +777,7 @@ class StageWorker:
                         return
                     raise
             if self._job_protocol_support[protocol]:
-                self._protocol_versions = (*self._protocol_versions, protocol)
+                self._protocol_versions = tuple(sorted((*self._protocol_versions, protocol)))
         if VISUAL_ROUGH_CUT_STAGE in capabilities and VISUAL_ROUGH_CUT_PROTOCOL not in self._protocol_versions:
             if stage_type == VISUAL_ROUGH_CUT_STAGE:
                 raise WorkerError("VISUAL_ROUGH_CUT_PROTOCOL_UNAVAILABLE")
@@ -1000,7 +1003,8 @@ class StageWorker:
                         _identifier(row.get("id"))
                         protocol = row.get("required_worker_protocol", 1)
                         if (type(protocol) is not int or protocol not in (self._protocol_versions or (1,))
-                                or "required_worker_protocol" in row and not 2 <= protocol <= SILENT_SRT_PROTOCOL
+                                or "required_worker_protocol" in row and not 2 <= protocol <= VISUAL_ROUGH_CUT_GUIDANCE_PROTOCOL
+                                or (protocol in VISUAL_ROUGH_CUT_PROTOCOLS) != (row.get("stage_type") == VISUAL_ROUGH_CUT_STAGE)
                                 or protocol == UPLOADED_SRT_PROTOCOL and row.get("stage_type") != "ASR"
                                 or protocol == SILENT_SRT_PROTOCOL and row.get("stage_type") not in {"MEDIA", "ASR"}):
                             raise WorkerError("INVALID_WORKER_PROTOCOL")
@@ -1021,7 +1025,7 @@ class StageWorker:
                     raise WorkerError("CLAIM_STAGE_TYPE_CHANGED")
                 pending = {"stage_id": _identifier(item.get("id")),
                            "worker_id": self.worker_id, "claim_request_id": str(uuid4()), **target}
-                if item.get("required_worker_protocol") in range(2, SILENT_SRT_PROTOCOL + 1):
+                if item.get("required_worker_protocol") in range(2, VISUAL_ROUGH_CUT_GUIDANCE_PROTOCOL + 1):
                     pending["required_worker_protocol"] = item["required_worker_protocol"]
                 _write(claim_path, pending)
             if pending.get("worker_id") != self.worker_id:
@@ -1537,7 +1541,8 @@ class AnalysisStageExecutor:
 
         lease, directory = context.lease, context.directory
         anchored = lease.stage_type == "ANCHOR_CLIP"
-        with_vision = lease.required_worker_protocol == VISUAL_ROUGH_CUT_PROTOCOL
+        with_vision = lease.required_worker_protocol in VISUAL_ROUGH_CUT_PROTOCOLS
+        with_guidance = lease.required_worker_protocol == VISUAL_ROUGH_CUT_GUIDANCE_PROTOCOL
         config = lease.config.get("clip_request")
         required = {"request_id", "instruction", "source_job_id", "source_transcript_key",
                     "source_transcript_hash", "duration_ms", "max_text_calls", "text_model_id"}
@@ -1597,6 +1602,22 @@ class AnalysisStageExecutor:
             request.extensions["timeout"] = {"connect": min(30, remaining), "read": min(300, remaining),
                                               "write": min(30, remaining), "pool": min(30, remaining)}
 
+        scouted: dict[tuple[int, int], dict | None] = {}
+
+        def scout_candidate(start_ms: int, end_ms: int) -> dict | None:
+            from .rough_cut_visual import _scout_transition, candidate_bounds
+
+            context.guard.check()
+            if not candidate_bounds({"start_ms": start_ms, "end_ms": end_ms}, config["duration_ms"]):
+                raise WorkerError("INVALID_VISUAL_ROUGH_CUT_INPUT")
+            interval = start_ms, end_ms
+            if interval not in scouted:
+                source = _native_path(shared_path(context.storage_root, lease.source_key, must_exist=True))
+                scouted[interval] = _scout_transition(source, start_ms, end_ms, ffmpeg_path=self.ffmpeg_path,
+                                                      guard=context.guard.check)
+            context.guard.check()
+            return deepcopy(scouted[interval])
+
         def check_candidate(brief, goal, candidate, question):
             from .rough_cut_visual import build_visual_tool
 
@@ -1617,14 +1638,17 @@ class AnalysisStageExecutor:
                     source=_native_path(shared_path(context.storage_root, lease.source_key, must_exist=True)),
                     output_dir=_native_path(directory), source_hash=lease.source_hash, duration_ms=config["duration_ms"],
                     client=vision_client, model=model, api_key=key, base_url=endpoint, guard=context.guard.check,
-                    ffmpeg_path=self.ffmpeg_path, ffprobe_path=self.ffprobe_path, media_info=media)
+                    ffmpeg_path=self.ffmpeg_path, ffprobe_path=self.ffprobe_path, media_info=media,
+                    scout=scout_candidate if with_guidance else None)
                 return tool(brief, goal, candidate, question)
 
         options = {}
-        if lease.required_worker_protocol in {10, VISUAL_ROUGH_CUT_PROTOCOL}:
+        if with_vision or lease.required_worker_protocol == 10:
             options["topic_hints"] = config["topic_hints"]
         if with_vision:
             options["visual_tool"] = check_candidate
+        if with_guidance:
+            options.update(visual_guidance_version=3, visual_scout=scout_candidate)
         frames = []
         text_transport = self.transport_factory(context, "text")
         with httpx.Client(transport=text_transport,
@@ -1697,7 +1721,7 @@ class AnalysisStageExecutor:
                 raise WorkerError("INVALID_ANCHOR_CLIP_INPUT")
             return self._execute_intent(context)
         if lease.stage_type == VISUAL_ROUGH_CUT_STAGE:
-            if lease.required_worker_protocol != VISUAL_ROUGH_CUT_PROTOCOL or "clip_request" not in config:
+            if lease.required_worker_protocol not in VISUAL_ROUGH_CUT_PROTOCOLS or "clip_request" not in config:
                 raise WorkerError("INVALID_VISUAL_ROUGH_CUT_INPUT")
             return self._execute_intent(context)
         if lease.stage_type == "CAPTION_PROOFREAD":

@@ -15,6 +15,11 @@ from uuid import UUID
 import httpx
 
 from .analysis_readiness import ANALYSIS_READINESS_KEYS, ANALYSIS_READINESS_STATES
+from .clip_vision_provider import (
+    VISUAL_ROUGH_CUT_GUIDANCE_PROTOCOL,
+    VISUAL_ROUGH_CUT_PROTOCOL,
+    configured_clip_vision,
+)
 from .srt_transcript import SILENT_SRT_PROTOCOL, UPLOADED_SRT_PROTOCOL
 from .text_resilience import DeadlineHTTPTransport, TextRecoveryError
 
@@ -195,25 +200,31 @@ class WorkerClient:
             versions = (*versions, REVIEW_PROTOCOL)
         if self._context_capability("/api/clip-capabilities/whole-video-rough-cut", "whole_video_rough_cut_supported", 10):
             versions = (*versions, 10)
-        from .clip_vision_provider import VISUAL_ROUGH_CUT_PROTOCOL, configured_clip_vision
-
         if configured_clip_vision() and self.visual_rough_cut_supported():
             versions = (*versions, VISUAL_ROUGH_CUT_PROTOCOL)
+            if self.visual_rough_cut_guidance_supported():
+                versions = (*versions, VISUAL_ROUGH_CUT_GUIDANCE_PROTOCOL)
         return versions
 
     def visual_rough_cut_supported(self) -> bool:
-        from .clip_vision_provider import VISUAL_ROUGH_CUT_PROTOCOL
+        return self._visual_rough_cut_capability("/api/clip-capabilities/visual-rough-cut",
+                                                 "visual_rough_cut_supported", VISUAL_ROUGH_CUT_PROTOCOL)
 
+    def visual_rough_cut_guidance_supported(self) -> bool:
+        return self._visual_rough_cut_capability("/api/clip-capabilities/visual-rough-cut-guidance",
+                                                 "visual_rough_cut_guidance_supported", VISUAL_ROUGH_CUT_GUIDANCE_PROTOCOL)
+
+    def _visual_rough_cut_capability(self, path: str, field: str, expected_protocol: int) -> bool:
         try:
-            capability = self._request("GET", "/api/clip-capabilities/visual-rough-cut")
+            capability = self._request("GET", path)
         except WorkerClientError as error:
             if error.status_code == 404:
                 return False
             raise
-        supported = capability.get("visual_rough_cut_supported")
+        supported = capability.get(field)
         protocol = capability.get("worker_protocol")
-        if (set(capability) != {"visual_rough_cut_supported", "worker_protocol"} or type(supported) is not bool
-                or type(protocol) is not int or protocol != VISUAL_ROUGH_CUT_PROTOCOL):
+        if (set(capability) != {field, "worker_protocol"} or type(supported) is not bool
+                or type(protocol) is not int or protocol != expected_protocol):
             raise WorkerClientError("INVALID_WORKER_PROTOCOL_CAPABILITY")
         return supported
 
@@ -347,7 +358,7 @@ class WorkerClient:
                    "session_id": self._session_id(session_id), "stage_types": stage_types, "slots": 1}
         if supported_protocol_versions is not None:
             if (not isinstance(supported_protocol_versions, list) or not supported_protocol_versions
-                    or any(type(v) is not int or not 1 <= v <= SILENT_SRT_PROTOCOL for v in supported_protocol_versions)
+                    or any(type(v) is not int or not 1 <= v <= VISUAL_ROUGH_CUT_GUIDANCE_PROTOCOL for v in supported_protocol_versions)
                     or len(set(supported_protocol_versions)) != len(supported_protocol_versions)):
                 raise WorkerClientError("INVALID_WORKER_PROTOCOL_VERSIONS")
             payload["supported_protocol_versions"] = sorted(supported_protocol_versions)

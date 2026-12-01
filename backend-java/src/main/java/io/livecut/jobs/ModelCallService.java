@@ -109,7 +109,7 @@ public class ModelCallService {
                 throw error(HttpStatus.CONFLICT, "MODEL_CONFIG_CONFLICT", "Clip review must match its immutable stage protocol");
             }
             String visualModel=clipRequest?jdbc.queryForObject("SELECT visual_model_id FROM clip_request WHERE id=?",String.class,active.stage().ownerId()):null;
-            if(visualStage!=(visualModel!=null)||visualStage!=(active.stage().requiredWorkerProtocol()==ClipVisualReview.PROTOCOL))
+            if(visualStage!=(visualModel!=null)||visualStage!=ClipVisualReview.supportsProtocol(active.stage().requiredWorkerProtocol()))
                 throw error(HttpStatus.CONFLICT,"MODEL_CONFIG_CONFLICT","Visual rough cut must match the immutable stage protocol");
             boolean independentReview = reviewer != null && reviewer.equals(request.modelId());
             if (visualCall?!request.modelId().equals(visualModel)
@@ -150,7 +150,7 @@ public class ModelCallService {
     private static boolean clipVisualOperation(StageRow stage,String key){
         if(!key.startsWith(ClipVisualReview.OPERATION_PREFIX))return false;
         if(!"CLIP_REQUEST".equals(stage.ownerType())||!ClipVisualReview.STAGE.equals(stage.stageType())
-                ||stage.requiredWorkerProtocol()!=ClipVisualReview.PROTOCOL||!key.matches("clip-vision-[a-f0-9]{64}"))
+                ||!ClipVisualReview.supportsProtocol(stage.requiredWorkerProtocol())||!key.matches("clip-vision-[a-f0-9]{64}"))
             throw error(HttpStatus.CONFLICT,"MODEL_KIND_CONFLICT","Visual rough-cut operations require their frozen stage and operation identity");
         return true;
     }

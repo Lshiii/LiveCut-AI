@@ -38,7 +38,7 @@ final class ClipOutputPolicy {
     }
 
     static int requiredProtocol(String policy, AnswerClipSource.Frozen answer) {
-        if (ClipVisualReview.POLICY.equals(policy)) return ClipVisualReview.PROTOCOL;
+        if (ClipVisualReview.POLICY.equals(policy)) return ClipVisualReview.GUIDANCE_PROTOCOL;
         if (WHOLE_VIDEO.equals(policy)) return ROUGH_CUT_PROTOCOL;
         return SINGLE_MONTAGE.equals(policy) ? MONTAGE_PROTOCOL : AnswerClipSource.requiredProtocol(answer);
     }

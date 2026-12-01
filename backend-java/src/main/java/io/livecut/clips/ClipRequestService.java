@@ -176,12 +176,21 @@ public class ClipRequestService {
         String policySuffix = outputPolicy == null ? "" : "\n" + outputPolicy;
         String topicSuffix = source.topicHints() == null ? "" : "\n" + sha(canonicalJson(source.topicHints()));
         String reviewSuffix = reviewer == null ? "" : "\n" + ClipIndependentReview.MODE + "\n" + reviewer;
-        String visualSuffix = visualModel == null ? "" : "\n" + visualModel;
         int protocol = reviewer == null ? ClipOutputPolicy.requiredProtocol(outputPolicy,answer) : ClipIndependentReview.PROTOCOL;
+        if(visualModel!=null&&resumedFrom!=null)protocol=visualResumeProtocol(resumedFrom);
+        String visualSuffix = visualModel == null ? "" : "\n" + visualModel
+                +(protocol==ClipVisualReview.GUIDANCE_PROTOCOL ? "\nvisual-guidance="+protocol : "");
         jdbc.update("INSERT INTO job_stage (id,job_id,owner_type,owner_id,stage_type,shard_key,status,input_hash,required_worker_protocol) VALUES (?,?,'CLIP_REQUEST',?,?,?,'READY',?,?)",
             stage,parent,id,ClipOutputPolicy.stageType(outputPolicy,answer),"clip-"+id,sha(fingerprint+"\n"+source.hash()+"\n"+source.transcriptHash()+"\n"+source.model()+"\n"+TextExecutionPolicy.serialize(fallbackModels)+(answerJson==null?"":"\n"+answerJson)+policySuffix+topicSuffix+reviewSuffix+visualSuffix),protocol);
         wakeups.ready(stage);
         return snapshot(lockOwner(id,parent));
+    }
+    private int visualResumeProtocol(String requestId){
+        var protocols=jdbc.queryForList("SELECT required_worker_protocol FROM job_stage WHERE owner_type='CLIP_REQUEST' AND owner_id=? AND stage_type=?",
+                Integer.class,requestId,ClipVisualReview.STAGE);
+        if(protocols.size()!=1||!ClipVisualReview.supportsProtocol(protocols.getFirst()))
+            throw conflict("CLIP_STAGE_UNAVAILABLE","Original visual rough-cut stage does not match its frozen protocol");
+        return protocols.getFirst();
     }
     public Snapshot save(String id,JsonNode input){
         fields(input,Set.of("base_revision","outputs"));long base=number(input,"base_revision");
@@ -224,7 +233,9 @@ public class ClipRequestService {
         String reviewer = (String)owner.get("review_model_id");
         String visualModel = (String)owner.get("visual_model_id");
         int protocol = reviewer == null ? ClipOutputPolicy.requiredProtocol(outputPolicy,answer) : ClipIndependentReview.PROTOCOL;
-        if(!expected.equals(stage.stageType())||stage.requiredWorkerProtocol()!=protocol||reviewer!=null&&answer!=null
+        boolean matchesProtocol=ClipVisualReview.POLICY.equals(outputPolicy)
+                ? ClipVisualReview.supportsProtocol(stage.requiredWorkerProtocol()) : stage.requiredWorkerProtocol()==protocol;
+        if(!expected.equals(stage.stageType())||!matchesProtocol||reviewer!=null&&answer!=null
                 ||ClipVisualReview.POLICY.equals(outputPolicy)!=(visualModel!=null)
                 ||visualModel!=null&&(!ClipIndependentReview.validModel(visualModel)||answer!=null||reviewer!=null))
             throw conflict("CLIP_STAGE_UNAVAILABLE","Clipping stage does not match its frozen policy and protocol");
