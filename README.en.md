@@ -1,0 +1,49 @@
+# LiveCut AI
+
+[简体中文](README.md) · [Try the demo](#try-the-demo) · [Use your own video](README.md#本地启动) · [Report a problem](https://github.com/Lshiii/LiveCut-AI/issues/new/choose)
+
+**Find the part of a long video you want to keep, check the quoted evidence, and export the cut.**
+
+LiveCut AI is a local workbench for lectures, interviews, and livestream recordings. Upload an MP4 or import a supported public link. Describe the clip you want, or start from a timestamped answer to a question about the video. Review the proposed intervals against the original footage before you confirm an export.
+
+![Work through a missed prerequisite, seek to its evidence at 15 seconds, and export the approved clip](docs/images/readme/43-evidence-review-demo.gif)
+
+The recording uses a synthetic caching lesson with scripted ASR and model responses. The workbench, video seeking, confirmation, and MP4 export are real. The current workbench interface is in Simplified Chinese.
+
+## What you can do
+
+| Task | How it works |
+| --- | --- |
+| Pull a specific explanation out of an hour-long recording | Describe what to keep or exclude. Review the candidate's source sentences and elapsed time. An optional second model can flag missing context. |
+| Find when something was said or shown | Search the original transcript or ask the video assistant. With a configured vision provider, the assistant can request selected frames and cite them at their actual timestamps. |
+| Finish the cut with a human in control | Keep or remove passages by sentence, audition joins, and adjust the cut points. Export MP4 and captions or hand off an editable OpenTimelineIO timeline. |
+| Diagnose a long-running job | Inspect processing status, model request limits, and recovery state. Saved drafts and export revisions stay tied to their source. |
+
+## Try the demo
+
+Install **PowerShell, JDK 21, Node.js 24.12+, Python 3.11, uv, FFmpeg/ffprobe,** and a running Docker Linux container engine. Run these commands from PowerShell.
+
+```powershell
+git clone https://github.com/Lshiii/LiveCut-AI.git
+cd LiveCut-AI
+$bundle = ./scripts/package-workbench.ps1
+uv sync --locked --python 3.11
+$jar = Join-Path $bundle.PackageDirectory 'livecut-workbench.jar'
+uv run --frozen --no-sync python scripts/demo-workbench.py --jar $jar
+```
+
+1. In **核对方案** (review plan), open **双模型有分歧** (model disagreement). Click the highlighted **00:15.000** sentence to inspect the missing prerequisite.
+2. Tick **改了前缀为什么会失效** (why changing the prefix invalidates the cache). Click **保存方案** (save), **确认所选目标** (confirm), then **生成独立 MP4** (export).
+3. Once the export finishes, find **下载 MP4** (download MP4) under **成片与字幕** (clips and captions).
+
+Add `--check` to verify the package and runtime dependencies without starting services. Add `--smoke` to confirm a sample plan, render it, and verify the resulting MP4 with FFmpeg. If MySQL 8 is available locally, pass `--mysql-bin` with the path to `mysqld` to start a temporary database instance. The demo runs on a loopback address and uses no model API keys.
+
+For your own footage, [configure the local workbench and providers](README.md#本地启动). Normal analysis uses an ASR provider and a configured text model. Vision and OCR are optional. Public single-video link import supports YouTube, Bilibili, and Douyin. Availability depends on the platform and network. [Import details and verification](docs/81-视频链接导入.md)
+
+## Implementation and verification
+
+- **Reviewable evidence.** A clip retains source intervals and transcript citations. The [offline clip evaluation](docs/85-剪辑候选离线对照评测.md) checks required sentences, excluded passages, and review gaps under the same source and planning setup.
+- **Real media workflow.** On a 59-minute lecture, a human trimmed two of the seven candidate sentences. The two resulting retained intervals totaled 77.273 seconds in the plan. The rendered MP4 measured 77.281 seconds. [Original verification notes](docs/83-逐句粗剪与可编辑时间线.md) · [Editing walkthrough](README.md#paper-edit)
+- **Recoverable stages.** Spring Boot stores job state, leases, revisions, and model budgets in MySQL. Python workers retrieve evidence and render with FFmpeg. Kafka notifications are optional, and the database is the authoritative stage state. [Task dispatch](docs/80-Kafka阶段通知与可靠调度.md) · [Capacity-aware claims](docs/86-容量感知阶段领取.md)
+
+[Contributing and local checks](CONTRIBUTING.md) · [Architecture and usage in Chinese](README.md#技术实现)

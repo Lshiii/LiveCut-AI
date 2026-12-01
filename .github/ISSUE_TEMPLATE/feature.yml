@@ -1,0 +1,31 @@
+name: 功能建议 / Feature request
+description: 描述一次真实的使用场景和希望改善的步骤。
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先在 [现有 Issues](https://github.com/Lshiii/LiveCut-AI/issues?q=is%3Aissue) 搜索。
+        可以用 [免模型密钥演示](https://github.com/Lshiii/LiveCut-AI#免模型密钥演示) 中的素材描述场景，请省略密钥、私人视频和含个人信息的截图。
+
+        Chinese and English suggestions are welcome. Please leave out credentials and private media.
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 使用场景 / Workflow
+      description: 你正在处理什么视频，想完成哪一步，现在遇到什么阻碍？
+      placeholder: 我经常整理技术分享，核对候选时需要……
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 期望结果 / Desired outcome
+      description: 希望工作台如何响应？如果有时间戳、证据回看或导出方面的要求，请举一个例子。
+    validations:
+      required: true
+  - type: textarea
+    id: workaround
+    attributes:
+      label: 当前做法 / Current workaround
+      description: 可选。你目前如何完成这一步，哪一部分最费时间？

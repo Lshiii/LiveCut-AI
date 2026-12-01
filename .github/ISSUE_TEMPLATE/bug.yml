@@ -1,0 +1,50 @@
+name: 问题报告 / Bug report
+description: 报告可复现的错误、画面问题或启动失败。
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先在 [现有 Issues](https://github.com/Lshiii/LiveCut-AI/issues?q=is%3Aissue) 搜索。
+        上传、回看和导出相关问题也可以尝试用 [免模型密钥演示](https://github.com/Lshiii/LiveCut-AI#免模型密钥演示) 复现。
+        这里的内容公开。请先移除 API 密钥、Cookie、签名链接、未公开的素材及日志里的个人信息。
+
+        Chinese and English reports are welcome. Issues are public, so remove credentials, signed URLs, private media and personal information.
+  - type: input
+    id: version
+    attributes:
+      label: 版本 / Version
+      description: 填写提交号（git rev-parse --short HEAD）、打包版本或下载页面。
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: 环境 / Environment
+      description: 写明操作系统、启动方式和相关版本。网页问题附浏览器版本，启动问题附缺少或报错的工具版本。
+      placeholder: Windows 11 · 本地工作台 · Chrome 版本
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤 / Steps to reproduce
+      description: 从打开哪个页面或执行哪条命令开始，按顺序列出最少的步骤。
+      placeholder: |
+        1. 打开免模型密钥演示
+        2. 进入核对方案
+        3. …
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 实际与预期 / Actual and expected behavior
+      description: 写出错误提示、当前表现和你预期的结果。偶发问题可注明出现频率。
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: 复现材料 / Reproduction details
+      description: 可选。贴脱敏后的几行日志、截图，或可公开分享的最小复现链接。视频问题可以只给时长、分辨率、编码和出错时间点。
