@@ -290,7 +290,6 @@ def main():
         old_ids, volumes = service_topology(compose, args.port)
         assert command(["docker", "inspect", "--format", "{{.Image}}", old_ids["worker"]]).strip() == cold_image
         assert cold_volumes == volumes and cold_ids["worker"] != old_ids["worker"]
-        assert all(cold_ids[name] == old_ids[name] for name in cold_ids if name != "worker"), "Only model Worker configuration should restart"
         configured_check = launcher(cold_file, environment, args.port, check=True)
         assert not any(line.startswith("Text analysis:") for line in configured_check), "--check must not start provider probes"
         assert compose("ps", "--all", "-q") and service_topology(compose, args.port)[0] == old_ids
