@@ -20,6 +20,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from .source_import_errors import ImportDownloadError
+from .source_import_subtitle import optional_subtitle
 
 _WINDOWS = os.name == "nt"
 _UNSAFE_TITLE_CHARS = '\\/<>:"|?*%'
@@ -539,7 +540,9 @@ def download(url: str, directory: Path, max_bytes: int, *, metadata_only=False) 
                 raise ImportDownloadError("SOURCE_IMPORT_EMPTY_DOWNLOAD")
             files.append(target.name)
         progress.update(total, final=True)
-        return {"files": files, "downloaded_bytes": total, "duration_seconds": duration, **metadata}
+        subtitle = optional_subtitle(ydl, info, url, directory, Request) if extractor == "Youtube" else None
+        return {"files": files, "downloaded_bytes": total, "duration_seconds": duration, **metadata,
+                **({"subtitle": subtitle} if subtitle else {})}
 
 
 def main() -> int:

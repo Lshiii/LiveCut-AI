@@ -1,9 +1,12 @@
 package io.livecut.sourceimports;
 
 import java.sql.Timestamp;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import io.livecut.jobs.JobException;
@@ -123,16 +126,23 @@ public class SourceImportService {
         return complete(value,input,null);
     }
     public Snapshot complete(String value,JsonNode input,String title){
+        return complete(value,input,title,null);
+    }
+    public Snapshot complete(String value,JsonNode input,String title,String subtitleHeader){
         fields(input,Set.of("attempt","run_token","sha256","size_bytes"));String id=uuid(value),hash=text(input,"sha256");Credential credential=credential(input);
         if(!hash.matches("[0-9a-f]{64}"))throw bad("INVALID_ARGUMENT");long size=number(input,"size_bytes",1,1L<<30);expire(id);
         String filename=SourceImportTitle.filename(title,"link-import-"+id+".mp4",hash);
-        var before=row(id,false);admitCompletion(before,credential,hash,size);
+        String subtitleFingerprint=SourceImportSubtitle.fingerprint(subtitleHeader);
+        var before=row(id,false);admitCompletion(before,credential,hash,size,subtitleFingerprint);
+        var subtitle=SourceImportSubtitle.parse(subtitleHeader);
+        byte[] subtitleBytes="COMPLETED".equals(before.get("status")) || subtitle==null ? null
+                : storage.readSubtitle(id,credential.attempt(),credential.token(),subtitle);
         for(int round=0;round<2;round++) {
           SourceImportStorage.Prepared prepared=null;
           try {
             prepared=storage.prepare(id,credential.attempt(),credential.token(),String.valueOf(before.get("reserved_video_id")),hash,size,((Number)before.get("max_bytes")).longValue());
             var ready=prepared;
-            Snapshot result=tx.execute(status->{var current=row(id,true);admitCompletion(current,credential,hash,size);
+            Snapshot result=tx.execute(status->{var current=row(id,true);admitCompletion(current,credential,hash,size,subtitleFingerprint);
                 // Another identical completion may have published during our copy.
                 // Release the row lock, discard our copy and hash its published target outside the lock.
                 if("COMPLETED".equals(current.get("status"))&&!ready.existing())return null;
@@ -141,18 +151,42 @@ public class SourceImportService {
                 var stored=videos.find(videoId);
                 if(stored.isEmpty())videos.insert(new VideoStorage.StoredVideo(videoId,filename,hash,"videos/"+videoId+".mp4",size));
                 else if(!stored.get().contentHash().equals(hash)||stored.get().sizeBytes()!=size||!stored.get().sourceKey().equals("videos/"+videoId+".mp4"))throw conflict("SOURCE_IMPORT_CONTENT_CHANGED");
-                if(!"COMPLETED".equals(current.get("status")))jdbc.update("UPDATE source_import SET status='COMPLETED',phase='COMPLETED',progress_percent=100,result_hash=?,result_size=?,error_code=NULL,lease_until=NULL,hard_deadline_at=NULL,updated_at=CURRENT_TIMESTAMP(6) WHERE id=?",hash,size,id);
+                if(!"COMPLETED".equals(current.get("status"))) {
+                    if(subtitleBytes!=null)jdbc.update("""
+                        INSERT INTO source_import_subtitle (import_id,video_id,video_sha256,format,language,sha256,size_bytes,subtitle_bytes)
+                        VALUES (?,?,?,?,?,?,?,?)
+                        """,id,videoId,hash,subtitle.format(),subtitle.language(),subtitle.sha256(),subtitle.sizeBytes(),subtitleBytes);
+                    jdbc.update("""
+                        UPDATE source_import SET status='COMPLETED',phase='COMPLETED',progress_percent=100,result_hash=?,result_size=?,
+                        result_subtitle_descriptor_hash=?,error_code=NULL,lease_until=NULL,hard_deadline_at=NULL,updated_at=CURRENT_TIMESTAMP(6) WHERE id=?
+                        """,hash,size,subtitleFingerprint,id);
+                }
                 return snapshot(row(id,false));});
             if(result!=null)return result;
           }finally{storage.discard(prepared);}
         }
         throw conflict("SOURCE_IMPORT_CONTENT_CHANGED");
     }
-    private void admitCompletion(Map<String,Object> row,Credential value,String hash,long size){
+    private void admitCompletion(Map<String,Object> row,Credential value,String hash,long size,String subtitleFingerprint){
         if(size>((Number)row.get("max_bytes")).longValue())throw bad("INVALID_ARGUMENT");
         if("COMPLETED".equals(row.get("status"))&&matches(row,value)){
-            if(!hash.equals(row.get("result_hash")) || ((Number)row.get("result_size")).longValue()!=size)throw conflict("SOURCE_IMPORT_RESULT_CONFLICT");
+            if(!hash.equals(row.get("result_hash")) || ((Number)row.get("result_size")).longValue()!=size
+                    || !Objects.equals(subtitleFingerprint,row.get("result_subtitle_descriptor_hash")))throw conflict("SOURCE_IMPORT_RESULT_CONFLICT");
         }else active(row,value);
+    }
+    Optional<ImportedSubtitle> importedSubtitle(String videoId, String videoSha256, boolean includeText) {
+        String payload = includeText ? "s.subtitle_bytes" : "NULL";
+        return jdbc.query("""
+            SELECT s.video_id,s.video_sha256,s.format,s.language,s.sha256,s.size_bytes,%s AS payload
+            FROM source_import_subtitle s JOIN source_import i ON i.id=s.import_id
+                AND i.status='COMPLETED' AND i.reserved_video_id=s.video_id AND i.result_hash=s.video_sha256
+            WHERE s.video_id=? AND s.video_sha256=?
+            """.formatted(payload), (row,index) -> {
+                var descriptor = new SubtitleDescriptor(row.getString("video_id"),row.getString("video_sha256"),
+                        row.getString("format"),row.getString("language"),row.getString("sha256"),row.getInt("size_bytes"));
+                byte[] bytes = row.getBytes("payload");
+                return new ImportedSubtitle(descriptor, bytes == null ? null : new String(bytes, StandardCharsets.UTF_8));
+            },videoId,videoSha256).stream().findFirst();
     }
     @Scheduled(fixedDelayString="${livecut.imports.scan-delay-ms:1000}")
     public void scheduledRecovery(){if(scanEnabled)recoverExpired();}

@@ -13,8 +13,9 @@ public class InternalSourceImportController {
     @PostMapping("/{id}/heartbeat") public SourceImportModels.Heartbeat heartbeat(@PathVariable String id,@RequestBody JsonNode input) { return service.heartbeat(id,input); }
     @PostMapping("/{id}/complete")
     public SourceImportModels.Snapshot complete(@PathVariable String id, @RequestBody JsonNode input,
-        @RequestHeader(name=SourceImportTitle.HEADER,required=false) String title) {
-        return service.complete(id,input,title);
+        @RequestHeader(name=SourceImportTitle.HEADER,required=false) String title,
+        @RequestHeader(name=SourceImportSubtitle.HEADER,required=false) String subtitle) {
+        return service.complete(id,input,title,subtitle);
     }
     @PostMapping("/{id}/fail") public SourceImportModels.Snapshot fail(@PathVariable String id,@RequestBody JsonNode input) { return service.fail(id,input); }
 }

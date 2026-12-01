@@ -20,6 +20,7 @@ import { DetailRecovery, isConnectionErrorCode } from './connectionRecovery'
 import { continuationForVideo, workbenchTasks, type TaskListScope } from './workbenchTasks'
 import { parseSrtAnalysisReceipt, readAnalysisSrt, srtAnalysisResponseMatches, srtAnalysisStorageKey, SRT_TRANSCRIPT_SOURCE,
   supportsSrtAnalysis, type AnalysisSrt, type SrtAnalysisReceipt } from './srtAnalysis'
+import { parseImportedSubtitle, readImportedSubtitle, type ImportedSubtitle } from './importedSubtitle'
 import './style.css'
 import './workbench.css'
 
@@ -48,12 +49,24 @@ const transcriptMode = ref<'asr' | 'srt'>('asr')
 const selectedSourceVideo = computed(() => videos.value.find(video => video.id === selectedVideoId.value))
 const selectedSrt = shallowRef<AnalysisSrt | null>(null), srtReceipt = shallowRef<SrtAnalysisReceipt | null>(null)
 const srtReading = ref(false), srtError = ref(''), absentSrtKey = ref('')
+const importedSubtitle = shallowRef<ImportedSubtitle | null>(null)
+const importedSubtitleRead = shallowRef<AbortController | null>(null), importedSubtitleFailed = ref(false)
 let srtReadVersion = 0
 const canReplaySrt = computed(() => !!srtReceipt.value && absentSrtKey.value === srtReceipt.value.key
   && selectedSrt.value?.sha256 === srtReceipt.value.subtitle_sha256 && !srtReading.value)
-watch([selectedVideoId, () => selectedSourceVideo.value?.content_hash], () => {
+watch(transcriptMode, () => {
+  if (!selectedSrt.value) cancelImportedSubtitleRead()
+}, { flush: 'sync' })
+watch([selectedVideoId, () => selectedSourceVideo.value?.content_hash], (_current, _previous, onCleanup) => {
   srtReadVersion++; selectedSrt.value = null; srtError.value = ''; srtReading.value = false; transcriptMode.value = 'asr'
   syncSrtReceipt()
+  cancelImportedSubtitleRead()
+  importedSubtitle.value = null; importedSubtitleFailed.value = false
+  const video = selectedSourceVideo.value
+  if (!video) return
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  void discoverImportedSubtitle(video, controller.signal)
 }, { flush: 'sync' })
 const recoveryBudget = ref(12)
 const pendingResumes = new Map<string, AnalysisResumeReceipt>()
@@ -126,6 +139,8 @@ function pickAsset(video: VideoAsset) {
 }
 const editorsDirty = computed(() => !!reviewEditor.value?.dirty || !!intentEditor.value?.dirty || !!agentEditor.value?.dirty || !!transcriptEditor.value?.dirty)
 const editorsPending = computed(() => !!reviewEditor.value?.pending || !!intentEditor.value?.pending || !!agentEditor.value?.pending || !!transcriptEditor.value?.pending)
+const canStageImportedSubtitle = computed(() => online.value && !pending.value && !selectedJob.value && activeTab.value === 'task'
+  && (!continuation.value || newRunSettings.value) && !editorsDirty.value && !editorsPending.value && !selectedSrt.value && !srtReceipt.value)
 const canResumeFromAsr = computed(() => analysisCanResume(selectedJob.value, editorsDirty.value, !!pending.value || editorsPending.value))
 const streamMode = ref<StreamMode>('idle')
 let timer: number | undefined, refreshing = false, stopped = false, selectionVersion = 0
@@ -504,7 +519,10 @@ function syncSrtReceipt() {
   let value: SrtAnalysisReceipt | null = null
   try { if (selectedSourceVideo.value) value = getSrtReceipt(selectedSourceVideo.value) } catch { /* The create action checks storage before a POST. */ }
   srtReceipt.value = value
-  if (value) transcriptMode.value = 'srt'
+  if (value) {
+    cancelImportedSubtitleRead()
+    transcriptMode.value = 'srt'
+  }
   if (value?.key !== absentSrtKey.value) absentSrtKey.value = ''
 }
 async function selectSrtFile(event: Event) {
@@ -512,6 +530,8 @@ async function selectSrtFile(event: Event) {
   input.value = ''
   if (!file || pending.value) return
   const version = ++srtReadVersion
+  cancelImportedSubtitleRead()
+  importedSubtitleFailed.value = false
   selectedSrt.value = null; srtReading.value = true; srtError.value = ''
   try {
     const value = await readAnalysisSrt(file)
@@ -522,6 +542,51 @@ async function selectSrtFile(event: Event) {
     if (!stopped && version === srtReadVersion) srtError.value = error instanceof Error ? error.message : '无法读取这份字幕。'
   } finally {
     if (!stopped && version === srtReadVersion) srtReading.value = false
+  }
+}
+async function discoverImportedSubtitle(video: VideoAsset, signal: AbortSignal) {
+  try {
+    const raw = await api<unknown>(`/api/videos/${encodeURIComponent(video.id)}/imported-subtitle`, { signal })
+    if (!signal.aborted && !stopped && selectedSourceVideo.value?.id === video.id
+      && selectedSourceVideo.value.content_hash === video.content_hash) importedSubtitle.value = parseImportedSubtitle(raw, video)
+  } catch { /* Imported subtitles are optional, including on earlier servers. */ }
+}
+function cancelImportedSubtitleRead() {
+  const controller = importedSubtitleRead.value
+  if (!controller) return
+  importedSubtitleRead.value = null
+  srtReading.value = false
+  controller.abort()
+}
+async function stageImportedSubtitle() {
+  const video = selectedSourceVideo.value, descriptor = importedSubtitle.value
+  if (!video || !descriptor || descriptor.video_id !== video.id || descriptor.video_sha256 !== video.content_hash
+    || !canStageImportedSubtitle.value || srtReading.value) return
+  syncSrtReceipt()
+  if (srtReceipt.value) return
+
+  const version = selectionVersion, readVersion = ++srtReadVersion, mode = transcriptMode.value
+  const controller = new AbortController()
+  importedSubtitleRead.value = controller
+  importedSubtitleFailed.value = false; srtReading.value = true; srtError.value = ''
+  const current = () => srtScopeCurrent(video, version) && srtReadVersion === readVersion
+    && importedSubtitleRead.value === controller && importedSubtitle.value === descriptor
+    && canStageImportedSubtitle.value && transcriptMode.value === mode
+  try {
+    const raw = await api<unknown>(`/api/videos/${encodeURIComponent(video.id)}/imported-subtitle/content`, { signal: controller.signal })
+    if (!current()) return
+    const subtitle = await readImportedSubtitle(raw, descriptor)
+    if (!current()) return
+    await withSrtReceiptLock(video, () => {
+      if (!current()) return
+      if (getSrtReceipt(video)) { syncSrtReceipt(); return }
+      selectedSrt.value = subtitle
+      transcriptMode.value = 'srt'
+    })
+  } catch {
+    if (current()) importedSubtitleFailed.value = true
+  } finally {
+    if (!stopped && importedSubtitleRead.value === controller) { importedSubtitleRead.value = null; srtReading.value = false }
   }
 }
 function srtScopeCurrent(video: VideoAsset, version: number) {
@@ -632,6 +697,7 @@ async function reconcileSrtJob(discard = false) {
 }
 async function createJob() {
   if (!selectedVideoId.value || pending.value) return
+  cancelImportedSubtitleRead()
   syncSrtReceipt()
   if (srtReceipt.value) { showError(new ApiError('JOB_SRT_RECEIPT_PENDING')); return }
   if (transcriptMode.value === 'srt') { await submitSrtJob(); return }
@@ -731,7 +797,7 @@ onMounted(async () => {
   if (!stopped && selectionVersion === initialVersion && id && /^[0-9a-f-]{36}$/i.test(id)) await loadDetail(id)
   if (!stopped) timer = window.setInterval(() => { if (!document.hidden) void refresh() }, 15000)
 })
-onUnmounted(() => { stopped = true; window.removeEventListener('storage', videoStorageChanged); compactQuery.removeEventListener('change', updateCompactLayout); detailRecovery.cancel(); selectionVersion++; window.clearInterval(timer); taskStream.dispose() })
+onUnmounted(() => { stopped = true; cancelImportedSubtitleRead(); window.removeEventListener('storage', videoStorageChanged); compactQuery.removeEventListener('change', updateCompactLayout); detailRecovery.cancel(); selectionVersion++; window.clearInterval(timer); taskStream.dispose() })
 </script>
 
 <template>
@@ -870,12 +936,18 @@ onUnmounted(() => { stopped = true; window.removeEventListener('storage', videoS
                   <label><input v-model="transcriptMode" type="radio" name="analysis-transcript-mode" value="asr">自动语音转写</label>
                   <label><input v-model="transcriptMode" type="radio" name="analysis-transcript-mode" value="srt">已有字幕</label>
                 </fieldset>
+                <div v-if="importedSubtitle && !selectedSrt && !srtReceipt" class="analysis-srt-file">
+                  <button type="button" class="secondary" :disabled="!canStageImportedSubtitle || srtReading" @click="stageImportedSubtitle">使用随链接导入的字幕</button>
+                  <p class="help">{{ importedSubtitle.language }} · {{ importedSubtitle.format.toUpperCase() }} · 使用后跳过语音转写。</p>
+                  <p v-if="importedSubtitleRead" class="help" role="status">正在核对随链接导入的字幕…</p>
+                  <p v-if="importedSubtitleFailed" class="help" role="alert">无法核对随链接导入的字幕，可以重试或选择本机字幕。</p>
+                </div>
                 <div v-if="transcriptMode === 'srt' || srtReceipt" class="analysis-srt-file">
                   <label class="field-label" for="analysis-srt-file">选择 SRT 或 WebVTT 字幕</label>
                   <input id="analysis-srt-file" :key="selectedVideoId" type="file" accept=".srt,.vtt,application/x-subrip,text/vtt"
                     :disabled="!!pending" aria-describedby="analysis-srt-help" @change="selectSrtFile">
                   <p id="analysis-srt-help" class="help">选择与原片时间对应的 UTF-8 字幕，最大 1 MiB。WebVTT 会在本机转为 SRT，分析用的字幕需按时间顺序排列且互不重叠。有音轨和无音轨的 MP4 都可以使用，ASR 调用为 0 次。</p>
-                  <p v-if="srtReading" class="help" role="status">正在读取字幕…</p>
+                  <p v-if="srtReading && !importedSubtitleRead" class="help" role="status">正在读取字幕…</p>
                   <p v-else-if="selectedSrt" class="help" role="status">已选 {{ selectedSrt.name }}</p>
                   <p v-if="srtError" class="help" role="alert">{{ srtError }}</p>
                 </div>

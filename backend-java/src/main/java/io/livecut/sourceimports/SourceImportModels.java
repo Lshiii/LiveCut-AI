@@ -22,4 +22,17 @@ public final class SourceImportModels {
     public record ClaimResponse(Claim claim) {}
     public record Heartbeat(@JsonProperty("lease_until") Instant leaseUntil,
         @JsonProperty("hard_deadline_at") Instant hardDeadlineAt) {}
+    public record SubtitleDescriptor(@JsonProperty("video_id") String videoId,
+        @JsonProperty("video_sha256") String videoSha256, String format, String language, String sha256,
+        @JsonProperty("size_bytes") int sizeBytes) {}
+    public record SubtitleLookup(SubtitleDescriptor subtitle) {}
+    public record SubtitleContent(@JsonProperty("video_id") String videoId,
+        @JsonProperty("video_sha256") String videoSha256, String format, String language, String sha256,
+        @JsonProperty("size_bytes") int sizeBytes, String text) {}
+    record ImportedSubtitle(SubtitleDescriptor descriptor, String text) {
+        SubtitleContent content() {
+            return new SubtitleContent(descriptor.videoId(), descriptor.videoSha256(), descriptor.format(),
+                    descriptor.language(), descriptor.sha256(), descriptor.sizeBytes(), text);
+        }
+    }
 }

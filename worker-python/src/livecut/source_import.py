@@ -20,6 +20,12 @@ from uuid import UUID, uuid4
 
 from .media import MediaError, _require_aligned_timeline, _run_process, probe_media
 from .source_import_download import ImportDownloadError, display_title, validate_url
+from .source_import_subtitle import (
+    MAX_SUBTITLE_BYTES,
+    SUBTITLE_FILE,
+    subtitle_descriptor,
+    verified_subtitle,
+)
 from .worker import _single_worker
 from .worker_client import WorkerClient, WorkerClientError
 
@@ -86,11 +92,11 @@ def _size(directory: Path):
     return size
 
 
-def _cleanup_temporary(directory):
+def _cleanup_temporary(directory, *, keep_subtitle=False):
     """Remove only this attempt's fixed temporary files, never source.mp4."""
     _safe(directory)
-    for name in ("stream-0.media", "stream-1.media", "normalized.mp4",
-                 "download-progress.json", "download-progress.tmp"):
+    names = ("stream-0.media", "stream-1.media", "normalized.mp4", "download-progress.json", "download-progress.tmp")
+    for name in names + (() if keep_subtitle else (SUBTITLE_FILE,)):
         target = directory / name
         if target.is_symlink() or target.is_file():
             target.unlink(missing_ok=True)
@@ -143,10 +149,18 @@ class SourceImportClient:
             raise SourceImportError("SOURCE_IMPORT_INVALID_JOURNAL")
         request_body = dict(body)
         title = request_body.pop("title", None) if action == "complete" else None
+        subtitle = request_body.pop("subtitle", None) if action == "complete" else None
         headers = {}
         if title is not None:
             encoded = base64.urlsafe_b64encode(title.encode("utf-8")).decode("ascii").rstrip("=")
             headers["X-LiveCut-Source-Title"] = encoded
+        if subtitle is not None:
+            try:
+                checked = subtitle_descriptor(subtitle)
+            except ValueError:
+                raise SourceImportError("SOURCE_IMPORT_INVALID_JOURNAL") from None
+            headers["X-LiveCut-Source-Subtitle"] = ";".join(str(checked[key]) for key in
+                ("format", "language", "sha256", "size_bytes"))
         value = self.client._request("POST", f"/internal/source-imports/{import_id}/{action}",
                                      json=request_body, headers=headers)
         if action != "heartbeat":
@@ -183,8 +197,12 @@ class ImportGuard:
         if now >= self.claim.lease_until:
             raise SourceImportError("SOURCE_IMPORT_LEASE_EXPIRED")
         # Download input <= max_bytes and normalized output <= max_bytes.
-        # The small extra allowance covers two bounded receipts, never media.
-        if _size(self.directory) > self.claim.max_bytes * 2 + 256 * 1024:
+        size = _size(self.directory)
+        subtitle = self.directory / SUBTITLE_FILE
+        subtitle_size = subtitle.stat().st_size if subtitle.is_file() else 0
+        # Only actual bounded sidecar bytes get extra space; old media limits stay exact.
+        allowance = subtitle_size if 0 <= subtitle_size <= MAX_SUBTITLE_BYTES else 0
+        if size > self.claim.max_bytes * 2 + 256 * 1024 + allowance:
             raise SourceImportError("SOURCE_IMPORT_STAGING_LIMIT")
         if now >= self.next_heartbeat:
             body = {**self.claim.identity(), "phase": self.phase, "progress_percent": None,
@@ -299,6 +317,13 @@ def normalize_download(result, claim, directory, guard, *, ffmpeg_path="ffmpeg",
         raise SourceImportError("SOURCE_IMPORT_AUDIO_REQUIRED")
     if abs(info.duration_ms - timing["duration"] * 1000) > 500:
         raise SourceImportError("SOURCE_IMPORT_DURATION_MISMATCH")
+    subtitle = None
+    if timing.get("subtitle_timeline") and validate_url(claim.url) == "Youtube" and "subtitle" in result:
+        try:
+            _safe(directory / SUBTITLE_FILE)
+            subtitle = verified_subtitle(result["subtitle"], directory)
+        except (ValueError, OSError, SourceImportError):
+            pass
     digest = hashlib.sha256()
     with temporary.open("rb") as source:
         for chunk in iter(lambda: source.read(1024 * 1024), b""):
@@ -310,11 +335,13 @@ def normalize_download(result, claim, directory, guard, *, ffmpeg_path="ffmpeg",
     # Keep only the validated atomic final file plus small local receipts.
     for file in inputs:
         file.unlink()
-    return {**claim.identity(), "sha256": digest.hexdigest(), "size_bytes": size}
+    return {**claim.identity(), "sha256": digest.hexdigest(), "size_bytes": size,
+            **({"subtitle": subtitle} if subtitle else {})}
 
 
 def _input_timing(inputs, claim, guard, ffprobe_path):
     streams = []
+    subtitle_timeline = True
     for source in inputs:
         response = _run_process([str(ffprobe_path), "-v", "error", "-protocol_whitelist", "file",
             "-format_whitelist", "mov,matroska,webm,mpegts,aac,mp3,flv", "-show_format", "-show_streams",
@@ -322,6 +349,11 @@ def _input_timing(inputs, claim, guard, ffprobe_path):
             failure_code="SOURCE_IMPORT_PROBE_FAILED", guard=guard.check)
         try:
             value = json.loads(response.stdout)
+            try:
+                format_start = float(value["format"].get("start_time", "nan"))
+            except (ValueError, TypeError):
+                format_start = math.nan
+            subtitle_timeline &= math.isfinite(format_start) and abs(format_start) <= 0.000001
             for stream in value["streams"]:
                 if stream.get("codec_type") not in {"video", "audio"}:
                     continue
@@ -346,7 +378,9 @@ def _input_timing(inputs, claim, guard, ffprobe_path):
     duration = max(videos[0][1] - origin + videos[0][2], audios[0][1] - origin + audios[0][2])
     if duration > 14400:
         raise SourceImportError("SOURCE_IMPORT_DURATION_LIMIT")
-    return {"duration": duration, "video_delay": videos[0][1] - origin, "origin": origin}
+    subtitle_timeline &= all(abs(stream[1]) <= 0.000001 for stream in streams)
+    return {"duration": duration, "video_delay": videos[0][1] - origin, "origin": origin,
+            "subtitle_timeline": subtitle_timeline}
 
 
 class SourceImportWorker:
@@ -382,6 +416,12 @@ class SourceImportWorker:
             if not isinstance(body["title"], str) or display_title(body["title"]) != body["title"]:
                 raise SourceImportError("SOURCE_IMPORT_INVALID_JOURNAL")
             fields.add("title")
+        if complete and "subtitle" in body:
+            try:
+                subtitle_descriptor(body["subtitle"])
+            except ValueError:
+                raise SourceImportError("SOURCE_IMPORT_INVALID_JOURNAL") from None
+            fields.add("subtitle")
         if set(body) != fields or type(body["attempt"]) is not int or not 1 <= body["attempt"] <= 3:
             raise SourceImportError("SOURCE_IMPORT_INVALID_JOURNAL")
         _uuid(body["run_token"])
@@ -398,6 +438,8 @@ class SourceImportWorker:
             response = self.client.callback(value["id"], value["action"], value["body"])
         except WorkerClientError as error:
             if error.code in {"STALE_IMPORT_ATTEMPT", "SOURCE_IMPORT_NOT_FOUND"}:
+                directory = self.storage_root / "imports" / value["id"] / "attempts" / str(body["attempt"]) / body["run_token"]
+                _cleanup_temporary(directory)
                 path.replace(self.journal_dir / f"stale-callback-{uuid4()}.json")
                 return "stale_callback"
             raise
@@ -433,12 +475,14 @@ class SourceImportWorker:
             _safe(directory)
             directory.mkdir(parents=True, exist_ok=True)
             guard = ImportGuard(self.client, claim, directory, clock=self.clock, cancelled=lambda: self.stopped)
+            keep_subtitle = False
             try:
                 guard.check()
                 result = self.downloader(claim, directory, guard)
                 body = self.normalizer(result, claim, directory, guard)
                 if title := display_title(result.get("title")):
                     body = {**body, "title": title}
+                keep_subtitle = "subtitle" in body
                 action = "complete"
             except WorkerClientError as error:
                 # Cancellation/lease fencing and uncertain heartbeat responses
@@ -454,7 +498,7 @@ class SourceImportWorker:
                 # Child and FFmpeg are already stopped before this runs, even
                 # for KeyboardInterrupt, stale ownership or control-plane loss.
                 # Unknown complete callbacks keep the validated final MP4.
-                _cleanup_temporary(directory)
+                _cleanup_temporary(directory, keep_subtitle=keep_subtitle)
             callback = {"id": claim.id, "action": action, "body": body,
                         "lease_until": claim.lease_until, "hard_deadline_at": claim.hard_deadline_at}
             _atomic(self.journal_dir / "pending-callback.json", callback)

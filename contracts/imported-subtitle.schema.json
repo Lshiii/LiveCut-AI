@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "An optional subtitle accompanying an imported video",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": ["subtitle"],
+      "properties": {
+        "subtitle": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/descriptor", "unevaluatedProperties": false}]}
+      },
+      "additionalProperties": false
+    },
+    {
+      "allOf": [
+        {"$ref": "#/$defs/descriptor"},
+        {"required": ["text"], "properties": {"text": {"type": "string", "minLength": 1, "maxLength": 1048576}}}
+      ],
+      "unevaluatedProperties": false
+    }
+  ],
+  "$defs": {
+    "descriptor": {
+      "type": "object",
+      "required": ["video_id", "video_sha256", "format", "language", "sha256", "size_bytes"],
+      "properties": {
+        "video_id": {"type": "string", "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"},
+        "video_sha256": {"$ref": "#/$defs/sha256"},
+        "format": {"enum": ["srt", "vtt"]},
+        "language": {"type": "string", "minLength": 2, "maxLength": 35, "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"},
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "size_bytes": {"type": "integer", "minimum": 1, "maximum": 1048576}
+      }
+    },
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+  }
+}

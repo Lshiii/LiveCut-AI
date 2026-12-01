@@ -46,6 +46,18 @@ public class SourceImportStorage {
             if(temporary!=null && !keep)try{Files.deleteIfExists(temporary);}catch(IOException ignored){}
         }
     }
+    byte[] readSubtitle(String id, int attempt, String token, SourceImportSubtitle descriptor) {
+        try {
+            Path source = checked(root.resolve("imports/" + id + "/attempts/" + attempt + "/" + token + "/source.subtitle"));
+            if (Files.size(source) != descriptor.sizeBytes()) return null;
+            try (InputStream input = Files.newInputStream(source, LinkOption.NOFOLLOW_LINKS)) {
+                byte[] content = input.readNBytes(descriptor.sizeBytes() + 1);
+                return descriptor.verifies(content) ? content : null;
+            }
+        } catch (IOException | JobException invalidAttachment) {
+            return null;
+        }
+    }
     public void publish(Prepared prepared) {
         try {
             Path candidate=checked(prepared.candidate());

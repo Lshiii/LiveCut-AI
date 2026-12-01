@@ -16,6 +16,8 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.http.converter.autoconfigure.HttpMessageConvertersAutoConfiguration;
 import org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration;
 import org.springframework.boot.webmvc.autoconfigure.WebMvcAutoConfiguration;
@@ -43,7 +45,8 @@ class SourceImportIntegrationTests {
     private final List<String> owned=new ArrayList<>(),workers=new ArrayList<>();
     @org.springframework.boot.test.context.TestConfiguration(proxyBeanMethods=false)
     @Import({WebMvcAutoConfiguration.class,JacksonAutoConfiguration.class,HttpMessageConvertersAutoConfiguration.class,
-        ApiErrorHandler.class,SourceImportController.class,InternalSourceImportController.class,VideoController.class})
+        ApiErrorHandler.class,SourceImportController.class,InternalSourceImportController.class,VideoController.class,
+        SourceImportSubtitleController.class})
     static class WebOnly {
         @Bean InternalWorkerAuthFilter auth(ObjectMapper json){return new InternalWorkerAuthFilter(KEY,json);}
     }
@@ -168,6 +171,7 @@ class SourceImportIntegrationTests {
         var asset=request(get("/api/videos/"+video),null,200);
         assertEquals(video,asset.path("id").asText());
         assertEquals("link-import-"+task.id()+".mp4",asset.path("original_filename").asText());
+        assertEquals(node(Collections.singletonMap("subtitle",null)),request(get("/api/videos/"+video+"/imported-subtitle"),null,200));
         var different=new HashMap<>(input);different.put("sha256","0".repeat(64));
         assertCode("SOURCE_IMPORT_RESULT_CONFLICT",()->service.complete(task.id(),node(different)));
     }
@@ -191,6 +195,60 @@ class SourceImportIntegrationTests {
         assertEquals(receipt,request(post(endpoint).header("X-Worker-Key",KEY),input,200));
         assertEquals(receipt,request(post(endpoint).header("X-Worker-Key",KEY).header(header,"QmFk"),input,200));
         assertEquals(asset,request(get("/api/videos/"+video),null,200));
+    }
+    @ParameterizedTest @ValueSource(strings={"srt","vtt"})
+    void publishesExactSubtitleBytesWithVideoAndReplaysAfterStagingCleanup(String format) throws Exception {
+        var task=create();var lease=claim(worker(),"subtitle");byte[] bytes=mp4();
+        Path staged=source(lease,bytes).resolveSibling("source.subtitle");
+        String text=format.equals("srt") ? "\uFEFF1\r\n00:00:00,095 --> 00:00:01,055\r\n第一句 🌱\r\n"
+            : "WEBVTT\nKind: captions\nLanguage: zh-hans\n\n00:00.095 --> 00:01.055 align:start\n第一句 🌱\n";
+        byte[] content=text.getBytes(StandardCharsets.UTF_8);
+        Files.write(staged,content);
+        var input=completion(lease,bytes);
+        String endpoint="/internal/source-imports/"+task.id()+"/complete";
+        String descriptor=subtitleHeader(format,content);
+        var response=request(post(endpoint).header("X-Worker-Key",KEY).header(SourceImportSubtitle.HEADER,descriptor),input,200);
+        assertEquals("COMPLETED",response.path("status").asText());
+        assertFalse(response.has("subtitle"));
+        String video=response.path("video_id").asText(), path="/api/videos/"+video+"/imported-subtitle";
+        var metadata=Map.of("video_id",video,"video_sha256",hash(bytes),"format",format,"language","zh-hans", "sha256",hash(content),"size_bytes",content.length);
+        assertEquals(node(Map.of("subtitle",metadata)),request(get(path),null,200));
+        var payload=new HashMap<String,Object>(metadata);payload.put("text",text);
+        assertEquals(node(payload),request(get(path+"/content"),null,200));
+        Files.delete(staged);
+        assertEquals(response,request(post(endpoint).header("X-Worker-Key",KEY).header(SourceImportSubtitle.HEADER,descriptor),input,200));
+        error(post(endpoint).header("X-Worker-Key",KEY),input,409,"SOURCE_IMPORT_RESULT_CONFLICT");
+        error(post(endpoint).header("X-Worker-Key",KEY).header(SourceImportSubtitle.HEADER,descriptor.replace("zh-hans","en")),input,409,"SOURCE_IMPORT_RESULT_CONFLICT");
+        jdbc.update("UPDATE video_asset SET content_hash=? WHERE id=?","0".repeat(64),video);
+        assertEquals(node(Collections.singletonMap("subtitle",null)),request(get(path),null,200));
+        error(get(path+"/content"),null,404,"SOURCE_IMPORT_SUBTITLE_NOT_FOUND");
+    }
+    @ParameterizedTest @ValueSource(strings={"missing","digest","utf8","content","descriptor"})
+    void rejectedOptionalSubtitleStillCompletesVideoAndCannotAttachOnReplay(String defect) throws Exception {
+        var task=create();var lease=claim(worker(),"optional-subtitle");byte[] bytes=mp4();
+        Path staged=source(lease,bytes).resolveSibling("source.subtitle");
+        byte[] good="1\n00:00:00,000 --> 00:00:01,000\nhello\n".getBytes(StandardCharsets.UTF_8);
+        byte[] content=switch(defect) {
+            case "utf8" -> new byte[]{(byte)0xc3, (byte)0x28};
+            case "content" -> "not a caption".getBytes(StandardCharsets.UTF_8);
+            default -> good;
+        };
+        String descriptor=switch(defect) {
+            case "descriptor" -> subtitleHeader("srt",content).replace("zh-hans","ZH-hans");
+            case "digest" -> subtitleHeader("srt",content).replace(hash(content),"0".repeat(64));
+            default -> subtitleHeader("srt",content);
+        };
+        if(!defect.equals("missing")) Files.write(staged,content);
+        var input=completion(lease,bytes);
+        String endpoint="/internal/source-imports/"+task.id()+"/complete";
+        var response=request(post(endpoint).header("X-Worker-Key",KEY).header(SourceImportSubtitle.HEADER,descriptor),input,200);
+        assertEquals("COMPLETED",response.path("status").asText());
+        String video=response.path("video_id").asText(), path="/api/videos/"+video+"/imported-subtitle";
+        assertEquals(node(Collections.singletonMap("subtitle",null)),request(get(path),null,200));
+        assertArrayEquals(bytes,Files.readAllBytes(temporary.resolve("videos/"+video+".mp4")));
+        Files.write(staged,good);
+        assertEquals(response,request(post(endpoint).header("X-Worker-Key",KEY).header(SourceImportSubtitle.HEADER,descriptor),input,200));
+        error(get(path+"/content"),null,404,"SOURCE_IMPORT_SUBTITLE_NOT_FOUND");
     }
     @Test void badHashOrHeaderNeverRegistersAVideoAndCleansItsOwnTemporary() throws Exception {
         var task=create();var lease=claim(worker(),"bad");byte[] bytes=mp4();source(lease,bytes);
@@ -248,5 +306,6 @@ class SourceImportIntegrationTests {
     private void error(MockHttpServletRequestBuilder request,Object body,int status,String code)throws Exception{assertEquals(code,request(request,body,status).path("error_code").asText());}
     private static void assertCode(String code,org.junit.jupiter.api.function.Executable action){assertEquals(code,assertThrows(JobException.class,action).getCode());}
     private static String hash(byte[] value){try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value));}catch(Exception impossible){throw new IllegalStateException(impossible);}}
+    private static String subtitleHeader(String format,byte[] content){return format+";zh-hans;"+hash(content)+";"+content.length;}
     private static byte[] mp4(){return ByteBuffer.allocate(48).putInt(32).put("ftyp".getBytes(StandardCharsets.US_ASCII)).put("isom".getBytes(StandardCharsets.US_ASCII)).putInt(512).put("isomiso2avc1mp41".getBytes(StandardCharsets.US_ASCII)).putInt(16).put("free".getBytes(StandardCharsets.US_ASCII)).putLong(123456789).array();}
 }
