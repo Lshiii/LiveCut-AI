@@ -1,10 +1,10 @@
 # LiveCut AI
 
-[**在线试剪**](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short) · [真实案例](https://lshiii.github.io/LiveCut-AI/start.html#case-study) · [剪自己的视频](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN) · [Docker 演示](#用-docker-启动) · [English](README.en.md)
+[**在线试剪**](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short) · [真实画面对照](https://lshiii.github.io/LiveCut-AI/start.html#visual-comparison) · [剪自己的视频](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN) · [Docker 演示](#用-docker-启动) · [English](README.en.md)
 
 **用一句话从长视频找片段，沿原句核对剪辑理由，再导出成片。**
 
-在一条 **2 小时 3 分钟**的 CS50 课程中，要求只保留第二轮浏览器缩放演示。粗剪用两次文字请求定位、一次视觉请求核对四张截图。人工确认后导出的 **4.458 秒**样片包含红→蓝→红两次变化。 [回看误选与最终保留的原片区间](https://lshiii.github.io/LiveCut-AI/start.html#case-study)
+在一条 **2 小时 3 分钟**的 CS50 课程中，Agent 在指定演示时段内用两次文字请求定位候选，再用**一次视觉请求**看四张截图。它确认首选的网页由红变蓝，备选只显示红色网页和代码里的 `blue` 设置。人工确认后导出 **12.917 秒**样片。 [并排回看两个原片区间](https://lshiii.github.io/LiveCut-AI/start.html#visual-comparison) · [另一个重复演示案例](https://lshiii.github.io/LiveCut-AI/start.html#case-study)
 
 **先试一遍**。点击 **13.500 秒**的引用回看原片，保留漏掉的条件，成片就会从 **9 秒**变为 **14 秒**。点 **生成 MP4** 下载自己的剪辑结果。[进入在线试剪](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short)
 

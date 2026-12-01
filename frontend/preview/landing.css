@@ -99,6 +99,17 @@ h3 { font-size: 1.3rem; }
 .button-secondary { border-color: #7e9b8a; color: #edf6ef; }
 .button-secondary:hover { border-color: var(--mint); background: #1c3126; }
 .hero-note { margin-top: 1rem; max-width: 30rem; color: var(--muted); }
+a.hero-proof-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  margin-top: .2rem;
+  color: var(--mint);
+  font-size: .9375rem;
+  font-weight: 650;
+  text-underline-offset: .22em;
+}
+.hero-proof-link:hover { color: #ecffed; }
 .sample-view {
   overflow: hidden;
   border: 1px solid #587767;
@@ -217,6 +228,104 @@ h3 { font-size: 1.3rem; }
   font-variant-numeric: tabular-nums;
 }
 
+.comparison-proof { border-bottom: 0; }
+.comparison-layout {
+  display: grid;
+  gap: clamp(1rem, 2.5vw, 1.75rem);
+  padding-block: clamp(2.75rem, 5vw, 4.5rem);
+}
+.comparison-intro h2 { max-width: 54rem; }
+.comparison-budget {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin: 1.15rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.comparison-budget li {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: .15rem .5rem;
+  padding: .35rem .7rem;
+  border: 1px solid var(--line);
+  border-radius: .35rem;
+  background: #101b17;
+  color: var(--muted);
+  font-size: .9375rem;
+}
+.comparison-budget strong { color: var(--mint); font-variant-numeric: tabular-nums; }
+.comparison-candidates {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(.75rem, 2vw, 1.25rem);
+}
+.comparison-candidate {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: clamp(.8rem, 1.5vw, 1.2rem);
+  border: 1px solid var(--line);
+  border-radius: .65rem;
+  background: #101b17;
+}
+.comparison-candidate[data-verdict="supported"] { border-color: #668d75; }
+.comparison-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .3rem .75rem;
+}
+.comparison-verdict {
+  padding: .15rem .55rem;
+  border: 1px solid #4e785d;
+  border-radius: .3rem;
+  background: #1b3929;
+  color: var(--mint);
+  font-size: .875rem;
+  font-weight: 650;
+}
+.comparison-candidate[data-verdict="mismatch"] .comparison-verdict {
+  border-color: #785a4c;
+  background: #342820;
+  color: #ffd2ba;
+}
+.comparison-candidate > .timecode {
+  margin: .4rem 0 .7rem;
+  color: var(--muted);
+  font-size: .875rem;
+  overflow-wrap: anywhere;
+}
+.comparison-media { margin: 0; overflow: hidden; }
+.comparison-media .comparison-poster-note {
+  display: block;
+  padding: .4rem .65rem;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: .8125rem;
+  overflow-wrap: anywhere;
+}
+.comparison-media .comparison-poster-note .timecode { color: inherit; font-size: inherit; }
+.comparison-candidate .case-frames {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: .75rem;
+}
+.comparison-candidate .case-frames b { line-height: 1.35; overflow-wrap: anywhere; }
+.comparison-reason { margin: .8rem 0 .15rem; color: var(--muted); }
+.comparison-candidate > .text-link {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  min-height: 2.75rem;
+  margin-top: auto;
+  padding-top: .2rem;
+}
+.comparison-footnote { max-width: 58rem; color: var(--muted); font-size: .9375rem; }
+.comparison-footnote a { color: var(--mint); text-underline-offset: .22em; }
+.comparison-footnote a:hover { color: #ecffed; }
+
 .get-started { padding-block: clamp(2.75rem, 5vw, 4.5rem); }
 .run-options {
   display: grid;
@@ -246,6 +355,10 @@ h3 { font-size: 1.3rem; }
   .proof-result { max-width: 39rem; }
 }
 
+@media (max-width: 42rem) {
+  .comparison-candidates { grid-template-columns: minmax(0, 1fr); }
+}
+
 @media (max-width: 32rem) {
   .page-width { width: calc(100% - 2rem); }
   .header-links { gap: .2rem .75rem; }
@@ -253,4 +366,5 @@ h3 { font-size: 1.3rem; }
   .hero-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
   .sample-view figcaption { padding: .52rem .75rem; }
   .proof-times div { align-items: center; }
+  .comparison-intro h2:lang(zh-CN) { font-size: clamp(1.35rem, 6.2vw, 1.8rem); }
 }

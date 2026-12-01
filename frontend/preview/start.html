@@ -30,7 +30,7 @@
     <header class="site-header page-width">
       <span class="wordmark"><span class="brand-mark" aria-hidden="true">L</span>LiveCut AI</span>
       <nav class="header-links" aria-label="项目导航">
-        <a href="#case-study">实测记录</a>
+        <a href="#visual-comparison">实测记录</a>
         <a href="https://github.com/Lshiii/LiveCut-AI">GitHub</a>
         <a class="language-link" href="./start.en.html" lang="en" hreflang="en">English</a>
       </nav>
@@ -46,11 +46,62 @@
             <a class="button button-secondary" href="./local.html?lang=zh-CN">手动剪本机视频</a>
           </div>
           <p class="hero-note">在线试剪使用固定候选和合成素材。补回漏掉的一句话，自己生成一段 14 秒 MP4。</p>
+          <a class="hero-proof-link text-link" href="#visual-comparison">回看真实画面对照</a>
         </div>
         <figure class="sample-view">
           <img src="./social-preview.jpg" width="1200" height="630" alt="在线试剪截图。左侧指出漏掉的前置条件，中间回看原片，右侧勾选原句。" fetchpriority="high" />
           <figcaption><span class="timecode">00:13.500</span><span>在线试剪 · 点击引用回到原片</span></figcaption>
         </figure>
+      </section>
+
+      <section class="proof comparison-proof" id="visual-comparison" aria-labelledby="comparison-title">
+        <div class="page-width comparison-layout">
+          <div class="proof-context comparison-intro">
+            <h2 id="comparison-title">哪一段真的显示了蓝色网页？</h2>
+            <p class="example-request">在 CS50 课程的 01:29:35–01:30:00 内对照两段，只剪出实际显示蓝色网页的一段。</p>
+            <p>实测复用这条两小时课程的官方字幕和九个预先整理的章节。两次文字请求定位候选，视觉模型在一次请求中分别核对每段的两张截图。下方可回看两个原片区间。</p>
+            <ul class="comparison-budget" aria-label="本次实测的模型请求和取帧数量">
+              <li><span>文字请求</span><strong>2 次</strong></li>
+              <li><span>视觉请求</span><strong>1 次</strong></li>
+              <li><span>原片截图</span><strong>4 张</strong></li>
+            </ul>
+          </div>
+          <div class="comparison-candidates">
+            <article class="comparison-candidate" data-verdict="supported" aria-labelledby="comparison-primary-title">
+              <div class="comparison-heading"><h3 id="comparison-primary-title">首选候选</h3><span class="comparison-verdict">画面支持</span></div>
+              <p class="timecode">01:29:35.800–01:29:48.700</p>
+              <figure class="case-media comparison-media">
+                <video controls preload="none" playsinline width="640" height="360" poster="./visual-proof/blue-page.jpg" aria-labelledby="comparison-primary-title" aria-describedby="comparison-primary-poster">
+                  <source src="https://cdn.cs50.net/web/2020/spring/lectures/0/lecture0-360p.mp4#t=5375.8,5388.7" type="video/mp4" />
+                </video>
+                <figcaption id="comparison-primary-poster" class="comparison-poster-note">预览截图 <span class="timecode">01:29:45.333</span></figcaption>
+              </figure>
+              <ol class="case-frames" aria-label="首选候选送检截图时间">
+                <li><b class="case-frame-red">红色网页</b><span class="timecode">01:29:44.833</span></li>
+                <li><b class="case-frame-blue">蓝色网页</b><span class="timecode">01:29:45.333</span></li>
+              </ol>
+              <p class="comparison-reason">浏览器窗口变窄，网页背景由红变蓝。</p>
+              <a class="text-link" href="https://video.cs50.io/zFZrkCIc2Oc?screen=HbCJtscq-U8&amp;start=5375.8&amp;end=5388.7">在 CS50 播放器回看首选</a>
+            </article>
+            <article class="comparison-candidate" data-verdict="mismatch" aria-labelledby="comparison-alternative-title">
+              <div class="comparison-heading"><h3 id="comparison-alternative-title">备选候选</h3><span class="comparison-verdict">画面不符</span></div>
+              <p class="timecode">01:29:56.120–01:29:59.680</p>
+              <figure class="case-media comparison-media">
+                <video controls preload="none" playsinline width="640" height="360" poster="./visual-proof/editor.jpg" aria-labelledby="comparison-alternative-title" aria-describedby="comparison-alternative-poster">
+                  <source src="https://cdn.cs50.net/web/2020/spring/lectures/0/lecture0-360p.mp4#t=5396.12,5399.68" type="video/mp4" />
+                </video>
+                <figcaption id="comparison-alternative-poster" class="comparison-poster-note">预览截图 <span class="timecode">01:29:56.625</span></figcaption>
+              </figure>
+              <ol class="case-frames" aria-label="备选候选送检截图时间">
+                <li><b class="case-frame-red">红色网页</b><span class="timecode">01:29:56.125</span></li>
+                <li><b>编辑器</b><span class="timecode">01:29:56.625</span></li>
+              </ol>
+              <p class="comparison-reason">截图只看到红色网页和编辑器里的 <code>blue</code> 配置。</p>
+              <a class="text-link" href="https://video.cs50.io/zFZrkCIc2Oc?screen=HbCJtscq-U8&amp;start=5396.12&amp;end=5399.68">在 CS50 播放器回看备选</a>
+            </article>
+          </div>
+          <p class="comparison-footnote">人工确认后导出 <strong>12.917 秒</strong> MP4，完整解码通过。<a href="https://github.com/Lshiii/LiveCut-AI/blob/main/docs/37-按需求检索与剪辑方案.md#按需核验画面">查看实测方法</a></p>
+        </div>
       </section>
 
       <section class="proof" id="case-study" aria-labelledby="proof-title">
@@ -112,7 +163,8 @@
 
     <footer class="site-footer page-width">
       <a href="https://github.com/Lshiii/LiveCut-AI">源代码与文档</a>
-      <a href="https://cs50.harvard.edu/web/weeks/0/">CS50 课程与字幕</a>
+      <a href="https://cs50.harvard.edu/web/weeks/0/">原片、字幕与截图来源 · Brian Yu，CS50 Web</a>
+      <a href="https://cs50.harvard.edu/web/license/">课程及截图许可 · CC BY-NC-SA 4.0</a>
     </footer>
   </body>
 </html>

@@ -1,10 +1,10 @@
 # LiveCut AI
 
-[**Try in your browser**](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [See a real case](https://lshiii.github.io/LiveCut-AI/start.en.html#case-study) · [Edit your own video](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) · [Docker demo](#run-with-docker) · [简体中文](README.md)
+[**Try in your browser**](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [See a real vision comparison](https://lshiii.github.io/LiveCut-AI/start.en.html#visual-comparison) · [Edit your own video](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) · [Docker demo](#run-with-docker) · [简体中文](README.md)
 
 **Find the part of a long video you want to keep, check the quoted evidence, and export the cut.**
 
-Given a **2-hour, 3-minute** CS50 lecture, we asked LiveCut to keep only the second browser resize demo. Rough-cut planning used two text requests and checked four screenshots in one vision request. After human confirmation, the **4.458-second** export showed the background change from red to blue and back. [Compare the earlier pick with the retained source interval](https://lshiii.github.io/LiveCut-AI/start.en.html#case-study)
+We asked LiveCut to find the actual blue webpage in a specified demo from a **2-hour, 3-minute** CS50 lecture. Two text requests located candidates, and **one vision request** compared four screenshots. It confirmed that the primary clip showed the page turn blue. The alternate showed a red page and the `blue` setting in the editor. After human confirmation, LiveCut exported **12.917 seconds**. [Watch both source intervals](https://lshiii.github.io/LiveCut-AI/start.en.html#visual-comparison) · [See the repeated-demo case](https://lshiii.github.io/LiveCut-AI/start.en.html#case-study)
 
 **Try it on a sample.** Open the citation at **00:13.500**, keep the missing prerequisite, and watch the cut grow from **9 to 14 seconds**. Click **Render MP4** to download your edit. [Open the interactive demo](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short)
 
