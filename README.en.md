@@ -20,7 +20,7 @@ The demo uses a synthetic lesson and fixed candidates. The browser seeks to the 
 
 | Task | How it works |
 | --- | --- |
-| Turn one brief into a rough cut of a long video | Choose whole-video rough cut in the full workbench. It uses the chapter outline to find passages across the recording, checks the original sentences, and proposes a single cut for review and MP4 export. [Whole-video rough cut](docs/37-按需求检索与剪辑方案.md#整片粗剪) |
+| Turn one brief into a rough cut of a long video | Choose whole-video rough cut in the full workbench. It retrieves original passages across the recording and proposes a single cut for review and MP4 export. With a configured vision provider, optional frame verification can check the visuals of one candidate and link its screenshots to the source. [Whole-video rough cut](docs/37-按需求检索与剪辑方案.md#整片粗剪) |
 | Pull a specific explanation out of an hour-long recording | Describe what to keep or exclude. Review the candidate's source sentences and elapsed time. An optional second model can flag missing context. |
 | Find when something was said or shown | Search the original transcript or ask the video assistant. With a configured vision provider, the assistant can request selected frames and cite them at their actual timestamps. |
 | Finish the cut with a human in control | Keep or remove passages by sentence, audition joins, and adjust the cut points. Export MP4 and captions or hand off an editable OpenTimelineIO timeline. |

@@ -1,5 +1,6 @@
 import { intentPayload, parseIntentSnapshot, type IntentOutput, type IntentPlan, type IntentSnapshot } from './intentClips.ts'
 import { sameAnswerClipSource } from './answerClip.ts'
+import { manualReviewCanonical } from './intentManualReview.ts'
 
 function planIdentity(plan: IntentPlan) {
   return JSON.stringify({ schema_version: plan.schema_version, request_id: plan.request_id, job_id: plan.job_id,
@@ -9,7 +10,8 @@ function planIdentity(plan: IntentPlan) {
     constraints: { keep_explanation_complete: plan.constraints.keep_explanation_complete, exclude: [...plan.constraints.exclude],
       max_duration_ms: plan.constraints.max_duration_ms },
     provenance: { text_model_id: plan.provenance.text_model_id, prompt_version: plan.provenance.prompt_version,
-      retrieval_mode: plan.provenance.retrieval_mode, index_hash: plan.provenance.index_hash },
+      retrieval_mode: plan.provenance.retrieval_mode, index_hash: plan.provenance.index_hash,
+      visual_review: manualReviewCanonical(plan.provenance.visual_review) },
     permissions: plan.outputs.map(output => ({ output_id: output.output_id, goal_id: output.goal_id, status: output.status })) })
 }
 

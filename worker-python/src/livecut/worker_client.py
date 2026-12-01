@@ -194,7 +194,27 @@ class WorkerClient:
             versions = (*versions, REVIEW_PROTOCOL)
         if self._context_capability("/api/clip-capabilities/whole-video-rough-cut", "whole_video_rough_cut_supported", 10):
             versions = (*versions, 10)
+        from .clip_vision_provider import VISUAL_ROUGH_CUT_PROTOCOL, configured_clip_vision
+
+        if configured_clip_vision() and self.visual_rough_cut_supported():
+            versions = (*versions, VISUAL_ROUGH_CUT_PROTOCOL)
         return versions
+
+    def visual_rough_cut_supported(self) -> bool:
+        from .clip_vision_provider import VISUAL_ROUGH_CUT_PROTOCOL
+
+        try:
+            capability = self._request("GET", "/api/clip-capabilities/visual-rough-cut")
+        except WorkerClientError as error:
+            if error.status_code == 404:
+                return False
+            raise
+        supported = capability.get("visual_rough_cut_supported")
+        protocol = capability.get("worker_protocol")
+        if (set(capability) != {"visual_rough_cut_supported", "worker_protocol"} or type(supported) is not bool
+                or type(protocol) is not int or protocol != VISUAL_ROUGH_CUT_PROTOCOL):
+            raise WorkerClientError("INVALID_WORKER_PROTOCOL_CAPABILITY")
+        return supported
 
     def independent_clip_review_supported(self) -> bool:
         try:
@@ -311,7 +331,7 @@ class WorkerClient:
                 and (type(timeout_seconds) not in (int, float)
                      or not 0 < timeout_seconds <= 3600)):
             raise WorkerClientError("INVALID_WORKER_REGISTRATION_TIMEOUT")
-        allowed = {"MEDIA", "ASR", "SEGMENT", "CAPTION_PROOFREAD", "ANCHOR_CLIP", "AGENT_VISUAL", "AGENT_VISUAL_FOCUS", "AGENT_EVIDENCE", "TIMELINE", "EXPORT_CLIP"}
+        allowed = {"MEDIA", "ASR", "SEGMENT", "CAPTION_PROOFREAD", "ANCHOR_CLIP", "AGENT_VISUAL", "AGENT_VISUAL_FOCUS", "AGENT_EVIDENCE", "TIMELINE", "EXPORT_CLIP", "VISUAL_ROUGH_CUT"}
         if (not isinstance(stage_types, list) or not stage_types
                 or any(not isinstance(value, str) or value not in allowed for value in stage_types)
                 or len(set(stage_types)) != len(stage_types)):
@@ -320,7 +340,7 @@ class WorkerClient:
                    "session_id": self._session_id(session_id), "stage_types": stage_types, "slots": 1}
         if supported_protocol_versions is not None:
             if (not isinstance(supported_protocol_versions, list) or not supported_protocol_versions
-                    or any(type(v) is not int or not 1 <= v <= 10 for v in supported_protocol_versions)
+                    or any(type(v) is not int or not 1 <= v <= 11 for v in supported_protocol_versions)
                     or len(set(supported_protocol_versions)) != len(supported_protocol_versions)):
                 raise WorkerClientError("INVALID_WORKER_PROTOCOL_VERSIONS")
             payload["supported_protocol_versions"] = sorted(supported_protocol_versions)

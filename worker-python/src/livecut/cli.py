@@ -105,7 +105,7 @@ def main(argv: list[str] | None = None) -> int:
     worker.add_argument("--reuse-asr-job", help="Explicitly reuse a verified successful ASR from this job")
     worker.add_argument("--cached-answer-replay-only", action="store_true",
                         help="Only claim protocol-3 cached answers; never configure a model transport")
-    worker.add_argument("--stage-type", choices=("MEDIA", "ASR", "SEGMENT", "CAPTION_PROOFREAD", "ANCHOR_CLIP", "AGENT_VISUAL", "AGENT_VISUAL_FOCUS", "AGENT_EVIDENCE", "TIMELINE", "EXPORT_CLIP"),
+    worker.add_argument("--stage-type", choices=("MEDIA", "ASR", "SEGMENT", "CAPTION_PROOFREAD", "ANCHOR_CLIP", "AGENT_VISUAL", "AGENT_VISUAL_FOCUS", "AGENT_EVIDENCE", "TIMELINE", "EXPORT_CLIP", "VISUAL_ROUGH_CUT"),
                         help="Only claim this stage type; useful for a media-only smoke check")
     worker.add_argument("--poll-seconds", type=float, default=3)
     worker.add_argument("--dispatch-mode", choices=("poll", "kafka"),

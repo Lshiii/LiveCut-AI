@@ -1,4 +1,4 @@
-export const EXECUTOR_STAGES = ['MEDIA', 'ASR', 'SEGMENT', 'TIMELINE', 'EXPORT_CLIP', 'CAPTION_PROOFREAD', 'ANCHOR_CLIP', 'AGENT_VISUAL', 'AGENT_VISUAL_FOCUS', 'AGENT_EVIDENCE'] as const
+export const EXECUTOR_STAGES = ['MEDIA', 'ASR', 'SEGMENT', 'TIMELINE', 'EXPORT_CLIP', 'CAPTION_PROOFREAD', 'ANCHOR_CLIP', 'AGENT_VISUAL', 'AGENT_VISUAL_FOCUS', 'AGENT_EVIDENCE', 'VISUAL_ROUGH_CUT'] as const
 export type ExecutorStageType = typeof EXECUTOR_STAGES[number]
 export type ExecutorReason = 'AVAILABLE' | 'NO_EXECUTOR' | 'BUSY' | 'RESOURCE_BUSY'
 const readinessKeys = ['asr', 'text', 'ocr'] as const
@@ -84,10 +84,11 @@ export function parseExecutorSnapshot(raw: unknown): ExecutorSnapshot {
     return { name: value.name as ExecutorSnapshot['resources'][number]['name'], limit: value.limit, in_use: value.in_use }
   })
   const legacyStages = EXECUTOR_STAGES.slice(0, 5)
-  // Accept complete deployed generations (five, six, or seven queues), while
+  // Accept complete deployed generations, while
   // every worker capability must be backed by a queue in this same snapshot.
   if (resourceIds.size !== 3 || !legacyStages.every(type => stageIds.has(type))
-      || ![5, 6, 7, 8, 9, 10].includes(stageIds.size)
+      || ![5, 6, 7, 8, 9, 10, 11].includes(stageIds.size)
+      || (stageIds.has('VISUAL_ROUGH_CUT') && !stageIds.has('AGENT_EVIDENCE'))
       || (stageIds.has('ANCHOR_CLIP') && !stageIds.has('CAPTION_PROOFREAD'))
       || (stageIds.has('AGENT_VISUAL') && !stageIds.has('ANCHOR_CLIP'))
       || (stageIds.has('AGENT_VISUAL_FOCUS') && !stageIds.has('AGENT_VISUAL'))

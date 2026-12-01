@@ -21,6 +21,8 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import io.livecut.clips.ClipVisualReview;
+import io.livecut.jobs.JobModels.StageRow;
 import io.livecut.video.VideoApiException;
 import tools.jackson.databind.ObjectMapper;
 
@@ -80,7 +82,9 @@ public class ModelCallService {
             if(ownedText&&!"TEXT".equals(request.kind()))throw error(HttpStatus.CONFLICT,"MODEL_KIND_CONFLICT","Independent text operations cannot submit new ASR");
             boolean captionText=agentTurn&&"TEXT".equals(request.kind())&&Set.of("CAPTION_PROOFREAD","AGENT_VISUAL","AGENT_VISUAL_FOCUS","AGENT_EVIDENCE").contains(active.stage().stageType());
             boolean anchorText=clipRequest&&"TEXT".equals(request.kind())&&"ANCHOR_CLIP".equals(active.stage().stageType());
-            if (!expectedStage.equals(active.stage().stageType())&&!captionText&&!anchorText) {
+            boolean visualStage=clipRequest&&ClipVisualReview.STAGE.equals(active.stage().stageType());
+            boolean visualCall=clipVisualOperation(active.stage(),request.operationKey());
+            if (!expectedStage.equals(active.stage().stageType())&&!captionText&&!anchorText&&!visualStage) {
                 throw error(HttpStatus.CONFLICT, "MODEL_KIND_CONFLICT", "Model operation is not allowed in this stage");
             }
             String configJson = jdbc.queryForObject("SELECT config_json FROM analysis_job WHERE id = ?", String.class, active.jobId());
@@ -101,8 +105,12 @@ public class ModelCallService {
             if (clipRequest && (reviewer != null) != (active.stage().requiredWorkerProtocol() == 9)) {
                 throw error(HttpStatus.CONFLICT, "MODEL_CONFIG_CONFLICT", "Clip review must match its immutable stage protocol");
             }
+            String visualModel=clipRequest?jdbc.queryForObject("SELECT visual_model_id FROM clip_request WHERE id=?",String.class,active.stage().ownerId()):null;
+            if(visualStage!=(visualModel!=null)||visualStage!=(active.stage().requiredWorkerProtocol()==ClipVisualReview.PROTOCOL))
+                throw error(HttpStatus.CONFLICT,"MODEL_CONFIG_CONFLICT","Visual rough cut must match the immutable stage protocol");
             boolean independentReview = reviewer != null && reviewer.equals(request.modelId());
-            if (!independentReview&&!request.modelId().equals(expectedModel)&&!fallbackModels.contains(request.modelId())) {
+            if (visualCall?!request.modelId().equals(visualModel)
+                    :!independentReview&&!request.modelId().equals(expectedModel)&&!fallbackModels.contains(request.modelId())) {
                 throw error(HttpStatus.CONFLICT, "MODEL_CONFIG_CONFLICT", "Model must match the immutable job configuration");
             }
             List<CallRow> byId = find("request_id = ?", request.requestId());
@@ -115,9 +123,14 @@ public class ModelCallService {
                 checkSameInput(byOperation.getFirst(), request);
                 return new CallResponse("EXISTING", view(byOperation.getFirst()));
             }
+            boolean visualReserved=visualStage&&Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM model_call WHERE stage_id=? AND operation_key LIKE 'clip-vision-%')",
+                Boolean.class,active.stage().id()));
+            if(visualCall&&visualReserved)
+                throw error(HttpStatus.CONFLICT,"MODEL_BUDGET_EXHAUSTED","The visual rough-cut operation is already reserved");
             String used = "TEXT".equals(request.kind()) ? "text_calls_reserved" : "asr_calls_reserved";
             String limit = "TEXT".equals(request.kind()) ? "max_text_calls" : "max_asr_submissions";
-            if (reviewer != null && !independentReview) limit += " - 1";
+            if (reviewer != null && !independentReview || visualStage&&!visualCall&&!visualReserved) limit += " - 1";
             String table=ownedText?textTable:"analysis_job", owner=ownedText?active.stage().ownerId():active.jobId();
             int changed = jdbc.update("UPDATE "+table+" SET " + used + " = " + used
                     + " + 1, state_version = state_version + 1, updated_at = CURRENT_TIMESTAMP(6) WHERE id = ? AND " + used + " < " + limit, owner);
@@ -131,14 +144,24 @@ public class ModelCallService {
         });
     }
 
+    private static boolean clipVisualOperation(StageRow stage,String key){
+        if(!key.startsWith(ClipVisualReview.OPERATION_PREFIX))return false;
+        if(!"CLIP_REQUEST".equals(stage.ownerType())||!ClipVisualReview.STAGE.equals(stage.stageType())
+                ||stage.requiredWorkerProtocol()!=ClipVisualReview.PROTOCOL||!key.matches("clip-vision-[a-f0-9]{64}"))
+            throw error(HttpStatus.CONFLICT,"MODEL_KIND_CONFLICT","Visual rough-cut operations require their frozen stage and operation identity");
+        return true;
+    }
+
     /** Recovery can inspect old responses after its time budget without reserving another call. */
     public CallResponse lookup(ReserveRequest request) {
         validateReserve(request);
         return transactions.execute(transaction -> {
             var active=jobs.lockActiveStage(request.stageId(),new JobModels.Credential(request.attempt(),request.runToken()));
             if("AGENT_TURN".equals(active.stage().ownerType())&&jdbc.queryForObject("SELECT replay_source_turn_id IS NOT NULL FROM agent_turn WHERE id=?",Boolean.class,active.stage().ownerId()))throw error(HttpStatus.CONFLICT,"MODEL_CALL_FORBIDDEN","Recovery cannot look up ordinary model operations");
+            clipVisualOperation(active.stage(),request.operationKey());
+            boolean clipText="CLIP_REQUEST".equals(active.stage().ownerType())&&Set.of("ANCHOR_CLIP",ClipVisualReview.STAGE).contains(active.stage().stageType());
             if(!Set.of("ANALYSIS","CLIP_REQUEST","AGENT_TURN").contains(active.stage().ownerType())
-                    || !("SEGMENT".equals(active.stage().stageType())||"AGENT_TURN".equals(active.stage().ownerType())&&Set.of("CAPTION_PROOFREAD","AGENT_VISUAL","AGENT_VISUAL_FOCUS","AGENT_EVIDENCE").contains(active.stage().stageType())||"CLIP_REQUEST".equals(active.stage().ownerType())&&"ANCHOR_CLIP".equals(active.stage().stageType())) || !"TEXT".equals(request.kind())) {
+                    || !("SEGMENT".equals(active.stage().stageType())||"AGENT_TURN".equals(active.stage().ownerType())&&Set.of("CAPTION_PROOFREAD","AGENT_VISUAL","AGENT_VISUAL_FOCUS","AGENT_EVIDENCE").contains(active.stage().stageType())||clipText) || !"TEXT".equals(request.kind())) {
                 throw error(HttpStatus.CONFLICT,"MODEL_KIND_CONFLICT","Only active text stages may recover text responses");
             }
             List<CallRow> rows=find("request_id = ?",request.requestId());

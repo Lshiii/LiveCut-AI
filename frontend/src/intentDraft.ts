@@ -1,5 +1,5 @@
 import type { DraftAssessment } from './browserDrafts.ts'
-import { INDEPENDENT_REVIEW, WHOLE_VIDEO_ROUGH_CUT, intentPayload, parseIntentSnapshot, type IntentOutput, type IntentOutputPolicy,
+import { INDEPENDENT_REVIEW, WHOLE_VIDEO_VISUAL_ROUGH_CUT, intentPayload, isIntentOutputPolicy, parseIntentSnapshot, type IntentOutput, type IntentOutputPolicy,
   type IntentPart, type IntentReviewMode, type IntentSnapshot } from './intentClips.ts'
 import { answerClipBinding, parseAnswerClipBinding, sameAnswerClipBinding, type AnswerClipBinding, type AnswerClipSelection } from './answerClip.ts'
 import { parseIntentCreateReceipt, parseIntentCreatePayload, type IntentCreateReceipt } from './intentCreate.ts'
@@ -82,7 +82,7 @@ export function parseIntentDraft(raw: unknown, jobId: string): IntentDraft | nul
   if (!uuid.test(jobId) || !optional(raw, ['schema_version', 'job_id', 'instruction', 'max_calls', 'plan'], ['source_answer', 'create_receipt', 'review_mode', 'output_policy'])
     || raw.schema_version !== 'intent-draft-v1' || raw.job_id !== jobId || !text(raw.instruction, 2000) || !budget(raw.max_calls)
     || (raw.review_mode !== undefined && raw.review_mode !== INDEPENDENT_REVIEW)
-    || (raw.output_policy !== undefined && (raw.output_policy !== WHOLE_VIDEO_ROUGH_CUT || raw.review_mode))) return null
+    || (raw.output_policy !== undefined && (!isIntentOutputPolicy(raw.output_policy) || raw.review_mode))) return null
   const sourceAnswer = savedBinding(raw.source_answer), receipt = raw.create_receipt === undefined || raw.create_receipt === null ? null : parseIntentCreateReceipt(raw.create_receipt)
   if (sourceAnswer === undefined || sourceAnswer && (sourceAnswer.job_id !== jobId || raw.review_mode || raw.output_policy) || raw.create_receipt != null && !receipt) return null
   if (receipt) {
@@ -94,7 +94,7 @@ export function parseIntentDraft(raw: unknown, jobId: string): IntentDraft | nul
   }
   const extras = { ...(sourceAnswer ? { source_answer: sourceAnswer } : {}), ...(receipt ? { create_receipt: receipt } : {}),
     ...(raw.review_mode === INDEPENDENT_REVIEW ? { review_mode: INDEPENDENT_REVIEW as IntentReviewMode } : {}),
-    ...(raw.output_policy === WHOLE_VIDEO_ROUGH_CUT ? { output_policy: WHOLE_VIDEO_ROUGH_CUT as IntentOutputPolicy } : {}) }
+    ...(isIntentOutputPolicy(raw.output_policy) ? { output_policy: raw.output_policy } : {}) }
   if (raw.plan === null) return { schema_version: 'intent-draft-v1', job_id: jobId, instruction: raw.instruction, max_calls: raw.max_calls, plan: null, ...extras }
   const plan = raw.plan
   if (!optional(plan, ['request_id', 'video_id', 'source', 'base_revision', 'base_plan_hash', 'needs_check', 'outputs'], ['source_answer', 'output_policy'])
@@ -104,7 +104,7 @@ export function parseIntentDraft(raw: unknown, jobId: string): IntentDraft | nul
     || typeof plan.source.transcript_hash !== 'string' || !hash.test(plan.source.transcript_hash) || !integer(plan.source.duration_ms, 1)
     || !integer(plan.base_revision) || typeof plan.base_plan_hash !== 'string' || !hash.test(plan.base_plan_hash)
     || typeof plan.needs_check !== 'boolean' || !Array.isArray(plan.outputs) || !plan.outputs.length || plan.outputs.length > 6
-    || (plan.output_policy !== undefined && (plan.output_policy !== WHOLE_VIDEO_ROUGH_CUT || plan.outputs.length !== 1))) return null
+    || (plan.output_policy !== undefined && (!isIntentOutputPolicy(plan.output_policy) || plan.outputs.length !== 1))) return null
   const planAnswer = savedBinding(plan.source_answer)
   if (planAnswer === undefined || planAnswer && (plan.output_policy || planAnswer.job_id !== jobId || planAnswer.video_id !== plan.video_id || planAnswer.source_hash !== plan.source.video_sha256
     || planAnswer.transcript_hash !== plan.source.transcript_hash || planAnswer.duration_ms !== plan.source.duration_ms)) return null
@@ -128,7 +128,7 @@ export function parseIntentDraft(raw: unknown, jobId: string): IntentDraft | nul
     plan: { request_id: plan.request_id, video_id: plan.video_id,
       source: { video_sha256: plan.source.video_sha256, transcript_hash: plan.source.transcript_hash, duration_ms: plan.source.duration_ms },
       base_revision: plan.base_revision, base_plan_hash: plan.base_plan_hash, needs_check: plan.needs_check, outputs,
-      ...(plan.output_policy === WHOLE_VIDEO_ROUGH_CUT ? { output_policy: WHOLE_VIDEO_ROUGH_CUT } : {}),
+      ...(isIntentOutputPolicy(plan.output_policy) ? { output_policy: plan.output_policy } : {}),
       ...(planAnswer ? { source_answer: planAnswer } : {}) } }
 }
 
@@ -196,7 +196,8 @@ export function assessIntentDraft(raw: unknown, jobId: string, server: IntentSna
   const title = draft.plan ? `剪辑方案 r${draft.plan.base_revision} 的本地修改` : '未提交的剪辑要求'
   const preview = editablePreview(draft)
   const checkHint = (draft.plan?.needs_check ? ' 前次保存结果仍需核对。' : '')
-    + (draft.review_mode ? ' 已选双模型复核。' : '') + (draft.output_policy ? ' 已选整片粗剪。' : '')
+    + (draft.review_mode ? ' 已选双模型复核。' : '') + (draft.output_policy === WHOLE_VIDEO_VISUAL_ROUGH_CUT
+      ? ' 已选整片粗剪和按需核验画面。' : draft.output_policy ? ' 已选整片粗剪。' : '')
   const description = preview + ' · ' + (draft.plan ? `${draft.plan.outputs.length} 个目标${draft.instruction.trim() ? '，另含未提交要求' : ''}；恢复不会自动保存或确认。`
     : '恢复到剪辑要求输入框，不创建查找请求。') + checkHint
   if (draft.source_answer || draft.plan?.source_answer) return { title, description: description + ' 锚定来源将在恢复时重新读取原回答核对；未知提交保留原标识。', compatible: true }

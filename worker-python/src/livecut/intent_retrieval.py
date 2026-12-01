@@ -144,7 +144,8 @@ def _index_file(path: Path, fingerprint: str, chunks: list[dict], source_hash: s
 def retrieve(index: dict, queries: list[str], items: list[dict], *, dense_embedder: Embedder | None = None,
              top_k: int = 4, context_before: int = 1, context_after: int = 2,
              max_visible_chars: int = 16000, montage_description: str | None = None,
-             rough_cut_duration_ms: int | None = None, section_hints: tuple[dict, ...] = ()) -> dict:
+             rough_cut_duration_ms: int | None = None, section_hints: tuple[dict, ...] = (),
+             chapter_follow_up: bool = False) -> dict:
     """Rank each goal independently, then expose bounded whole-sentence context."""
     if (not isinstance(queries, list) or not 1 <= len(queries) <= 3
             or any(not isinstance(q, str) or not 1 <= len(q) <= 300 for q in queries)
@@ -154,7 +155,7 @@ def retrieve(index: dict, queries: list[str], items: list[dict], *, dense_embedd
             or type(max_visible_chars) is not int or max_visible_chars < 100):
         raise SegmentationError("INVALID_INPUT", "Invalid retrieval bounds")
     if (rough_cut_duration_ms is not None and (type(rough_cut_duration_ms) is not int or rough_cut_duration_ms <= 0)
-            or section_hints and rough_cut_duration_ms is None):
+            or (section_hints or chapter_follow_up) and rough_cut_duration_ms is None):
         raise SegmentationError("INVALID_INPUT", "Invalid whole-video retrieval bounds")
     chunks = index["chunks"]
     if not chunks:
@@ -191,7 +192,7 @@ def retrieve(index: dict, queries: list[str], items: list[dict], *, dense_embedd
     ranking = sorted(fused, key=lambda i: (-fused[i], i))
     if rough_cut_duration_ms is not None:
         return _rough_cut_evidence(chunks, items, queries, ranking, fused, rough_cut_duration_ms, section_hints,
-                                   top_k, context_before, context_after, max_visible_chars)
+                                   top_k, context_before, context_after, max_visible_chars, chapter_follow_up)
     if montage_description:
         # Keep a slot for the passage that introduces a term. An exact term can
         # be far more frequent in later benchmarks than in its ASR introduction.
@@ -233,7 +234,7 @@ def retrieve(index: dict, queries: list[str], items: list[dict], *, dense_embedd
 
 
 def _rough_cut_evidence(chunks, items, queries, ranking, fused, duration_ms, sections,
-                        top_k, context_before, context_after, char_limit):
+                        top_k, context_before, context_after, char_limit, chapter_follow_up):
     """Survey scored hits across the whole source before filling nearby context."""
     band_count = min(12, (duration_ms + 299_999) // 300_000)
 
@@ -276,15 +277,17 @@ def _rough_cut_evidence(chunks, items, queries, ranking, fused, duration_ms, sec
 
     # Explicit chapter hints deserve a larger contiguous passage around the hit. The whole chapter can be much longer.
     guided = []
+    # A visible demonstration often follows its spoken introduction. Keep the same total evidence cap.
+    following_rows, following_ms = (24, 75_000) if chapter_follow_up else (16, 60_000)
     for i, section in hinted:
         chunk = chunks[i]
         first = max(order[chunk["utterance_ids"][0]], order[section["start_utterance_id"]])
         last = min(order[chunk["utterance_ids"][-1]], order[section["end_utterance_id"]])
         anchor = center(first, last)
         near = range(max(order[section["start_utterance_id"]], anchor - 16),
-                     min(order[section["end_utterance_id"]], anchor + 16) + 1)
+                     min(order[section["end_utterance_id"]], anchor + following_rows) + 1)
         bounded = [pos for pos in near if items[anchor]["start_ms"] - items[pos]["start_ms"] <= 60_000
-                   and items[pos]["end_ms"] - items[anchor]["end_ms"] <= 60_000]
+                   and items[pos]["end_ms"] - items[anchor]["end_ms"] <= following_ms]
         guided.append((anchor, bounded[0], bounded[-1]))
 
     visible, used = set(), 2  # The evidence array's opening and closing brackets.

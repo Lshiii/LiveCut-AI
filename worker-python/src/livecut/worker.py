@@ -26,6 +26,12 @@ from uuid import uuid4
 import httpx
 
 from .asr import transcribe_file
+from .clip_vision_provider import (
+    VISUAL_ROUGH_CUT_POLICY,
+    VISUAL_ROUGH_CUT_PROTOCOL,
+    VISUAL_ROUGH_CUT_STAGE,
+    configured_clip_vision,
+)
 from .contracts import validate_analysis_result
 from .kafka_wakeup import KafkaWakeup
 from .media import extract_audio, probe_media
@@ -36,7 +42,7 @@ from .topic_contracts import validate_topic_result
 from .topics import discover_topics
 from .worker_client import WorkerClient, WorkerClientError
 
-STAGES = ("MEDIA", "ASR", "SEGMENT", "CAPTION_PROOFREAD", "ANCHOR_CLIP", "AGENT_VISUAL", "AGENT_VISUAL_FOCUS", "AGENT_EVIDENCE", "TIMELINE", "EXPORT_CLIP")
+STAGES = ("MEDIA", "ASR", "SEGMENT", "CAPTION_PROOFREAD", "ANCHOR_CLIP", "AGENT_VISUAL", "AGENT_VISUAL_FOCUS", "AGENT_EVIDENCE", "TIMELINE", "EXPORT_CLIP", VISUAL_ROUGH_CUT_STAGE)
 VISUAL_STAGES = {"AGENT_VISUAL", "AGENT_VISUAL_FOCUS", "AGENT_EVIDENCE"}
 
 
@@ -191,20 +197,26 @@ class Lease:
         has_output_policy = isinstance(clip, dict) and "output_policy" in clip
         output_policy = clip.get("output_policy") if isinstance(clip, dict) else None
         rough_cut = output_policy == "whole_video_rough_cut_v1"
+        visual_cut = output_policy == VISUAL_ROUGH_CUT_POLICY
         has_review = isinstance(clip, dict) and ("review_mode" in clip or "review_model_id" in clip)
         anchor_v2 = isinstance(anchor_source, dict) and anchor_source.get("schema_version") == "1.1"
         qa_policy = turn.get("qa_policy") if isinstance(turn, dict) else None
         paper = isinstance(turn, dict) and turn.get("kind") == "PAPER_CUT"
-        if (type(protocol) is not int or not 1 <= protocol <= 10
+        if (type(protocol) is not int or not 1 <= protocol <= VISUAL_ROUGH_CUT_PROTOCOL
                 or "required_worker_protocol" in value and protocol == 1
-                or has_output_policy and output_policy not in ("single_montage_v1", "whole_video_rough_cut_v1")
+                or has_output_policy and output_policy not in ("single_montage_v1", "whole_video_rough_cut_v1", VISUAL_ROUGH_CUT_POLICY)
                 or protocol == 7 and output_policy != "single_montage_v1"
                 or output_policy == "single_montage_v1" and protocol not in {7, 9}
                 or rough_cut != (protocol == 10)
-                or isinstance(clip, dict) and ("topic_hints" in clip) != rough_cut
-                or rough_cut and (not isinstance(clip.get("topic_hints"), list)
+                or visual_cut != (protocol == VISUAL_ROUGH_CUT_PROTOCOL) or visual_cut != (value["stage_type"] == VISUAL_ROUGH_CUT_STAGE)
+                or isinstance(clip, dict) and ("visual_model_id" in clip) != visual_cut
+                or visual_cut and (not isinstance(clip.get("visual_model_id"), str)
+                    or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}", clip["visual_model_id"])
+                    or "answer_source" in clip or "agent_turn" in value["config"])
+                or isinstance(clip, dict) and ("topic_hints" in clip) != (rough_cut or visual_cut)
+                or (rough_cut or visual_cut) and (not isinstance(clip.get("topic_hints"), list)
                     or len(clip["topic_hints"]) > 48 or type(clip.get("max_text_calls")) is not int
-                    or not 2 <= clip["max_text_calls"] <= 24 or "component_candidates_enabled" in clip)
+                    or not (3 if visual_cut else 2) <= clip["max_text_calls"] <= 24 or "component_candidates_enabled" in clip)
                 or has_review != (protocol == 9)
                 or has_review and (clip.get("review_mode") != "independent_v1"
                     or not isinstance(clip.get("review_model_id"), str)
@@ -690,7 +702,12 @@ class StageWorker:
                 pass
         if stage_type in VISUAL_STAGES and not ready:
             raise WorkerError("VISUAL_NOT_CONFIGURED")
-        return [stage_type] if stage_type is not None else [stage for stage in STAGES if stage not in VISUAL_STAGES or ready]
+        cut_ready = configured_clip_vision() is not None
+        if stage_type == VISUAL_ROUGH_CUT_STAGE and not cut_ready:
+            raise WorkerError("VISUAL_NOT_CONFIGURED")
+        return [stage_type] if stage_type is not None else [
+            stage for stage in STAGES if (stage not in VISUAL_STAGES or ready)
+            and (stage != VISUAL_ROUGH_CUT_STAGE or cut_ready)]
 
     @contextmanager
     def _registered(self, stage_type: str | None, *, candidate_session: str | None = None) -> Iterator[bool]:
@@ -703,7 +720,7 @@ class StageWorker:
         if any(thread is not None and thread.is_alive()
                for thread in (self._presence_thread, self._stage_thread)):
             raise WorkerError("WORKER_HEARTBEAT_NOT_STOPPED")
-        if any(stage in capabilities for stage in ("AGENT_EVIDENCE", "ANCHOR_CLIP", "SEGMENT")):
+        if any(stage in capabilities for stage in ("AGENT_EVIDENCE", "ANCHOR_CLIP", "SEGMENT", VISUAL_ROUGH_CUT_STAGE)):
             if self._evidence_protocol_versions is None:
                 bootstrap = getattr(self.client, "cached_answer_replay_supported" if self.cached_answer_replay_only
                                     else "worker_protocol_versions", None)
@@ -723,13 +740,17 @@ class StageWorker:
                 if (not isinstance(protocols, tuple) or any(type(v) is not int for v in protocols)
                         or protocols not in {(1,), (3,)} and (protocols[:2] != (1, 2)
                             or protocols != tuple(sorted(set(protocols)))
-                            or any(not 1 <= v <= 10 for v in protocols))):
+                            or any(not 1 <= v <= VISUAL_ROUGH_CUT_PROTOCOL for v in protocols))):
                     raise WorkerClientError("INVALID_WORKER_PROTOCOL_CAPABILITY")
                 self._evidence_protocol_versions = tuple(protocols)
             self._protocol_versions = self._evidence_protocol_versions
         else:
             # MEDIA/ASR/export-only sessions do not depend on a speech route.
             self._protocol_versions = (1,)
+        if VISUAL_ROUGH_CUT_STAGE in capabilities and VISUAL_ROUGH_CUT_PROTOCOL not in self._protocol_versions:
+            if stage_type == VISUAL_ROUGH_CUT_STAGE:
+                raise WorkerError("VISUAL_ROUGH_CUT_PROTOCOL_UNAVAILABLE")
+            capabilities.remove(VISUAL_ROUGH_CUT_STAGE)
         session_id = candidate_session or str(uuid4())
         with self._presence_lock:
             self._presence_epoch += 1
@@ -951,7 +972,7 @@ class StageWorker:
                         _identifier(row.get("id"))
                         protocol = row.get("required_worker_protocol", 1)
                         if (type(protocol) is not int or protocol not in (self._protocol_versions or (1,))
-                                or "required_worker_protocol" in row and not 2 <= protocol <= 10):
+                                or "required_worker_protocol" in row and not 2 <= protocol <= VISUAL_ROUGH_CUT_PROTOCOL):
                             raise WorkerError("INVALID_WORKER_PROTOCOL")
                         if self.target_job_id is not None and row.get("job_id") != self.target_job_id:
                             raise WorkerError("CLAIM_TARGET_CHANGED")
@@ -970,7 +991,7 @@ class StageWorker:
                     raise WorkerError("CLAIM_STAGE_TYPE_CHANGED")
                 pending = {"stage_id": _identifier(item.get("id")),
                            "worker_id": self.worker_id, "claim_request_id": str(uuid4()), **target}
-                if item.get("required_worker_protocol") in range(2, 11):
+                if item.get("required_worker_protocol") in range(2, VISUAL_ROUGH_CUT_PROTOCOL + 1):
                     pending["required_worker_protocol"] = item["required_worker_protocol"]
                 _write(claim_path, pending)
             if pending.get("worker_id") != self.worker_id:
@@ -1486,6 +1507,7 @@ class AnalysisStageExecutor:
 
         lease, directory = context.lease, context.directory
         anchored = lease.stage_type == "ANCHOR_CLIP"
+        with_vision = lease.required_worker_protocol == VISUAL_ROUGH_CUT_PROTOCOL
         config = lease.config.get("clip_request")
         required = {"request_id", "instruction", "source_job_id", "source_transcript_key",
                     "source_transcript_hash", "duration_ms", "max_text_calls", "text_model_id"}
@@ -1545,6 +1567,35 @@ class AnalysisStageExecutor:
             request.extensions["timeout"] = {"connect": min(30, remaining), "read": min(300, remaining),
                                               "write": min(30, remaining), "pool": min(30, remaining)}
 
+        def check_candidate(brief, goal, candidate, question):
+            from .rough_cut_visual import build_visual_tool
+
+            profile = configured_clip_vision()
+            if profile is None or profile[0] != config["visual_model_id"]:
+                return {"status": "UNAVAILABLE", "summary": "本执行器的视觉模型配置与请求不一致。", "frames": []}
+            model, endpoint, key = profile
+
+            def visual_deadline(request):
+                bound_timeout(request)
+                request.extensions["livecut_deadline_at"] = time.monotonic() + min(90, context.guard.remaining_seconds())
+                request.extensions["livecut_guard"] = context.guard.check
+
+            with httpx.Client(transport=self.transport_factory(context, "clip-vision"), follow_redirects=False,
+                              timeout=min(90, context.guard.remaining_seconds()),
+                              event_hooks={"request": [visual_deadline]}) as vision_client:
+                tool = build_visual_tool(
+                    source=_native_path(shared_path(context.storage_root, lease.source_key, must_exist=True)),
+                    output_dir=_native_path(directory), source_hash=lease.source_hash, duration_ms=config["duration_ms"],
+                    client=vision_client, model=model, api_key=key, base_url=endpoint, guard=context.guard.check,
+                    ffmpeg_path=self.ffmpeg_path, ffprobe_path=self.ffprobe_path, media_info=media)
+                return tool(brief, goal, candidate, question)
+
+        options = {}
+        if lease.required_worker_protocol in {10, VISUAL_ROUGH_CUT_PROTOCOL}:
+            options["topic_hints"] = config["topic_hints"]
+        if with_vision:
+            options["visual_tool"] = check_candidate
+        frames = []
         text_transport = self.transport_factory(context, "text")
         with httpx.Client(transport=text_transport,
                           timeout=min(300, context.guard.remaining_seconds()),
@@ -1562,21 +1613,24 @@ class AnalysisStageExecutor:
                     max_calls=config["max_text_calls"], client=client,
                     base_url=os.environ.get("LIVECUT_TEXT_BASE_URL"), guard=context.guard.check)
             else:
-                build_clip_plan(transcript, config["duration_ms"], config["instruction"], _native_path(directory),
+                plan = build_clip_plan(transcript, config["duration_ms"], config["instruction"], _native_path(directory),
                     request_id=config["request_id"], job_id=lease.job_id, video_id=lease.video_id,
                     source_hash=lease.source_hash, transcript_hash=config["source_transcript_hash"],
                     model=config["text_model_id"], max_calls=config["max_text_calls"], client=client,
                     base_url=os.environ.get("LIVECUT_TEXT_BASE_URL"), dense_embedder=embedder,
                     embedding_model_id=embedder.model_id if embedder else None,
                     output_policy=config.get("output_policy"),
-                    **({"topic_hints": config["topic_hints"]} if lease.required_worker_protocol == 10 else {}),
                     component_candidates_enabled=config.get("component_candidates_enabled") is True,
                     index_cache_dir=_native_path(context.storage_root / "cache" / "intent-index-v1"),
-                    **review_options)
+                    **review_options, **options)
+                if with_vision:
+                    frames = plan["provenance"]["visual_review"]["frames"]
         context.guard.check()
         artifacts = [context.artifact(kind, directory / filename) for kind, filename in (
             ("clip_plan", "clip-plan.json"), ("retrieval_index", "retrieval-index.json"),
             ("retrieval_trace", "retrieval-trace.json"))]
+        artifacts.extend(context.artifact("clip_visual_frame", directory / "visual-frames" / (frame["frame_id"] + ".jpg"))
+                         for frame in frames)
         if _native_path(directory / "text-execution-trace.json").is_file():
             artifacts.append(context.artifact("text_execution_trace", directory / "text-execution-trace.json"))
         return {"schema_version": 1, "job_id": lease.job_id, "video_id": lease.video_id,
@@ -1608,6 +1662,10 @@ class AnalysisStageExecutor:
         if lease.stage_type == "ANCHOR_CLIP":
             if "clip_request" not in config or "agent_turn" in config:
                 raise WorkerError("INVALID_ANCHOR_CLIP_INPUT")
+            return self._execute_intent(context)
+        if lease.stage_type == VISUAL_ROUGH_CUT_STAGE:
+            if lease.required_worker_protocol != VISUAL_ROUGH_CUT_PROTOCOL or "clip_request" not in config:
+                raise WorkerError("INVALID_VISUAL_ROUGH_CUT_INPUT")
             return self._execute_intent(context)
         if lease.stage_type == "CAPTION_PROOFREAD":
             if "agent_turn" not in config or "clip_request" in config:

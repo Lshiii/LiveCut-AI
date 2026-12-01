@@ -14,32 +14,7 @@ public final class AgentVisualEvidence {
     private AgentVisualEvidence() {}
     public static final long SAFE_INTEGER=9007199254740991L;
     public static void validate(JsonNode answer,long duration){
-        if(duration<=0||duration>SAFE_INTEGER)throw bad("Invalid visual source duration");
-        Map<String,JsonNode> frames=new LinkedHashMap<>();Set<Long> requested=new HashSet<>();Set<String> actualPositions=new HashSet<>();long total=0;
-        for(JsonNode frame:array(answer,"visual_evidence",32)){
-            fields(frame,Set.of("frame_id","requested_ms","timestamp_ms","source_pts","source_time_base","sha256","bytes","width","height"));
-            String id=text(frame,"frame_id",5),expected=String.format(Locale.ROOT,"f%04d",frames.size()+1);
-            if(!id.equals(expected))throw bad("Frame IDs must be contiguous observation order");
-            long request=safe(frame,"requested_ms"),actual=safe(frame,"timestamp_ms"),pts=safe(frame,"source_pts");
-            if(request>=duration||actual>=duration||actual<request||actual-request>1000||!requested.add(request))throw bad("Invalid or duplicate frame time");
-            String base=text(frame,"source_time_base",21);
-            if(!base.matches("[1-9][0-9]{0,9}/[1-9][0-9]{0,9}"))throw bad("Invalid source time base");
-            String[] ratio=base.split("/");
-            BigInteger numerator=BigInteger.valueOf(pts).multiply(new BigInteger(ratio[0])),denominator=new BigInteger(ratio[1]),gcd=numerator.gcd(denominator);
-            if(!actualPositions.add(numerator.divide(gcd)+"/"+denominator.divide(gcd)))throw bad("Duplicate actual source frame");
-            BigInteger exactMillis=numerator.multiply(BigInteger.valueOf(1000));
-            if(exactMillis.compareTo(BigInteger.valueOf(request).multiply(denominator))<0
-                    ||exactMillis.compareTo(BigInteger.valueOf(request+1000).multiply(denominator))>0
-                    ||exactMillis.compareTo(BigInteger.valueOf(duration).multiply(denominator))>=0)throw bad("Actual source PTS is outside the requested media range");
-            BigDecimal millis=BigDecimal.valueOf(pts).multiply(new BigDecimal(ratio[0])).multiply(BigDecimal.valueOf(1000))
-                .divide(new BigDecimal(ratio[1]),0,RoundingMode.HALF_UP);
-            if(millis.compareTo(BigDecimal.valueOf(actual))!=0)throw bad("Frame time must come from source PTS");
-            if(!text(frame,"sha256",64).matches("[a-f0-9]{64}"))throw bad("Invalid frame hash");
-            long bytes=safe(frame,"bytes");if(bytes<4||bytes>1048576)throw bad("Invalid frame byte size");total+=bytes;
-            for(String dimension:List.of("width","height")){long size=safe(frame,dimension);if(size<1||size>1280)throw bad("Invalid frame dimensions");}
-            frames.put(id,frame);
-        }
-        if(total>16777216)throw bad("Visual frame byte budget exceeded");
+        Map<String,JsonNode> frames=validateFrames(array(answer,"visual_evidence",32),duration);
         Set<String> produced=new HashSet<>();Set<String> signatures=new HashSet<>();
         for(JsonNode call:array(answer,"tool_calls",4)){
             String tool=text(call,"tool_name",40);JsonNode args=call.path("arguments"),ids=array(call,"result_frame_ids",24);
@@ -71,8 +46,47 @@ public final class AgentVisualEvidence {
             if(!frames.containsKey(id)||id.compareTo(previous)<=0)throw bad("Visual citations must uniquely reference observed frames in ID order");previous=id;}
         if("VIDEO".equals(answer.path("answer_scope").asText())&&answer.path("citations").isEmpty()&&answer.path("visual_citations").isEmpty())throw bad("VIDEO answers require source evidence");
     }
+    public static Map<String,JsonNode> validateFrames(JsonNode evidence,long duration){
+        if(!evidence.isArray()||evidence.size()>32)throw bad("Invalid visual frames");
+        if(duration<=0||duration>SAFE_INTEGER)throw bad("Invalid visual source duration");
+        Map<String,JsonNode> frames=new LinkedHashMap<>();Set<Long> requested=new HashSet<>();Set<String> actualPositions=new HashSet<>();long total=0;
+        for(JsonNode frame:evidence){
+            fields(frame,Set.of("frame_id","requested_ms","timestamp_ms","source_pts","source_time_base","sha256","bytes","width","height"));
+            String id=text(frame,"frame_id",5),expected=String.format(Locale.ROOT,"f%04d",frames.size()+1);
+            if(!id.equals(expected))throw bad("Frame IDs must be contiguous observation order");
+            long request=safe(frame,"requested_ms"),actual=safe(frame,"timestamp_ms"),pts=safe(frame,"source_pts");
+            if(request>=duration||actual>=duration||actual<request||actual-request>1000||!requested.add(request))throw bad("Invalid or duplicate frame time");
+            String base=text(frame,"source_time_base",21);
+            if(!base.matches("[1-9][0-9]{0,9}/[1-9][0-9]{0,9}"))throw bad("Invalid source time base");
+            String[] ratio=base.split("/");
+            BigInteger numerator=BigInteger.valueOf(pts).multiply(new BigInteger(ratio[0])),denominator=new BigInteger(ratio[1]),gcd=numerator.gcd(denominator);
+            if(!actualPositions.add(numerator.divide(gcd)+"/"+denominator.divide(gcd)))throw bad("Duplicate actual source frame");
+            BigInteger exactMillis=numerator.multiply(BigInteger.valueOf(1000));
+            if(exactMillis.compareTo(BigInteger.valueOf(request).multiply(denominator))<0
+                    ||exactMillis.compareTo(BigInteger.valueOf(request+1000).multiply(denominator))>0
+                    ||exactMillis.compareTo(BigInteger.valueOf(duration).multiply(denominator))>=0)throw bad("Actual source PTS is outside the requested media range");
+            BigDecimal millis=BigDecimal.valueOf(pts).multiply(new BigDecimal(ratio[0])).multiply(BigDecimal.valueOf(1000))
+                .divide(new BigDecimal(ratio[1]),0,RoundingMode.HALF_UP);
+            if(millis.compareTo(BigDecimal.valueOf(actual))!=0)throw bad("Frame time must come from source PTS");
+            if(!text(frame,"sha256",64).matches("[a-f0-9]{64}"))throw bad("Invalid frame hash");
+            long bytes=safe(frame,"bytes");if(bytes<4||bytes>1048576)throw bad("Invalid frame byte size");total+=bytes;
+            for(String dimension:List.of("width","height")){long size=safe(frame,dimension);if(size<1||size>1280)throw bad("Invalid frame dimensions");}
+            frames.put(id,frame);
+        }
+        if(total>16777216)throw bad("Visual frame byte budget exceeded");
+        return frames;
+    }
     private static long safe(JsonNode node,String field){long value=number(node,field);if(value>SAFE_INTEGER)throw bad("Unsafe integer in "+field);return value;}
-    private static int compareActualMillis(JsonNode frame,long millis){String[] base=frame.path("source_time_base").asText().split("/");return BigInteger.valueOf(frame.path("source_pts").longValue()).multiply(new BigInteger(base[0])).multiply(BigInteger.valueOf(1000)).compareTo(BigInteger.valueOf(millis).multiply(new BigInteger(base[1])));}
+    public static int compareActualMillis(JsonNode frame,long millis){String[] base=frame.path("source_time_base").asText().split("/");return BigInteger.valueOf(frame.path("source_pts").longValue()).multiply(new BigInteger(base[0])).multiply(BigInteger.valueOf(1000)).compareTo(BigInteger.valueOf(millis).multiply(new BigInteger(base[1])));}
+    public static int compareActualPositions(JsonNode left,JsonNode right){
+        String[] first=left.path("source_time_base").asText().split("/");
+        String[] second=right.path("source_time_base").asText().split("/");
+        BigInteger leftPosition=BigInteger.valueOf(left.path("source_pts").longValue())
+            .multiply(new BigInteger(first[0])).multiply(new BigInteger(second[1]));
+        BigInteger rightPosition=BigInteger.valueOf(right.path("source_pts").longValue())
+            .multiply(new BigInteger(second[0])).multiply(new BigInteger(first[1]));
+        return leftPosition.compareTo(rightPosition);
+    }
     private static JsonNode array(JsonNode node,String field,int maximum){JsonNode value=node.path(field);if(!value.isArray()||value.size()>maximum)throw bad("Invalid "+field);return value;}
     private static JobException bad(String message){return new JobException(HttpStatus.BAD_REQUEST,"INVALID_AGENT_ANSWER",message);}
 }

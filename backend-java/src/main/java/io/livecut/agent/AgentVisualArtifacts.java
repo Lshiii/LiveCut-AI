@@ -47,18 +47,21 @@ public final class AgentVisualArtifacts {
             if(ref==null||!ref.sha256().equals(frame.path("sha256").asText())||ref.sizeBytes()!=frame.path("bytes").longValue()
                     ||frame.path("width").longValue()>width||frame.path("height").longValue()>height)throw invalid();
             byte[] bytes=artifacts.readVisualFrame(ref,identity);
-            if(bytes.length!=frame.path("bytes").longValue()||bytes.length<4||(bytes[0]&255)!=255||(bytes[1]&255)!=216
-                    ||(bytes[bytes.length-2]&255)!=255||(bytes[bytes.length-1]&255)!=217)throw invalid();
-            try(ImageInputStream input=ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))){
-                Iterator<ImageReader> readers=ImageIO.getImageReaders(input);if(!readers.hasNext())throw invalid();ImageReader reader=readers.next();
-                try{reader.addIIOReadWarningListener((source,warning)->{throw invalid();});reader.setInput(input,true,true);if(!reader.getFormatName().equalsIgnoreCase("JPEG")||reader.getWidth(0)!=frame.path("width").intValue()||reader.getHeight(0)!=frame.path("height").intValue())throw invalid();
-                    // The dimensions were bounded before decode; reject truncated/corrupt JPEG payloads.
-                    if(reader.read(0)==null)throw invalid();
-                }finally{reader.dispose();}
-            }catch(JobException failure){throw failure;}catch(Exception failure){throw invalid();}
+            verifyJpeg(bytes,frame);
             result.put(id,bytes);
         }
         if(!refs.isEmpty())throw invalid();return result;
+    }
+    public static void verifyJpeg(byte[] bytes,JsonNode frame) {
+        if(bytes.length!=frame.path("bytes").longValue()||bytes.length<4||(bytes[0]&255)!=255||(bytes[1]&255)!=216
+                ||(bytes[bytes.length-2]&255)!=255||(bytes[bytes.length-1]&255)!=217)throw invalid();
+        try(ImageInputStream input=ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))){
+            Iterator<ImageReader> readers=ImageIO.getImageReaders(input);if(!readers.hasNext())throw invalid();ImageReader reader=readers.next();
+            try{reader.addIIOReadWarningListener((source,warning)->{throw invalid();});reader.setInput(input,true,true);if(!reader.getFormatName().equalsIgnoreCase("JPEG")||reader.getWidth(0)!=frame.path("width").intValue()||reader.getHeight(0)!=frame.path("height").intValue())throw invalid();
+                // The dimensions were bounded before decode; reject truncated/corrupt JPEG payloads.
+                if(reader.read(0)==null)throw invalid();
+            }finally{reader.dispose();}
+        }catch(JobException failure){throw failure;}catch(Exception failure){throw invalid();}
     }
     private static JobException invalid(){return new JobException(HttpStatus.CONFLICT,"AGENT_VISUAL_EVIDENCE_INVALID","Visual evidence no longer matches its source and fenced JPEG manifest");}
 }

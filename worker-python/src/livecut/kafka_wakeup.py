@@ -18,7 +18,7 @@ from typing import Callable
 from uuid import UUID
 
 STAGE_TYPES = frozenset(("MEDIA", "ASR", "SEGMENT", "CAPTION_PROOFREAD", "ANCHOR_CLIP",
-                        "AGENT_VISUAL", "AGENT_VISUAL_FOCUS", "AGENT_EVIDENCE", "TIMELINE",
+                        "AGENT_VISUAL", "AGENT_VISUAL_FOCUS", "AGENT_EVIDENCE", "VISUAL_ROUGH_CUT", "TIMELINE",
                         "EXPORT_CLIP"))
 FIELDS = frozenset(("schema_version", "event_id", "event_type", "stage_id", "job_id",
                     "stage_type", "required_worker_protocol", "reason", "occurred_at"))
@@ -51,7 +51,7 @@ def validate_wakeup(raw: bytes, *, key: bytes | None = None) -> dict:
         if (value["schema_version"] != "1.0" or value["event_type"] != "STAGE_WAKEUP"
                 or value["stage_type"] not in STAGE_TYPES
                 or type(value["required_worker_protocol"]) is not int
-                or not 1 <= value["required_worker_protocol"] <= 10
+                or not 1 <= value["required_worker_protocol"] <= 11
                 or value["reason"] not in {"READY", "CAPACITY_RELEASED"}):
             raise ValueError("field")
         for field in ("event_id", "stage_id", "job_id"):

@@ -28,6 +28,18 @@ public class ClipRequestController {
     public java.util.Map<String,Object> independentReviewCapability(){
         return java.util.Map.of("independent_review_supported",requests.independentReviewConfigured(),"worker_protocol",ClipIndependentReview.PROTOCOL);
     }
+    @GetMapping("/api/clip-capabilities/visual-rough-cut")
+    public java.util.Map<String,Object> visualRoughCutCapability(){
+        return java.util.Map.of("visual_rough_cut_supported",requests.visualRoughCutConfigured(),"worker_protocol",ClipVisualReview.PROTOCOL);
+    }
+
+    @GetMapping("/api/clip-requests/{id}/visual-frames/{frameId}")
+    public ResponseEntity<byte[]> visualFrame(@PathVariable String id,@PathVariable String frameId){
+        return ResponseEntity.ok().contentType(org.springframework.http.MediaType.IMAGE_JPEG)
+            .cacheControl(org.springframework.http.CacheControl.noStore()).header("X-Content-Type-Options","nosniff")
+            .body(requests.visualFrame(id,frameId));
+    }
+
     @PostMapping("/api/jobs/{jobId}/clip-requests")
     public ClipRequestModels.Snapshot create(@PathVariable String jobId,@RequestBody ClipRequestModels.CreateRequest request,@RequestHeader(value="Idempotency-Key",required=false) String key){return requests.create(jobId,request,key);}
     @GetMapping("/api/jobs/{jobId}/clip-requests")

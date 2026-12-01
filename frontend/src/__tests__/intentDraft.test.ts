@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { reactive } from 'vue'
-import { intentPayload, WHOLE_VIDEO_ROUGH_CUT, type IntentSnapshot } from '../intentClips.ts'
+import { intentPayload, WHOLE_VIDEO_ROUGH_CUT, WHOLE_VIDEO_VISUAL_ROUGH_CUT, type IntentSnapshot } from '../intentClips.ts'
 import { intentCreatePayload, intentCreateReceipt, intentCreateResponseMatches, parseIntentCreatePayload, prepareIntentCreateReceipt } from '../intentCreate.ts'
 import { assessIntentDraft, captureIntentDraft, parseIntentDraft, restoreIntentDraft } from '../intentDraft.ts'
 
@@ -87,6 +87,34 @@ test('unknown whole-video submissions replay the same key and body, and drafts s
   const otherVideo = '66666666-6666-4666-8666-666666666666'
   const moved = { ...current, video_id: otherVideo, plan: { ...current.plan!, video_id: otherVideo } }
   assert.equal(restoreIntentDraft(backup, JOB, moved).ok, false)
+})
+
+test('visual rough-cut consent is persisted in a lost receipt and cannot replay as ordinary whole-video work', () => {
+  const key = '55555555-5555-4555-8555-555555555555'
+  const instruction = '保留展示缓存流程图的讲解。'
+  const payload = intentCreatePayload(instruction, 3, null, undefined, WHOLE_VIDEO_VISUAL_ROUGH_CUT)
+  const pending = intentCreateReceipt(null, payload, () => key)
+  const raw = captureIntentDraft(JOB, instruction, 3, null, null, pending, undefined, WHOLE_VIDEO_VISUAL_ROUGH_CUT)
+  const draft = parseIntentDraft(raw, JOB)!
+  assert.equal(draft.output_policy, WHOLE_VIDEO_VISUAL_ROUGH_CUT)
+  assert.deepEqual(draft.create_receipt, pending)
+  assert.deepEqual(intentCreateReceipt(draft.create_receipt!, payload, () => { throw new Error('must reuse the saved key') }), pending)
+  assert.equal(parseIntentDraft({ ...draft, output_policy: WHOLE_VIDEO_ROUGH_CUT }, JOB), null)
+  const textOnly = intentCreatePayload(instruction, 3, null, undefined, WHOLE_VIDEO_ROUGH_CUT)
+  assert.throws(() => intentCreateReceipt(pending, textOnly, () => key), /CLIP_SUBMISSION_UNKNOWN/)
+  assert.equal(parseIntentCreatePayload({ ...payload, max_text_calls: 2 }), null)
+  assert.equal(parseIntentCreatePayload({ ...payload, review_mode: 'independent_v1' }), null)
+
+  const current = server()
+  current.output_policy = WHOLE_VIDEO_VISUAL_ROUGH_CUT
+  current.stage.stage_type = 'VISUAL_ROUGH_CUT'
+  current.plan!.provenance.prompt_version = 'rough-cut-visual-v1'
+  current.plan!.provenance.visual_review = { status: 'SKIPPED', question: null, summary: null, candidate: null, frames: [] }
+  const backup = captureIntentDraft(JOB, '', 6, { snapshot: current, outputs: current.plan!.outputs,
+    baseRevision: 0, basePlanHash: current.plan_hash, needsCheck: false })
+  assert.equal(restoreIntentDraft(backup, JOB, current).ok, true)
+  assert.equal(restoreIntentDraft(backup, JOB, server()).ok, false)
+  assert.doesNotMatch(JSON.stringify(backup), /visual_review|frames/)
 })
 
 test('empty title, incomplete IDs and negative-one pending times survive local restoration untouched', () => {

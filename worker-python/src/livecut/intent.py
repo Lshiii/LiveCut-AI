@@ -11,6 +11,7 @@ from bisect import bisect_right
 from decimal import Decimal
 from itertools import product
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 import httpx
@@ -42,10 +43,15 @@ from .segmentation import (
 from .text_resilience import TextRecoveryError
 from .worker_client import WorkerClientError
 
+if TYPE_CHECKING:
+    from .rough_cut_visual import VisualTool
+
 PROMPT_VERSION = "intent-clips-v1"
 MONTAGE_VERSION = "montage-clips-v1"
 ROUGH_CUT_VERSION = "rough-cut-clips-v1"
 ROUGH_CUT_POLICY = "whole_video_rough_cut_v1"
+VISUAL_ROUGH_CUT_VERSION = "rough-cut-visual-v1"
+VISUAL_ROUGH_CUT_POLICY = "whole_video_visual_rough_cut_v1"
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
 _HASH = re.compile(r"[a-f0-9]{64}")
 _DURATION_MAX = 1_800_000
@@ -106,6 +112,17 @@ time_windows 说明连续证据窗口及其精确毫秒长度。suggested_ranges
 各段从能独立听懂的完整句子起步，在一层意思结束处收住。不要从孤立的“然后”“而且”或依赖未保留前文的指代起步，也不要重复已解释的结论。
 输出 outputs，并尽量同时给出 shorter_outputs 作为更短的备选。两套列表都逐一对应相同的 goal_id，字段和状态相同。shorter_outputs 的每个目标最多保留一个连续区间，需能独立说明该目标；原选段已经简洁完整时可复用。只有部分解释可放入更短区间时标记 NEEDS_REVIEW，不能把不完整的解释标为 FOUND。
 逐段用末句 end_ms 减首句 start_ms 得长度，返回前核算合计。有重叠时合并计算。至少提供一套组合在硬上限内，程序只能在每个目标的完整候选之间选取，不会截短任何区间。"""
+_ROUGH_VISUAL_SUFFIX = """
+先给出基于原句的 outputs 草稿。如果用户的选段要求需要看实物、屏幕、代码或演示画面才能判断，另可提交一个 visual_check。
+visual_check 仅能是 null（跳过），或 {"goal_id":"已有目标ID","candidate_id":"该目标的已列候选ID","question":"核对这两张采样图应该看什么"}。
+候选只能从 visual_candidates 中选择，列表靠前的候选优先考虑。对比候选首尾原句，优先选讲者描述眼前操作或结果的区间。演示前的代码和口头说明只能用来定位。
+question 最长300个UTF-16单位，只询问两张采样图可能支持的具体画面事实。首次发生、持续秒数等条件要留给复核，不能仅靠两帧断定。没有需要核对的画面，或者没有合适候选，省略 visual_check。
+候选的时间、章节和原句仅用于定位，没有图片前不得声称看到内容。即使需要看图，也必须先按原句完成可回看的草稿。"""
+_VISUAL_SPEECH_CUES = re.compile(
+    r"\b(?:see|watch|notice|look(?:s|ing)?|show(?:s|ing)?|appear(?:s|ed|ing)?|turn(?:s|ed|ing)?|"
+    r"click(?:s|ed|ing)?|drag(?:s|ged|ging)?|mov(?:e|es|ed|ing)|resiz(?:e|es|ed|ing))\b"
+    r"|看到|看这里|看屏幕|显示|出现|变成|拖动|点击|移动|放大|缩小", re.IGNORECASE,
+)
 
 
 class _InvalidOutput(SegmentationError):
@@ -409,7 +426,7 @@ def _shorter_rough_rows(value, goals, rows, items, visible):
     return verified
 
 
-def _bounded_rough_cut(rows, shorter, goals, items, instruction, maximum, soft_shares):
+def _bounded_rough_cut(rows, shorter, goals, items, instruction, maximum, soft_shares, *, allow_visual_partial=False):
     """Choose complete model-proposed options under the exact union budget without cutting inside them."""
     variants, omitted = [], {}
     for row, goal in zip(rows, goals, strict=True):
@@ -427,7 +444,7 @@ def _bounded_rough_cut(rows, shorter, goals, items, instruction, maximum, soft_s
         variants.append(choices)
     order = {item["utterance_id"]: i for i, item in enumerate(items)}
     best = best_score = over_limit = first_invalid = None
-    fallback = None
+    fallback = fallback_rows = None
     for combination in product(*variants):
         selected = list(combination)
         dropped = sum(row is omitted.get(row["goal_id"]) for row in selected)
@@ -450,15 +467,18 @@ def _bounded_rough_cut(rows, shorter, goals, items, instruction, maximum, soft_s
         )
         if dropped:
             partial_score = (*score[:2], sum(bool(row["parts"]) for row in selected), *score[2:])
-            if combined["parts"] and (fallback is None or partial_score > fallback[1]):
+            if (combined["parts"] or allow_visual_partial) and (fallback is None or partial_score > fallback[1]):
                 combined.update(status="NEEDS_REVIEW", title=_rough_cut_title(selected))
                 fallback = (combined, partial_score)
+                fallback_rows = selected
             continue
         if best_score is None or score > best_score:
             best, best_score = (combined, selected), score
     if best is not None:
         return best
     if over_limit is not None:
+        if allow_visual_partial and fallback is not None:
+            return fallback[0], fallback_rows
         _, combined, selected = over_limit
         _check_rough_cut_duration(combined, maximum, rows=selected, soft_shares=soft_shares, duration_fallback=fallback)
     raise first_invalid or _InvalidOutput("MONTAGE_BOUNDS")
@@ -504,16 +524,20 @@ def _suggested_ranges(items: list[dict], anchor: int, share: int, maximum: int) 
     return [_timed_range(items, first, last) for first, last in dict.fromkeys(selections)]
 
 
-def _rough_cut_time_windows(utterances, order, goal, topics, share, maximum):
+def _rough_cut_runs(utterances, order):
     runs = []
     for row in utterances:
         if not runs or order[row["utterance_id"]] != order[runs[-1][-1]["utterance_id"]] + 1:
             runs.append([])
         runs[-1].append(row)
+    return runs
+
+
+def _rough_cut_time_windows(utterances, order, goal, topics, share, maximum):
     query_terms = {token for query in goal["queries"] for token in terms(query)}
     requested = [topics[sid] for sid in goal.get("section_ids", [])]
     windows = []
-    for run in runs:
+    for run in _rough_cut_runs(utterances, order):
         hits = [sum(map(len, query_terms.intersection(terms(row["text"])))) for row in run]
         anchor = max(range(len(run)), key=hits.__getitem__)
         inside = any(run[0]["start_ms"] < sec["end_ms"] and sec["start_ms"] < run[-1]["end_ms"] for sec in requested)
@@ -521,6 +545,108 @@ def _rough_cut_time_windows(utterances, order, goal, topics, share, maximum):
     windows.sort(key=lambda window: (not window[0], -window[1], window[2][0]["start_ms"]))
     return [{**_timed_range(run, 0, len(run) - 1), "anchor_utterance_id": run[anchor]["utterance_id"],
              "suggested_ranges": _suggested_ranges(run, anchor, share, maximum)} for _, _, run, anchor in windows[:3]]
+
+
+def _visual_candidates(goals, retrieval, items, topic_by_id, maximum):
+    from .rough_cut_visual import MAX_CANDIDATE_MS
+
+    limit = min(MAX_CANDIDATE_MS, maximum if maximum is not None else MAX_CANDIDATE_MS)
+    order = {row["utterance_id"]: i for i, row in enumerate(items)}
+    candidates = {}
+    for goal in goals:
+        gid = goal["goal_id"]
+        query = {token for phrase in goal["queries"] for token in terms(phrase)}
+        sections = [topic_by_id[sid] for sid in goal.get("section_ids", [])]
+        windows = []
+        for run in _rough_cut_runs(retrieval[gid]["utterances"], order):
+            ends = [row["end_ms"] for row in run]
+            matches = [query.intersection(terms(row["text"])) for row in run]
+            demonstration = [set(_VISUAL_SPEECH_CUES.findall(row["text"].casefold())) for row in run]
+            for first, row in enumerate(run):
+                start = row["start_ms"]
+                last = bisect_right(ends, start + limit, lo=first, hi=min(len(run), first + 16)) - 1
+                if last < first or ends[last] - start < 1000:
+                    continue
+                end = ends[last]
+                guided = any(sec["start_ms"] <= start and end <= sec["end_ms"] for sec in sections)
+                strength = sum(map(len, set().union(*matches[first:last + 1])))
+                # Speech cues help distinguish a demonstration from a narration using the same terms.
+                depicted = len(set().union(*demonstration[first:last + 1])) if strength or guided else 0
+                windows.append((not guided, -depicted, -strength, end - start if strength or depicted else start - end,
+                                start, end, order[row["utterance_id"]], order[run[last]["utterance_id"]]))
+        included = []
+        for _, _, _, _, start, end, first, last in sorted(windows):
+            if any(2 * (min(end, b) - max(start, a)) >= min(end - start, b - a) for a, b in included):
+                continue
+            utterances = items[first:last + 1]
+            if len(_json(utterances)) > 8000:
+                continue
+            identifier = f"v{len(candidates) + 1:03d}"
+            candidates[identifier] = {
+                "candidate_id": identifier, "goal_id": gid, "start_utterance_id": items[first]["utterance_id"],
+                "end_utterance_id": items[last]["utterance_id"], "start_ms": start, "end_ms": end,
+                "utterances": utterances,
+            }
+            included.append((start, end))
+            if len(included) == 6:
+                break
+    return candidates
+
+
+def _visual_request(value, candidates):
+    from .rough_cut_visual import MAX_QUESTION, bounded_text
+
+    if value is None:
+        return None
+    if (not isinstance(value, dict) or set(value) != {"goal_id", "candidate_id", "question"}
+            or not isinstance(value["candidate_id"], str) or value["candidate_id"] not in candidates
+            or value["goal_id"] != candidates[value["candidate_id"]]["goal_id"]
+            or not bounded_text(value["question"], MAX_QUESTION)):
+        raise _InvalidOutput("ROUGH_CUT_VISUAL_REQUEST")
+    return candidates[value["candidate_id"]], value["question"].strip()
+
+
+def _review_rough_cut_visual(tool, request, selected, original, goals, items, instruction, maximum, duration_ms):
+    from .rough_cut_visual import valid_observation
+
+    candidate, question = request
+    gid = candidate["goal_id"]
+    goal = next(goal for goal in goals if goal["goal_id"] == gid)
+    observation = {"question": question, "candidate": {key: candidate[key] for key in ("start_ms", "end_ms")}}
+    result = tool(instruction, goal, candidate, question) if tool is not None else None
+    if isinstance(result, dict) and set(result) == {"status", "summary", "frames"}:
+        observed = observation | result
+    else:
+        observed = None
+    if not valid_observation(observed, duration_ms) or observed["status"] == "SKIPPED":
+        observed = observation | {"status": "UNAVAILABLE", "summary": "未能核对这段画面，保留文字候选。", "frames": []}
+
+    current = next(row for row in selected if row["goal_id"] == gid)
+    warning = "抽样画面未能支持所需判断，请核对保留片段。"
+    if observed["status"] == "SUPPORTED":
+        text_evidence = current if current["parts"] else next(row for row in original if row["goal_id"] == gid)
+        inside = {row["utterance_id"] for row in candidate["utterances"]}
+        evidence = [uid for uid in text_evidence["evidence_utterance_ids"] if uid in inside]
+        complete = text_evidence["status"] == "FOUND" and len(evidence) == len(text_evidence["evidence_utterance_ids"])
+        replacement = {**current, "title": text_evidence["title"], "status": "FOUND" if complete else "NEEDS_REVIEW",
+                       "reason": ("采样时刻支持所核对的画面，请复核原句及片段衔接。" if complete else
+                                  "采样时刻支持所核对的画面，仍需核对该区间是否保留完整解释。"),
+                       "parts": [{key: candidate[key] for key in ("start_utterance_id", "end_utterance_id", "start_ms", "end_ms")}],
+                       "evidence_utterance_ids": evidence}
+        updated = [replacement if row is current else row for row in selected]
+        try:
+            combined = _montage_output(updated, items, instruction)
+            _check_rough_cut_duration(combined, maximum)
+        except _InvalidOutput:
+            warning = "核对过的画面无法在现有时长或排除条件内替换，保留文字候选。"
+        else:
+            combined["title"] = _rough_cut_title(updated)
+            return combined, observed
+    updated = [{**row, "status": "NEEDS_REVIEW", "reason": f"{warning} {row['reason']}"[:1000]} if row is current else row
+               for row in selected]
+    compiled = _montage_output(updated, items, instruction)
+    compiled["title"] = _rough_cut_title(updated)
+    return compiled, observed
 
 
 def _validate_components(plan: dict, items: list[dict], initial: bool) -> None:
@@ -584,13 +710,28 @@ def validate_clip_plan(plan: dict, utterances: list[dict], *, expected: dict | N
             raise _InvalidOutput("PLAN_SOURCE_BINDING")
         provenance = plan["provenance"]
         provenance_fields = {"text_model_id", "prompt_version", "retrieval_mode", "index_hash"}
-        if (not isinstance(provenance, dict) or set(provenance) not in (provenance_fields, provenance_fields | {"independent_review"})
+        if (not isinstance(provenance, dict) or set(provenance) not in (provenance_fields, provenance_fields | {"independent_review"},
+                     provenance_fields | {"visual_review"})
                 or not isinstance(provenance["text_model_id"], str) or not _ID.fullmatch(provenance["text_model_id"])
-                or provenance["prompt_version"] not in {PROMPT_VERSION, MONTAGE_VERSION, ROUGH_CUT_VERSION, "anchor-clips-v1", "anchor-clips-v2"}
+                or provenance["prompt_version"] not in {PROMPT_VERSION, MONTAGE_VERSION, ROUGH_CUT_VERSION, VISUAL_ROUGH_CUT_VERSION,
+                                                       "anchor-clips-v1", "anchor-clips-v2"}
                 or provenance["retrieval_mode"] not in ({"anchor_context"} if provenance["prompt_version"] in {"anchor-clips-v1", "anchor-clips-v2"} else {"bm25", "bm25_dense_rrf"})
                 or not isinstance(provenance["index_hash"], str) or not _HASH.fullmatch(provenance["index_hash"])):
             raise _InvalidOutput("PROVENANCE")
-        rough = provenance["prompt_version"] == ROUGH_CUT_VERSION
+        visual = provenance["prompt_version"] == VISUAL_ROUGH_CUT_VERSION
+        rough = visual or provenance["prompt_version"] == ROUGH_CUT_VERSION
+        if visual != ("visual_review" in provenance):
+            raise _InvalidOutput("ROUGH_CUT_VISUAL_MODE")
+        if visual:
+            from .rough_cut_visual import valid_observation
+
+            observation = provenance["visual_review"]
+            if not valid_observation(observation, plan["duration_ms"]):
+                raise _InvalidOutput("ROUGH_CUT_VISUAL_REVIEW")
+            candidate = observation["candidate"]
+            if candidate is not None and (not any(row["start_ms"] == candidate["start_ms"] for row in items)
+                                          or not any(row["end_ms"] == candidate["end_ms"] for row in items)):
+                raise _InvalidOutput("ROUGH_CUT_VISUAL_SOURCE")
         # Validate the same goal/constraint protocol without pretending a new model response exists.
         internal = {"goals": plan["goals"], "constraints": plan["constraints"]}
         if not isinstance(plan["goals"], list) or any(not isinstance(g, dict) or set(g) != {"goal_id", "description"} for g in plan["goals"]):
@@ -598,8 +739,11 @@ def validate_clip_plan(plan: dict, utterances: list[dict], *, expected: dict | N
         checked = _goals({"output": {"choices": [{"finish_reason": "stop", "message": {"content": _json(internal)}}]}},
                          overview_ids=frozenset() if rough else None)
         normalized = _rows(plan["outputs"], checked["goals"], items, timed=True, allow_enabled=allow_enabled)
-        if provenance["prompt_version"] in {MONTAGE_VERSION, ROUGH_CUT_VERSION} and len(plan["goals"]) != 1:
+        if (rough or provenance["prompt_version"] == MONTAGE_VERSION) and len(plan["goals"]) != 1:
             raise _InvalidOutput("MONTAGE_GOAL_COUNT")
+        if (visual and not allow_enabled and observation["status"] in {"MISMATCH", "INSUFFICIENT", "UNAVAILABLE"}
+                and normalized[0]["status"] == "FOUND"):
+            raise _InvalidOutput("ROUGH_CUT_VISUAL_REVIEW_REQUIRED")
         if rough:
             if plan["goals"][0]["goal_id"] != "montage":
                 raise _InvalidOutput("ROUGH_CUT_GOAL")
@@ -669,7 +813,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                     index_cache_dir: str | Path | None = None, output_policy: str | None = None,
                     component_candidates_enabled: bool = False, review_model: str | None = None,
                     review_endpoint: str | None = None, review_key: str | None = None,
-                    topic_hints: list[dict] | None = None) -> dict:
+                    topic_hints: list[dict] | None = None, visual_tool: VisualTool | None = None) -> dict:
     items = _inputs(utterances, duration_ms)
     if (not isinstance(instruction, str) or not 1 <= len(instruction.strip()) <= 2000
             or any(not isinstance(v, str) or not _ID.fullmatch(v) for v in (request_id, job_id, video_id, model))
@@ -681,11 +825,13 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
         raise SegmentationError("INVALID_INPUT", "Invalid clip instruction, source identity or request bounds")
     instruction = instruction.strip()
     endpoint = _endpoint(base_url or os.environ.get("LIVECUT_TEXT_BASE_URL") or DEFAULT_BASE_URL)
-    if output_policy not in (None, "single_montage_v1", ROUGH_CUT_POLICY):
+    if output_policy not in (None, "single_montage_v1", ROUGH_CUT_POLICY, VISUAL_ROUGH_CUT_POLICY):
         raise SegmentationError("INVALID_INPUT", "Unsupported clip output policy")
-    rough = output_policy == ROUGH_CUT_POLICY
+    visual = output_policy == VISUAL_ROUGH_CUT_POLICY
+    rough = visual or output_policy == ROUGH_CUT_POLICY
     montage = output_policy == "single_montage_v1" or rough
-    if (topic_hints is not None and not rough) or (rough and component_candidates_enabled):
+    if ((topic_hints is not None and not rough) or (rough and component_candidates_enabled)
+            or visual_tool is not None and (not visual or not callable(visual_tool)) or visual and max_calls < 3):
         raise SegmentationError("INVALID_INPUT", "Unsupported clip option for this output policy")
     topics = _rough_cut_topics(topic_hints, items) if rough else []
     topic_by_id = {topic["segment_id"]: topic for topic in topics}
@@ -701,7 +847,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                     ("/chat/completions", "/services/aigc/text-generation/generation"))):
             raise SegmentationError("INVALID_CLIP_REVIEW_CONFIGURATION", "Invalid review endpoint")
         component_candidates_enabled = False
-    version = ROUGH_CUT_VERSION if rough else MONTAGE_VERSION if montage else PROMPT_VERSION
+    version = VISUAL_ROUGH_CUT_VERSION if visual else ROUGH_CUT_VERSION if rough else MONTAGE_VERSION if montage else PROMPT_VERSION
     config = {"prompt_version": version, "utterances": items, "duration_ms": duration_ms,
               "instruction": instruction, "request_id": request_id, "job_id": job_id, "video_id": video_id,
               "source_hash": source_hash, "transcript_hash": transcript_hash, "model": model, "endpoint": endpoint,
@@ -711,6 +857,9 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
         config["overview_guidance_version"] = 2
         if explicit_cap is not None:
             config["duration_guidance_version"] = 3
+    if visual:
+        config["visual_guidance_version"] = 2
+        config["visual_tool_configured"] = visual_tool is not None
     if review_model is not None:
         config["review"] = {"mode": REVIEW_MODE, "model": review_model, "endpoint": review_endpoint}
     fingerprint = hashlib.sha256(_json(config).encode()).hexdigest()
@@ -769,7 +918,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                     try:
                         raw = _request(active, endpoint=endpoint, key=key, model=model, messages=messages,
                                        directory=directory, state=state, window_index=number, attempt=attempt,
-                                       max_calls=max_calls - int(review_model is not None))
+                                       max_calls=max_calls - int(review_model is not None or visual))
                     except (SegmentationError, ModelBudgetError, WorkerClientError, TextRecoveryError) as exc:
                         if attempt and fallback is not None and exc.code in {"BUDGET_EXHAUSTED", "MODEL_BUDGET_EXHAUSTED"}:
                             return recover(fallback[1], fallback[2])
@@ -805,6 +954,9 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                 plan_system += _ROUGH_PLAN_SUFFIX
                 if explicit_cap is not None:
                     plan_system += _ROUGH_DURATION_SUFFIX
+                if visual:
+                    goal_system += "\n用户语言与章节使用的语言不同时，至少给出一条与原片同语言的简短查询。"
+                    plan_system += _ROUGH_VISUAL_SUFFIX
             elif montage:
                 goal_system += ("\n用户明确要求一条合辑。每项素材分别列一个检索目标，最终由程序合并。"
                                 "保留每项自己的位置限定，例如开头。为模型名称尝试不同的短查询，"
@@ -843,7 +995,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                 if rough:
                     options = {"top_k": 12, "context_before": 3, "context_after": 4,
                                "rough_cut_duration_ms": duration_ms,
-                               "section_hints": tuple(topic_by_id[sid] for sid in goal.get("section_ids", []))}
+                               "section_hints": tuple(topic_by_id[sid] for sid in goal.get("section_ids", [])),
+                               "chapter_follow_up": visual}
                 elif montage:
                     options = {"top_k": 6, "context_before": 2, "context_after": 3, "montage_description": goal["description"]}
                 retrieval[goal["goal_id"]] = retrieve(index, goal["queries"], items, dense_embedder=dense_embedder,
@@ -852,6 +1005,11 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                                                    "goals": retrieval})
             visible = {gid: {u["utterance_id"] for u in evidence["utterances"]} for gid, evidence in retrieval.items()}
             components = []
+            visual_candidates = _visual_candidates(demand["goals"], retrieval, items, topic_by_id, explicit_cap) if visual else {}
+            requested_check = None
+            visual_rows = None
+            visual_original = None
+            visual_review = {"status": "SKIPPED", "question": None, "summary": None, "candidate": None, "frames": []}
             if montage:
                 # All component lists are included in this single model input.
                 # Validate against what it actually saw, including every
@@ -869,32 +1027,44 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                             {"title": goal["description"][:120], "parts": []} for goal in demand["goals"]])
             else:
                 def parse_plan(raw):
-                    nonlocal components
+                    nonlocal components, requested_check, visual_rows, visual_original
                     value = _object(raw)
                     capped = explicit_cap is not None and soft_shares is not None
-                    if set(value) != {"outputs"} and not (capped and set(value) == {"outputs", "shorter_outputs"}):
+                    allowed = set()
+                    if capped:
+                        allowed.add("shorter_outputs")
+                    if visual:
+                        allowed.add("visual_check")
+                    if set(value) - allowed != {"outputs"}:
                         raise _InvalidOutput("OUTPUT_STRUCTURE")
+                    check = _visual_request(value.get("visual_check"), visual_candidates) if visual else None
                     rows = _rows(value["outputs"], demand["goals"], items, timed=False, visible=visible,
                                  normalize_source_order=capped)
+                    original = rows
                     # Validate cross-component constraints inside the existing
                     # bounded format repair, before accepting phase 1.
                     if montage:
                         if explicit_cap is not None and soft_shares is not None:
                             alternate = _shorter_rough_rows(value.get("shorter_outputs"), demand["goals"], rows, items, visible)
                             compiled, rows = _bounded_rough_cut(rows, alternate, demand["goals"], items, instruction,
-                                                               explicit_cap, soft_shares)
+                                                               explicit_cap, soft_shares, allow_visual_partial=check is not None)
                         else:
                             compiled = _montage_output(rows, items, instruction)
                         if rough:
                             compiled["title"] = _rough_cut_title(rows)
                         if component_candidates_enabled:
                             components = component_candidates(rows, demand["goals"], retrieval, items)
+                        if check is not None:
+                            requested_check, visual_rows, visual_original = check, rows, original
                         return [compiled]
                     return rows
                 visible_retrieval = ({gid: {key: evidence[key] for key in ("utterances", "context_truncated", "coverage")}
                                       for gid, evidence in retrieval.items()} if rough else retrieval)
                 payload = {"instruction": instruction, "goals": demand["goals"], "constraints": demand["constraints"],
                            "retrieval": visible_retrieval}
+                if visual:
+                    payload["visual_candidates"] = [{k: v for k, v in c.items() if k != "utterances"}
+                                                    for c in visual_candidates.values()]
                 if explicit_cap is not None and soft_shares is not None:
                     order = {row["utterance_id"]: i for i, row in enumerate(items)}
                     payload["duration_budget"] = {"maximum_ms": explicit_cap, "goals": []}
@@ -905,6 +1075,10 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                         evidence["time_windows"] = _rough_cut_time_windows(evidence["utterances"], order, goal, topic_by_id,
                                                                           share, explicit_cap)
                 outputs = phase(1, plan_system, payload, parse_plan)
+                if requested_check is not None and visual_rows is not None:
+                    combined, visual_review = _review_rough_cut_visual(visual_tool, requested_check, visual_rows, visual_original,
+                                                                      demand["goals"], items, instruction, explicit_cap, duration_ms)
+                    outputs = [combined]
             goals = [{"goal_id": g["goal_id"], "description": g["description"]} for g in demand["goals"]]
             if montage:
                 goals = [{"goal_id": "montage", "description": instruction[:300]}]
@@ -916,6 +1090,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                                "retrieval_mode": index["retrieval_mode"], "index_hash": index["index_hash"]}}
             if components:
                 result["component_candidates"] = components
+            if visual:
+                result["provenance"]["visual_review"] = visual_review
             if review_model is not None:
                 result["provenance"]["independent_review"] = _run_review(
                     active, directory, state, review_model, review_endpoint, review_key, max_calls,

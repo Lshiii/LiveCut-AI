@@ -274,6 +274,176 @@ class ClipRequestIntegrationTests {
         assertEquals(1,exports.createClipRequest(selected.id(),exportInput(selected)).clips().size());
     }
 
+    @Test void visualRoughCutAdmissionAndLedgerSurviveConfigurationAndAttemptChanges() throws Exception {
+        var fixture=fixture();
+        var input=new ClipRequestModels.CreateRequest("找出画面变化，不超过 2 秒",3,null,null,ClipVisualReview.POLICY);
+        String key="visual-"+UUID.randomUUID();
+        var previous=org.springframework.test.util.ReflectionTestUtils.getField(clips,"configuredVisualModel");
+        try {
+            org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredVisualModel","");
+            String capability="/api/clip-capabilities/visual-rough-cut";
+            assertEquals(JSON.valueToTree(Map.of("visual_rough_cut_supported",false,"worker_protocol",11)),
+                JSON.readTree(send("GET",capability,null,null,false).body()));
+            assertEquals("CLIP_VISUAL_ROUGH_CUT_UNAVAILABLE",failure(()->clips.create(fixture.job(),input,key)));
+            org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredVisualModel","qwen-plus");
+            assertEquals(JSON.valueToTree(Map.of("visual_rough_cut_supported",true,"worker_protocol",11)),
+                JSON.readTree(send("GET",capability,null,null,false).body()));
+            var tooSmall=new ClipRequestModels.CreateRequest(input.instruction(),2,null,null,ClipVisualReview.POLICY);
+            assertEquals("INVALID_CLIP_REQUEST",failure(()->clips.create(fixture.job(),tooSmall,UUID.randomUUID().toString())));
+            var request=clips.create(fixture.job(),input,key);
+            assertEquals(ClipVisualReview.POLICY,request.outputPolicy());
+            assertEquals(ClipVisualReview.STAGE,request.stage().stageType());
+            org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredVisualModel","");
+            assertEquals(request.id(),clips.create(fixture.job(),input,key).id());
+
+            String worker="visual-old-"+UUID.randomUUID(),session=UUID.randomUUID().toString();
+            ownWorkers.add(worker);
+            app.getBean(WorkerCapacityService.class).register(
+                new WorkerModels.Registration(worker,session,List.of(ClipVisualReview.STAGE),1,fixture.job(),List.of(10)));
+            assertEquals("WORKER_PROTOCOL_MISMATCH",failure(()->jobs.claim(
+                new ClaimRequest(request.stage().id(),worker,UUID.randomUUID().toString(),fixture.job(),session))));
+            var lease=claimVisual(request);
+            assertEquals(11,lease.requiredWorkerProtocol());
+            var frozen=JSON.valueToTree(lease.config()).path("clip_request");
+            assertEquals(ClipVisualReview.POLICY,frozen.path("output_policy").asText());
+            assertEquals(frozen.path("text_model_id"),frozen.path("visual_model_id"));
+            assertEquals(1,frozen.path("topic_hints").size());
+
+            var ordinary=claim(create(fixture,6));
+            assertEquals("MODEL_KIND_CONFLICT",failure(()->calls.reserve(
+                visualReservation(ordinary,"clip-vision-"+"a".repeat(64),"qwen-plus"))));
+            assertEquals("MODEL_KIND_CONFLICT",failure(()->calls.reserve(visualReservation(lease,"clip-vision-invalid","qwen-plus"))));
+            assertEquals("MODEL_CONFIG_CONFLICT",failure(()->calls.reserve(
+                visualReservation(lease,"clip-vision-"+"a".repeat(64),"wrong-model"))));
+            assertEquals("RESERVED",calls.reserve(visualReservation(lease,"plan-1","qwen-plus")).outcome());
+            assertEquals("RESERVED",calls.reserve(visualReservation(lease,"plan-2","qwen-plus")).outcome());
+            assertEquals("MODEL_BUDGET_EXHAUSTED",failure(()->calls.reserve(
+                visualReservation(lease,"plan-3","qwen-plus"))));
+            var vision=visualReservation(lease,"clip-vision-"+"a".repeat(64),"qwen-plus");
+            assertEquals("RESERVED",calls.reserve(vision).outcome());
+            assertEquals("EXISTING",calls.reserve(vision).outcome());
+            calls.update(vision.requestId(),new UpdateRequest(lease.stageId(),lease.attempt(),lease.runToken(),"DISPATCHING",null,Map.of()));
+            calls.update(vision.requestId(),new UpdateRequest(lease.stageId(),lease.attempt(),lease.runToken(),"UNKNOWN_OUTCOME",null,Map.of()));
+            jobs.fail(lease.stageId(),new FailRequest(lease.attempt(),lease.runToken(),"WORKER_TEMPORARY_FAILURE",true));
+            jobs.recoverExpired();
+            var next=claimVisual(request);
+            assertEquals(lease.attempt()+1,next.attempt());
+            assertEquals("MODEL_BUDGET_EXHAUSTED",failure(()->calls.reserve(
+                visualReservation(next,"clip-vision-"+"b".repeat(64),"qwen-plus"))));
+            assertEquals(3,clips.get(request.id()).budget().textCallsReserved());
+            assertEquals(0,jobs.get(fixture.job()).budget().textCallsReserved());
+
+            clips.cancel(request.id());
+            assertEquals("CLIP_VISUAL_ROUGH_CUT_UNAVAILABLE",failure(()->clips.resume(
+                request.id(),new ClipRequestModels.ResumeRequest(3),UUID.randomUUID().toString())));
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredVisualModel",previous);
+        }
+    }
+
+    @Test void visualRoughCutFramesRequireCompletedLedgerAndRemainBoundToOriginalPlan() throws Exception {
+        var fixture=fixture();
+        var previous=org.springframework.test.util.ReflectionTestUtils.getField(clips,"configuredVisualModel");
+        try {
+            org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredVisualModel","qwen-plus");
+            var input=new ClipRequestModels.CreateRequest("保留画面变化",3,null,null,ClipVisualReview.POLICY);
+            var request=clips.create(fixture.job(),input,"visual-"+UUID.randomUUID());
+            var lease=claimVisual(request);
+            var jpeg=List.of(visualJpeg(java.awt.Color.RED),visualJpeg(java.awt.Color.BLUE));
+            var initial=publishVisualPlan(fixture,request,lease,jpeg,"SUPPORTED","FOUND");
+            assertEquals("INVALID_CLIP_PLAN",failure(()->jobs.complete(lease.stageId(),initial)));
+            var call=visualReservation(lease,"clip-vision-"+"c".repeat(64),"qwen-plus");
+            assertEquals("RESERVED",calls.reserve(call).outcome());
+            calls.update(call.requestId(),new UpdateRequest(lease.stageId(),lease.attempt(),lease.runToken(),"DISPATCHING",null,Map.of()));
+            byte[] response=JSON.writeValueAsBytes(Map.of("fixture",true));
+            String responseKey=prefix(lease)+"provider-responses/"+call.requestId()+".json";
+            write(responseKey,response);
+            calls.update(call.requestId(),new UpdateRequest(lease.stageId(),lease.attempt(),lease.runToken(),
+                "SUCCEEDED",null,Map.of("total_tokens",10),responseKey,sha(response)));
+            var mismatch=publishVisualPlan(fixture,request,lease,jpeg,"MISMATCH","FOUND");
+            assertEquals("INVALID_CLIP_PLAN",failure(()->jobs.complete(lease.stageId(),mismatch)));
+            var correct=publishVisualPlan(fixture,request,lease,jpeg,"SUPPORTED","FOUND");
+            assertEquals("ACCEPTED",jobs.complete(lease.stageId(),correct).outcome());
+            var ready=clips.get(request.id());
+            String basePath="/api/clip-requests/"+request.id()+"/visual-frames/";
+            var served=send("GET",basePath+"f0001",null,null,false);
+            assertEquals(200,served.statusCode());
+            assertEquals("image/jpeg",served.headers().firstValue("content-type").orElseThrow());
+            assertEquals("no-store",served.headers().firstValue("cache-control").orElseThrow());
+            assertArrayEquals(jpeg.getFirst(),served.body());
+            assertEquals(404,send("GET",basePath+"f0003",null,null,false).statusCode());
+            var edited=select(ready);
+            assertEquals(ready.plan().path("provenance"),edited.plan().path("provenance"));
+            assertArrayEquals(jpeg.get(1),send("GET",basePath+"f0002",null,null,false).body());
+            assertTrue(edited.confirmedRevisions().isEmpty());
+            write(prefix(lease)+"visual-frames/f0001.jpg",jpeg.get(1));
+            assertNotEquals(200,send("GET",basePath+"f0001",null,null,false).statusCode());
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredVisualModel",previous);
+        }
+    }
+
+    private ClaimResult claimVisual(ClipRequestModels.Snapshot request){
+        String worker="visual-worker-"+UUID.randomUUID(),session=UUID.randomUUID().toString();
+        ownWorkers.add(worker);
+        app.getBean(WorkerCapacityService.class).register(new WorkerModels.Registration(worker,session,
+            List.of(ClipVisualReview.STAGE),1,request.jobId(),List.of(11)));
+        return jobs.claim(new ClaimRequest(request.stage().id(),worker,UUID.randomUUID().toString(),request.jobId(),session));
+    }
+
+    private static ReserveRequest visualReservation(ClaimResult lease,String operation,String model){
+        return new ReserveRequest(lease.stageId(),lease.attempt(),lease.runToken(),UUID.randomUUID().toString(),
+            "a".repeat(64),operation,model,"TEXT");
+    }
+
+    private static byte[] visualJpeg(java.awt.Color color) throws Exception {
+        var image=new java.awt.image.BufferedImage(32,18,java.awt.image.BufferedImage.TYPE_INT_RGB);
+        var graphics=image.createGraphics();
+        try{graphics.setColor(color);graphics.fillRect(0,0,32,18);}finally{graphics.dispose();}
+        var bytes=new java.io.ByteArrayOutputStream();
+        assertTrue(javax.imageio.ImageIO.write(image,"JPEG",bytes));
+        return bytes.toByteArray();
+    }
+
+    private CompleteRequest publishVisualPlan(Fixture fixture,ClipRequestModels.Snapshot request,ClaimResult lease,
+            List<byte[]> frames,String verdict,String state) throws Exception {
+        var hashes=new ArrayList<String>();
+        for(byte[] frame:frames)hashes.add(sha(frame));
+        var completion=publishPlan(fixture,request,lease,plan->{
+            plan.putArray("goals").addObject().put("goal_id","montage").put("description","画面变化");
+            ((tools.jackson.databind.node.ArrayNode)plan.path("outputs")).remove(1);
+            ((ObjectNode)plan.at("/outputs/0")).put("goal_id","montage").put("status",state);
+            var review=((ObjectNode)plan.path("provenance")).put("prompt_version",ClipVisualReview.PROMPT)
+                .putObject("visual_review").put("status",verdict).put("question","画面变化了什么").put("summary","合成视觉核对");
+            review.putObject("candidate").put("start_ms",0).put("end_ms",3000);
+            var observations=review.putArray("frames");
+            for(int i=0;i<frames.size();i++){
+                byte[] frame=frames.get(i);int timestamp=100+i*2100;
+                observations.addObject().put("frame_id","f000"+(i+1))
+                    .put("requested_ms",timestamp).put("timestamp_ms",timestamp).put("source_pts",timestamp)
+                    .put("source_time_base","1/1000").put("sha256",hashes.get(i)).put("bytes",frame.length)
+                    .put("width",32).put("height",18);
+            }
+        });
+        var manifest=(ObjectNode)JSON.readTree(Files.readAllBytes(root.resolve(completion.manifestKey())));
+        var artifacts=(tools.jackson.databind.node.ArrayNode)manifest.path("artifacts");
+        for(String kind:List.of("retrieval_index","retrieval_trace","text_execution_trace")){
+            byte[] content=JSON.writeValueAsBytes(Map.of("fixture",true));
+            String key=prefix(lease)+kind+".json";
+            write(key,content);
+            artifacts.addObject().put("kind",kind).put("key",key).put("sha256",sha(content));
+        }
+        for(int i=0;i<frames.size();i++){
+            byte[] frame=frames.get(i);
+            String key=prefix(lease)+"visual-frames/f000"+(i+1)+".jpg";
+            write(key,frame);
+            artifacts.addObject().put("kind","clip_visual_frame").put("key",key).put("sha256",sha(frame));
+        }
+        byte[] bytes=JSON.writeValueAsBytes(manifest);
+        write(completion.manifestKey(),bytes);
+        return new CompleteRequest(lease.attempt(),lease.runToken(),completion.manifestKey(),sha(bytes));
+    }
+
     @Test void incompleteAndTamperedSourcesAreRejectedBeforeCreatingAnyRequest() throws Exception {
         Fixture f=fixture();jdbc.update("UPDATE analysis_job SET status='RUNNING' WHERE id=?",f.job());
         assertEquals("CLIP_SOURCE_NOT_READY",failure(()->create(f,4)));jdbc.update("UPDATE analysis_job SET status='REVIEW_READY' WHERE id=?",f.job());
@@ -995,7 +1165,7 @@ class ClipRequestIntegrationTests {
         var job=jobs.create(new CreateJobRequest(video.id(),Map.of("analysis_mode","topics","visual_provider","none","max_text_calls",0,"max_asr_submissions",0)),"intent-source-"+UUID.randomUUID());ownJobs.add(job.id());
         var utterances=JSON.createArrayNode();for(int i=1;i<=4;i++)utterances.addObject().put("utterance_id","u"+i).put("start_ms",(i-1)*1000).put("end_ms",i*1000).put("text",i==2?"关注点赞":i==4?"只追加历史消息可以复用缓存":"修改前缀使缓存失效").put("source_chunk_id","c0");
         ObjectNode result=JSON.createObjectNode().put("schema_version","1.0").put("analysis_mode","topics").put("data_kind","model_result").put("job_id",job.id()).put("video_id",video.id()).put("analysis_generation",1).put("duration_ms",4000).put("transcript_version","synthetic").put("pipeline_version","synthetic").put("review_status","DRAFT");result.set("utterances",utterances);result.putArray("frames");result.putObject("provenance").put("asr_model_id","paraformer-v2").put("text_model_id","qwen-plus").put("prompt_version","synthetic").put("config_hash","a".repeat(64));var topic=result.putArray("segments").addObject().put("segment_id","topic-1").put("title","缓存").put("summary","合成缓存示例").put("start_ms",0).put("end_ms",4000).put("start_utterance_id","u1").put("end_utterance_id","u4");topic.putArray("keywords").add("缓存");topic.putArray("audio_evidence_utterance_ids").add("u1").add("u2").add("u3").add("u4");
-        for(var s:job.stages()){String token=UUID.randomUUID().toString();String prefix="jobs/"+job.id()+"/stages/"+s.id()+"/attempts/1/"+token+"/";Map<String,byte[]> files=new LinkedHashMap<>();if(s.stageType().equals("ASR"))files.put("transcript",JSON.writeValueAsBytes(utterances));else if(s.stageType().equals("MEDIA")){files.put("audio",new byte[]{1,2,3});files.put("media_info",JSON.writeValueAsBytes(Map.of("duration_ms",4000)));}else files.put("analysis_result",JSON.writeValueAsBytes(result));ObjectNode manifest=manifest(job.id(),video.id(),s.id(),s.stageType(),token,video.contentHash());var a=manifest.putArray("artifacts");for(var file:files.entrySet()){String key=prefix+file.getKey()+".json";write(key,file.getValue());a.addObject().put("kind",file.getKey()).put("key",key).put("sha256",sha(file.getValue()));}byte[] bytes=JSON.writeValueAsBytes(manifest);write(prefix+"manifest.json",bytes);jdbc.update("UPDATE job_stage SET status='SUCCEEDED',attempt=1,run_token=?,manifest_key=?,manifest_hash=? WHERE id=?",token,prefix+"manifest.json",sha(bytes),s.id());}jdbc.update("UPDATE analysis_job SET status='REVIEW_READY' WHERE id=?",job.id());return new Fixture(job.id(),video.id(),video.contentHash(),utterances);
+        for(var s:job.stages()){String token=UUID.randomUUID().toString();String prefix="jobs/"+job.id()+"/stages/"+s.id()+"/attempts/1/"+token+"/";Map<String,byte[]> files=new LinkedHashMap<>();if(s.stageType().equals("ASR"))files.put("transcript",JSON.writeValueAsBytes(utterances));else if(s.stageType().equals("MEDIA")){files.put("audio",new byte[]{1,2,3});files.put("media_info",JSON.writeValueAsBytes(Map.of("duration_ms",4000,"width",320,"height",240,"rotation_degrees",0,"format_start_time_seconds",0,"video_start_time_seconds",0)));}else files.put("analysis_result",JSON.writeValueAsBytes(result));ObjectNode manifest=manifest(job.id(),video.id(),s.id(),s.stageType(),token,video.contentHash());var a=manifest.putArray("artifacts");for(var file:files.entrySet()){String key=prefix+file.getKey()+".json";write(key,file.getValue());a.addObject().put("kind",file.getKey()).put("key",key).put("sha256",sha(file.getValue()));}byte[] bytes=JSON.writeValueAsBytes(manifest);write(prefix+"manifest.json",bytes);jdbc.update("UPDATE job_stage SET status='SUCCEEDED',attempt=1,run_token=?,manifest_key=?,manifest_hash=? WHERE id=?",token,prefix+"manifest.json",sha(bytes),s.id());}jdbc.update("UPDATE analysis_job SET status='REVIEW_READY' WHERE id=?",job.id());return new Fixture(job.id(),video.id(),video.contentHash(),utterances);
     }
     private CompleteRequest publishPlan(Fixture f,ClipRequestModels.Snapshot request,ClaimResult l,java.util.function.Consumer<ObjectNode> mutate)throws Exception{
         ObjectNode plan=JSON.createObjectNode().put("schema_version","1.0").put("request_id",request.id()).put("job_id",f.job()).put("video_id",f.video()).put("source_hash",f.hash()).put("transcript_hash",request.source().transcriptHash()).put("duration_ms",4000).put("instruction",request.instruction());plan.putArray("goals").addObject().put("goal_id","cause").put("description","原因");((tools.jackson.databind.node.ArrayNode)plan.path("goals")).addObject().put("goal_id","method").put("description","方法");plan.putObject("constraints").put("keep_explanation_complete",true).putArray("exclude").add("关注引导");var outputs=plan.putArray("outputs");var cause=outputs.addObject().put("output_id","out-cause").put("goal_id","cause").put("title","原因").put("status","FOUND").put("reason","有源语句证据").put("enabled",false);cause.putArray("parts").addObject().put("start_utterance_id","u1").put("end_utterance_id","u1").put("start_ms",0).put("end_ms",1000);((tools.jackson.databind.node.ArrayNode)cause.path("parts")).addObject().put("start_utterance_id","u3").put("end_utterance_id","u3").put("start_ms",2000).put("end_ms",3000);cause.putArray("excluded").addObject().put("utterance_id","u2").put("reason","关注引导");cause.putArray("evidence_utterance_ids").add("u1").add("u3");var method=outputs.addObject().put("output_id","out-method").put("goal_id","method").put("title","方法").put("status","FOUND").put("reason","有源语句证据").put("enabled",false);method.putArray("parts").addObject().put("start_utterance_id","u4").put("end_utterance_id","u4").put("start_ms",3000).put("end_ms",4000);method.putArray("excluded");method.putArray("evidence_utterance_ids").add("u4");plan.putObject("provenance").put("text_model_id","qwen-plus").put("prompt_version","intent-clips-v1").put("retrieval_mode","bm25").put("index_hash","a".repeat(64));if(mutate!=null)mutate.accept(plan);

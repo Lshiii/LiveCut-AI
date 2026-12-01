@@ -28,7 +28,8 @@ public final class ClipPlanValidator {
         for(JsonNode u:utterances){String id=text(u,"utterance_id",128);order.put(id,order.size());byId.put(id,u);}
         Set<String> goals=new HashSet<>();
         for(JsonNode g:array(plan,"goals",1,6)){fields(g,Set.of("goal_id","description"));String goal=id(g,"goal_id");if(goal.length()>64||!goals.add(goal))throw bad("Duplicate or invalid goal");text(g,"description",300);}
-        boolean roughCut = ClipOutputPolicy.WHOLE_VIDEO.equals(request.get("output_policy"));
+        boolean roughCut = ClipOutputPolicy.wholeVideo(request.get("output_policy"));
+        boolean visualRoughCut = ClipVisualReview.POLICY.equals(request.get("output_policy"));
         JsonNode constraints=plan.path("constraints");
         boolean hasMaxDuration=roughCut&&constraints.has("max_duration_ms");
         fields(constraints,hasMaxDuration?Set.of("keep_explanation_complete","exclude","max_duration_ms"):Set.of("keep_explanation_complete","exclude"));
@@ -39,6 +40,7 @@ public final class ClipPlanValidator {
         JsonNode provenance=plan.path("provenance");
         var provenanceFields=new HashSet<>(Set.of("text_model_id","prompt_version","retrieval_mode","index_hash"));
         if(provenance.has(ClipIndependentReview.FIELD))provenanceFields.add(ClipIndependentReview.FIELD);
+        if(visualRoughCut)provenanceFields.add(ClipVisualReview.FIELD);
         fields(provenance,provenanceFields);
         equal(provenance,"text_model_id",String.valueOf(request.get("text_model_id")));
         var answer = AnswerClipSource.stored(request);
@@ -47,7 +49,7 @@ public final class ClipPlanValidator {
         if((montage||roughCut) && (anchored || goals.size()!=1 || plan.path("outputs").size()!=1))
             throw bad("A single-video request requires one unanchored goal and output");
         if(roughCut&&!goals.contains("montage"))throw bad("A rough cut must use the single montage goal");
-        String ordinaryPrompt = roughCut ? ClipOutputPolicy.ROUGH_CUT_PROMPT : montage ? ClipOutputPolicy.MONTAGE_PROMPT : "intent-clips-v1";
+        String ordinaryPrompt = visualRoughCut ? ClipVisualReview.PROMPT : roughCut ? ClipOutputPolicy.ROUGH_CUT_PROMPT : montage ? ClipOutputPolicy.MONTAGE_PROMPT : "intent-clips-v1";
         equal(provenance,"prompt_version",anchored?AnswerClipSource.prompt(answer.source()):ordinaryPrompt);String mode=text(provenance,"retrieval_mode",64);
         if(!(anchored?Set.of("anchor_context"):Set.of("bm25","bm25_dense_rrf")).contains(mode))throw bad("Invalid retrieval mode");hash(text(provenance,"index_hash",64));
         Set<String> outputIds=new HashSet<>(),seenGoals=new HashSet<>();
@@ -90,6 +92,7 @@ public final class ClipPlanValidator {
         }
         AnswerClipSource.validatePlan(plan,request,initial);
         ClipIndependentReview.validate(plan,request,order,initial);
+        ClipVisualReview.validate(plan,request,duration,initial);
         return plan;
     }
     /** Ordinary review edits retain the identities and classifications published by the worker. */

@@ -37,10 +37,13 @@ public class ArtifactVerifier {
     private static final String UUID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
     private static final String ATTEMPT_PREFIX = "jobs/" + UUID_PATTERN + "/stages/" + UUID_PATTERN
             + "/attempts/[1-9][0-9]*/[A-Za-z0-9_-]{16,64}/";
-    private static final Map<String, Set<String>> REQUIRED_KINDS = Map.of(
-            "MEDIA", Set.of("media_info", "audio"), "ASR", Set.of("transcript"),
-            "SEGMENT", Set.of("analysis_result"), "TIMELINE", Set.of("analysis_result"),
-            "EXPORT_CLIP", Set.of("clip", "media_info"), "CAPTION_PROOFREAD", Set.of("caption_proofread"),"ANCHOR_CLIP",Set.of("clip_plan"),"AGENT_VISUAL",Set.of("agent_answer"),"AGENT_VISUAL_FOCUS",Set.of("agent_answer"),"AGENT_EVIDENCE",Set.of("agent_answer"));
+    private static final Map<String, Set<String>> REQUIRED_KINDS = Map.ofEntries(
+            Map.entry("MEDIA",Set.of("media_info","audio")), Map.entry("ASR",Set.of("transcript")),
+            Map.entry("SEGMENT",Set.of("analysis_result")), Map.entry("TIMELINE",Set.of("analysis_result")),
+            Map.entry("EXPORT_CLIP",Set.of("clip","media_info")), Map.entry("CAPTION_PROOFREAD",Set.of("caption_proofread")),
+            Map.entry("ANCHOR_CLIP",Set.of("clip_plan")), Map.entry("AGENT_VISUAL",Set.of("agent_answer")),
+            Map.entry("AGENT_VISUAL_FOCUS",Set.of("agent_answer")), Map.entry("AGENT_EVIDENCE",Set.of("agent_answer")),
+            Map.entry("VISUAL_ROUGH_CUT",Set.of("clip_plan")));
     private static final Map<String, String> OCR_PUBLICATION_FILES = Map.of(
             "analysis_result", "analysis-result.json", "ocr_cache_provenance", "ocr/cache-provenance.json",
             "ocr_observations", "ocr/observations.json", "ocr_frames", "ocr/frames.json", "ocr_state", "ocr/ocr-state.json",
@@ -98,7 +101,7 @@ public class ArtifactVerifier {
     }
 
     public VerifiedManifest verifyClipPlanManifest(String key,String hash,ManifestIdentity expected) {
-        if(expected==null||!Set.of("SEGMENT","ANCHOR_CLIP").contains(expected.stageType()))throw invalidReference();
+        if(expected==null||!Set.of("SEGMENT","ANCHOR_CLIP","VISUAL_ROUGH_CUT").contains(expected.stageType()))throw invalidReference();
         return verifyManifest(key,hash,expected,null,"clip_plan");
     }
 
@@ -123,7 +126,10 @@ public class ArtifactVerifier {
 
     /** Bounded binary reader; the caller still validates business metadata and JPEG type. */
     public byte[] readVisualFrame(VerifiedArtifact artifact,ManifestIdentity expected){
-        if(expected==null||!Set.of("AGENT_VISUAL","AGENT_VISUAL_FOCUS","AGENT_EVIDENCE").contains(expected.stageType())||!"agent_visual_frame".equals(artifact.kind()))throw invalidReference();
+        if(expected==null)throw invalidReference();
+        boolean agentFrame=Set.of("AGENT_VISUAL","AGENT_VISUAL_FOCUS","AGENT_EVIDENCE").contains(expected.stageType())&&"agent_visual_frame".equals(artifact.kind());
+        boolean clipFrame="VISUAL_ROUGH_CUT".equals(expected.stageType())&&"clip_visual_frame".equals(artifact.kind());
+        if(!agentFrame&&!clipFrame)throw invalidReference();
         return verifiedBytes(artifact.key(),artifact.sha256(),expected.attemptPrefix()+"visual-frames/",1024*1024);
     }
     /** Bounded read-only recovery admission; caller binds prefix to an original succeeded ledger response. */
@@ -226,6 +232,9 @@ public class ArtifactVerifier {
         JsonNode artifacts = manifest.path("artifacts");
         if (!artifacts.isArray() || artifacts.isEmpty() || artifacts.size() > 126
                 || artifacts.size() > 64 && !largeOcrPublication(artifacts, expected, export, specialKind)) { throw invalidManifest(); }
+        boolean clipVisual="VISUAL_ROUGH_CUT".equals(expected.stageType())&&"clip_plan".equals(specialKind);
+        if(clipVisual&&artifacts.size()>8)throw invalidManifest();
+        int clipFrameCount=0;
         Set<String> kinds = new HashSet<>();
         Set<String> keys = new HashSet<>();
         List<VerifiedArtifact> verified = new ArrayList<>();
@@ -236,9 +245,14 @@ public class ArtifactVerifier {
             String artifactKey = artifact.path("key").stringValue();
             String artifactHash = artifact.path("sha256").stringValue();
             boolean repeatedVisual=Set.of("AGENT_VISUAL","AGENT_VISUAL_FOCUS","AGENT_EVIDENCE").contains(expected.stageType())&&"agent_answer".equals(specialKind)&&"agent_visual_frame".equals(kind);
-            if (!kind.matches("[a-z][a-z0-9_]{0,63}") || !kinds.add(kind)&&!repeatedVisual || !keys.add(artifactKey)
+            boolean clipFrame=clipVisual&&"clip_visual_frame".equals(kind);
+            if(clipFrame&&(++clipFrameCount>4||!artifactKey.startsWith(expected.attemptPrefix())
+                    ||!artifactKey.substring(expected.attemptPrefix().length()).matches("visual-frames/f000[1-4]\\.jpg")))
+                throw invalidManifest();
+            if ("clip_visual_frame".equals(kind)&&!clipFrame)throw invalidManifest();
+            if (!kind.matches("[a-z][a-z0-9_]{0,63}") || !kinds.add(kind)&&!repeatedVisual&&!clipFrame || !keys.add(artifactKey)
                     || artifactKey.equals(key)) { throw invalidManifest(); }
-            long size = verifyFile(artifactKey, artifactHash, expected.attemptPrefix(), repeatedVisual?1024*1024:Long.MAX_VALUE);
+            long size = verifyFile(artifactKey, artifactHash, expected.attemptPrefix(), repeatedVisual||clipFrame?1024*1024:Long.MAX_VALUE);
             verified.add(new VerifiedArtifact(kind, artifactKey, artifactHash, size));
         }
         if (!kinds.containsAll(specialKind==null?REQUIRED_KINDS.get(expected.stageType()):Set.of(specialKind))) { throw invalidManifest(); }

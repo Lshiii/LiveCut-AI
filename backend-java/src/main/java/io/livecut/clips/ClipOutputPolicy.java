@@ -28,7 +28,17 @@ final class ClipOutputPolicy {
         return null;
     }
 
+    static boolean wholeVideo(Object policy) {
+        return WHOLE_VIDEO.equals(policy) || ClipVisualReview.POLICY.equals(policy);
+    }
+
+    static String stageType(String policy, AnswerClipSource.Frozen answer) {
+        if (ClipVisualReview.POLICY.equals(policy)) return ClipVisualReview.STAGE;
+        return answer == null ? "SEGMENT" : AnswerClipSource.STAGE;
+    }
+
     static int requiredProtocol(String policy, AnswerClipSource.Frozen answer) {
+        if (ClipVisualReview.POLICY.equals(policy)) return ClipVisualReview.PROTOCOL;
         if (WHOLE_VIDEO.equals(policy)) return ROUGH_CUT_PROTOCOL;
         return SINGLE_MONTAGE.equals(policy) ? MONTAGE_PROTOCOL : AnswerClipSource.requiredProtocol(answer);
     }

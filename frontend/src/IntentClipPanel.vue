@@ -19,6 +19,7 @@ import { replaceComponent, type ComponentSelection } from './componentCandidates
 import { compilePaperCut, preparePaperCut, type PaperCutSource } from './paperCut'
 import DraftBackupPanel from './DraftBackupPanel.vue'
 import IntentManualReviewPanel from './IntentManualReviewPanel.vue'
+import IntentVisualReviewPanel from './IntentVisualReview.vue'
 import { effectiveIntentSelection, IntentManualReviewError, manualReviewConfirmation, manualReviewFreshConfirmation, manualReviewSelectedIds, manualReviewVerified, verifyIntentManualReviewSnapshot } from './intentManualReview'
 import { assessIntentDraft, captureIntentDraft, parseIntentDraft, restoreIntentDraft } from './intentDraft'
 import { CaptionBatchError, prepareCaptionBatch } from './captions'
@@ -35,16 +36,18 @@ import { IntentRefreshScheduler, intentHistoryHasActiveWork, type IntentRefreshL
 import { IntentHistoryError, IntentHistoryPager, cacheLegacyIntentDetails, mergeVerifiedIntentDetail, readIntentHistory, type IntentHistoryNavigation } from './intentHistory'
 import { intentCanCancel, intentCanConfirm, intentCanExport, intentCanResume, intentDeliveryOrder, intentOutputValidation, intentPayload, intentResumeReceipt,
   INDEPENDENT_REVIEW, MIN_INDEPENDENT_REVIEW_CALLS, supportsIndependentReview,
-  WHOLE_VIDEO_ROUGH_CUT, MIN_WHOLE_VIDEO_ROUGH_CUT_CALLS, supportsWholeVideoRoughCut,
+  WHOLE_VIDEO_ROUGH_CUT, WHOLE_VIDEO_VISUAL_ROUGH_CUT, supportsWholeVideoRoughCut, supportsVisualRoughCut, roughCutMinCalls,
   IntentReadScope, IntentResponseError, newestIntentSnapshot, parseIntentSnapshot, refreshIntentEvidence,
-  parseResumedIntentSnapshot, type IntentOutput, type IntentResumeReceipt, type IntentSnapshot, type IntentUtterance } from './intentClips'
+  parseResumedIntentSnapshot, type IntentOutput, type IntentOutputPolicy, type IntentResumeReceipt, type IntentSnapshot, type IntentUtterance } from './intentClips'
 
 const props = defineProps<{ jobId: string; videoUrl: string; videoId?: string; videoHash?: string; videoName?: string; playheads?: Map<string, number>; active?: boolean }>()
 const emit = defineEmits<{ selectRange: [] }>()
 const instruction = ref(''), maxCalls = ref<number | string>(6)
-const independentReview = ref(false), wholeVideoRoughCut = ref(false)
+const independentReview = ref(false), wholeVideoRoughCut = ref(false), visualRoughCut = ref(false)
 const reviewMode = computed(() => independentReview.value ? INDEPENDENT_REVIEW : undefined)
-const outputPolicy = computed(() => wholeVideoRoughCut.value ? WHOLE_VIDEO_ROUGH_CUT : undefined)
+const outputPolicy = computed(() => wholeVideoRoughCut.value
+  ? visualRoughCut.value ? WHOLE_VIDEO_VISUAL_ROUGH_CUT : WHOLE_VIDEO_ROUGH_CUT : undefined)
+watch(wholeVideoRoughCut, enabled => { if (!enabled) visualRoughCut.value = false }, { flush: 'sync' })
 const history = ref(new IntentHistoryPager()), details = ref(new Map<string, IntentSnapshot>()), historyLoading = ref(false)
 const historyScope = new IntentReadScope()
 let historyVersion = 0, historyProbeRequested = true, historyIsProbing = false, initialHistoryChecked = false
@@ -155,9 +158,9 @@ const validation = computed(() => snapshot.value?.plan
   ? intentOutputValidation(outputs.value, snapshot.value.utterances, snapshot.value.source.duration_ms, snapshot.value.plan.goals, snapshot.value.source_answer) : '')
 const manualReviewProtected = computed(() => !!manualReviewEditor.value?.opened || !!manualReviewEditor.value?.needsCheck)
 const createMin = computed(() => independentReview.value ? MIN_INDEPENDENT_REVIEW_CALLS
-  : wholeVideoRoughCut.value ? MIN_WHOLE_VIDEO_ROUGH_CUT_CALLS : 1)
+  : outputPolicy.value ? roughCutMinCalls(outputPolicy.value) : 1)
 const resumeMin = computed(() => snapshot.value?.review_mode ? MIN_INDEPENDENT_REVIEW_CALLS
-  : snapshot.value?.output_policy ? MIN_WHOLE_VIDEO_ROUGH_CUT_CALLS : 1)
+  : snapshot.value?.output_policy ? roughCutMinCalls(snapshot.value.output_policy) : 1)
 const callBudgetValid = (minimum: number) => Number.isInteger(maxCalls.value) && Number(maxCalls.value) >= minimum && Number(maxCalls.value) <= 24
 const budgetValid = computed(() => callBudgetValid(createMin.value))
 const resumeBudgetValid = computed(() => callBudgetValid(resumeMin.value))
@@ -328,6 +331,7 @@ function message(value: unknown) {
     CLIP_REVIEW_UNAVAILABLE: '当前服务无法使用独立复核模型。剪辑要求已保留，请检查复核模型配置。',
     CLIP_REVIEW_WORKER_OFFLINE: '没有支持双模型复核的剪辑执行器在线。要求已保留，启动新版执行器后可重试。',
     CLIP_ROUGH_CUT_UNAVAILABLE: '当前后端未提供整片粗剪。要求已保留，更新后端后可重试。',
+    CLIP_VISUAL_ROUGH_CUT_UNAVAILABLE: '当前服务未启用整片粗剪的画面核验。要求已保留，可检查配置或取消画面核验后再提交。',
   }
   return messages[code] ?? `剪辑操作未完成：${code}`
 }
@@ -338,17 +342,19 @@ async function requireAnchorProtocol(jobId: string) {
   try { if (!supportsAnswerClipProtocol(raw)) throw new Error('missing-anchor-queue') }
   catch { throw new ApiError('ANCHOR_CLIP_UNAVAILABLE') }
 }
-async function requireClipWorkerFeature(jobId: string, wholeVideo: boolean) {
-  const feature = wholeVideo
+async function requireClipWorkerFeature(jobId: string, policy?: IntentOutputPolicy, recoverExisting = false) {
+  const feature = policy === WHOLE_VIDEO_VISUAL_ROUGH_CUT
+    ? { path: 'visual-rough-cut', supported: supportsVisualRoughCut, unavailable: 'CLIP_VISUAL_ROUGH_CUT_UNAVAILABLE' }
+    : policy === WHOLE_VIDEO_ROUGH_CUT
     ? { path: 'whole-video-rough-cut', supported: supportsWholeVideoRoughCut,
         unavailable: 'CLIP_ROUGH_CUT_UNAVAILABLE' }
     : { path: 'independent-review', supported: supportsIndependentReview,
         unavailable: 'CLIP_REVIEW_UNAVAILABLE' }
   try {
     const capability = await api<unknown>(`/api/clip-capabilities/${feature.path}`)
-    if (!feature.supported(capability)) throw new ApiError(feature.unavailable)
+    if (!feature.supported(capability, recoverExisting)) throw new ApiError(feature.unavailable)
     // The frozen protocol lets rough-cut requests queue safely before a compatible worker comes online.
-    if (wholeVideo) return
+    if (policy) return
     const workers = await api<unknown>(`/api/executors?required_worker_protocol=9&job_id=${encodeURIComponent(jobId)}`)
     let online = false
     try { online = parseExecutorSnapshot(workers).stages.some(stage => stage.stage_type === 'SEGMENT' && stage.online_workers > 0) }
@@ -521,7 +527,7 @@ async function create(reconcile = false) {
   try {
     if (payload.output_policy || (payload.review_mode && !reconcile)) {
       // A rough-cut replay still needs a server that understands the frozen policy. It can recover while workers are offline.
-      await requireClipWorkerFeature(jobId, !!payload.output_policy)
+      await requireClipWorkerFeature(jobId, payload.output_policy, reconcile)
       if (stopped || version !== selectionVersion || jobId !== props.jobId || !editorActive()) return
     }
     if (binding) { await requireAnchorProtocol(jobId); if (stopped || version !== selectionVersion || jobId !== props.jobId || !editorActive()) return }
@@ -550,14 +556,22 @@ async function create(reconcile = false) {
     if (navigation === navigationVersion && intentView.value === 'compose') setView('review', false)
     pendingCreate.value = null
     try { const current = parseIntentCreateReceipt(JSON.parse(localStorage.getItem(storageKey) ?? 'null')); if (current?.key === receipt.key && current.input === receipt.input) localStorage.removeItem(storageKey) } catch { /* Accepted state remains visible. */ }
-    notice.value = payload.output_policy ? (value.plan ? '原粗剪请求及方案已核对。' : '请求已保存，执行器会根据要求从整段视频生成一条粗剪方案。')
+    notice.value = payload.output_policy ? (value.plan ? '原粗剪请求及方案已核对。'
+      : payload.output_policy === WHOLE_VIDEO_VISUAL_ROUGH_CUT ? '请求已保存。相关候选需要画面核验时，执行器会抽查一个短区间。'
+        : '请求已保存，执行器会根据要求从整段视频生成一条粗剪方案。')
       : payload.review_mode ? (value.plan ? '原请求及复核结果已核对。' : '请求已保存，将由另一个模型独立复核候选和原句。')
       : binding ? '锚定剪辑请求已核对保存，所选原句与回答来源已冻结。请等待候选并人工核对。' : '请求已保存，执行服务会查找符合要求的片段。原话题草稿保持独立。'
   } catch (value) {
     if (!stopped && version === selectionVersion) {
       fail(value)
       if (receipt && value instanceof ApiError && intentCreateRejectedBeforeInsert(value.code)) {
-        if (pendingCreate.value?.key === receipt.key && pendingCreate.value.input === receipt.input) pendingCreate.value = null
+        if (pendingCreate.value?.key === receipt.key && pendingCreate.value.input === receipt.input) {
+          if (reconcile && payload.output_policy === WHOLE_VIDEO_VISUAL_ROUGH_CUT) {
+            instruction.value = payload.instruction; maxCalls.value = payload.max_text_calls
+            wholeVideoRoughCut.value = true; visualRoughCut.value = true
+          }
+          pendingCreate.value = null
+        }
         try { const current = parseIntentCreateReceipt(JSON.parse(localStorage.getItem(storageKey) ?? 'null')); if (current?.key === receipt.key && current.input === receipt.input) localStorage.removeItem(storageKey) } catch { /* Do not remove another page's receipt. */ }
       }
     }
@@ -593,7 +607,7 @@ async function resumeRequest() {
   const version = ++selectionVersion, navigation = navigationVersion
   try {
     if (source.output_policy) {
-      await requireClipWorkerFeature(jobId, true)
+      await requireClipWorkerFeature(jobId, source.output_policy)
       if (!validOperation(id, version) || props.jobId !== jobId || !editorActive() || document.hidden) return
     }
     if (source.source_answer) { await requireAnchorProtocol(jobId); if (!validOperation(id, version) || props.jobId !== jobId || props.active === false) return }
@@ -781,6 +795,7 @@ async function restoreBackup(raw: unknown) {
     } else setView('compose')
     instruction.value = result.draft.instruction; maxCalls.value = result.draft.max_calls; independentReview.value = !!result.draft.review_mode
     wholeVideoRoughCut.value = !!result.draft.output_policy
+    visualRoughCut.value = result.draft.output_policy === WHOLE_VIDEO_VISUAL_ROUGH_CUT
     answerSelection.value = result.draft.source_answer ? verifiedAnswers.find(value => sameAnswerClipBinding(value.binding, result.draft.source_answer)) ?? null : null
     pendingCreate.value = result.draft.create_receipt ?? null
     if (pendingCreate.value) { try { localStorage.setItem(`livecut-intent-create-${jobId}`, JSON.stringify(pendingCreate.value)) } catch { /* In-memory UNKNOWN receipt still blocks replacement. */ } }
@@ -1200,7 +1215,7 @@ onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose()
             :active="active !== false && intentView === 'compose' && !historyOpen && !manualReviewEditor?.opened">
           <div class="studio-brief">
           <div class="intent-compose-title"><h3>剪辑要求</h3><p>描述要保留的内容，或<button type="button" class="text-button switch-to-range" @click="emit('selectRange')">自己按原句选段</button>。</p></div>
-          <div v-if="pendingCreate" class="intent-anchor-receipt" role="status"><strong>原提交结果待核对</strong><p>原要求：{{ pendingCreatePayload?.instruction }}</p><p>原预算上限 {{ pendingCreatePayload?.max_text_calls }} 次 · {{ pendingCreatePayload?.output_policy ? '整片粗剪' : pendingCreatePayload?.review_mode ? '双模型复核' : pendingCreate.source_answer ? `锚定回答 #${pendingCreate.source_answer.turn_id.slice(0, 8)} · ${pendingCreate.source_answer.utterance_ids.length} 条原句` : '普通文字要求' }}</p><button class="secondary" :disabled="pending || active === false || planDirty || saveNeedsCheck || planRevisionConflict" @click="create(true)">核对原提交</button></div>
+          <div v-if="pendingCreate" class="intent-anchor-receipt" role="status"><strong>原提交结果待核对</strong><p>原要求：{{ pendingCreatePayload?.instruction }}</p><p>原预算上限 {{ pendingCreatePayload?.max_text_calls }} 次 · {{ pendingCreatePayload?.output_policy === WHOLE_VIDEO_VISUAL_ROUGH_CUT ? '整片粗剪和画面核验' : pendingCreatePayload?.output_policy ? '整片粗剪' : pendingCreatePayload?.review_mode ? '双模型复核' : pendingCreate.source_answer ? `锚定回答 #${pendingCreate.source_answer.turn_id.slice(0, 8)} · ${pendingCreate.source_answer.utterance_ids.length} 条原句` : '普通文字要求' }}</p><button class="secondary" :disabled="pending || active === false || planDirty || saveNeedsCheck || planRevisionConflict" @click="create(true)">核对原提交</button></div>
           <details v-if="inputAnswerBinding" class="intent-answer-anchor" :open="inputAnswerBinding.utterance_ids.length <= 3"><summary>围绕所选原句剪辑 · 1 个目标 · {{ inputAnswerBinding.utterance_ids.length }} 句</summary><p>来自视频回答 #{{ inputAnswerBinding.turn_id.slice(0, 8) }}<template v-if="answerSelection"> · {{ answerSelection.question }}</template></p><p>这些原句位于视频中的具体位置，将共同组成一个片段。可补充前后解释，所选句会完整保留。初始候选仅核对这些原句及相邻上下文，不代表全文检索。</p><blockquote v-for="citation in answerSelection?.citations ?? []" :key="citation.utterance_id"><strong>原视频 {{ topicTime(citation.start_ms) }} → {{ topicTime(citation.end_ms) }}</strong><p>{{ citation.text }}</p></blockquote><p v-if="!answerSelection">原句标识：{{ inputAnswerBinding.utterance_ids.join('、') }}。核对原提交后显示冻结引用。</p><button class="text-button" :disabled="pending || !!pendingCreate || manualReviewProtected" @click="removeAnswerAnchor">取消绑定，保留文字要求</button></details>
           <div class="intent-compose">
             <div v-if="!inputAnswerBinding && !pendingCreate" class="intent-rough-cut-option">
@@ -1211,13 +1226,20 @@ onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose()
                   {{ independentReview ? '取消双模型复核后可选。' : '从整段视频的转写里找内容，按原片顺序拼成一条。可在要求里写时长上限。' }}
                 </small></span>
               </label>
+              <label v-if="wholeVideoRoughCut" class="intent-review-toggle intent-visual-option">
+                <input v-model="visualRoughCut" type="checkbox" aria-label="按需核验画面"
+                  :aria-describedby="`intent-visual-rough-cut-help-${jobId}`" :disabled="pending || manualReviewProtected">
+                <span><strong>按需核验画面</strong><small :id="`intent-visual-rough-cut-help-${jobId}`">
+                  要求涉及画面时，仅抽查一个候选短段，最多看 4 帧、调用 1 次视觉模型。开启后模型请求上限至少为 3 次。
+                </small></span>
+              </label>
             </div>
             <label :for="`intent-instruction-${jobId}`">剪辑要求</label>
             <textarea :id="`intent-instruction-${jobId}`" ref="instructionInput" v-model="instruction"
               :disabled="pending || !!pendingCreate || manualReviewProtected" maxlength="2000" rows="4"
-              aria-keyshortcuts="Control+Enter Meta+Enter" :placeholder="wholeVideoRoughCut
-                ? '例如：保留主要结论和最有用的例子，跳过寒暄，不超过 3 分钟。'
-                : '例如：把向量召回和重排的讲解剪成一条视频，保留两者的区别，跳过开场。'"
+              aria-keyshortcuts="Control+Enter Meta+Enter" :placeholder="visualRoughCut ? '例如：保留展示缓存流程图的讲解，不超过 3 分钟。'
+                : wholeVideoRoughCut ? '例如：保留主要结论和最有用的例子，跳过寒暄，不超过 3 分钟。'
+                  : '例如：把向量召回和重排的讲解剪成一条视频，保留两者的区别，跳过开场。'"
               @keydown="submitShortcut"></textarea>
             <div class="intent-compose-tools">
               <div v-if="!instruction.length && !inputAnswerBinding && !pendingCreate && !wholeVideoRoughCut" class="intent-templates">
@@ -1236,7 +1258,7 @@ onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose()
               <details class="intent-run-settings"><summary>模型请求上限 · {{ maxCalls || '待填写' }} 次</summary>
                 <label>允许的文本调用次数<input v-model.number="maxCalls" type="number" :min="createMin" max="24" step="1" :aria-invalid="!budgetValid"
                   :disabled="pending || !!pendingCreate || manualReviewProtected" aria-label="剪辑模型请求上限"></label>
-                <p>可填 {{ createMin }} 到 24，包含自动重试。查找会复用已有转写。</p>
+                <p>可填 {{ createMin }} 到 24，包含自动重试。查找会复用已有转写。<template v-if="visualRoughCut">画面核验计入同一上限。</template></p>
               </details>
               <button class="primary" :disabled="!canCreate" title="Ctrl / ⌘ + Enter" @click="create()">{{ action === 'create' ? '正在创建…' : wholeVideoRoughCut ? '生成粗剪方案' : '查找片段' }}</button>
             </div>
@@ -1278,7 +1300,7 @@ onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose()
                 <h3 aria-live="polite">{{ searchHeading }}</h3>
                 <p class="intent-current-instruction">{{ snapshot.instruction }}</p>
                 <p class="help">{{ waitingForStatus ? '暂时无法取得最新状态。页面会自动重读，也可以手动刷新。' : ['FAILED', 'CANCELLED'].includes(snapshot.status) ? '继续查找会复用原转写，按新上限发起一次文本分析。' : '候选生成后会自动出现在这里。你也可以稍后从历史请求打开。' }}</p>
-                <div class="intent-search-meta"><span>文本请求已预留 <b>{{ snapshot.budget.text_calls_reserved }} / {{ snapshot.budget.max_text_calls }}</b></span><span v-if="snapshot.output_policy">整片粗剪</span><span v-if="snapshot.review_mode">双模型复核</span><span v-if="snapshot.resumed_from_request_id">继续自 #{{ snapshot.resumed_from_request_id.slice(0, 8) }}</span></div>
+                <div class="intent-search-meta"><span>{{ snapshot.output_policy === WHOLE_VIDEO_VISUAL_ROUGH_CUT ? '模型请求已预留' : '文本请求已预留' }} <b>{{ snapshot.budget.text_calls_reserved }} / {{ snapshot.budget.max_text_calls }}</b></span><span v-if="snapshot.output_policy">整片粗剪</span><span v-if="snapshot.output_policy === WHOLE_VIDEO_VISUAL_ROUGH_CUT">按需核验画面</span><span v-if="snapshot.review_mode">双模型复核</span><span v-if="snapshot.resumed_from_request_id">继续自 #{{ snapshot.resumed_from_request_id.slice(0, 8) }}</span></div>
                 <TextRequestProgress v-if="!waitingForStatus" :progress="snapshot.stage.text_progress" :terminal="['FAILED', 'CANCELLED'].includes(snapshot.status)" />
                 <FailureDiagnostic v-if="snapshot.status !== 'CANCELLED'" :error-code="snapshot.stage.error_code" :attempt="snapshot.stage.attempt" />
                 <div v-if="['QUEUED', 'RUNNING'].includes(snapshot.status)" class="intent-search-actions">
@@ -1316,11 +1338,14 @@ onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose()
               </details>
             </template>
             <div v-if="output.parts.length" class="intent-edit-tools">
-              <button v-if="snapshot.output_policy === WHOLE_VIDEO_ROUGH_CUT" type="button" class="primary"
+              <button v-if="snapshot.output_policy" type="button" class="primary"
                 :disabled="!canPreviewSequence(output)" @click="previewSequence(output)">{{ sequenceSelected(output) ? '停止预览粗剪样片' : '预览粗剪样片' }}</button>
               <button v-if="output.status === 'FOUND'" class="secondary" :class="{ 'intent-edit-main': !snapshot.output_policy }" :disabled="pending || manualReviewProtected || saveNeedsCheck || planRevisionConflict" @click="openPaperCut(output, $event)">逐句粗剪</button>
               <button v-if="!snapshot.output_policy" class="secondary" :disabled="!canPreviewSequence(output)" :aria-label="`${sequenceSelected(output) ? '停止预览' : '预览'}目标 ${index + 1} 全部区间`" @click="previewSequence(output)">{{ sequenceSelected(output) ? '停止预览' : '预览全部区间' }}</button>
             </div>
+            <IntentVisualReviewPanel v-if="snapshot.plan.provenance.visual_review" :key="snapshot.id"
+              :review="snapshot.plan.provenance.visual_review" :request-id="snapshot.id"
+              :active="mediaActive('review') && !pending" @locate="locateTime" />
             <details class="intent-reason-details" :open="output.status !== 'FOUND'"><summary>{{ output.title.trim() !== goal(output) ? '完整要求与选段说明' : '选段说明' }}</summary><p v-if="output.title.trim() !== goal(output)" class="intent-original">{{ goal(output) }}</p><p class="intent-reason">{{ output.reason }}</p></details>
             <EditJoinTimeline :key="`${snapshot.id}:${snapshot.revision}:${output.output_id}`" :parts="partsForPreview(output) ?? []"
               :video-url="videoUrl" :disabled="!canPreviewSequence(output)" :active-join="activeJoin(output)" :can-adjust="canAdjustRange(output)"

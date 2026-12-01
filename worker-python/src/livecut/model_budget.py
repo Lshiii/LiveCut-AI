@@ -14,6 +14,11 @@ from urllib.parse import unquote
 
 import httpx
 
+from .clip_vision_provider import (
+    VISUAL_ROUGH_CUT_PROTOCOL,
+    VISUAL_ROUGH_CUT_STAGE,
+    configured_clip_vision,
+)
 from .text_circuit import LOOKUP_FOUND, ROUTED_IDENTITY, WIRE_DISPATCHED, WIRE_RESPONSE_READ
 from .worker_client import WorkerClient, WorkerClientError
 
@@ -30,10 +35,11 @@ class ModelBudgetError(Exception):
 
 class BudgetTransport(httpx.BaseTransport):
     def __init__(self, client: WorkerClient, context: StageContext, *,
-                 inner: httpx.BaseTransport | None = None) -> None:
+                 inner: httpx.BaseTransport | None = None, clip_vision: bool = False) -> None:
         from .worker import _native_path
 
         self.client, self.context = client, context
+        self.clip_vision = clip_vision
         if inner is None:
             from .text_resilience import DeadlineHTTPTransport
 
@@ -329,6 +335,10 @@ class BudgetTransport(httpx.BaseTransport):
         if self.context.lease.stage_type == "EXPORT_CLIP" or getattr(self.context.lease, "required_worker_protocol", None) == 3:
             raise ModelBudgetError("MODEL_OPERATION_NOT_ALLOWED")
         path = request.url.path.rstrip("/")
+        visual_cut = self.context.lease.stage_type == VISUAL_ROUGH_CUT_STAGE
+        if self.clip_vision and (not visual_cut or self.context.lease.required_worker_protocol != VISUAL_ROUGH_CUT_PROTOCOL
+                                 or request.method != "POST" or not path.endswith("/chat/completions")):
+            raise ModelBudgetError("MODEL_OPERATION_NOT_ALLOWED")
         if self.context.lease.stage_type in {"AGENT_VISUAL", "AGENT_VISUAL_FOCUS", "AGENT_EVIDENCE"} and (request.method != "POST" or not path.endswith("/chat/completions")):
             raise ModelBudgetError("MODEL_OPERATION_NOT_ALLOWED")
         kind = None
@@ -337,19 +347,26 @@ class BudgetTransport(httpx.BaseTransport):
         elif request.method == "POST" and path.endswith(("/services/aigc/text-generation/generation", "/chat/completions")):
             kind = "TEXT"
         if kind is None:
+            if visual_cut:
+                raise ModelBudgetError("MODEL_OPERATION_NOT_ALLOWED")
             if request.method == "POST" and "/tasks/" in path:
                 return self._query(request)
             return self.inner.handle_request(request)
-        allowed = {"ASR": {"ASR"}, "TEXT": {"SEGMENT", "CAPTION_PROOFREAD", "ANCHOR_CLIP", "AGENT_VISUAL", "AGENT_VISUAL_FOCUS", "AGENT_EVIDENCE"}}
+        allowed = {"ASR": {"ASR"}, "TEXT": {"SEGMENT", "CAPTION_PROOFREAD", "ANCHOR_CLIP", "AGENT_VISUAL", "AGENT_VISUAL_FOCUS", "AGENT_EVIDENCE", VISUAL_ROUGH_CUT_STAGE}}
         if self.context.lease.stage_type not in allowed[kind]:
             raise ModelBudgetError("MODEL_OPERATION_NOT_ALLOWED")
         try:
-            body = json.loads(request.read())
+            wire = request.read()
+            if self.clip_vision and len(wire) > 6 * 1024 * 1024:
+                raise ValueError
+            body = json.loads(wire)
             model = body["model"]
             if not isinstance(model, str) or not model:
                 raise ValueError
         except (ValueError, KeyError, TypeError):
             raise ModelBudgetError("INVALID_PROVIDER_REQUEST") from None
+        if visual_cut:
+            self._check_clip_content(request, model, body)
         endpoint = {"scheme": request.url.scheme, "host": request.url.host,
                     "port": request.url.port, "path": request.url.path}
         if kind == "ASR":
@@ -382,7 +399,7 @@ class BudgetTransport(httpx.BaseTransport):
         serialized = json.dumps(identity, ensure_ascii=False, sort_keys=True,
                                 separators=(",", ":"), allow_nan=False).encode()
         input_hash = hashlib.sha256(serialized).hexdigest()
-        operation_key = kind.lower() + "-" + input_hash
+        operation_key = ("clip-vision" if self.clip_vision else kind.lower()) + "-" + input_hash
         request_id = hashlib.sha256((self.context.lease.stage_id + ":" + operation_key).encode()).hexdigest()
         payload = {
             "stage_id": self.context.lease.stage_id, **self.context.lease.credentials,
@@ -484,13 +501,44 @@ class BudgetTransport(httpx.BaseTransport):
             raise
         return response
 
+    def _check_clip_content(self, request: httpx.Request, model: str, body: dict) -> None:
+        messages = body.get("messages", body.get("input", {}).get("messages") if isinstance(body.get("input"), dict) else None)
+        if not isinstance(messages, list):
+            raise ModelBudgetError("INVALID_PROVIDER_REQUEST")
+        images = []
+        for message in messages:
+            content = message.get("content") if isinstance(message, dict) else None
+            if isinstance(content, str):
+                continue
+            if not isinstance(content, list) or not self.clip_vision:
+                raise ModelBudgetError("MODEL_OPERATION_NOT_ALLOWED")
+            for part in content:
+                if not isinstance(part, dict):
+                    raise ModelBudgetError("INVALID_PROVIDER_REQUEST")
+                if part.get("type") == "text" and isinstance(part.get("text"), str):
+                    continue
+                url = part.get("image_url")
+                if (part.get("type") != "image_url" or not isinstance(url, dict) or not isinstance(url.get("url"), str)
+                        or not url["url"].startswith("data:image/jpeg;base64,")):
+                    raise ModelBudgetError("INVALID_PROVIDER_REQUEST")
+                images.append(url["url"])
+        if not self.clip_vision:
+            return
+        profile = configured_clip_vision()
+        scope = self.context.lease.config.get("clip_request", {})
+        if (profile is None or model != profile[0] or model != scope.get("visual_model_id")
+                or str(request.url) != profile[1] or request.headers.get("Authorization") != "Bearer " + profile[2]
+                or not 2 <= len(images) <= 4
+                or "livecut_text_retry" in request.extensions):
+            raise ModelBudgetError("INVALID_CLIP_VISION_REQUEST")
+
 
 def transport_factory(client: WorkerClient):
     """Build a per-stage transport; operation labels never bypass path gating."""
     def create(context: StageContext, operation: str) -> httpx.BaseTransport:
-        if operation not in {"asr", "text"}:
+        if operation not in {"asr", "text", "clip-vision"}:
             raise ModelBudgetError("UNSUPPORTED_PROVIDER_OPERATION")
-        budget = BudgetTransport(client, context)
+        budget = BudgetTransport(client, context, clip_vision=operation == "clip-vision")
         if operation == "text":
             from .text_resilience import ResilientTextTransport
 

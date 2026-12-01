@@ -1,5 +1,5 @@
 import { parseAnswerClipBinding, sameAnswerClipBinding, type AnswerClipBinding } from './answerClip.ts'
-import { INDEPENDENT_REVIEW, MIN_INDEPENDENT_REVIEW_CALLS, MIN_WHOLE_VIDEO_ROUGH_CUT_CALLS, WHOLE_VIDEO_ROUGH_CUT,
+import { INDEPENDENT_REVIEW, MIN_INDEPENDENT_REVIEW_CALLS, isIntentOutputPolicy, roughCutMinCalls,
   type IntentOutputPolicy, type IntentReviewMode, type IntentSnapshot } from './intentClips.ts'
 export interface IntentCreatePayload {
   instruction: string
@@ -28,12 +28,12 @@ export function parseIntentCreatePayload(raw: unknown): IntentCreatePayload | nu
     || new Set(raw.source_answer.utterance_ids).size !== raw.source_answer.utterance_ids.length)) return null
   if (raw.review_mode !== undefined && (raw.review_mode !== INDEPENDENT_REVIEW || raw.source_answer
     || (raw.max_text_calls as number) < MIN_INDEPENDENT_REVIEW_CALLS)) return null
-  if (raw.output_policy !== undefined && (raw.output_policy !== WHOLE_VIDEO_ROUGH_CUT || raw.source_answer || raw.review_mode
-    || (raw.max_text_calls as number) < MIN_WHOLE_VIDEO_ROUGH_CUT_CALLS)) return null
+  if (raw.output_policy !== undefined && (!isIntentOutputPolicy(raw.output_policy) || raw.source_answer || raw.review_mode
+    || (raw.max_text_calls as number) < roughCutMinCalls(raw.output_policy))) return null
   return { instruction: raw.instruction, max_text_calls: raw.max_text_calls as number,
     ...(raw.source_answer ? { source_answer: { turn_id: raw.source_answer.turn_id as string, utterance_ids: [...raw.source_answer.utterance_ids as string[]] } } : {}),
     ...(raw.review_mode === INDEPENDENT_REVIEW ? { review_mode: INDEPENDENT_REVIEW } : {}),
-    ...(raw.output_policy === WHOLE_VIDEO_ROUGH_CUT ? { output_policy: WHOLE_VIDEO_ROUGH_CUT } : {}) }
+    ...(isIntentOutputPolicy(raw.output_policy) ? { output_policy: raw.output_policy } : {}) }
 }
 export function intentCreatePayload(instruction: string, maxCalls: number, binding?: AnswerClipBinding | null, reviewMode?: IntentReviewMode,
   outputPolicy?: IntentOutputPolicy): IntentCreatePayload {
@@ -75,7 +75,8 @@ export function intentCreateResponseMatches(value: IntentSnapshot, payload: Inte
 }
 /** Existing frozen snapshots may fail ANSWER_SOURCE_INVALID after creation: keep that UNKNOWN receipt. */
 export function intentCreateRejectedBeforeInsert(code: unknown): boolean {
-  return typeof code === 'string' && ['INVALID_CLIP_REQUEST', 'INVALID_ANSWER_SOURCE', 'ANSWER_SOURCE_UNAVAILABLE', 'CLIP_REVIEW_UNAVAILABLE'].includes(code)
+  return typeof code === 'string' && ['INVALID_CLIP_REQUEST', 'INVALID_ANSWER_SOURCE', 'ANSWER_SOURCE_UNAVAILABLE',
+    'CLIP_REVIEW_UNAVAILABLE', 'CLIP_VISUAL_ROUGH_CUT_UNAVAILABLE'].includes(code)
 }
 /** Call after all asynchronous preparation, immediately before reserving/writing a key. */
 export function prepareIntentCreateReceipt(readCurrent: () => string | null, original: IntentCreateReceipt | null,

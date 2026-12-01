@@ -5,7 +5,8 @@ import type { TextProgress } from '../textProgress.ts'
 import { editIntentBoundary, intentCanCancel, intentCanConfirm, intentCanExport, intentCanResume, intentDeliveryOrder, intentOutputValidation, intentPartIds,
   intentPayload, IntentReadScope, IntentResponseError, newestIntentSnapshot, parseIntentSnapshot,
   parseResumedIntentSnapshot, intentResumeReceipt, refreshIntentEvidence, supportsIndependentReview, supportsWholeVideoRoughCut,
-  WHOLE_VIDEO_ROUGH_CUT, type IntentSnapshot } from '../intentClips.ts'
+  supportsVisualRoughCut, WHOLE_VIDEO_ROUGH_CUT, WHOLE_VIDEO_VISUAL_ROUGH_CUT, type IntentSnapshot } from '../intentClips.ts'
+import { clipVisualFrameUrl, type IntentVisualReview } from '../intentVisualReview.ts'
 
 const JOB = '11111111-1111-4111-8111-111111111111'
 const REQUEST = '22222222-2222-4222-8222-222222222222'
@@ -97,6 +98,64 @@ test('whole-video rough cuts bind one source-grounded output and preserve the or
   assert.equal(supportsWholeVideoRoughCut({ whole_video_rough_cut_supported: true, worker_protocol: 9 }), false)
   assert.equal(supportsWholeVideoRoughCut({ whole_video_rough_cut_supported: true, worker_protocol: 10, extra: true }), false)
 })
+test('visual rough-cut evidence is tied to the original visual stage, exact source PTS and immutable report', () => {
+  const value = snapshot(), plan = value.plan!
+  value.output_policy = WHOLE_VIDEO_VISUAL_ROUGH_CUT
+  value.stage.stage_type = 'VISUAL_ROUGH_CUT'
+  value.source.duration_ms = plan.duration_ms = 7000
+  plan.goals.pop(); plan.outputs.pop()
+  plan.provenance.prompt_version = 'rough-cut-visual-v1'
+  const frames = [{
+    frame_id: 'f0001', requested_ms: 4200, timestamp_ms: 4200, source_pts: 42000,
+    source_time_base: '1/10000', sha256: 'a'.repeat(64), bytes: 2000, width: 320, height: 180,
+  }, {
+    frame_id: 'f0002', requested_ms: 5000, timestamp_ms: 6000, source_pts: 59996,
+    source_time_base: '1/10000', sha256: 'b'.repeat(64), bytes: 1900, width: 320, height: 180,
+  }]
+  const report: IntentVisualReview = { status: 'SUPPORTED', question: '有示意图吗？', summary: '第一帧展示命中分支。',
+    candidate: { start_ms: 4000, end_ms: 6000 }, frames }
+  plan.provenance.visual_review = report
+  const parsed = parseIntentSnapshot(value, JOB)
+  assert.deepEqual(parsed.plan?.provenance.visual_review, report, 'sampled candidate need not be in retained parts')
+  assert.equal(clipVisualFrameUrl(parsed.id, frames[0]!.frame_id), `/api/clip-requests/${REQUEST}/visual-frames/f0001`)
+  for (const id of ['../../image.jpg', 'f9999']) assert.throws(() => clipVisualFrameUrl(parsed.id, id))
+  for (const alter of [
+    (bad: IntentSnapshot) => { bad.stage.stage_type = 'SEGMENT' },
+    (bad: IntentSnapshot) => { bad.output_policy = WHOLE_VIDEO_ROUGH_CUT },
+    (bad: IntentSnapshot) => { bad.budget.max_text_calls = 2 },
+    (bad: IntentSnapshot) => { bad.plan!.provenance.prompt_version = 'rough-cut-clips-v1' },
+    (bad: IntentSnapshot) => { delete bad.plan!.provenance.visual_review },
+    (bad: IntentSnapshot) => { bad.plan!.provenance.visual_review!.frames[1]!.source_pts = 60000 },
+    (bad: IntentSnapshot) => { bad.plan!.provenance.visual_review!.frames[1]!.frame_id = 'f0001' },
+    (bad: IntentSnapshot) => { bad.plan!.provenance.visual_review!.frames.pop() },
+    (bad: IntentSnapshot) => { bad.plan!.provenance.visual_review!.candidate!.start_ms = 4001 },
+    (bad: IntentSnapshot) => { bad.plan!.provenance.visual_review!.status = 'MISMATCH' },
+    (bad: IntentSnapshot) => { bad.plan!.provenance.visual_review!.question = '𠮷'.repeat(151) },
+    (bad: IntentSnapshot) => { Object.assign(bad.plan!.provenance.visual_review!, { extra: 'untrusted' }) },
+  ]) {
+    const forged = structuredClone(value); alter(forged)
+    assert.throws(() => parseIntentSnapshot(forged, JOB), IntentResponseError)
+  }
+
+  const revised = structuredClone(value)
+  revised.revision = 1; revised.state_version++; revised.plan_hash = 'e'.repeat(64)
+  assert.equal(newestIntentSnapshot(parsed, parseIntentSnapshot(revised, JOB)).revision, 1)
+  revised.plan!.provenance.visual_review!.summary = '服务端试图重写初稿证据。'
+  assert.throws(() => newestIntentSnapshot(parsed, parseIntentSnapshot(revised, JOB)), IntentResponseError)
+  plan.provenance.visual_review = { status: 'SKIPPED', question: null, summary: null, candidate: null, frames: [] }
+  assert.equal(parseIntentSnapshot(value, JOB).plan?.provenance.visual_review?.status, 'SKIPPED')
+  plan.provenance.visual_review = { ...report, status: 'UNAVAILABLE', frames: [] }
+  plan.outputs[0]!.status = 'NEEDS_REVIEW'
+  assert.equal(parseIntentSnapshot(value, JOB).plan?.provenance.visual_review?.status, 'UNAVAILABLE')
+  plan.provenance.visual_review.frames = frames
+  assert.throws(() => parseIntentSnapshot(value, JOB), IntentResponseError)
+
+  assert.equal(supportsVisualRoughCut({ visual_rough_cut_supported: true, worker_protocol: 11 }), true)
+  assert.equal(supportsVisualRoughCut({ visual_rough_cut_supported: false, worker_protocol: 11 }), false)
+  assert.equal(supportsVisualRoughCut({ visual_rough_cut_supported: false, worker_protocol: 11 }, true), true)
+  assert.equal(supportsVisualRoughCut({ visual_rough_cut_supported: true, worker_protocol: 10 }, true), false)
+})
+
 test('independent review binds every verdict to one candidate and to real source utterances', () => {
   const value = snapshot()
   value.review_mode = 'independent_v1'
@@ -334,6 +393,10 @@ test('resuming a whole-video request cannot silently switch to the older output 
   assert.equal(parseResumedIntentSnapshot(next, source, 6).output_policy, WHOLE_VIDEO_ROUGH_CUT)
   assert.throws(() => parseResumedIntentSnapshot({ ...next, output_policy: undefined }, source, 6), IntentResponseError)
   assert.throws(() => newestIntentSnapshot(next, { ...next, output_policy: undefined }), IntentResponseError)
+  source.output_policy = WHOLE_VIDEO_VISUAL_ROUGH_CUT; source.stage.stage_type = 'VISUAL_ROUGH_CUT'
+  const visual = continuedSnapshot(source); visual.stage.stage_type = 'VISUAL_ROUGH_CUT'
+  assert.equal(parseResumedIntentSnapshot(visual, source, 6).output_policy, WHOLE_VIDEO_VISUAL_ROUGH_CUT)
+  assert.throws(() => parseResumedIntentSnapshot(next, source, 6), IntentResponseError)
 })
 
 test('an unrelated or source-changed resume response cannot replace the selected request', () => {
