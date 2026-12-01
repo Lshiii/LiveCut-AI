@@ -181,7 +181,12 @@ def process_local_media(compose, api, asset):
         assert not path.is_absolute() and ".." not in path.parts and path.parts[0] == "jobs"
         return compose("exec", "-T", "workbench", "cat", str(STORAGE / path))
 
-    manifest_bytes = read_artifact(media["manifest_key"])
+    assert media["manifest_key"] is None, "Public snapshots hide private storage keys"
+    stage_id = str(UUID(media["id"]))
+    attempt = STORAGE / "jobs" / job_id / "stages" / stage_id / "attempts" / str(media["attempt"])
+    manifest_path, = compose("exec", "-T", "workbench", "find", str(attempt),
+                             "-type", "f", "-name", "manifest.json").decode().splitlines()
+    manifest_bytes = read_artifact(PurePosixPath(manifest_path).relative_to(STORAGE))
     assert sha256(manifest_bytes) == media["manifest_hash"]
     manifest = json.loads(manifest_bytes)
     assert manifest["stage_type"] == "MEDIA" and manifest["input_sha256"] == asset["content_hash"]
