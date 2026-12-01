@@ -4,11 +4,13 @@ import CutScrubber from '../src/CutScrubber.vue'
 import { editSpans, editToSource, sourceToEdit } from '../src/editTimeline'
 import { SequencePreview, type SequencePreviewState } from '../src/sequencePreview'
 import { topicTime } from '../src/topics'
+import LocalDraftPanel from './LocalDraftPanel.vue'
 import LocalManualRanges from './LocalManualRanges.vue'
 import { localOtio } from './demoOtio'
 import { LocalSrtError, localCaptionTimeMs, localCutParts, localCutSrt, localSrtForParts, maxSrtBytes, parseLocalSrt, type LocalCue } from './localCut'
 import { maxLocalMp4Ms, prepareLocalMp4 } from './localMp4'
 import { manualCutParts, type ManualCutEntry } from './manualCut'
+import { useLocalBrowserDraft } from './useLocalBrowserDraft'
 import { downloadBlob, useMp4Export } from './useMp4Export'
 import './preview.css'
 import './local-cut.css'
@@ -18,7 +20,7 @@ const copy = {
     local: '本地剪辑', title: '试剪自己的视频', language: '显示语言', back: '返回演示样例',
     notices: '第三方许可', mediabunny: 'Mediabunny 源码',
     intro: '选择本机 MP4，标记想保留的片段。也可以导入 SRT，按字幕选段。',
-    privacy: '文件只在当前网页中读取。刷新后需要重新选择。',
+    privacy: '素材在此页面内处理。下载草稿可保留选段，下次重新选择原片即可恢复。',
     files: '本地素材', mp4: 'MP4 视频', srt: 'SRT 字幕（可选）', choose: '选择文件', replace: '更换文件',
     noVideo: '选择可在浏览器播放的 MP4。', noSrt: 'UTF-8 编码，最大 1 MiB。',
     loadingVideo: '正在读取视频信息…', loadingSrt: '正在读取字幕…',
@@ -68,7 +70,7 @@ const copy = {
     local: 'Local editing', title: 'Cut your own video', language: 'Display language', back: 'Back to sample',
     notices: 'Third-party notices', mediabunny: 'Mediabunny source',
     intro: 'Choose an MP4 and mark the parts you want to keep. Add an SRT to cut by subtitle.',
-    privacy: 'Files stay in this tab. Choose them again after a reload.',
+    privacy: 'Media stays in this tab. Download a draft to resume after reselecting the source video.',
     files: 'Local media', mp4: 'MP4 video', srt: 'SRT subtitles (optional)', choose: 'Choose file', replace: 'Replace file',
     noVideo: 'Choose an MP4 your browser can play.', noSrt: 'UTF-8 encoded, up to 1 MiB.',
     loadingVideo: 'Reading video information…', loadingSrt: 'Reading subtitles…',
@@ -119,7 +121,7 @@ const copy = {
 type Locale = keyof typeof copy
 type SrtIssue = { code: LocalSrtError['code'] | 'SRT_WRONG_TYPE' | 'SRT_READ_ERROR'; block?: number }
 type Media = { file: File; url: string }
-type Subtitles = { filename: string; cues: readonly LocalCue[] }
+type Subtitles = { filename: string; text: string; cues: readonly LocalCue[] }
 type MonitorMode = 'source' | 'cut'
 type EditMode = 'manual' | 'subtitles'
 const requestedLocale = new URL(location.href).searchParams.get('lang')
@@ -165,6 +167,13 @@ const cues = computed(() => subtitles.value?.cues ?? [])
 const kept = shallowRef<ReadonlySet<number>>(new Set())
 const editMode = ref<EditMode>('manual')
 const manualRanges = shallowRef<readonly ManualCutEntry[]>([])
+const manualFormRevision = ref(0)
+const hasDraftEdits = computed(() => !!subtitles.value || manualRanges.value.length > 0 || kept.value.size > 0)
+const draftReady = computed(() => !!media.value && ready.value && !readingSrt.value)
+const {
+  pending: pendingDraft, reading: readingDraft, feedback: draftFeedback, progress: draftProgress,
+  open: openDraft, dismiss: dismissDraft, save: saveBrowserDraft, restore: restoreBrowserDraft, cancel: cancelDraft,
+} = useLocalBrowserDraft()
 const parts = computed(() => editMode.value === 'manual'
   ? manualCutParts(manualRanges.value, durationMs.value)
   : localCutParts(cues.value, kept.value, durationMs.value))
@@ -214,6 +223,8 @@ watch(includeAudio, value => {
   exportStatus.value = null
 })
 watch([media, parts, includeAudio], () => cancelMp4('mp4DraftChanged'), { flush: 'sync' })
+watch([media, durationMs, subtitles, readingSrt, kept, manualRanges, editMode, includeAudio, showSubtitles],
+  () => cancelDraft('changed'), { flush: 'sync' })
 watch(showSubtitles, value => {
   if (value) scheduleCaptionFrame()
   else cancelCaptionFrame()
@@ -323,7 +334,7 @@ async function chooseSrt(event: Event) {
     const text = new TextDecoder('utf-8', { fatal: true }).decode(buffer)
     const parsed = parseLocalSrt(text)
     stopPlayback()
-    subtitles.value = { filename: file.name, cues: parsed }
+    subtitles.value = { filename: file.name, text, cues: parsed }
     showSubtitles.value = true
     monitorMode.value = 'source'
     kept.value = new Set()
@@ -471,6 +482,36 @@ function toggleCue(cue: LocalCue, event: Event) {
   kept.value = next
   exportStatus.value = null
 }
+function saveDraft() {
+  const file = media.value?.file
+  if (!file || !draftReady.value || !hasDraftEdits.value) return
+  const captions = subtitles.value
+  return saveBrowserDraft(file, durationMs.value, {
+    mode: editMode.value, ranges: manualRanges.value.map(({ start_ms, end_ms }) => ({ start_ms, end_ms })),
+    kept: [...kept.value], subtitles: captions ? { filename: captions.filename, text: captions.text } : null,
+    includeAudio: includeAudio.value, showSubtitles: showSubtitles.value, sourceMs: readPlayhead(),
+  })
+}
+function restoreDraft() {
+  const file = media.value?.file
+  if (!file || !draftReady.value) return
+  return restoreBrowserDraft(file, durationMs.value, ({ draft: { edit }, cues }) => {
+    ++fileRead
+    srtIssue.value = null
+    subtitles.value = edit.subtitles ? { ...edit.subtitles, cues } : null
+    kept.value = new Set(edit.kept)
+    manualRanges.value = edit.ranges.map((range, index) => ({ ...range, id: index + 1 }))
+      .sort((left, right) => left.start_ms - right.start_ms || left.id - right.id)
+    includeAudio.value = edit.includeAudio
+    showSubtitles.value = !!edit.subtitles && edit.showSubtitles
+    editMode.value = edit.mode
+    query.value = ''
+    page.value = 0
+    exportStatus.value = null
+    manualFormRevision.value++
+    seekSource(edit.sourceMs)
+  })
+}
 function downloadOtio() {
   if (!media.value || !total.value) return
   try {
@@ -549,6 +590,9 @@ onBeforeUnmount(() => {
           <p v-if="srtMessage" class="local-error" role="alert">{{ srtMessage }}</p>
         </div>
       </section>
+      <LocalDraftPanel :locale="locale" :can-save="draftReady && hasDraftEdits" :ready="draftReady"
+        :replacing="hasDraftEdits" :reading="readingDraft" :pending="pendingDraft" :progress="draftProgress" :feedback="draftFeedback"
+        @save="saveDraft" @open="openDraft" @restore="restoreDraft" @dismiss="dismissDraft" @cancel="cancelDraft()" />
 
       <div class="local-workbench">
         <section class="preview-panel preview-watch" aria-labelledby="local-monitor-heading">
@@ -583,7 +627,7 @@ onBeforeUnmount(() => {
             <button type="button" class="preview-button" :class="{ 'preview-primary': editMode === 'subtitles' }" :aria-pressed="editMode === 'subtitles'"
               aria-controls="local-subtitle-editor" @click="chooseEditMode('subtitles')">{{ t.bySubtitles }}</button>
           </div>
-          <LocalManualRanges v-show="editMode === 'manual'" :key="media?.url" id="local-manual-editor" :locale="locale" :source-ms="sourceMs"
+          <LocalManualRanges v-show="editMode === 'manual'" :key="(media?.url ?? '') + ':' + manualFormRevision" id="local-manual-editor" :locale="locale" :source-ms="sourceMs"
             :read-playhead="readPlayhead" :duration-ms="durationMs" :ranges="manualRanges" :disabled="!ready" @update:ranges="changeManualRanges" @seek="seekSource" />
           <div v-show="editMode === 'subtitles'" id="local-subtitle-editor">
             <header class="preview-panel-heading"><h2 id="local-transcript-heading">{{ t.transcript }}</h2><span class="preview-panel-count">{{ t.count(kept.size, cues.length) }}</span></header>

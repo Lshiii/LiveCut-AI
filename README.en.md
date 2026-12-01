@@ -33,6 +33,8 @@ Choose a browser-playable MP4. In **By time** mode, mark an in point and an out 
 
 Add a UTF-8 SRT file up to 1 MiB to search and keep cues in **By subtitles** mode. Each mode keeps its own selection while the page is open. When you replace the source video, choose the subtitles for the new video.
 
+To resume later, click **Download draft** and keep the JSON alongside the source MP4. When you return, choose the source and open the draft, then click **Apply draft**. The JSON includes both selections, any imported subtitle text, the playhead, and audio options. The browser checks the full SHA-256 of the chosen video, so you can restore from a renamed copy of the same file.
+
 Click **Render MP4** to export up to three minutes of selected footage in a browser that supports H.264 encoding. Keeping the original audio requires AAC encoding support. Uncheck **Keep audio** to export a silent video. **Download cut SRT** trims subtitles to the kept ranges and retimes them for playback alongside the MP4.
 
 For further editing, download the OTIO file, keep it beside the original MP4, and open it in an editor that supports OpenTimelineIO. The full workbench provides automatic transcription, natural-language clip search, and subtitle burn-in. [Set up the full workbench](docs/quickstart.en.md)

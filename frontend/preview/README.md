@@ -26,6 +26,8 @@ npm --prefix frontend run serve:demo -- --base /LiveCut-AI/
 
 本机剪辑页可用原片播放位置或时间码设置手动剪点，也可读取 UTF-8 SRT 按字幕选段。视频使用对象 URL，字幕在浏览器中解析。手动模式将原片字幕按保留区间裁切，字幕模式使用用户勾选的原句。成片 SRT 与 OTIO 共用剪辑后的时间轴。OTIO 用相对地址引用原片，可与原片放在同一目录。页面的内容安全策略禁用网络连接，视频元素只接受本地对象 URL。
 
+**下载草稿** 把选段、当前模式、已导入的字幕文本、播放位置和预览选项写入 JSON。原片单独保留。**打开草稿** 可先核对选段数量，点击 **恢复草稿** 后会分块计算当前所选视频的 SHA-256。内容一致、选段在可播放时长内才会应用。草稿文件最多 16 MiB，最多包含 3,000 个手动区间。
+
 **生成 MP4** 在浏览器内解码保留的片段，并以 H.264 重编码，最长保留 3 分钟。可保留单声道或双声道原声并编码为 AAC。视频与成片 SRT 分开下载。浏览器缺少所需编解码器时仍可下载 OTIO 与成片 SRT。
 
 浏览器 MP4 导出打包了未修改的 Mediabunny 1.66.5，以 MPL 2.0 许可分发。 [对应版本源码](https://github.com/Vanilagy/mediabunny/tree/52ca0157194bad6ae3f2a4238cf7cffaa7b8449a) · [Mediabunny 许可](https://github.com/Vanilagy/mediabunny/blob/52ca0157194bad6ae3f2a4238cf7cffaa7b8449a/LICENSE) · [打包依赖许可声明](https://lshiii.github.io/LiveCut-AI/THIRD-PARTY-NOTICES.md)
