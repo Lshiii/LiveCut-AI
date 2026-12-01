@@ -1,0 +1,49 @@
+.local-manual { min-width: 0; padding: 12px 13px; }
+.local-manual h2, .local-manual h3 { font-size: 13px; }
+.local-manual-hint { margin-top: 3px; color: var(--preview-muted); font-size: 12px; }
+.local-manual-form { min-width: 0; margin: 9px 0 0; padding: 0; border: 0; }
+.local-manual-points { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.local-manual-point { display: flex; flex-direction: column; align-items: stretch; gap: 4px; font-size: 12px; }
+.local-manual-point label { font-weight: 700; }
+.local-manual-point input {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 8px;
+  border: 1px solid #bdccc4;
+  border-radius: 6px;
+  background: var(--preview-paper);
+  color: var(--preview-ink);
+  font: 13px var(--preview-mono);
+}
+.local-manual-point input[aria-invalid="true"] { border-color: #9c3830; }
+.local-manual-point input:disabled { background: #f3f5f4; }
+.local-manual-point .preview-button { padding-inline: 5px; font-size: 12px; white-space: normal; }
+.local-manual-actions { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; }
+.local-manual-form > .local-manual-actions { margin-top: 8px; }
+.local-manual-error, .local-manual-notice:not(.preview-screen-reader) { margin-top: 5px; font-size: 12px; }
+.local-manual-error { color: #9c3830; }
+.local-manual-notice { color: var(--preview-green); }
+.local-manual-list-title { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--preview-line); }
+.local-manual-list { display: grid; gap: 5px; max-height: 280px; margin: 5px 0 0; padding: 2px; overflow: auto; list-style: none; }
+.local-manual-range { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 4px 8px; padding: 4px 5px; border-radius: 5px; }
+.local-manual-range:nth-child(odd) { background: #f5f9f6; }
+.local-manual-range.is-editing { background: var(--preview-green-soft); }
+.local-manual-range-clock { display: flex; align-items: center; flex-wrap: wrap; gap: 0 5px; }
+.local-manual-time {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 5px;
+  min-height: 32px;
+  padding: 4px 3px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--preview-green);
+  font: 12px var(--preview-mono);
+  text-align: left;
+}
+.local-manual-time:hover:not(:disabled) { text-decoration: underline; }
+.local-manual-duration { color: var(--preview-muted); font: 11px var(--preview-mono); }
+.local-manual-range .preview-button { min-height: 32px; padding: 3px 6px; font-size: 12px; }

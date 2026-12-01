@@ -4,9 +4,11 @@ import CutScrubber from '../src/CutScrubber.vue'
 import { editSpans, editToSource, sourceToEdit } from '../src/editTimeline'
 import { SequencePreview, type SequencePreviewState } from '../src/sequencePreview'
 import { topicTime } from '../src/topics'
+import LocalManualRanges from './LocalManualRanges.vue'
 import { localOtio } from './demoOtio'
-import { LocalSrtError, localCaptionTimeMs, localCutParts, localCutSrt, maxSrtBytes, parseLocalSrt, type LocalCue } from './localCut'
+import { LocalSrtError, localCaptionTimeMs, localCutParts, localCutSrt, localSrtForParts, maxSrtBytes, parseLocalSrt, type LocalCue } from './localCut'
 import { maxLocalMp4Ms, prepareLocalMp4 } from './localMp4'
+import { manualCutParts, type ManualCutEntry } from './manualCut'
 import { downloadBlob, useMp4Export } from './useMp4Export'
 import './preview.css'
 import './local-cut.css'
@@ -15,9 +17,9 @@ const copy = {
   'zh-CN': {
     local: '本地剪辑', title: '试剪自己的视频', language: '显示语言', back: '返回演示样例',
     notices: '第三方许可', mediabunny: 'Mediabunny 源码',
-    intro: '选择本机的 MP4 和 UTF-8 SRT 字幕，勾选想保留的原句，然后预览并导出成片。',
+    intro: '选择本机 MP4，标记想保留的片段。也可以导入 SRT，按字幕选段。',
     privacy: '文件只在当前网页中读取。刷新后需要重新选择。',
-    files: '本地素材', mp4: 'MP4 视频', srt: 'SRT 字幕', choose: '选择文件', replace: '更换文件',
+    files: '本地素材', mp4: 'MP4 视频', srt: 'SRT 字幕（可选）', choose: '选择文件', replace: '更换文件',
     noVideo: '选择可在浏览器播放的 MP4。', noSrt: 'UTF-8 编码，最大 1 MiB。',
     loadingVideo: '正在读取视频信息…', loadingSrt: '正在读取字幕…',
     invalidVideo: '请选择 MP4 视频。', unreadableVideo: '浏览器无法读取这个 MP4，请选择另一个视频。',
@@ -29,6 +31,7 @@ const copy = {
     playSource: '播放原片', pauseSource: '暂停原片', sourcePosition: '原片播放位置',
     playCut: '预览成片', pauseCut: '暂停成片', failedPlayback: '暂时无法播放，请调整播放位置后重试。',
     showSubtitles: '显示字幕',
+    editMethod: '剪辑方式', byTime: '按时间', bySubtitles: '按字幕',
     transcript: '原片字幕', search: '搜索字幕', noMatches: '没有匹配的字幕。',
     chooseSrt: '选择 SRT 后可以按字幕定位和选段。', needVideo: '选择 MP4 后可以定位和保留字幕。',
     count: (kept: number, total: number) => `保留 ${kept} / ${total} 条`,
@@ -38,32 +41,35 @@ const copy = {
     keep: '保留', keepCue: (id: number) => `保留第 ${id} 条字幕`,
     previous: '上一页', next: '下一页', page: (at: number, total: number) => `第 ${at} / ${total} 页`,
     timeline: '成片时间轴', selectCues: '勾选字幕后，时间轴会显示保留的区间。',
+    selectRanges: '添加一个保留区间，即可查看成片时间轴。',
     previewLimit: '每轮最多连续预览 12 段。暂停在分组边界后，再次点「预览成片」可继续。',
     more: '这组预览结束。再次点「预览成片」可继续。', finished: '成片预览结束。',
     audio: '保留音频', download: '下载 OTIO', defaultTimeline: '本地剪辑时间线',
     renderMp4: '生成 MP4', cancelMp4: '取消导出', mp4Progress: 'MP4 导出进度',
-    mp4Hint: (minutes: number) => `在浏览器内生成最长 ${minutes} 分钟的成片。成片 SRT 可单独下载搭配播放。`,
+    mp4Hint: (minutes: number) => `在浏览器内生成最长 ${minutes} 分钟的成片。`,
     mp4TooLong: '当前保留区间超过时长上限，缩短选段后可生成 MP4。',
-    mp4Unavailable: '此浏览器不支持本地 MP4 编码，可以下载 OTIO 或成片 SRT。',
+    mp4Unavailable: '此浏览器不支持本地 MP4 编码，可以下载 OTIO 时间线。',
     mp4Rendering: '正在生成 MP4…', mp4Stopping: '正在取消 MP4 导出…',
     mp4Downloaded: '已发起 MP4 下载。', mp4Canceled: '已取消 MP4 导出。',
     mp4DraftChanged: '素材或剪辑已更改，已停止之前的导出。',
     mp4VideoError: '当前浏览器无法解码原片或编码 H.264。可以下载 OTIO，在支持该格式的剪辑器中生成 MP4。',
-    mp4AudioError: '当前浏览器无法处理此音频或编码 AAC。取消勾选「保留音频」可生成无声 MP4，也可下载 OTIO 和成片 SRT。',
-    mp4CutError: '无法导出这些区间，请检查保留的字幕并重试。',
+    mp4AudioError: '当前浏览器无法处理此音频或编码 AAC。取消勾选「保留音频」可生成无声 MP4。',
+    mp4CutError: '无法导出这些区间，请检查剪点并重试。',
     mp4SourceError: '无法读取原片，请重新选择 MP4。',
-    mp4Failed: 'MP4 生成失败，请重试。也可以下载 OTIO 和成片 SRT。',
+    mp4Failed: 'MP4 生成失败，可以重试或下载 OTIO 时间线。',
     downloadSrt: '下载成片 SRT', srtHandoff: '成片 SRT 使用剪辑后的时间轴。',
+    noCutSrt: '导入字幕后，可以下载所选区间内的成片 SRT。',
+    emptyCutSrt: '保留区间内没有可导出的字幕。',
     handoff: '将时间线与原 MP4 放在同一目录，在支持 OpenTimelineIO 的剪辑器中打开。如需重新链接，选择原 MP4。',
     downloaded: '已发起 OTIO 下载。', failedDownload: '时间线生成失败，请核对原片名称和所选区间。',
-    downloadedSrt: '已发起成片 SRT 下载。', failedSrtDownload: '成片 SRT 生成失败，请检查所选字幕。',
+    downloadedSrt: '已发起成片 SRT 下载。', failedSrtDownload: '成片 SRT 下载失败，请重试。',
   },
   en: {
     local: 'Local editing', title: 'Cut your own video', language: 'Display language', back: 'Back to sample',
     notices: 'Third-party notices', mediabunny: 'Mediabunny source',
-    intro: 'Choose an MP4 and UTF-8 SRT from your device. Keep the subtitle intervals you want, then preview and export the cut.',
+    intro: 'Choose an MP4 and mark the parts you want to keep. Add an SRT to cut by subtitle.',
     privacy: 'Files stay in this tab. Choose them again after a reload.',
-    files: 'Local media', mp4: 'MP4 video', srt: 'SRT subtitles', choose: 'Choose file', replace: 'Replace file',
+    files: 'Local media', mp4: 'MP4 video', srt: 'SRT subtitles (optional)', choose: 'Choose file', replace: 'Replace file',
     noVideo: 'Choose an MP4 your browser can play.', noSrt: 'UTF-8 encoded, up to 1 MiB.',
     loadingVideo: 'Reading video information…', loadingSrt: 'Reading subtitles…',
     invalidVideo: 'Choose an MP4 video.', unreadableVideo: 'Your browser could not read this MP4. Choose another video.',
@@ -75,6 +81,7 @@ const copy = {
     playSource: 'Play source', pauseSource: 'Pause source', sourcePosition: 'Source playback position',
     playCut: 'Preview cut', pauseCut: 'Pause cut', failedPlayback: 'Playback failed. Seek to another position and try again.',
     showSubtitles: 'Show subtitles',
+    editMethod: 'Cut by', byTime: 'By time', bySubtitles: 'By subtitles',
     transcript: 'Source subtitles', search: 'Search subtitles', noMatches: 'No matching subtitles.',
     chooseSrt: 'Choose an SRT to seek and select by subtitle.', needVideo: 'Choose an MP4 to seek and keep subtitles.',
     count: (kept: number, total: number) => `Kept ${kept} of ${total}`,
@@ -84,25 +91,28 @@ const copy = {
     keep: 'Keep', keepCue: (id: number) => `Keep subtitle ${id}`,
     previous: 'Previous page', next: 'Next page', page: (at: number, total: number) => `Page ${at} of ${total}`,
     timeline: 'Cut timeline', selectCues: 'Keep a subtitle to add its interval to the timeline.',
+    selectRanges: 'Add a range to put it on the cut timeline.',
     previewLimit: 'Preview plays up to 12 segments at a time. Select Preview cut again at a group boundary to continue.',
     more: 'This preview group ended. Select Preview cut again to continue.', finished: 'Cut preview finished.',
     audio: 'Keep audio', download: 'Download OTIO', defaultTimeline: 'Local cut timeline',
     renderMp4: 'Render MP4', cancelMp4: 'Cancel export', mp4Progress: 'MP4 export progress',
-    mp4Hint: (minutes: number) => `Render up to ${minutes} minutes of selected footage in this browser. Download the cut SRT for captions.`,
+    mp4Hint: (minutes: number) => `Render up to ${minutes} minutes of selected footage in this browser.`,
     mp4TooLong: 'The cut exceeds the time limit. Shorten the selection to render an MP4.',
-    mp4Unavailable: 'This browser cannot encode MP4 locally. You can download OTIO or the cut SRT.',
+    mp4Unavailable: 'This browser cannot encode MP4 locally. You can download an OTIO timeline.',
     mp4Rendering: 'Rendering MP4…', mp4Stopping: 'Canceling the MP4 export…',
     mp4Downloaded: 'MP4 download requested.', mp4Canceled: 'MP4 export canceled.',
     mp4DraftChanged: 'The media or edit changed, so the previous export was stopped.',
     mp4VideoError: 'This browser cannot decode the source video or encode H.264. Download OTIO to render in a compatible editor.',
-    mp4AudioError: 'This browser cannot process the audio or encode AAC. Uncheck Keep audio to render a silent MP4, or download OTIO and the cut SRT.',
-    mp4CutError: 'These intervals could not be exported. Check the retained subtitles and try again.',
+    mp4AudioError: 'This browser cannot process the audio or encode AAC. Uncheck Keep audio to render a silent MP4.',
+    mp4CutError: 'These intervals could not be exported. Check the cut points and try again.',
     mp4SourceError: 'The source video could not be read. Choose the MP4 again.',
-    mp4Failed: 'The MP4 could not be rendered. Try again, or download OTIO and the cut SRT.',
+    mp4Failed: 'The MP4 could not be rendered. Try again or download the OTIO timeline.',
     downloadSrt: 'Download cut SRT', srtHandoff: 'The cut SRT follows the edited timeline.',
+    noCutSrt: 'Add subtitles to download a cut SRT for the selected ranges.',
+    emptyCutSrt: 'The selected ranges have no subtitles to export.',
     handoff: 'Put the timeline beside the original MP4 and open it in an editor that supports OpenTimelineIO. Relink the MP4 if prompted.',
     downloaded: 'OTIO download requested.', failedDownload: 'The timeline could not be generated. Check the source filename and selected intervals.',
-    downloadedSrt: 'Cut SRT download requested.', failedSrtDownload: 'The cut SRT could not be generated. Check the selected subtitles.',
+    downloadedSrt: 'Cut SRT download requested.', failedSrtDownload: 'The cut SRT could not be downloaded. Try again.',
   },
 }
 
@@ -111,6 +121,7 @@ type SrtIssue = { code: LocalSrtError['code'] | 'SRT_WRONG_TYPE' | 'SRT_READ_ERR
 type Media = { file: File; url: string }
 type Subtitles = { filename: string; cues: readonly LocalCue[] }
 type MonitorMode = 'source' | 'cut'
+type EditMode = 'manual' | 'subtitles'
 const requestedLocale = new URL(location.href).searchParams.get('lang')
 const locale = ref<Locale>(requestedLocale === 'en' || requestedLocale === 'zh-CN'
   ? requestedLocale : /^zh(?:-|$)/i.test(navigator.language) ? 'zh-CN' : 'en')
@@ -152,9 +163,15 @@ const ready = computed(() => durationMs.value > 0)
 
 const cues = computed(() => subtitles.value?.cues ?? [])
 const kept = shallowRef<ReadonlySet<number>>(new Set())
-const parts = computed(() => localCutParts(cues.value, kept.value, durationMs.value))
+const editMode = ref<EditMode>('manual')
+const manualRanges = shallowRef<readonly ManualCutEntry[]>([])
+const parts = computed(() => editMode.value === 'manual'
+  ? manualCutParts(manualRanges.value, durationMs.value)
+  : localCutParts(cues.value, kept.value, durationMs.value))
 const spans = computed(() => editSpans(parts.value))
 const total = computed(() => spans.value.at(-1)?.editEndMs ?? 0)
+const cutSrt = computed(() => !subtitles.value || !total.value ? '' : editMode.value === 'manual'
+  ? localSrtForParts(cues.value, parts.value) : localCutSrt(cues.value, kept.value, durationMs.value))
 const canRenderMp4 = computed(() => mp4Supported && total.value > 0 && total.value <= maxLocalMp4Ms)
 const positionMs = computed(() => finishedAt.value ?? (sequence.value
   ? Math.min(total.value, editStart + sequence.value.played_ms)
@@ -164,8 +181,11 @@ const clippedCount = computed(() => ready.value
   ? cues.value.filter(cue => cue.start_ms < durationMs.value && cue.end_ms > durationMs.value).length : 0)
 const currentCues = computed<readonly LocalCue[]>((previous = []) => {
   const at = captionMs.value
-  const current = ready.value && at < durationMs.value ? cues.value.filter(cue =>
-    cue.start_ms <= at && at < cue.end_ms && (monitorMode.value === 'source' || kept.value.has(cue.id))) : []
+  const inSource = monitorMode.value === 'source'
+  const byTime = editMode.value === 'manual'
+  const inCut = !byTime || parts.value.some(part => part.start_ms <= at && at < part.end_ms)
+  const current = ready.value && at < durationMs.value && (inSource || inCut) ? cues.value.filter(cue =>
+    cue.start_ms <= at && at < cue.end_ms && (inSource || byTime || kept.value.has(cue.id))) : []
   return current.length === previous.length && current.every((cue, index) => cue === previous[index]) ? previous : current
 })
 const activeCue = computed(() => currentCues.value[0]?.id)
@@ -193,7 +213,7 @@ watch(includeAudio, value => {
   if (sequence.value && player.value) player.value.muted = !value
   exportStatus.value = null
 })
-watch([media, subtitles, kept, includeAudio], () => cancelMp4('mp4DraftChanged'), { flush: 'sync' })
+watch([media, parts, includeAudio], () => cancelMp4('mp4DraftChanged'), { flush: 'sync' })
 watch(showSubtitles, value => {
   if (value) scheduleCaptionFrame()
   else cancelCaptionFrame()
@@ -225,6 +245,22 @@ function stopPlayback() {
   finishedAt.value = null
   previewStatus.value = null
 }
+function chooseEditMode(mode: EditMode) {
+  if (editMode.value === mode) return
+  stopPlayback()
+  monitorMode.value = 'source'
+  playbackIssue.value = false
+  exportStatus.value = null
+  editMode.value = mode
+}
+function changeManualRanges(ranges: ManualCutEntry[]) {
+  if (!ready.value || editMode.value !== 'manual') return
+  stopPlayback()
+  monitorMode.value = 'source'
+  playbackIssue.value = false
+  exportStatus.value = null
+  manualRanges.value = [...ranges].sort((left, right) => left.start_ms - right.start_ms || left.id - right.id)
+}
 function removeVideo() {
   stopPlayback()
   if (player.value) {
@@ -235,6 +271,7 @@ function removeVideo() {
   media.value = null
   durationMs.value = sourceMs.value = sourceAspect.value = captionMs.value = 0
   monitorMode.value = 'source'
+  manualRanges.value = []
   kept.value = new Set()
   playbackIssue.value = false
   exportStatus.value = null
@@ -249,7 +286,18 @@ function chooseVideo(event: Event) {
   }
   try {
     const url = URL.createObjectURL(file)
+    const replacing = media.value !== null
     removeVideo()
+    if (replacing) {
+      fileRead++
+      readingSrt.value = false
+      subtitles.value = null
+      srtIssue.value = null
+      showSubtitles.value = false
+      query.value = ''
+      page.value = 0
+      editMode.value = 'manual'
+    }
     media.value = { file, url }
   } catch { videoIssue.value = 'unreadableVideo' }
 }
@@ -257,6 +305,7 @@ async function chooseSrt(event: Event) {
   const file = selectedFile(event)
   if (!file) return
   const read = ++fileRead
+  const modeAtRead = editMode.value
   srtIssue.value = null
   readingSrt.value = false
   if (!/\.srt$/i.test(file.name)) {
@@ -278,6 +327,7 @@ async function chooseSrt(event: Event) {
     showSubtitles.value = true
     monitorMode.value = 'source'
     kept.value = new Set()
+    if (editMode.value === modeAtRead && !manualRanges.value.length) editMode.value = 'subtitles'
     query.value = ''
     page.value = 0
     playbackIssue.value = false
@@ -310,8 +360,14 @@ function videoFailed(event: Event) {
   removeVideo()
   videoIssue.value = 'unreadableVideo'
 }
+function sourcePosition(video: HTMLVideoElement) {
+  return Math.max(0, Math.min(durationMs.value, Math.round(video.currentTime * 1000)))
+}
+function readPlayhead() {
+  return player.value ? sourcePosition(player.value) : sourceMs.value
+}
 function readPosition(video: HTMLVideoElement) {
-  sourceMs.value = Math.max(0, Math.min(durationMs.value, Math.round(video.currentTime * 1000)))
+  sourceMs.value = sourcePosition(video)
   readCaptionPosition(video)
   sourcePlaying.value = !video.paused && !video.ended
 }
@@ -426,14 +482,9 @@ function downloadOtio() {
   } catch { exportStatus.value = 'failedDownload' }
 }
 function downloadSrt() {
-  if (!total.value) return
+  if (!cutSrt.value) return
   try {
-    const srt = localCutSrt(cues.value, kept.value, durationMs.value)
-    if (!srt) {
-      exportStatus.value = 'failedSrtDownload'
-      return
-    }
-    downloadBlob(new Blob([srt], { type: 'application/x-subrip;charset=utf-8' }), 'livecut-subtitles.srt')
+    downloadBlob(new Blob([cutSrt.value], { type: 'application/x-subrip;charset=utf-8' }), 'livecut-subtitles.srt')
     exportStatus.value = 'downloadedSrt'
   } catch { exportStatus.value = 'failedSrtDownload' }
 }
@@ -525,36 +576,46 @@ onBeforeUnmount(() => {
           <p v-if="playbackIssue" class="local-playback-error local-error" role="alert">{{ t.failedPlayback }}</p>
         </section>
 
-        <section class="preview-panel preview-transcript local-transcript" aria-labelledby="local-transcript-heading">
-          <header class="preview-panel-heading"><h2 id="local-transcript-heading">{{ t.transcript }}</h2><span class="preview-panel-count">{{ t.count(kept.size, cues.length) }}</span></header>
-          <template v-if="subtitles">
-            <div class="local-transcript-tools">
-              <input v-model="query" type="search" :aria-label="t.search" :placeholder="t.search">
-              <p v-if="!ready" class="local-transcript-notice">{{ t.needVideo }}</p>
-              <p v-if="outsideCount" class="local-transcript-notice">{{ t.outside(outsideCount) }}</p>
-              <p v-if="clippedCount" class="local-transcript-notice">{{ t.clipped(clippedCount) }}</p>
-            </div>
-            <ol v-if="shownCues.length" ref="cueList" class="preview-lines local-lines">
-              <li v-for="cue in shownCues" :key="cue.id" class="preview-line"
-                :class="{ 'line-current': ready && activeCue === cue.id, 'line-kept': kept.has(cue.id) }">
-                <button type="button" class="preview-line-text" :disabled="!ready || cue.start_ms >= durationMs"
-                  :aria-current="ready && activeCue === cue.id ? 'true' : undefined" @click="seekCue(cue)">
-                  <time>{{ topicTime(cue.start_ms) }} – {{ topicTime(cue.end_ms) }}</time><span class="local-cue-text">{{ cue.text }}</span>
-                  <small v-if="ready && cue.start_ms >= durationMs">{{ t.outsideCue }}</small>
-                  <small v-else-if="ready && cue.end_ms > durationMs">{{ t.clippedCue }}</small>
-                </button>
-                <label class="preview-keep"><input type="checkbox" :checked="kept.has(cue.id)" :aria-label="t.keepCue(cue.id)"
-                  :disabled="!ready || cue.start_ms >= durationMs" @change="toggleCue(cue, $event)"><span aria-hidden="true">{{ t.keep }}</span></label>
-              </li>
-            </ol>
-            <p v-else class="local-empty" role="status">{{ t.noMatches }}</p>
-            <div v-if="pageCount > 1" class="local-pager">
-              <button type="button" class="preview-button" :disabled="page === 0" @click="page--">{{ t.previous }}</button>
-              <p role="status">{{ t.page(page + 1, pageCount) }}</p>
-              <button type="button" class="preview-button" :disabled="page + 1 === pageCount" @click="page++">{{ t.next }}</button>
-            </div>
-          </template>
-          <p v-else class="local-empty">{{ t.chooseSrt }}</p>
+        <section class="preview-panel preview-transcript local-transcript" :aria-label="t.editMethod">
+          <div class="local-edit-method" role="group" :aria-label="t.editMethod">
+            <button type="button" class="preview-button" :class="{ 'preview-primary': editMode === 'manual' }" :aria-pressed="editMode === 'manual'"
+              aria-controls="local-manual-editor" @click="chooseEditMode('manual')">{{ t.byTime }}</button>
+            <button type="button" class="preview-button" :class="{ 'preview-primary': editMode === 'subtitles' }" :aria-pressed="editMode === 'subtitles'"
+              aria-controls="local-subtitle-editor" @click="chooseEditMode('subtitles')">{{ t.bySubtitles }}</button>
+          </div>
+          <LocalManualRanges v-show="editMode === 'manual'" :key="media?.url" id="local-manual-editor" :locale="locale" :source-ms="sourceMs"
+            :read-playhead="readPlayhead" :duration-ms="durationMs" :ranges="manualRanges" :disabled="!ready" @update:ranges="changeManualRanges" @seek="seekSource" />
+          <div v-show="editMode === 'subtitles'" id="local-subtitle-editor">
+            <header class="preview-panel-heading"><h2 id="local-transcript-heading">{{ t.transcript }}</h2><span class="preview-panel-count">{{ t.count(kept.size, cues.length) }}</span></header>
+            <template v-if="subtitles">
+              <div class="local-transcript-tools">
+                <input v-model="query" type="search" :aria-label="t.search" :placeholder="t.search">
+                <p v-if="!ready" class="local-transcript-notice">{{ t.needVideo }}</p>
+                <p v-if="outsideCount" class="local-transcript-notice">{{ t.outside(outsideCount) }}</p>
+                <p v-if="clippedCount" class="local-transcript-notice">{{ t.clipped(clippedCount) }}</p>
+              </div>
+              <ol v-if="shownCues.length" ref="cueList" class="preview-lines local-lines">
+                <li v-for="cue in shownCues" :key="cue.id" class="preview-line"
+                  :class="{ 'line-current': ready && activeCue === cue.id, 'line-kept': kept.has(cue.id) }">
+                  <button type="button" class="preview-line-text" :disabled="!ready || cue.start_ms >= durationMs"
+                    :aria-current="ready && activeCue === cue.id ? 'true' : undefined" @click="seekCue(cue)">
+                    <time>{{ topicTime(cue.start_ms) }} – {{ topicTime(cue.end_ms) }}</time><span class="local-cue-text">{{ cue.text }}</span>
+                    <small v-if="ready && cue.start_ms >= durationMs">{{ t.outsideCue }}</small>
+                    <small v-else-if="ready && cue.end_ms > durationMs">{{ t.clippedCue }}</small>
+                  </button>
+                  <label class="preview-keep"><input type="checkbox" :checked="kept.has(cue.id)" :aria-label="t.keepCue(cue.id)"
+                    :disabled="!ready || cue.start_ms >= durationMs" @change="toggleCue(cue, $event)"><span aria-hidden="true">{{ t.keep }}</span></label>
+                </li>
+              </ol>
+              <p v-else class="local-empty" role="status">{{ t.noMatches }}</p>
+              <div v-if="pageCount > 1" class="local-pager">
+                <button type="button" class="preview-button" :disabled="page === 0" @click="page--">{{ t.previous }}</button>
+                <p role="status">{{ t.page(page + 1, pageCount) }}</p>
+                <button type="button" class="preview-button" :disabled="page + 1 === pageCount" @click="page++">{{ t.next }}</button>
+              </div>
+            </template>
+            <p v-else class="local-empty">{{ t.chooseSrt }}</p>
+          </div>
         </section>
 
         <section class="preview-panel preview-timeline" aria-labelledby="local-timeline-heading">
@@ -562,7 +623,7 @@ onBeforeUnmount(() => {
           <div class="preview-timeline-body">
             <CutScrubber v-if="total && media" :key="media.url" :parts="parts" :position-ms="positionMs" :locale="locale"
               :video-url="media.url" :source-aspect="sourceAspect" @seek="seekCut" />
-            <p v-else class="preview-empty">{{ t.selectCues }}</p>
+            <p v-else class="preview-empty">{{ editMode === 'manual' ? t.selectRanges : t.selectCues }}</p>
             <p v-if="parts.length > 12" class="local-preview-note">{{ t.previewLimit }}</p>
             <p class="local-preview-note" role="status" :class="{ 'preview-screen-reader': !previewStatus }">{{ previewStatus ? t[previewStatus] : '' }}</p>
           </div>
@@ -590,12 +651,12 @@ onBeforeUnmount(() => {
           <div class="preview-handoff">
             <div class="preview-handoff-copy">
               <p id="local-handoff-instructions">{{ t.handoff }}</p>
-              <p id="local-srt-handoff">{{ t.srtHandoff }}</p>
+              <p id="local-srt-handoff">{{ !subtitles ? t.noCutSrt : total && !cutSrt ? t.emptyCutSrt : t.srtHandoff }}</p>
               <p v-if="exportStatus" class="preview-handoff-status" :data-error="exportStatus === 'failedDownload' || exportStatus === 'failedSrtDownload'"
                 role="status">{{ t[exportStatus] }}</p>
             </div>
             <div class="local-export">
-              <button type="button" class="preview-button" :disabled="!total"
+              <button type="button" class="preview-button" :disabled="!cutSrt"
                 aria-describedby="local-srt-handoff" @click="downloadSrt">{{ t.downloadSrt }}</button>
               <button type="button" class="preview-button preview-primary" :disabled="!total"
                 aria-describedby="local-handoff-instructions" @click="downloadOtio">{{ t.download }}</button>

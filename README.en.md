@@ -1,6 +1,6 @@
 # LiveCut AI
 
-[**Try in your browser**](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [Browser subtitle editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) · [Docker demo](#run-with-docker) · [Analyze your own video](docs/quickstart.en.md) · [简体中文](README.md) · [Report a problem](https://github.com/Lshiii/LiveCut-AI/issues/new/choose)
+[**Try in your browser**](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [Edit your own video](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) · [Docker demo](#run-with-docker) · [Analyze your own video](docs/quickstart.en.md) · [简体中文](README.md) · [Report a problem](https://github.com/Lshiii/LiveCut-AI/issues/new/choose)
 
 **Find the part of a long video you want to keep, check the quoted evidence, and export the cut.**
 
@@ -27,11 +27,13 @@ In the browser demo, click the **00:13.500** citation, then click **Keep this se
 
 For further editing, click **Download timeline ZIP**. Extract `livecut-demo.otio` and the source `lesson.mp4` into the same folder, then open the timeline in an editor that supports OpenTimelineIO. If the editor asks you to relink the source, select `lesson.mp4` in that folder.
 
-### Edit your own MP4 with subtitles in the browser
+### Edit your own video in the browser
 
-Choose a browser-playable MP4 and a UTF-8 SRT file up to 1 MiB. Search the captions, seek to the original footage, keep the lines you want, and preview the joined cut with subtitles. Your media and captions stay in the browser. [Open the browser subtitle editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en)
+Choose a browser-playable MP4. In **By time** mode, mark an in point and an out point with the source playhead or type the timecodes. Click **Add range** for each part you want to keep. The editor joins ranges in source order and merges adjacent or overlapping ranges. Your media stays in the browser. [Open the local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en)
 
-Click **Render MP4** to export up to three minutes of selected footage in a browser that supports H.264 encoding. Keeping the original audio requires AAC encoding support. Uncheck **Keep audio** to export a silent video. **Download cut SRT** retimes the kept captions for playback alongside the MP4.
+Add a UTF-8 SRT file up to 1 MiB to search and keep cues in **By subtitles** mode. Each mode keeps its own selection while the page is open. When you replace the source video, choose the subtitles for the new video.
+
+Click **Render MP4** to export up to three minutes of selected footage in a browser that supports H.264 encoding. Keeping the original audio requires AAC encoding support. Uncheck **Keep audio** to export a silent video. **Download cut SRT** trims subtitles to the kept ranges and retimes them for playback alongside the MP4.
 
 For further editing, download the OTIO file, keep it beside the original MP4, and open it in an editor that supports OpenTimelineIO. The full workbench provides automatic transcription, natural-language clip search, and subtitle burn-in. [Set up the full workbench](docs/quickstart.en.md)
 

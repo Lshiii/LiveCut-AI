@@ -1,6 +1,6 @@
 # LiveCut AI
 
-[**在线试剪**](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short) · [本机字幕试剪](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN) · [Docker 演示](#用-docker-启动) · [分析自己的视频](#本地启动) · [使用指南](#图文使用指南) · [English](README.en.md) · [反馈与贡献](CONTRIBUTING.md)
+[**在线试剪**](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short) · [剪自己的视频](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN) · [Docker 演示](#用-docker-启动) · [分析自己的视频](#本地启动) · [使用指南](#图文使用指南) · [English](README.en.md) · [反馈与贡献](CONTRIBUTING.md)
 
 **用一句话从长视频找片段，沿原句核对剪辑理由，再导出成片。**
 
@@ -93,11 +93,13 @@ flowchart LR
 
 想继续精剪，可以点 **下载时间线 ZIP**。把包内的 `livecut-demo.otio` 和原片 `lesson.mp4` 解压到同一文件夹，在支持 OpenTimelineIO 的剪辑器中打开时间线。如需重新链接素材，选择同一目录里的 `lesson.mp4`。
 
-### 用本机 MP4 和 SRT 试剪
+### 在浏览器剪自己的视频
 
-已有视频和字幕时，可以直接在浏览器选句剪辑。选择浏览器能播放的 MP4 和 UTF-8 编码的 SRT（最多 1 MiB），搜索并勾选要保留的原句，点击时间戳回看，预览带字幕的拼接片段。素材和字幕都在本机处理。[打开本机字幕试剪](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN)
+选择浏览器能播放的 MP4，在 **按时间** 模式用播放位置设入点、出点，也可以直接输入时间码。点击 **添加区间**，就能沿成片时间轴预览多个保留片段。选段按原片顺序拼接，重叠或相邻的部分会合并。素材在本机处理。[打开本机剪辑](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN)
 
-点击 **生成 MP4**，可以在支持 H.264 编码的浏览器内导出最长 3 分钟的成片。保留原声需要浏览器支持 AAC 编码，也可以取消勾选 **保留音频** 导出无声成片。**下载成片 SRT** 会按拼接后的时间重排字幕，可与成片搭配播放。
+有字幕时，可以添加 UTF-8 SRT（最多 1 MiB），在 **按字幕** 模式下搜索并勾选要保留的句子。两种模式在当前页面各自保留选段。换原片后，重新选择与新视频对应的字幕。
+
+点击 **生成 MP4**，可以在支持 H.264 编码的浏览器内导出最长 3 分钟的成片。保留原声需要浏览器支持 AAC 编码，也可以取消勾选 **保留音频**。**下载成片 SRT** 会把保留区间内的字幕裁切并换算到成片时间轴。
 
 想继续精剪，可以下载 OTIO，将时间线和原 MP4 放在同一文件夹，再用支持 OpenTimelineIO 的剪辑器打开。自动转写、按自然语言找片段和字幕烧录可在完整工作台中使用。[启动完整工作台](#本地启动)
 

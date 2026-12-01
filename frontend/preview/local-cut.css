@@ -87,6 +87,14 @@
 .local-transport { padding-top: 7px; }
 .local-playback-error { padding: 0 13px 10px; }
 
+.local-edit-method {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--preview-line);
+}
+.local-edit-method .preview-button { flex: 1 1 auto; }
 .local-transcript-tools { display: grid; gap: 5px; padding: 9px 12px 6px; }
 .local-transcript-tools input {
   min-width: 0;
