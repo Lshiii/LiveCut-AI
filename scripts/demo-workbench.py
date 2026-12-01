@@ -7,13 +7,14 @@ import json
 import os
 import re
 import secrets
+import signal
 import socket
 import subprocess
 import tempfile
 import threading
 import time
 import webbrowser
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from uuid import uuid4
 from zipfile import BadZipFile, ZipFile
@@ -25,6 +26,7 @@ from livecut.worker import AnalysisStageExecutor, StageWorker
 from livecut.worker_client import WorkerClient
 
 MYSQL_IMAGE = "mysql:8.4.13@sha256:76f0358884cb92d9a086d24e5671c38048d3fef40f2588703d73eb55392d6b69"
+COMPOSE_READY = Path("/tmp/livecut-demo-ready")
 PLANNER = "demo-planner"
 REVIEWER = "demo-reviewer"
 INSTRUCTION = "分别剪出缓存失效原因、缓存复用条件，跳过关注引导。"
@@ -82,7 +84,7 @@ def check_requirements(args, env):
         if not re.search(r"\bVer\s+8\.\d+\b", version):
             raise RuntimeError(mysql_hint)
         probe([str(admin), "--no-defaults", "--version"], mysql_hint, env)
-    else:
+    elif not args.compose:
         docker_hint = "Start Docker with Linux containers, or pass --mysql-bin with the path to MySQL 8 mysqld."
         engine = probe(["docker", "info", "--format", "{{.OSType}}"], docker_hint, env).stdout
         if engine.strip() != "linux":
@@ -327,7 +329,17 @@ def smoke_export(api, work, worker, plan, args):
             "expected_seconds": expected, "actual_seconds": duration, "export_bytes": output.stat().st_size}
 
 
-def run(args, runtime):
+def compose_startup_hint(log, status):
+    # The Compose log directory is temporary. Summarize known errors without forwarding log contents.
+    text = log.read_text(encoding="utf-8", errors="replace").lower()
+    if status == -signal.SIGKILL or "outofmemoryerror" in text or "could not reserve enough space" in text:
+        return "Check the memory available to Docker, then retry."
+    if any(reason in text for reason in ("communications link failure", "access denied for user", "flywayexception")):
+        return "Check the temporary database with docker compose -f infra/compose.demo.yml logs mysql."
+    return "Check container status with docker compose -f infra/compose.demo.yml ps -a."
+
+
+def run(args, runtime, *, compose_password=None, host_port=None):
     work = Path("data/demo").resolve() / uuid4().hex[:12]
     work.mkdir(parents=True)
     key = secrets.token_hex(24)
@@ -340,23 +352,41 @@ def run(args, runtime):
              "LIVECUT_CLIP_REVIEW_API_STYLE": "openai", "LIVECUT_WORKER_API_KEY": key}
     os.environ.update(local)
     text_resilience.DeadlineHTTPTransport = lambda: httpx.MockTransport(fixture_transport)
-    print(f"Isolated synthetic demo. Artifacts: {work}\nStarting temporary MySQL…", flush=True)
-    with demo_database(work, args.mysql_bin) as (port, password):
-        env = {**runtime, **local, "LIVECUT_DB_USER": "livecut", "LIVECUT_DB_PASSWORD": password,
-               "LIVECUT_DB_URL": f"jdbc:mysql://127.0.0.1:{port}/livecut_demo?useSSL=false&allowPublicKeyRetrieval=true",
+    print(f"Isolated synthetic demo. Artifacts: {work}", flush=True)
+    if args.compose:
+        print("Using the isolated Compose MySQL service…", flush=True)
+        database = nullcontext((3306, compose_password))
+        db_host, user = "mysql", "livecut_demo"
+        address, listen_port = "0.0.0.0", 8080
+    else:
+        print("Starting temporary MySQL…", flush=True)
+        database = demo_database(work, args.mysql_bin)
+        db_host, user = "127.0.0.1", "livecut"
+        address, listen_port = "127.0.0.1", 0
+    with database as (port, password):
+        env = {**runtime, **local, "LIVECUT_DB_USER": user, "LIVECUT_DB_PASSWORD": password,
+               "LIVECUT_DB_URL": f"jdbc:mysql://{db_host}:{port}/livecut_demo?useSSL=false&allowPublicKeyRetrieval=true",
                "LIVECUT_STORAGE_ROOT": str(work / "storage"), "LIVECUT_DISPATCH_MODE": "poll"}
         log = work / "java.log"
         print("Starting workbench…", flush=True)
-        with process([args.java, "-jar", str(args.jar), "--server.address=127.0.0.1", "--server.port=0",
+        with process([args.java, "-jar", str(args.jar), f"--server.address={address}", f"--server.port={listen_port}",
                       "--spring.config.location=optional:classpath:/"], log, env=env) as java:
             def url_ready():
-                if java.poll() is not None:
-                    raise RuntimeError(f"Workbench exited. See {log}")
+                status = java.poll()
+                if status is not None:
+                    hint = compose_startup_hint(log, status) if args.compose else f"See {log}."
+                    raise RuntimeError(f"Workbench exited during startup (status {status}). {hint}")
                 match = re.search(r"Tomcat started on port (\d+)", log.read_text(encoding="utf-8", errors="replace"))
                 return f"http://127.0.0.1:{match[1]}" if match else None
             base = wait_for(url_ready)
             with httpx.Client(base_url=base, trust_env=False, timeout=20) as api:
-                wait_for(lambda: api.get("/actuator/health").status_code == 200)
+                def health_ready():
+                    url_ready()
+                    try:
+                        return api.get("/actuator/health").status_code == 200
+                    except httpx.TransportError:
+                        return False
+                wait_for(health_ready)
                 if "script" not in api.get("/").raise_for_status().text:
                     raise RuntimeError("Supply a packaged workbench JAR")
                 worker_client = WorkerClient(base, key, transport=httpx.HTTPTransport(trust_env=False))
@@ -373,13 +403,25 @@ def run(args, runtime):
                         (work/"report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
                         print(json.dumps(report), flush=True)
                     else:
-                        url = base + "/?job=" + job
-                        print(f"{url}\nPress Ctrl+C to stop the demo.", flush=True)
-                        if not args.no_browser:
-                            webbrowser.open(url)
+                        path = "/?job=" + job
+                        if args.compose:
+                            pending = COMPOSE_READY.with_suffix(".pending")
+                            pending.write_text(path + "\n", encoding="ascii")
+                            pending.replace(COMPOSE_READY)
+                            url = f"http://127.0.0.1:{host_port}{path}"
+                            print(f"Open the demo: {url}\nPress Ctrl+C to stop the demo.", flush=True)
+                        else:
+                            url = base + path
+                            print(f"{url}\nPress Ctrl+C to stop the demo.", flush=True)
+                            if not args.no_browser:
+                                webbrowser.open(url)
                         worker.run(poll_seconds=1, stage_type="EXPORT_CLIP")
                 finally:
                     worker_client.close()
+
+
+def stop_compose(_signum, _frame):
+    raise KeyboardInterrupt
 
 
 if __name__ == "__main__":
@@ -388,24 +430,46 @@ if __name__ == "__main__":
     parser.add_argument("--java", default="java")
     parser.add_argument("--ffmpeg", default="ffmpeg")
     parser.add_argument("--ffprobe", default="ffprobe")
-    parser.add_argument("--mysql-bin", type=Path,
-                        help="Use an installed mysqld executable instead of Docker")
+    db_mode = parser.add_mutually_exclusive_group()
+    db_mode.add_argument("--mysql-bin", type=Path,
+                         help="Use an installed mysqld executable instead of Docker")
+    db_mode.add_argument("--compose", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--no-browser", action="store_true")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--smoke", action="store_true", help="Run and verify an MP4 export, then exit")
     mode.add_argument("--check", action="store_true", help="Check the package and tools without starting any services")
     args = parser.parse_args()
+    ready_marker = None
     try:
         args.jar = args.jar.expanduser().resolve()
         if args.mysql_bin:
             args.mysql_bin = args.mysql_bin.expanduser().resolve()
+        compose_password = host_port = None
+        if args.compose:
+            if not Path("/.dockerenv").is_file():
+                raise RuntimeError("Start the Compose demo with docker compose -f infra/compose.demo.yml up --build.")
+            compose_password = os.environ.get("LIVECUT_DEMO_DB_PASSWORD")
+            if not compose_password:
+                raise RuntimeError("The Compose demo requires LIVECUT_DEMO_DB_PASSWORD.")
+            host_port = os.environ.get("LIVECUT_DEMO_HOST_PORT", "18180")
+            if not re.fullmatch(r"[0-9]{1,5}", host_port) or not 1 <= int(host_port) <= 65535:
+                raise RuntimeError("LIVECUT_DEMO_HOST_PORT must be a valid TCP port number.")
+            host_port = int(host_port)
+            if not args.check:
+                if not args.smoke:
+                    COMPOSE_READY.unlink(missing_ok=True)
+                    ready_marker = COMPOSE_READY
+                signal.signal(signal.SIGTERM, stop_compose)
         runtime = isolated_environment()
         check_requirements(args, runtime)
         if args.check:
             print("Demo requirements met. Remove --check to start the isolated workbench.")
         else:
-            run(args, runtime)
+            run(args, runtime, compose_password=compose_password, host_port=host_port)
     except (OSError, RuntimeError, subprocess.SubprocessError, httpx.HTTPError) as error:
         parser.exit(1, f"Demo failed: {error}\n")
     except KeyboardInterrupt:
         pass
+    finally:
+        if ready_marker is not None:
+            ready_marker.unlink(missing_ok=True)

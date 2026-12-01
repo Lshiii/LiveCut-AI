@@ -5,6 +5,9 @@ on:
     paths:
       - 'backend-java/**'
       - 'frontend/**'
+      - 'contracts/**'
+      - 'infra/compose.demo.yml'
+      - 'infra/docker-demo.Dockerfile*'
       - 'scripts/package-workbench.ps1'
       - 'scripts/run-workbench.ps1'
       - 'scripts/demo-workbench.py'
@@ -16,6 +19,9 @@ on:
     paths:
       - 'backend-java/**'
       - 'frontend/**'
+      - 'contracts/**'
+      - 'infra/compose.demo.yml'
+      - 'infra/docker-demo.Dockerfile*'
       - 'scripts/package-workbench.ps1'
       - 'scripts/run-workbench.ps1'
       - 'scripts/demo-workbench.py'
@@ -32,6 +38,46 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  compose-demo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      COMPOSE_FILE: infra/compose.demo.yml
+      COMPOSE_PROJECT_NAME: livecut-demo-ci
+      LIVECUT_DEMO_HOST_PORT: '18180'
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Build the demo from source and wait for seeded candidates
+        run: docker compose up --build --wait --wait-timeout 150
+      - name: Open the seeded workbench through the published loopback port
+        run: |
+          base="http://127.0.0.1:$LIVECUT_DEMO_HOST_PORT"
+          path="$(docker compose exec -T demo cat /tmp/livecut-demo-ready)"
+          job="$(python3 -c 'from uuid import UUID; import sys; assert sys.argv[1].startswith("/?job="); print(UUID(sys.argv[1][6:]))' "$path")"
+          curl --noproxy 127.0.0.1 --fail --silent --show-error --max-time 15 "$base$path" | grep -F 'type="module"'
+          curl --noproxy 127.0.0.1 --fail --silent --show-error --max-time 15 "$base/api/jobs/$job/clip-requests" | python3 -c '
+          import json
+          import sys
+          requests = json.load(sys.stdin)["items"]
+          assert len(requests) == 1
+          assert [item["status"] for item in requests[0]["plan"]["outputs"]] == ["FOUND", "NEEDS_REVIEW"]
+          '
+      - name: Start a clean demo and verify the confirmed MP4
+        run: |
+          docker compose down
+          docker compose up --wait --wait-timeout 120 mysql
+          docker compose run --rm --no-deps demo --smoke
+      - name: Inspect demo on failure
+        if: failure()
+        run: |
+          docker compose ps -a
+          docker compose logs --no-color
+      - name: Remove the demo stack
+        if: always()
+        run: docker compose down
   package:
     runs-on: ubuntu-24.04
     timeout-minutes: 12

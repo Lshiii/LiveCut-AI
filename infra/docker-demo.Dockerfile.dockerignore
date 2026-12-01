@@ -1,0 +1,26 @@
+# Deny everything outside the sources and lock files the demo builds from.
+**
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/index.html
+!frontend/env.d.ts
+!frontend/vite.config.ts
+!frontend/tsconfig*.json
+!frontend/src/**/*.ts
+!frontend/src/**/*.vue
+!frontend/src/**/*.css
+!frontend/public/favicon.svg
+frontend/src/**/__tests__/**
+!backend-java/pom.xml
+!backend-java/mvnw
+!backend-java/.mvn/wrapper/maven-wrapper.properties
+!backend-java/src/main/java/**/*.java
+!backend-java/src/main/resources/application.properties
+!backend-java/src/main/resources/db/migration/*.sql
+!backend-java/src/main/resources/agent-replay/*.system.txt
+!backend-java/tools/buildvalidate/WorkbenchDistValidator.java
+!pyproject.toml
+!uv.lock
+!worker-python/src/livecut/**/*.py
+!contracts/*.schema.json
+!scripts/demo-workbench.py

@@ -87,7 +87,24 @@ flowchart LR
 
 ## 免模型密钥演示
 
-需要 **PowerShell、JDK 21、Node.js 24.12+、Python 3.11、uv、FFmpeg / ffprobe** 和运行中的 Docker Linux 容器引擎。从 PowerShell 执行。
+### 用 Docker 启动
+
+安装 Git 和带 Compose 的 **Docker**，并启动 Linux 容器引擎。从终端执行。
+
+```sh
+git clone https://github.com/Lshiii/LiveCut-AI.git
+cd LiveCut-AI
+docker compose -f infra/compose.demo.yml up --build
+```
+
+首次运行会下载构建依赖。终端打印「Open the demo」后，点击后面的链接进入已准备好的样例。也可打开 [127.0.0.1:18180](http://127.0.0.1:18180/)，在素材库选择「演示素材-缓存课程.mp4」。如果端口已被占用，启动前设置环境变量 `LIVECUT_DEMO_HOST_PORT`。
+
+本机无需安装 Java、Node.js、Python 或 FFmpeg。演示使用临时 MySQL、生成的素材和固定模型响应，网页端口绑定 `127.0.0.1`。请先把需要保留的成片下载到本机，再按 Ctrl+C 停止。运行 `docker compose -f infra/compose.demo.yml down` 移除演示容器和网络。
+
+<details>
+<summary>已有开发环境时，从本机脚本启动</summary>
+
+需要 PowerShell、JDK 21、Node.js 24.12+、Python 3.11、uv、FFmpeg / ffprobe，以及 Docker Linux 容器引擎或本机 MySQL 8。从 PowerShell 执行。
 
 ```powershell
 git clone https://github.com/Lshiii/LiveCut-AI.git
@@ -98,15 +115,17 @@ $jar = Join-Path $bundle.PackageDirectory 'livecut-workbench.jar'
 uv run --frozen --no-sync python scripts/demo-workbench.py --jar $jar
 ```
 
+在运行命令末尾加 `--check`，可单独检查 JAR、Java、FFmpeg 编码器和数据库运行环境。加 `--smoke` 则自动保存、确认、导出并完整解码成片，随后退出。已有 MySQL 8 时，可用 `--mysql-bin` 指定 `mysqld` 可执行文件启动独立的临时实例。关闭后可在 `data/demo/…` 查看日志。
+
+</details>
+
+### 从引用回看到导出
+
 浏览器会打开一段 **25 秒的合成缓存课程**。
 
 1. 在「核对方案」展开「双模型有分歧」，点击 **00:15.000** 的原句，回看候选遗漏的复用条件。
 2. 勾选另一个候选「改了前缀为什么会失效」，依次点击「保存方案」「确认所选目标」「生成独立 MP4」。
 3. 在「成片与字幕」找到「下载 MP4」。也可从这里下载剪辑时间线。
-
-运行器使用独立的本机数据库和共享目录，关闭后可在 `data/demo/…` 查看日志。
-
-在运行命令末尾加 `--check`，可单独检查 JAR、Java、FFmpeg 编码器和数据库运行环境。加 `--smoke` 则自动保存、确认、导出并完整解码成片，随后退出。已有 MySQL 8 时，可用 `--mysql-bin` 指定 `mysqld` 可执行文件启动独立的临时实例。
 
 在同一 gzip 测试服务器上，用全新 Chromium 上下文只打开素材首页，浏览器记录的首屏 JS 与 CSS 响应体由 **323,753 B 降至 93,630 B**。工作台在首次进入某个编辑工具时下载对应资源，回到同一任务已打开的标签时可继续编辑草稿。
 

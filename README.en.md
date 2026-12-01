@@ -21,7 +21,22 @@ The recording uses a synthetic caching lesson with scripted ASR and model respon
 
 ## Try the demo
 
-Install **PowerShell, JDK 21, Node.js 24.12+, Python 3.11, uv, FFmpeg/ffprobe,** and a running Docker Linux container engine. Run these commands from PowerShell.
+Install Git and **Docker with Compose**, and start the Linux container engine.
+
+```sh
+git clone https://github.com/Lshiii/LiveCut-AI.git
+cd LiveCut-AI
+docker compose -f infra/compose.demo.yml up --build
+```
+
+The first build downloads dependencies. When **Open the demo** appears in the terminal, follow the printed link to the sample. You can also open [127.0.0.1:18180](http://127.0.0.1:18180/) and pick the sample named **演示素材-缓存课程.mp4**. Set `LIVECUT_DEMO_HOST_PORT` before starting if the default port is in use.
+
+Java, Node.js, Python, and FFmpeg are handled by the container build and runtime. The demo uses temporary MySQL storage and publishes the workbench on `127.0.0.1`. Download any exports you want to keep before pressing Ctrl+C. Run `docker compose -f infra/compose.demo.yml down` to remove the demo containers and network.
+
+<details>
+<summary>Use an existing development environment</summary>
+
+Use PowerShell, JDK 21, Node.js 24.12+, Python 3.11, uv, FFmpeg/ffprobe, and Docker with Linux containers or a local MySQL 8 installation.
 
 ```powershell
 git clone https://github.com/Lshiii/LiveCut-AI.git
@@ -32,11 +47,15 @@ $jar = Join-Path $bundle.PackageDirectory 'livecut-workbench.jar'
 uv run --frozen --no-sync python scripts/demo-workbench.py --jar $jar
 ```
 
+Add `--check` to verify the package and runtime dependencies without starting services. Add `--smoke` to confirm a sample plan, render it, and verify the resulting MP4 with FFmpeg. If MySQL 8 is available locally, pass `--mysql-bin` with the path to `mysqld` to start a temporary database instance.
+
+</details>
+
 1. In **核对方案** (review plan), open **双模型有分歧** (model disagreement). Click the highlighted **00:15.000** sentence to inspect the missing prerequisite.
 2. Tick **改了前缀为什么会失效** (why changing the prefix invalidates the cache). Click **保存方案** (save), **确认所选目标** (confirm), then **生成独立 MP4** (export).
 3. Once the export finishes, find **下载 MP4** (download MP4) under **成片与字幕** (clips and captions).
 
-Add `--check` to verify the package and runtime dependencies without starting services. Add `--smoke` to confirm a sample plan, render it, and verify the resulting MP4 with FFmpeg. If MySQL 8 is available locally, pass `--mysql-bin` with the path to `mysqld` to start a temporary database instance. The demo runs on a loopback address and uses no model API keys.
+The demo opens on your local machine and uses no model API keys.
 
 For your own footage, [configure the local workbench and providers](README.md#本地启动). Normal analysis uses an ASR provider and a configured text model. Vision and OCR are optional. Public single-video link import supports YouTube, Bilibili, and Douyin. Availability depends on the platform and network. [Import details and verification](docs/81-视频链接导入.md)
 

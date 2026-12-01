@@ -1,0 +1,68 @@
+name: livecut-demo
+
+# These fixed credentials are for the disposable, unpublished database below.
+x-demo-db-password: &demo_db_password livecut-demo-local
+
+services:
+  mysql:
+    image: mysql:8.4.13@sha256:76f0358884cb92d9a086d24e5671c38048d3fef40f2588703d73eb55392d6b69
+    environment:
+      MYSQL_DATABASE: livecut_demo
+      MYSQL_USER: livecut_demo
+      MYSQL_PASSWORD: *demo_db_password
+      MYSQL_ROOT_PASSWORD: livecut-demo-root-local
+    networks: [database]
+    tmpfs:
+      - /var/lib/mysql
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          MYSQL_PWD="$$MYSQL_PASSWORD" mysql --protocol=TCP --host=127.0.0.1
+          --user="$$MYSQL_USER" "$$MYSQL_DATABASE" --execute="SELECT 1"
+      interval: 3s
+      timeout: 4s
+      start_period: 20s
+      retries: 50
+
+  demo:
+    build:
+      context: ..
+      dockerfile: infra/docker-demo.Dockerfile
+    image: livecut-ai-demo:local
+    pull_policy: never
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+      - /app/data:mode=0700,uid=10001,gid=10001
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      LIVECUT_DEMO_DB_PASSWORD: *demo_db_password
+      LIVECUT_DEMO_HOST_PORT: "${LIVECUT_DEMO_HOST_PORT:-18180}"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks: [browser, database]
+    ports:
+      - "127.0.0.1:${LIVECUT_DEMO_HOST_PORT:-18180}:8080"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          from pathlib import Path; from urllib.request import build_opener, ProxyHandler;
+          raise SystemExit(not (Path('/tmp/livecut-demo-ready').is_file() and
+          build_opener(ProxyHandler({})).open('http://127.0.0.1:8080/actuator/health', timeout=2).status == 200))
+      interval: 3s
+      timeout: 3s
+      start_period: 20s
+      retries: 50
+    stop_grace_period: 20s
+
+networks:
+  browser:
+  database:
+    internal: true
