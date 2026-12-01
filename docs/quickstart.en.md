@@ -6,21 +6,29 @@ You can open the workbench before adding model keys. Analysis uses a text model 
 
 ## Start with Docker
 
-Install Git, Python 3.11 or newer, and Docker with Compose and a Linux container engine. In Docker Desktop on Windows, use Linux containers. The first build downloads images and dependencies.
+Install Git, Python 3.11 or newer, and Docker with Compose. Start your local Linux container engine. In Docker Desktop on Windows, use Linux containers. The first build downloads images and dependencies.
 
 ```sh
 git clone https://github.com/Lshiii/LiveCut-AI.git
 cd LiveCut-AI
-python scripts/start-workbench.py
 ```
 
+From the repository root, check your Python version. If it reports 3.11 or newer, run the startup command for your operating system.
+
+| System | Check the version | Start the workbench |
+| --- | --- | --- |
+| Windows PowerShell | `python --version` | `python scripts/start-workbench.py` |
+| macOS or Linux | `python3 --version` | `python3 scripts/start-workbench.py` |
+
+If `python` is missing or points to an older version on Windows, run `py -3.11 scripts/start-workbench.py` if both Python 3.11 and the `py` launcher are installed.
+
 The launcher creates `.env.workbench` if it is absent, with independent credentials for the application database account, the database administrator, and the worker. It starts the stack and opens the workbench at `http://127.0.0.1:18181/` once ready. Set `LIVECUT_WORKBENCH_PORT` in `.env.workbench` if that port is busy.
+
+Open `.env.workbench` at the repository root in a local text editor. Set `DASHSCOPE_API_KEY` for the default text model or automatic transcription. With matching SRT or WebVTT subtitles, you can configure a separate text provider and leave the DashScope key empty. Save the file and rerun the startup command for your operating system from the same directory. Its `Text analysis` and `Automatic transcription` statuses describe local configuration. Model requests run as part of the analysis task you create. [Environment variables](../infra/.env.workbench.example)
 
 - `--init` prepares the configuration file without Docker.
 - `--check` reads the existing configuration and runs a read-only Docker and Compose preflight.
 - `--no-browser` starts the stack and prints the address. `--env-file PATH` selects a custom configuration file.
-
-Add `DASHSCOPE_API_KEY` in `.env.workbench` for the default text model or automatic transcription. With matching SRT or WebVTT subtitles, you can configure a separate text provider and leave the DashScope key empty. Save the file and rerun the launcher from the same checkout. Its `Text analysis` and `Automatic transcription` statuses describe local configuration. Model requests run as part of the analysis task you create. [Environment variables](../infra/.env.workbench.example)
 
 To start with Compose directly, copy `infra/.env.workbench.example` to `.env.workbench` at the repository root. Set a separate random password for each database account and a separate random worker key, then run this command.
 
@@ -112,6 +120,8 @@ npm.cmd --prefix frontend run dev
 5. In **成片与字幕** (exports and captions), wait for the export to finish. Use **预览成片** (preview export) to check the result, then **下载 MP4** (download MP4).
 
 The initial analysis defaults to a limit of 24 text requests. Automatic transcription allows one ASR submission by default, and existing subtitles use zero. Finding clips reuses the transcript and has its own text request limit. Retries and format repairs count toward the limits, and providers can charge for usage.
+
+If transcription needs configuration, the preflight offers **使用已有字幕** (use existing subtitles). After choosing a matching file, check that the text model is configured for the analysis.
 
 In the native Windows setup, you can install local OCR by restarting the worker with `.\scripts\worker.ps1`. Choose **本地 OCR · 识别画面文字** (local OCR) when creating an analysis.
 

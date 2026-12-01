@@ -171,6 +171,26 @@ const activeCount = computed(() => jobs.value.filter(j => ['QUEUED', 'RUNNING'].
 const reviewCount = computed(() => jobs.value.filter(j => j.status === 'REVIEW_READY').length)
 const visibleJobs = computed(() => workbenchTasks(jobs.value, taskListScope.value, query.value, filter.value, videoSearchText))
 const currentVideo = computed(() => videos.value.find(v => v.id === (selectedJob.value?.video_id || selectedVideoId.value)))
+const canChangeAnalysisSetup = computed(() => activeTab.value === 'task' && !!currentVideo.value && !selectedJob.value && online.value
+  && !pending.value && !srtReceipt.value && !editorsDirty.value && !editorsPending.value)
+function useExistingSubtitles() {
+  if (!canChangeAnalysisSetup.value || transcriptMode.value !== 'asr') return
+  const videoId = selectedVideoId.value
+  transcriptMode.value = 'srt'
+  void nextTick(() => {
+    if (canChangeAnalysisSetup.value && selectedVideoId.value === videoId && transcriptMode.value === 'srt')
+      document.getElementById('analysis-srt-file')?.focus()
+  })
+}
+function skipAnalysisOcr() {
+  if (!canChangeAnalysisSetup.value || visualProvider.value !== 'ocr') return
+  const videoId = selectedVideoId.value
+  visualProvider.value = 'none'
+  void nextTick(() => {
+    if (canChangeAnalysisSetup.value && selectedVideoId.value === videoId && visualProvider.value === 'none')
+      document.getElementById('analysis-options-toggle')?.focus()
+  })
+}
 const topicMode = computed(() => selectedJob.value?.config?.analysis_mode === 'topics')
 const srtAnalysisJob = computed(() => selectedJob.value?.config?.transcript_source === SRT_TRANSCRIPT_SOURCE)
 const missingSourceAudio = computed(() => !srtAnalysisJob.value && selectedJob.value?.stages.some(stage =>
@@ -951,7 +971,7 @@ onUnmounted(() => { stopped = true; cancelImportedSubtitleRead(); window.removeE
                   <p v-else-if="selectedSrt" class="help" role="status">已选 {{ selectedSrt.name }}</p>
                   <p v-if="srtError" class="help" role="alert">{{ srtError }}</p>
                 </div>
-                <details v-if="!srtReceipt" class="analysis-options"><summary>分析选项 <span>{{ transcriptMode === 'srt' ? '已有字幕' : '语音转写' }}{{ visualProvider === 'ocr' ? ' + 画面文字' : '' }} · 文本上限 {{ maxTextCalls }} 次</span></summary>
+                <details v-if="!srtReceipt" class="analysis-options"><summary id="analysis-options-toggle">分析选项 <span>{{ transcriptMode === 'srt' ? '已有字幕' : '语音转写' }}{{ visualProvider === 'ocr' ? ' + 画面文字' : '' }} · 文本上限 {{ maxTextCalls }} 次</span></summary>
                 <label class="field-label" for="visual-provider">画面证据</label><select id="visual-provider" v-model="visualProvider" :disabled="!!pending || !!srtReceipt"><option value="ocr">本地 OCR · 识别画面文字</option><option value="none">仅使用{{ transcriptMode === 'srt' || srtReceipt ? '已有字幕' : '语音转写' }}</option></select>
                 <template v-if="visualProvider === 'ocr'">
                   <label class="field-label" for="ocr-frame-budget">画面取样上限</label><div class="number-field"><input id="ocr-frame-budget" v-model.number="maxOcrFrames" type="number" min="1" max="120" step="1" :disabled="!!pending || !!srtReceipt"><span>帧 / 本次分析</span></div>
@@ -959,7 +979,10 @@ onUnmounted(() => { stopped = true; cancelImportedSubtitleRead(); window.removeE
                 </template>
                 <label class="field-label" for="text-budget">文本请求上限</label><div class="number-field"><input id="text-budget" v-model.number="maxTextCalls" type="number" min="1" max="100" step="1" :disabled="!!pending || !!srtReceipt"><span>次 / 本次分析</span></div><p class="help">每 10 分钟转写窗口通常需要 1 次文本请求，自动恢复和格式修复计入上限。默认 24 次。{{ transcriptMode === 'srt' || srtReceipt ? '本次 ASR 上限为 0 次。' : 'ASR 默认最多提交 1 次。' }}</p>
                 </details>
-                <AnalysisReadiness v-if="currentVideo && online" :state="setupExecutorState" :use-ocr="(srtReceipt?.config.visual_provider ?? visualProvider) === 'ocr'" :reuse-asr="transcriptMode === 'srt' || !!srtReceipt" />
+                <AnalysisReadiness v-if="currentVideo && online" :state="setupExecutorState"
+                  :use-ocr="(srtReceipt?.config.visual_provider ?? visualProvider) === 'ocr'" :reuse-asr="transcriptMode === 'srt' || !!srtReceipt"
+                  :can-use-subtitles="canChangeAnalysisSetup" :can-skip-ocr="canChangeAnalysisSetup"
+                  @use-subtitles="useExistingSubtitles" @skip-ocr="skipAnalysisOcr" />
                 <button class="primary create-button" :disabled="!selectedVideoId || !!pending || !online || !!srtReceipt || transcriptMode === 'srt' && (!selectedSrt || srtReading)" @click="createJob">{{ pending === 'create' ? '正在创建…' : '创建分析任务' }} <span>→</span></button>
                 <p class="footnote">关闭页面后，任务仍在后台运行。</p>
                 </div>
@@ -977,6 +1000,7 @@ onUnmounted(() => { stopped = true; cancelImportedSubtitleRead(); window.removeE
               <h1>导入第一条视频</h1><p>把 MP4 拖到这里，或粘贴视频链接。</p>
               <div><button class="primary" :disabled="!!pending" @click="chooseUpload">上传本地视频</button><button class="secondary" :disabled="!!pending" @click="chooseSourceImport">从链接导入</button></div>
             </div>
+            <AnalysisReadiness class="first-analysis-readiness" :state="setupExecutorState" compact />
           </section>
           <details v-if="!selectedJob && !videos.length && online" class="executor-disclosure"><summary>执行服务状态</summary><ExecutorStatus :job="null" @snapshot-state="updateExecutorState" /></details>
         </div>

@@ -2,7 +2,15 @@
 import { computed } from 'vue'
 import { analysisReadinessChecks, type ExecutorState } from './executors'
 
-const props = defineProps<{ state: ExecutorState; useOcr?: boolean; reuseAsr?: boolean }>()
+const props = defineProps<{
+  state: ExecutorState
+  useOcr?: boolean
+  reuseAsr?: boolean
+  compact?: boolean
+  canUseSubtitles?: boolean
+  canSkipOcr?: boolean
+}>()
+const emit = defineEmits<{ 'use-subtitles': []; 'skip-ocr': [] }>()
 const checks = computed(() => analysisReadinessChecks(props.state, !!props.useOcr, !!props.reuseAsr))
 const labels = {
   CONFIGURED: '检测到配置',
@@ -11,19 +19,40 @@ const labels = {
   UNKNOWN: '尚未核实',
   NO_EXECUTOR: '暂无执行器',
 }
-const hint = computed(() => {
-  if (checks.value.some(check => check.status === 'NO_EXECUTOR')) return '请启动能处理该阶段的分析 Worker。'
-  if (checks.value.some(check => check.status === 'INVALID' || check.status === 'MISSING')) {
-    return '请检查相应配置或 OCR 依赖，然后重启分析 Worker。'
-  }
-  return '此处检查 Worker 的本地配置。模型服务在分析时连接。'
+const nextSteps = computed(() => {
+  const fresh = props.state.status === 'fresh' ? checks.value : []
+  const configuration = fresh.filter(check => check.status === 'MISSING' || check.status === 'INVALID')
+  const text = configuration.some(check => check.key === 'text')
+  const asr = configuration.some(check => check.key === 'asr')
+  const ocr = configuration.some(check => check.key === 'ocr')
+  const ocrWorker = fresh.some(check => check.key === 'ocr' && check.status === 'NO_EXECUTOR')
+  const worker = fresh.some(check => check.status === 'NO_EXECUTOR')
+  return { text, asr, ocr, ocrWorker, worker, model: text || asr, available: text || asr || ocr || worker }
 })
+const canChooseSubtitle = computed(() => !props.compact && props.canUseSubtitles && nextSteps.value.asr)
+const canTurnOffOcr = computed(() => !props.compact && props.canSkipOcr && (nextSteps.value.ocr || nextSteps.value.ocrWorker))
+const configGuide = 'https://github.com/Lshiii/LiveCut-AI#本地启动'
+const workerGuide = 'https://github.com/Lshiii/LiveCut-AI#开发模式与计算-worker'
+const compactHint = computed(() => {
+  if (nextSteps.value.worker) return '可先导入视频。开始分析前，请启动能处理所需阶段的 Worker。'
+  if (nextSteps.value.text) return '可先导入视频。开始分析前，请配置文本模型。'
+  if (nextSteps.value.asr) return '自动语音转写需要 DashScope。已有匹配的 SRT 或 WebVTT 时，可以在导入后选择已有字幕。'
+  return '画面文字分析需要 OCR 依赖和文本模型，也可以仅使用转写。'
+})
+function chooseSubtitle() { if (canChooseSubtitle.value) emit('use-subtitles') }
+function turnOffOcr() { if (canTurnOffOcr.value) emit('skip-ocr') }
 </script>
 
 <template>
-  <section class="analysis-readiness" aria-label="分析前检查" aria-live="polite">
+  <section v-if="!compact || nextSteps.available" class="analysis-readiness" :class="{ 'analysis-readiness-compact': compact }"
+    aria-label="分析前检查" aria-live="polite">
     <h3>分析前检查</h3>
-    <p v-if="state.status === 'loading'">正在读取执行服务状态…</p>
+    <template v-if="compact">
+      <p>{{ compactHint }}</p>
+      <a v-if="nextSteps.worker || !nextSteps.model" :href="workerGuide" target="_blank" rel="noopener noreferrer">查看 Worker 启动方法</a>
+      <a v-else :href="configGuide" target="_blank" rel="noopener noreferrer">查看模型配置</a>
+    </template>
+    <p v-else-if="state.status === 'loading'">正在读取执行服务状态…</p>
     <p v-else-if="state.status === 'unavailable' || state.status === 'stale'">执行服务状态待核实，正在刷新。</p>
     <template v-else>
       <dl>
@@ -31,13 +60,29 @@ const hint = computed(() => {
           <dt>{{ check.label }}</dt><dd :data-status="check.status">{{ labels[check.status] }}</dd>
         </div>
       </dl>
-      <p>{{ hint }}</p>
+      <div v-if="nextSteps.available" class="readiness-actions">
+        <div v-if="canChooseSubtitle || canTurnOffOcr" class="readiness-shortcuts">
+          <button v-if="canChooseSubtitle" type="button" class="secondary" @click="chooseSubtitle">使用已有字幕</button>
+          <button v-if="canTurnOffOcr" type="button" class="secondary" @click="turnOffOcr">仅使用转写</button>
+        </div>
+        <p v-if="nextSteps.worker">请启动能处理所需阶段的 Worker。Docker 可重新运行工作台启动命令。</p>
+        <p v-if="nextSteps.text">默认文本模型使用 <code>DASHSCOPE_API_KEY</code>。独立文本服务请选择 <code>LIVECUT_TEXT_MODEL</code>，并配置 <code>LIVECUT_TEXT_API_KEY</code> 和 <code>LIVECUT_TEXT_BASE_URL</code>。</p>
+        <p v-if="nextSteps.asr">自动语音转写需要 <span v-if="nextSteps.text">DashScope 凭证</span><code v-else>DASHSCOPE_API_KEY</code>。有匹配的 SRT 或 WebVTT 时，可以使用已有字幕。分析仍需要文本模型。</p>
+        <p v-if="nextSteps.ocr">画面文字分析需要同一个 Worker 具备文本模型配置和本地 OCR 依赖。可以按启动指南补齐依赖，或仅使用转写。</p>
+        <p v-if="nextSteps.model">Docker 请修改 <code>.env.workbench</code> 或 <code>--env-file</code> 指定的文件，再重新运行启动命令。原生运行请修改 Worker 的环境配置后重启。</p>
+        <div class="readiness-links">
+          <a v-if="nextSteps.model" :href="configGuide" target="_blank" rel="noopener noreferrer">查看模型配置</a>
+          <a v-if="nextSteps.worker || nextSteps.ocr" :href="workerGuide" target="_blank" rel="noopener noreferrer">查看 Worker 启动方法</a>
+        </div>
+      </div>
+      <p v-else>此处检查 Worker 的本地配置。模型服务在分析时连接。</p>
     </template>
   </section>
 </template>
 
 <style scoped>
 .analysis-readiness { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--workspace-border); border-radius: 7px; }
+.analysis-readiness-compact { max-width: 38rem; text-align: left; }
 h3 { margin: 0; font-size: 13px; font-weight: 600; }
 dl { margin: 8px 0 0; }
 dl > div { display: flex; justify-content: space-between; align-items: baseline; gap: 4px 8px; flex-wrap: wrap; margin-bottom: 4px; font-size: 12px; }
@@ -45,4 +90,9 @@ dd { margin: 0; font-weight: 600; color: var(--workspace-muted); }
 dd[data-status="CONFIGURED"] { color: var(--workspace-accent); }
 dd[data-status="MISSING"], dd[data-status="INVALID"], dd[data-status="NO_EXECUTOR"] { color: var(--studio-warning); }
 p { margin: 6px 0 0; font-size: 12px; line-height: 1.45; color: var(--workspace-muted); }
+.readiness-actions { border-top: 1px solid var(--workspace-border); margin-top: 8px; }
+.readiness-actions code { overflow-wrap: anywhere; }
+.readiness-shortcuts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.readiness-links { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+a { display: inline-block; margin-top: 6px; color: var(--workspace-accent); font-size: 12px; text-underline-offset: 2px; }
 </style>

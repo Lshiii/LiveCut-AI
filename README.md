@@ -196,21 +196,29 @@ uv run --frozen --no-sync python scripts/demo-workbench.py --jar $jar
 
 ### 用 Docker 处理自己的视频
 
-安装 Git、Python 3.11 或更新版本，以及带 Compose 的 Docker。Windows 上使用 Docker Desktop 的 Linux 容器模式。首次构建会下载镜像和依赖。
+安装 Git、Python 3.11 或更新版本，以及带 Compose 的 Docker。启动本机的 Linux 容器引擎。Windows 上使用 Docker Desktop 的 Linux 容器模式。首次构建会下载镜像和依赖。
 
 ```sh
 git clone https://github.com/Lshiii/LiveCut-AI.git
 cd LiveCut-AI
-python scripts/start-workbench.py
 ```
 
+在仓库根目录，按操作系统检查 Python 版本。显示 3.11 或更新版本后，运行对应的启动命令。
+
+| 系统 | 检查版本 | 启动工作台 |
+| --- | --- | --- |
+| Windows PowerShell | `python --version` | `python scripts/start-workbench.py` |
+| macOS 或 Linux | `python3 --version` | `python3 scripts/start-workbench.py` |
+
+如果 Windows 上的 `python` 命令不可用或指向旧版本，已安装 Python 3.11 和 `py` 启动器时，可运行 `py -3.11 scripts/start-workbench.py`。
+
 启动器只在 `.env.workbench` 尚不存在时创建它，并分别生成数据库应用密码、数据库管理员密码和 Worker 口令。服务就绪后默认打开 `http://127.0.0.1:18181/`。可以先打开工作台，再配置分析所需的模型密钥。端口占用时，在 `.env.workbench` 中修改 `LIVECUT_WORKBENCH_PORT`。
+
+用本地文本编辑器打开仓库根目录的 `.env.workbench`。使用默认文本模型或自动语音转写时，填写 `DASHSCOPE_API_KEY`。有匹配的 SRT 或 WebVTT 时，可以只配置独立文本模型，然后在「转写来源」选「已有字幕」。保存文件后，在同一目录重跑上表中对应系统的启动命令。启动器显示的 `Text analysis` 和 `Automatic transcription` 来自本机配置。实际分析任务会按所选方式请求模型。 [环境变量示例](infra/.env.workbench.example)
 
 - `--init` 只准备配置文件，无需启动 Docker。
 - `--check` 读取已有配置并检查 Docker 和 Compose，不启动容器。
 - `--no-browser` 启动后在终端查看地址。`--env-file PATH` 使用指定配置文件。
-
-用默认文本模型或自动语音转写时，在 `.env.workbench` 中填写 `DASHSCOPE_API_KEY`。有匹配的 SRT 或 WebVTT 时，可以只配置独立文本模型，然后在「转写来源」选「已有字幕」。保存配置后，在同一目录重跑启动命令。启动器显示的 `Text analysis` 和 `Automatic transcription` 来自本机配置。实际分析任务会按所选方式请求模型。 [环境变量示例](infra/.env.workbench.example)
 
 手动启动时，将 `infra/.env.workbench.example` 复制到仓库根目录下的 `.env.workbench`，为两个数据库账户和 Worker 分别设置随机口令，再运行下面的命令。
 
@@ -322,7 +330,7 @@ npm.cmd --prefix frontend run dev
 
 语音转写和文本分析可以用上面的轻量启动方式。需要 OCR 画面文字时，停掉当前 Worker，运行 `.\scripts\worker.ps1` 安装 OCR 依赖并重启。
 
-选用素材后，可在「分析前检查」查看语音转写和文本模型配置。启用 OCR 时，也会检查同一个执行器是否具备画面文字和文本分析所需的配置。缺少配置时，在运行 Worker 的环境里补齐后重启。这里显示的是本地配置，凭证权限和服务可达性由实际任务验证。[状态说明](docs/36-执行器感知与资源调度.md#分析前检查)
+「分析前检查」会按当前模式给出配置步骤。没有语音转写配置时，可以点「使用已有字幕」。启用 OCR 后，可检查执行器的画面文字与文本模型配置，也可切回「仅使用转写」。修改模型配置后重启 Worker。凭证权限和服务可达性由实际任务验证。 [状态说明](docs/36-执行器感知与资源调度.md#分析前检查)
 
 如果使用其他 OpenAI-compatible 文本服务，在本地 `.env.java` 配置 `LIVECUT_TEXT_API_STYLE`、`LIVECUT_TEXT_BASE_URL`、`LIVECUT_TEXT_API_KEY`、`LIVECUT_TEXT_MODEL`；ASR 仍需自己的 DashScope 凭证。详见[文本服务与备用平台配置](docs/38-文本请求自动恢复.md)。
 
