@@ -18,6 +18,9 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    outputs:
+      html_sha256: ${{ steps.artifact.outputs.html_sha256 }}
+      image_sha256: ${{ steps.artifact.outputs.image_sha256 }}
     defaults:
       run:
         working-directory: frontend
@@ -32,8 +35,11 @@ jobs:
       - run: npm run build:demo
       # Restrict the public artifact to the browser bundle and the generated lesson.
       - name: Verify the Pages artifact
+        id: artifact
         run: |
           python3 - <<'PY'
+          import hashlib
+          import os
           from pathlib import Path
 
           root = Path("preview/dist")
@@ -46,6 +52,9 @@ jobs:
               if file.is_file():
                   bundled = file.parent == root / "assets" and file.suffix in (".js", ".css")
                   assert bundled or file.relative_to(root).as_posix() in allowed, file
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              for key, name in (("html_sha256", "index.html"), ("image_sha256", "social-preview.jpg")):
+                  print(f"{key}={hashlib.sha256((root / name).read_bytes()).hexdigest()}", file=output)
           PY
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         if: github.repository == 'Lshiii/LiveCut-AI' && github.ref == 'refs/heads/main'
@@ -56,6 +65,7 @@ jobs:
     if: github.repository == 'Lshiii/LiveCut-AI' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     needs: build
+    timeout-minutes: 8
     permissions:
       pages: write
       id-token: write
@@ -65,3 +75,20 @@ jobs:
     steps:
       - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         id: pages
+      - name: Verify the public page and share image
+        shell: bash
+        env:
+          PAGE_URL: ${{ steps.pages.outputs.page_url }}
+          HTML_SHA256: ${{ needs.build.outputs.html_sha256 }}
+          IMAGE_SHA256: ${{ needs.build.outputs.image_sha256 }}
+        run: |
+          base="${PAGE_URL%/}/"
+          for attempt in {1..8}; do
+            if curl --fail --silent --show-error --compressed --max-time 8 "${base}?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/demo.html" &&
+               curl --fail --silent --show-error --compressed --max-time 8 "${base}social-preview.jpg?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/demo-cover.jpg" &&
+               printf '%s  %s\n' "$HTML_SHA256" "$RUNNER_TEMP/demo.html" "$IMAGE_SHA256" "$RUNNER_TEMP/demo-cover.jpg" | sha256sum --check; then
+              exit 0
+            fi
+            if [[ "$attempt" -lt 8 ]]; then sleep 4; fi
+          done
+          exit 1
