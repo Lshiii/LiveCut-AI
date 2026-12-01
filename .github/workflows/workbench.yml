@@ -7,6 +7,10 @@ on:
       - 'frontend/**'
       - 'scripts/package-workbench.ps1'
       - 'scripts/run-workbench.ps1'
+      - 'scripts/demo-workbench.py'
+      - 'worker-python/src/**'
+      - 'pyproject.toml'
+      - 'uv.lock'
       - '.github/workflows/workbench.yml'
   pull_request:
     paths:
@@ -14,6 +18,10 @@ on:
       - 'frontend/**'
       - 'scripts/package-workbench.ps1'
       - 'scripts/run-workbench.ps1'
+      - 'scripts/demo-workbench.py'
+      - 'worker-python/src/**'
+      - 'pyproject.toml'
+      - 'uv.lock'
       - '.github/workflows/workbench.yml'
 
 permissions:
@@ -57,7 +65,21 @@ jobs:
           } finally { Pop-Location }
           $manifest = Get-Content -LiteralPath $package.Manifest -Raw | ConvertFrom-Json
           if ($manifest.server_started -ne $false -or $manifest.worker_started -ne $false -or $manifest.model_requests -ne 0) { throw 'Build must not start runtime services.' }
+          ('LIVECUT_SMOKE_JAR=' + (Join-Path $package.PackageDirectory 'livecut-workbench.jar')) | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Output ('Verified workbench JAR: ' + $package.Sha256)
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.11'
+      - uses: astral-sh/setup-uv@v10.3.2
+        with:
+          enable-cache: true
+      - name: Install FFmpeg
+        run: bash .github/scripts/install-ffmpeg.sh
+      - name: Run the credential-free demo and decode its confirmed export
+        run: |
+          uv sync --locked --dev --python 3.11
+          uv run --frozen --no-sync ruff check scripts/demo-workbench.py
+          uv run --frozen --no-sync python scripts/demo-workbench.py --jar "$LIVECUT_SMOKE_JAR" --smoke
       - name: Retain failed build diagnostics
         if: failure()
         uses: actions/upload-artifact@v7.0.2
@@ -67,5 +89,6 @@ jobs:
             data/distributions/**/build-status.json
             data/distributions/**/*.log
             data/ci-workbench-verification-*/surefire-reports/*.txt
+            data/demo/*/*.log
           if-no-files-found: ignore
           retention-days: 7
