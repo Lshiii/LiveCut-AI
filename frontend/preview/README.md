@@ -24,6 +24,10 @@ npm --prefix frontend run serve:demo -- --base /LiveCut-AI/
 
 本机字幕试剪读取本地 MP4 和 UTF-8 SRT。视频使用对象 URL，字幕在浏览器中解析。成片预览只叠加保留字幕，下载的成片 SRT 与 OTIO 共用剪辑后的时间轴。OTIO 用相对地址引用原片，可与原片放在同一目录。页面的内容安全策略禁用网络连接，视频元素只接受本地对象 URL。
 
+**生成 MP4** 在浏览器内解码保留的片段，并以 H.264 重编码，最长保留 3 分钟。可保留单声道或双声道原声并编码为 AAC。视频与成片 SRT 分开下载。浏览器缺少所需编解码器时仍可下载 OTIO 与成片 SRT。
+
+浏览器 MP4 导出打包了未修改的 Mediabunny 1.66.5，以 MPL 2.0 许可分发。 [对应版本源码](https://github.com/Vanilagy/mediabunny/tree/52ca0157194bad6ae3f2a4238cf7cffaa7b8449a) · [Mediabunny 许可](https://github.com/Vanilagy/mediabunny/blob/52ca0157194bad6ae3f2a4238cf7cffaa7b8449a/LICENSE) · [打包依赖许可声明](https://lshiii.github.io/LiveCut-AI/THIRD-PARTY-NOTICES.md)
+
 ## 重建素材
 
 课程是 25 秒静音画面，字幕已合入视频。生成命令需要 Python 3.11、支持 `drawtext` 和 `libx264` 的 FFmpeg，以及[固定字幕字体](../../scripts/install-caption-font.py)。可以用 `--font` 指定字体文件。

@@ -1,18 +1,20 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import CutScrubber from '../src/CutScrubber.vue'
 import { editSpans, editToSource, sourceToEdit } from '../src/editTimeline'
 import { SequencePreview, type SequencePreviewState } from '../src/sequencePreview'
 import { topicTime } from '../src/topics'
 import { localOtio } from './demoOtio'
 import { LocalSrtError, localCaptionTimeMs, localCutParts, localCutSrt, maxSrtBytes, parseLocalSrt, type LocalCue } from './localCut'
+import { LocalMp4Error, localMp4Available, maxLocalMp4Ms, prepareLocalMp4, renderLocalMp4 } from './localMp4'
 import './preview.css'
 import './local-cut.css'
 
 const copy = {
   'zh-CN': {
     local: '本地剪辑', title: '试剪自己的视频', language: '显示语言', back: '返回演示样例',
-    intro: '选择本机的 MP4 和 UTF-8 SRT 字幕，勾选想保留的原句，然后预览剪辑并下载时间线。',
+    notices: '第三方许可', mediabunny: 'Mediabunny 源码',
+    intro: '选择本机的 MP4 和 UTF-8 SRT 字幕，勾选想保留的原句，然后预览并导出成片。',
     privacy: '文件只在当前网页中读取。刷新后需要重新选择。',
     files: '本地素材', mp4: 'MP4 视频', srt: 'SRT 字幕', choose: '选择文件', replace: '更换文件',
     noVideo: '选择可在浏览器播放的 MP4。', noSrt: 'UTF-8 编码，最大 1 MiB。',
@@ -38,6 +40,17 @@ const copy = {
     previewLimit: '每轮最多连续预览 12 段。暂停在分组边界后，再次点「预览成片」可继续。',
     more: '这组预览结束。再次点「预览成片」可继续。', finished: '成片预览结束。',
     audio: '保留音频', download: '下载 OTIO', defaultTimeline: '本地剪辑时间线',
+    renderMp4: '生成 MP4', cancelMp4: '取消导出', mp4Progress: 'MP4 导出进度',
+    mp4Hint: (minutes: number) => `在浏览器内生成最长 ${minutes} 分钟的成片。成片 SRT 可单独下载搭配播放。`,
+    mp4TooLong: '当前保留区间超过时长上限，缩短选段后可生成 MP4。',
+    mp4Unavailable: '此浏览器不支持本地 MP4 编码，可以下载 OTIO 或成片 SRT。',
+    mp4Rendering: '正在生成 MP4…', mp4Stopping: '正在取消 MP4 导出…',
+    mp4Downloaded: '已发起 MP4 下载。', mp4Canceled: '已取消 MP4 导出。',
+    mp4DraftChanged: '素材或剪辑已更改，已停止之前的导出。',
+    mp4VideoError: '当前浏览器无法解码原片或编码 H.264。可以下载 OTIO，在支持该格式的剪辑器中生成 MP4。',
+    mp4AudioError: '当前浏览器无法处理此音频或编码 AAC。取消勾选「保留音频」可生成无声 MP4，也可下载 OTIO 和成片 SRT。',
+    mp4CutError: '无法导出这些区间，请检查保留的字幕并重试。',
+    mp4Failed: 'MP4 生成失败，请重试。也可以下载 OTIO 和成片 SRT。',
     downloadSrt: '下载成片 SRT', srtHandoff: '成片 SRT 使用剪辑后的时间轴。',
     handoff: '将时间线与原 MP4 放在同一目录，在支持 OpenTimelineIO 的剪辑器中打开。如需重新链接，选择原 MP4。',
     downloaded: '已发起 OTIO 下载。', failedDownload: '时间线生成失败，请核对原片名称和所选区间。',
@@ -45,7 +58,8 @@ const copy = {
   },
   en: {
     local: 'Local editing', title: 'Cut your own video', language: 'Display language', back: 'Back to sample',
-    intro: 'Choose an MP4 and UTF-8 SRT from your device. Keep the subtitle intervals you want, preview the cut, and download an editable timeline.',
+    notices: 'Third-party notices', mediabunny: 'Mediabunny source',
+    intro: 'Choose an MP4 and UTF-8 SRT from your device. Keep the subtitle intervals you want, then preview and export the cut.',
     privacy: 'Files stay in this tab. Choose them again after a reload.',
     files: 'Local media', mp4: 'MP4 video', srt: 'SRT subtitles', choose: 'Choose file', replace: 'Replace file',
     noVideo: 'Choose an MP4 your browser can play.', noSrt: 'UTF-8 encoded, up to 1 MiB.',
@@ -71,6 +85,17 @@ const copy = {
     previewLimit: 'Preview plays up to 12 segments at a time. Select Preview cut again at a group boundary to continue.',
     more: 'This preview group ended. Select Preview cut again to continue.', finished: 'Cut preview finished.',
     audio: 'Keep audio', download: 'Download OTIO', defaultTimeline: 'Local cut timeline',
+    renderMp4: 'Render MP4', cancelMp4: 'Cancel export', mp4Progress: 'MP4 export progress',
+    mp4Hint: (minutes: number) => `Render up to ${minutes} minutes of selected footage in this browser. Download the cut SRT for captions.`,
+    mp4TooLong: 'The cut exceeds the time limit. Shorten the selection to render an MP4.',
+    mp4Unavailable: 'This browser cannot encode MP4 locally. You can download OTIO or the cut SRT.',
+    mp4Rendering: 'Rendering MP4…', mp4Stopping: 'Canceling the MP4 export…',
+    mp4Downloaded: 'MP4 download requested.', mp4Canceled: 'MP4 export canceled.',
+    mp4DraftChanged: 'The media or edit changed, so the previous export was stopped.',
+    mp4VideoError: 'This browser cannot decode the source video or encode H.264. Download OTIO to render in a compatible editor.',
+    mp4AudioError: 'This browser cannot process the audio or encode AAC. Uncheck Keep audio to render a silent MP4, or download OTIO and the cut SRT.',
+    mp4CutError: 'These intervals could not be exported. Check the retained subtitles and try again.',
+    mp4Failed: 'The MP4 could not be rendered. Try again, or download OTIO and the cut SRT.',
     downloadSrt: 'Download cut SRT', srtHandoff: 'The cut SRT follows the edited timeline.',
     handoff: 'Put the timeline beside the original MP4 and open it in an editor that supports OpenTimelineIO. Relink the MP4 if prompted.',
     downloaded: 'OTIO download requested.', failedDownload: 'The timeline could not be generated. Check the source filename and selected intervals.',
@@ -80,9 +105,18 @@ const copy = {
 
 type Locale = keyof typeof copy
 type SrtIssue = { code: LocalSrtError['code'] | 'SRT_WRONG_TYPE' | 'SRT_READ_ERROR'; block?: number }
-type Media = { filename: string; url: string }
+type Media = { file: File; url: string }
 type Subtitles = { filename: string; cues: readonly LocalCue[] }
 type MonitorMode = 'source' | 'cut'
+const mp4Errors = {
+  MP4_UNSUPPORTED_VIDEO: 'mp4VideoError',
+  MP4_UNSUPPORTED_AUDIO: 'mp4AudioError',
+  MP4_INVALID_CUT: 'mp4CutError',
+} as const
+type Mp4Feedback = {
+  key: typeof mp4Errors[keyof typeof mp4Errors] | 'mp4Failed' | 'mp4Downloaded' | 'mp4Canceled' | 'mp4DraftChanged'
+  error?: true
+}
 const requestedLocale = new URL(location.href).searchParams.get('lang')
 const locale = ref<Locale>(requestedLocale === 'en' || requestedLocale === 'zh-CN'
   ? requestedLocale : /^zh(?:-|$)/i.test(navigator.language) ? 'zh-CN' : 'en')
@@ -112,6 +146,12 @@ const playbackIssue = ref(false)
 const previewStatus = ref<'more' | 'finished' | null>(null)
 const exportStatus = ref<'downloaded' | 'failedDownload' | 'downloadedSrt' | 'failedSrtDownload' | null>(null)
 const includeAudio = ref(true)
+const mp4Supported = localMp4Available()
+const mp4Minutes = maxLocalMp4Ms / 60_000
+const mp4Progress = ref<number | null>(null)
+const mp4Stopping = ref(false)
+const mp4Feedback = shallowRef<Mp4Feedback | null>(null)
+let mp4Job: AbortController | null = null
 let playAttempt = 0
 let editStart = 0, editEnd = 0
 const finishedAt = ref<number | null>(null)
@@ -122,6 +162,7 @@ const kept = shallowRef<ReadonlySet<number>>(new Set())
 const parts = computed(() => localCutParts(cues.value, kept.value, durationMs.value))
 const spans = computed(() => editSpans(parts.value))
 const total = computed(() => spans.value.at(-1)?.editEndMs ?? 0)
+const canRenderMp4 = computed(() => mp4Supported && total.value > 0 && total.value <= maxLocalMp4Ms)
 const positionMs = computed(() => finishedAt.value ?? (sequence.value
   ? Math.min(total.value, editStart + sequence.value.played_ms)
   : sourceToEdit(parts.value, sourceMs.value)))
@@ -159,6 +200,7 @@ watch(includeAudio, value => {
   if (sequence.value && player.value) player.value.muted = !value
   exportStatus.value = null
 })
+watch([media, subtitles, kept, includeAudio], () => cancelMp4('mp4DraftChanged'), { flush: 'sync' })
 watch(showSubtitles, value => {
   if (value) scheduleCaptionFrame()
   else cancelCaptionFrame()
@@ -215,7 +257,7 @@ function chooseVideo(event: Event) {
   try {
     const url = URL.createObjectURL(file)
     removeVideo()
-    media.value = { filename: file.name, url }
+    media.value = { file, url }
   } catch { videoIssue.value = 'unreadableVideo' }
 }
 async function chooseSrt(event: Event) {
@@ -380,8 +422,8 @@ function toggleCue(cue: LocalCue, event: Event) {
   kept.value = next
   exportStatus.value = null
 }
-function downloadFile(text: string, filename: string, type: string) {
-  const url = URL.createObjectURL(new Blob([text], { type }))
+function downloadFile(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob)
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   const link = document.createElement('a')
   link.href = url
@@ -392,10 +434,10 @@ function downloadFile(text: string, filename: string, type: string) {
 function downloadOtio() {
   if (!media.value || !total.value) return
   try {
-    const { filename } = media.value
+    const filename = media.value.file.name
     const title = filename.slice(0, -4).trim() || t.value.defaultTimeline
     const json = localOtio(parts.value, title, { filename, durationMs: durationMs.value, includeAudio: includeAudio.value })
-    downloadFile(json, 'livecut-timeline.otio', 'application/json;charset=utf-8')
+    downloadFile(new Blob([json], { type: 'application/json;charset=utf-8' }), 'livecut-timeline.otio')
     exportStatus.value = 'downloaded'
   } catch { exportStatus.value = 'failedDownload' }
 }
@@ -407,12 +449,58 @@ function downloadSrt() {
       exportStatus.value = 'failedSrtDownload'
       return
     }
-    downloadFile(srt, 'livecut-subtitles.srt', 'application/x-subrip;charset=utf-8')
+    downloadFile(new Blob([srt], { type: 'application/x-subrip;charset=utf-8' }), 'livecut-subtitles.srt')
     exportStatus.value = 'downloadedSrt'
   } catch { exportStatus.value = 'failedSrtDownload' }
 }
+function cancelMp4(key: 'mp4Canceled' | 'mp4DraftChanged' = 'mp4Canceled') {
+  if (!mp4Job) { mp4Feedback.value = null; return }
+  if (mp4Job.signal.aborted) return
+  mp4Stopping.value = true
+  mp4Feedback.value = { key }
+  mp4Job.abort()
+}
+async function downloadMp4() {
+  if (mp4Job || !media.value || !canRenderMp4.value) return
+  const file = media.value.file
+  const selection = parts.value.map(part => ({ ...part }))
+  const audio = includeAudio.value
+  const job = new AbortController()
+  mp4Job = job
+  mp4Feedback.value = null
+  mp4Progress.value = 0
+  try {
+    const blob = await renderLocalMp4(file, selection, {
+      includeAudio: audio,
+      signal: job.signal,
+      onProgress(percent) {
+        if (mp4Job !== job || job.signal.aborted || !Number.isFinite(percent)) return
+        mp4Progress.value = Math.max(mp4Progress.value ?? 0, Math.min(100, Math.floor(percent)))
+      },
+    })
+    if (mp4Job !== job || job.signal.aborted) return
+    downloadFile(blob, 'livecut-cut.mp4')
+    mp4Feedback.value = { key: 'mp4Downloaded' }
+  } catch (error) {
+    if (mp4Job !== job || job.signal.aborted) return
+    const key = error instanceof LocalMp4Error ? mp4Errors[error.code] : 'mp4Failed'
+    mp4Feedback.value = { key, error: true }
+  } finally {
+    if (mp4Job === job) {
+      mp4Job = null
+      mp4Progress.value = null
+      mp4Stopping.value = false
+    }
+  }
+}
+onMounted(() => {
+  if (mp4Supported) void prepareLocalMp4().catch(() => {})
+})
 onBeforeUnmount(() => {
   fileRead++
+  const job = mp4Job
+  mp4Job = null
+  job?.abort()
   removeVideo()
 })
 </script>
@@ -445,7 +533,7 @@ onBeforeUnmount(() => {
               aria-describedby="local-video-status" @change="chooseVideo">
           </div>
           <p id="local-video-status" class="local-file-status" role="status">
-            <template v-if="media"><strong>{{ media.filename }}</strong><span v-if="!ready">{{ t.loadingVideo }}</span></template>
+            <template v-if="media"><strong>{{ media.file.name }}</strong><span v-if="!ready">{{ t.loadingVideo }}</span></template>
             <template v-else>{{ t.noVideo }}</template>
           </p>
           <p v-if="videoIssue" class="local-error" role="alert">{{ t[videoIssue] }}</p>
@@ -533,6 +621,27 @@ onBeforeUnmount(() => {
             <p v-if="parts.length > 12" class="local-preview-note">{{ t.previewLimit }}</p>
             <p class="local-preview-note" role="status" :class="{ 'preview-screen-reader': !previewStatus }">{{ previewStatus ? t[previewStatus] : '' }}</p>
           </div>
+          <div class="local-mp4">
+            <div class="local-mp4-copy">
+              <p id="local-mp4-hint">{{ t.mp4Hint(mp4Minutes) }}</p>
+              <p v-if="!mp4Supported" class="local-transcript-notice">{{ t.mp4Unavailable }}</p>
+              <p v-else-if="total > maxLocalMp4Ms" class="local-transcript-notice">{{ t.mp4TooLong }}</p>
+              <div v-if="mp4Progress !== null" class="local-mp4-progress">
+                <p role="status">{{ mp4Stopping ? t.mp4Stopping : t.mp4Rendering }}</p>
+                <progress :aria-label="t.mp4Progress" max="100" :value="mp4Progress"></progress>
+                <span aria-hidden="true">{{ mp4Progress }}%</span>
+              </div>
+              <p v-else-if="mp4Feedback" class="preview-handoff-status" :data-error="!!mp4Feedback.error" role="status">
+                {{ t[mp4Feedback.key] }}
+              </p>
+            </div>
+            <div class="local-export">
+              <label class="local-option"><input v-model="includeAudio" type="checkbox">{{ t.audio }}</label>
+              <button v-if="mp4Progress !== null" type="button" class="preview-button" :disabled="mp4Stopping" @click="cancelMp4()">{{ t.cancelMp4 }}</button>
+              <button type="button" class="preview-button preview-primary" :disabled="!canRenderMp4"
+                :aria-disabled="mp4Progress !== null || undefined" aria-describedby="local-mp4-hint" @click="downloadMp4">{{ t.renderMp4 }}</button>
+            </div>
+          </div>
           <div class="preview-handoff">
             <div class="preview-handoff-copy">
               <p id="local-handoff-instructions">{{ t.handoff }}</p>
@@ -541,7 +650,6 @@ onBeforeUnmount(() => {
                 role="status">{{ t[exportStatus] }}</p>
             </div>
             <div class="local-export">
-              <label class="local-option"><input v-model="includeAudio" type="checkbox">{{ t.audio }}</label>
               <button type="button" class="preview-button" :disabled="!total"
                 aria-describedby="local-srt-handoff" @click="downloadSrt">{{ t.downloadSrt }}</button>
               <button type="button" class="preview-button preview-primary" :disabled="!total"
@@ -550,6 +658,10 @@ onBeforeUnmount(() => {
           </div>
         </section>
       </div>
+      <footer class="preview-footer local-licenses">
+        <a class="preview-link" href="./THIRD-PARTY-NOTICES.md" target="_blank" rel="noopener noreferrer">{{ t.notices }}</a>
+        <a class="preview-link" href="https://github.com/Vanilagy/mediabunny/tree/52ca0157194bad6ae3f2a4238cf7cffaa7b8449a" target="_blank" rel="noopener noreferrer">{{ t.mediabunny }}</a>
+      </footer>
     </main>
   </div>
 </template>
