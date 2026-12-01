@@ -1,14 +1,20 @@
 # LiveCut AI
 
-[**Try in your browser**](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [Edit your own video](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) · [Docker demo](#run-with-docker) · [Analyze your own video](docs/quickstart.en.md) · [简体中文](README.md) · [Report a problem](https://github.com/Lshiii/LiveCut-AI/issues/new/choose)
+[**Try in your browser**](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [Edit your own video](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) · [Docker demo](#run-with-docker) · [简体中文](README.md)
 
 **Find the part of a long video you want to keep, check the quoted evidence, and export the cut.**
 
-LiveCut AI is a local workbench for lectures, interviews, and livestream recordings. Upload an MP4 or import a supported public link. Describe the clip you want, or start from a timestamped answer to a question about the video. Review the proposed intervals against the original footage before you confirm an export.
+**Try it on a sample.** Open the citation at **00:13.500**, keep the missing prerequisite, and watch the cut grow from **9 to 14 seconds**. Click **Render MP4** to download your edit. [Open the interactive demo](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short)
 
-![Work through a missed prerequisite, seek to its evidence at 15 seconds, and export the approved clip](docs/images/readme/43-evidence-review-demo.gif)
+[![Seek to the missing prerequisite, add it to the cut, and download a 14-second MP4](docs/images/readme/browser-demo-en.gif)](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short)
 
-The recording comes from the [Docker demo](#run-with-docker) with a synthetic caching lesson and scripted ASR and model responses. It uses the Simplified Chinese workbench to seek through the video, confirm a cut, and export an MP4.
+The demo uses a synthetic lesson and fixed candidates. The browser seeks to the source, applies your edit, and renders the MP4.
+
+| What you want to do | Where to start |
+| --- | --- |
+| Cut an MP4 you already have | Mark ranges or select subtitle cues. Export MP4, SRT, or OTIO in your browser. [Open the local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) |
+| See the full review and export workflow | Open the workbench with a built-in sample and a ready-to-review plan. [Run the Docker demo](#run-with-docker) |
+| Use AI to find moments in your own video | Configure a model, then import a video. Describe the clip you want or start from a cited answer. [Set up the full workbench](docs/quickstart.en.md) |
 
 ## What you can do
 
@@ -23,7 +29,7 @@ The recording comes from the [Docker demo](#run-with-docker) with a synthetic ca
 
 ### Try in your browser
 
-In the browser demo, click the **00:13.500** citation, then click **Keep this sentence** to extend the cut from 9 to 14 seconds. Click **Render MP4** below the cut timeline to download the edited clip in a browser that supports H.264 encoding. Use **Share link** to copy the current edit, including the kept sentences, candidate, and language. The demo uses a synthetic lesson with fixed candidates. [Open the browser demo](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [Open the 14-second edit](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short&keep=stale-while-refresh%2Cbackground%2Csame-schema)
+**Render MP4** requires a browser with H.264 encoding support. **Share link** copies a link with your kept sentences, candidate, and language, so someone else can pick up the same edit. [Open the browser demo](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [Open the 14-second edit](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short&keep=stale-while-refresh%2Cbackground%2Csame-schema)
 
 For further editing, click **Download timeline ZIP**. Extract `livecut-demo.otio` and the source `lesson.mp4` into the same folder, then open the timeline in an editor that supports OpenTimelineIO. If the editor asks you to relink the source, select `lesson.mp4` in that folder.
 
@@ -96,6 +102,8 @@ Add `--check` to verify the package and runtime dependencies without starting se
 
 The demo opens on your local machine and uses no model API keys.
 
+![Docker workbench seeking to the missed condition at 15 seconds, confirming the candidate, and exporting MP4](docs/images/readme/43-evidence-review-demo.gif)
+
 ### Use your own video
 
 The English quickstart walks through local setup, MP4 upload, analysis, and your first export. It lists the exact Simplified Chinese labels used in the workbench. [Open the English quickstart](docs/quickstart.en.md)
@@ -108,4 +116,4 @@ Analysis uses a speech-to-text provider and a configured text model. Vision and 
 - **Real media workflow.** On a 59-minute lecture, a human trimmed two of the seven candidate sentences. The two resulting retained intervals totaled 77.273 seconds in the plan. The rendered MP4 measured 77.281 seconds. [Original verification notes](docs/83-逐句粗剪与可编辑时间线.md) · [Editing walkthrough](README.md#paper-edit)
 - **Recoverable stages.** Spring Boot stores job state, leases, revisions, and model budgets in MySQL. Python workers retrieve evidence and render with FFmpeg. Kafka notifications are optional, and the database is the authoritative stage state. [Task dispatch](docs/80-Kafka阶段通知与可靠调度.md) · [Capacity-aware claims](docs/86-容量感知阶段领取.md)
 
-[Contributing and local checks](CONTRIBUTING.md) · [Architecture and usage in Chinese](README.md#技术实现)
+[Contributing and local checks](CONTRIBUTING.md) · [Report a problem](https://github.com/Lshiii/LiveCut-AI/issues/new/choose) · [Architecture and usage in Chinese](README.md#技术实现)

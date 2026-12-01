@@ -1,14 +1,20 @@
 # LiveCut AI
 
-[**在线试剪**](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short) · [剪自己的视频](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN) · [Docker 演示](#用-docker-启动) · [分析自己的视频](#本地启动) · [使用指南](#图文使用指南) · [English](README.en.md) · [反馈与贡献](CONTRIBUTING.md)
+[**在线试剪**](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short) · [剪自己的视频](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN) · [Docker 演示](#用-docker-启动) · [English](README.en.md)
 
 **用一句话从长视频找片段，沿原句核对剪辑理由，再导出成片。**
 
-LiveCut AI 适合整理课程、访谈和直播回放。上传 MP4 或粘贴公开链接后，可以描述想剪的内容，也可以从视频问答的引用直接开始。每条候选附有来源时间和保留区间，可以点击原句回看、调整剪点，再导出 MP4、字幕或可继续编辑的 OTIO 时间线。
+**先试一遍**。点击 **13.500 秒**的引用回看原片，保留漏掉的条件，成片就会从 **9 秒**变为 **14 秒**。点 **生成 MP4** 下载自己的剪辑结果。[进入在线试剪](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short)
 
-![真实工作台演示：点击遗漏条件的引用回到原片 15 秒，确认另一条候选并导出 MP4](docs/images/readme/43-evidence-review-demo.gif)
+[![在浏览器回看原句，将漏掉的条件加入剪辑，再下载 14 秒 MP4](docs/images/readme/browser-demo-zh.gif)](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short)
 
-动图来自 [Docker 演示](#用-docker-启动)。素材、转写和模型响应是固定样例，原片定位、人工确认和 MP4 导出由实际工作台执行。
+在线试剪使用合成课程和固定候选。原片定位、改剪和 MP4 导出都由浏览器实际执行。
+
+| 你想试什么 | 从这里开始 |
+| --- | --- |
+| 剪一条已有的 MP4 | 在浏览器里标记区间或按字幕选段，直接导出 MP4、字幕或 OTIO。 [剪自己的视频](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN) |
+| 看完整的复核与导出流程 | 用 Docker 打开示例工作台，复核预置的候选并生成独立 MP4。 [启动 Docker 演示](#用-docker-启动) |
+| 用 AI 分析长视频 | 配置模型后上传 MP4 或粘贴公开链接，按描述找片段，或从视频问答的引用开始剪。 [配置完整工作台](#本地启动) · [图文指南](#图文使用指南) |
 
 | 你想做的事 | 工作台怎么帮你 |
 | --- | --- |
@@ -89,7 +95,7 @@ flowchart LR
 
 ### 在线试剪
 
-打开在线试剪，点击候选漏掉的原句跳到 **13.500 秒**，再点 **保留这条原句**。成片会从 **9 秒**变为 **14 秒**。在成片时间轴下点 **生成 MP4**，用支持 H.264 编码的浏览器即可下载当前剪辑。点 **分享链接** 可把保留的原句、候选和语言一起分享给别人。[开始在线试剪](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short) · [直接打开 14 秒版本](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short&keep=stale-while-refresh%2Cbackground%2Csame-schema)
+**生成 MP4** 需要浏览器支持 H.264 编码。点 **分享链接** 可以复制包含保留原句、候选和语言的链接，别人打开后可以继续修改同一份剪辑。[开始在线试剪](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short) · [直接打开 14 秒版本](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short&keep=stale-while-refresh%2Cbackground%2Csame-schema)
 
 想继续精剪，可以点 **下载时间线 ZIP**。把包内的 `livecut-demo.otio` 和原片 `lesson.mp4` 解压到同一文件夹，在支持 OpenTimelineIO 的剪辑器中打开时间线。如需重新链接素材，选择同一目录里的 `lesson.mp4`。
 
@@ -163,6 +169,8 @@ uv run --frozen --no-sync python scripts/demo-workbench.py --jar $jar
 1. 在「核对方案」展开「双模型有分歧」，点击 **00:15.000** 的原句，回看候选遗漏的复用条件。
 2. 勾选另一个候选「改了前缀为什么会失效」，依次点击「保存方案」「确认所选目标」「生成独立 MP4」。
 3. 在「成片与字幕」找到「下载 MP4」。也可从这里下载剪辑时间线。
+
+![Docker 工作台在 15 秒处回看漏掉的条件，确认候选并导出 MP4](docs/images/readme/43-evidence-review-demo.gif)
 
 在同一 gzip 测试服务器上，用全新 Chromium 上下文只打开素材首页，浏览器记录的首屏 JS 与 CSS 响应体由 **323,753 B 降至 93,630 B**。工作台在首次进入某个编辑工具时下载对应资源，回到同一任务已打开的标签时可继续编辑草稿。
 
@@ -834,3 +842,5 @@ docs/           设计、操作细节与验收记录
 | 数据契约与完整索引 | [共同契约](contracts/README.md) · [文档总览](docs/README.md) |
 
 历史直播商品版本、CLI 实验和逐轮验收保留在文档索引中；当前工作台主线是通用长视频理解与切分。功能交互参考过 [DOVideo-AI](https://github.com/Xiaoc7r/DOVideo-AI)，具体能力与限制以本仓库实现和文档为准。
+
+[反馈与贡献](CONTRIBUTING.md)
