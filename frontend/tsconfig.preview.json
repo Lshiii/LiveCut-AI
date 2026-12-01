@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.app.json",
+  "include": ["env.d.ts", "preview/**/*.ts", "preview/**/*.vue"],
+  "exclude": ["preview/dist"],
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.preview.tsbuildinfo"
+  }
+}

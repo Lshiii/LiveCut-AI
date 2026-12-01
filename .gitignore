@@ -44,6 +44,7 @@ logs/
 *.db
 *.sqlite*
 *.mp4
+!/frontend/preview/public/sample/lesson.mp4
 *.mov
 *.mkv
 *.avi

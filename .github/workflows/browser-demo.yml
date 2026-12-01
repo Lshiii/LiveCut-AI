@@ -1,0 +1,67 @@
+name: Browser demo
+
+on:
+  push:
+    branches: [main]
+    paths: ['frontend/**', '.github/workflows/browser-demo.yml']
+  pull_request:
+    paths: ['frontend/**', '.github/workflows/browser-demo.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browser-demo-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '24.14.1'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run build:demo
+      # Restrict the public artifact to the browser bundle and the generated lesson.
+      - name: Verify the Pages artifact
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          root = Path("preview/dist")
+          required = {"index.html", "THIRD-PARTY-NOTICES.md", "sample/lesson.mp4"}
+          for name in required:
+              assert (root / name).is_file() and (root / name).stat().st_size, name
+          allowed = required | {"sample/lesson.jpg"}
+          for file in root.rglob("*"):
+              assert not file.is_symlink(), file
+              if file.is_file():
+                  bundled = file.parent == root / "assets" and file.suffix in (".js", ".css")
+                  assert bundled or file.relative_to(root).as_posix() in allowed, file
+          PY
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        if: github.repository == 'Lshiii/LiveCut-AI' && github.ref == 'refs/heads/main'
+        with:
+          path: frontend/preview/dist
+
+  deploy:
+    if: github.repository == 'Lshiii/LiveCut-AI' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    needs: build
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        id: pages
