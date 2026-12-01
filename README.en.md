@@ -14,7 +14,7 @@ The demo uses a synthetic lesson and fixed candidates. The browser seeks to the 
 
 | What you want to do | Where to start |
 | --- | --- |
-| Cut a video you already have | Open an MP4, MOV, or WebM, select subtitle cues, and fine-tune the cut before exporting MP4, SRT, or OTIO. [Open the local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) |
+| Cut a video you already have | Open an MP4, MOV, or WebM. Select subtitle cues or pick up a LiveCut OTIO timeline, then refine and export the cut. [Open the local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) |
 | See the full review and export workflow | Open the workbench with a built-in sample and a ready-to-review plan. [Run the Docker demo](#run-with-docker) |
 | Use AI to find moments in your own video | Start the workbench with Docker Compose, upload an MP4, then transcribe it or supply an SRT or WebVTT file before describing the cut. [Set up the full workbench](docs/quickstart.en.md) |
 
@@ -52,7 +52,9 @@ For offline use, open the local editor while online and click **Prepare offline 
 
 Click **Render MP4** to export up to three minutes of selected footage in a browser that supports H.264 encoding. Keeping the original audio requires AAC encoding support. Uncheck **Keep audio** to export a silent video. **Download cut SRT** trims subtitles to the kept ranges and retimes them for playback alongside the MP4.
 
-For further editing, download the OTIO file, keep it beside the original video, and open it in an editor that supports OpenTimelineIO. The full workbench provides automatic transcription, natural-language clip search, and subtitle burn-in. [Set up the full workbench](docs/quickstart.en.md)
+To pick up a cut from the workbench or browser editor, choose **Open OTIO** in the local editor and select a single-source LiveCut timeline and its original video. Review the ranges, duration, and audio, then click **Apply timeline**. Timelines with a source SHA-256 can verify a renamed copy of the same video. Timelines carrying a filename and duration are checked against those two values. The editor shows when applying a timeline will replace existing time ranges.
+
+Keep editing the in and out points, then export an MP4 or a new OTIO. Use SRT or WebVTT aligned with the original video's clock if you need subtitles. You can also open the OTIO beside its source in another editor that supports OpenTimelineIO. [Open the local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) · [Set up the full workbench](docs/quickstart.en.md)
 
 ### Run with Docker
 

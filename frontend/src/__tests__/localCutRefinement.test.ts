@@ -10,6 +10,7 @@ import { decodeLocalBrowserDraft, encodeLocalBrowserDraft, type LocalDraftEdit }
 import * as localCut from '../../preview/localCut.ts'
 import { localVideoMime } from '../../preview/localVideo.ts'
 import { manualCutParts, type ManualCutEntry } from '../../preview/manualCut.ts'
+import { useLocalOtioImport } from '../../preview/useLocalOtioImport.ts'
 import { allHostNodes, compileHostComponent, flushHost, hostNode, hostRenderer, hostText } from './support/vueHost.ts'
 
 const SRT = '1\n00:00:04,500 --> 00:00:08,500\nFirst\n\n'
@@ -76,8 +77,10 @@ async function fixture(t: TestContext, locale: keyof typeof labels = 'en') {
     './LocalDraftPanel.vue': { default: draft, __esModule: true },
     './LocalManualRanges.vue': { default: manual, __esModule: true },
     './LocalOfflinePanel.vue': { default: empty, __esModule: true },
+    './LocalOtioPanel.vue': { default: empty, __esModule: true },
     './demoOtio': demoOtio, './localCut': localCut, './manualCut': { manualCutParts }, './localVideo': { localVideoMime },
     './localMp4': { maxLocalMp4Ms: 180_000, prepareLocalMp4: async () => {} },
+    './useLocalOtioImport': { useLocalOtioImport },
     './useLocalBrowserDraft': { useLocalBrowserDraft: () => ({
       pending: shallowRef(null), reading: ref(false), feedback: shallowRef(null), progress: ref(0), cancel: () => {},
       save: (file: File, duration: number, edit: LocalDraftEdit) => drafts.push({ file, duration, edit: structuredClone(edit) }),

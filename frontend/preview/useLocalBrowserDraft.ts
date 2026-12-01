@@ -8,12 +8,11 @@ type Action = 'save' | 'restore'
 type Feedback = 'saved' | 'invalid' | 'tooLarge' | 'mismatch' | 'durationMismatch' | 'restored'
   | 'readFailed' | 'saveFailed' | 'hashFailed' | 'changed' | 'canceled'
 
-export function useLocalBrowserDraft() {
+export function useLocalBrowserDraft(sourceHashes = new WeakMap<File, string>()) {
   const staged = shallowRef<{ filename: string; parsed: ParsedDraft } | null>(null)
   const reading = ref(false)
   const feedback = ref<Feedback | null>(null)
   const progress = shallowRef<{ action: Action; percent: number } | null>(null)
-  const sourceHashes = new WeakMap<File, string>()
   let readId = 0
   let actionOwner: AbortController | null = null
 

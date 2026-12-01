@@ -1,0 +1,28 @@
+.local-otio-panel { margin-bottom: 12px; }
+.local-otio-toolbar, .local-otio-pending, .local-otio-progress { padding: 10px 14px; }
+.local-otio-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+.local-otio-copy { flex: 1 1 280px; min-width: 0; }
+.local-otio-copy, .local-otio-pending { color: var(--preview-muted); font-size: 12px; overflow-wrap: anywhere; }
+.local-otio-copy h2, .local-otio-pending h3 { color: var(--preview-ink); font-size: 13px; margin-bottom: 2px; }
+.local-otio-toolbar .local-picker:has(input:disabled) { opacity: .55; }
+.local-otio-toolbar input:disabled { cursor: not-allowed; }
+.local-otio-pending { border-top: 1px solid var(--preview-line); background: #f5f9f6; }
+.local-otio-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; margin: 5px 0 8px; }
+.local-otio-summary div { display: flex; flex-wrap: wrap; gap: 2px 5px; min-width: 0; }
+.local-otio-summary dd { margin: 0; color: var(--preview-ink); font-weight: 650; }
+.local-otio-pending > p { margin-top: 3px; }
+.local-otio-actions, .local-otio-progress { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.local-otio-actions { margin-top: 8px; }
+.local-otio-actions .preview-button, .local-otio-progress .preview-button { white-space: normal; }
+.local-otio-progress { border-top: 1px solid var(--preview-line); color: var(--preview-green); font-size: 12px; }
+.local-otio-progress p { flex-basis: 100%; font-weight: 650; }
+.local-otio-progress progress { flex: 1 1 92px; max-width: 240px; height: 10px; accent-color: var(--preview-green); }
+.local-otio-progress span { font: 11px/1.4 var(--preview-mono); }
+.local-otio-status:not(.preview-screen-reader) { padding: 3px 14px 10px; color: var(--preview-green); font-size: 12px; }
+.local-otio-status.local-otio-error { color: #9c3830; }

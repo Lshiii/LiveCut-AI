@@ -8,6 +8,7 @@ import * as webVtt from '../webVtt.ts'
 import * as localCut from '../../preview/localCut.ts'
 import { localVideoMime } from '../../preview/localVideo.ts'
 import { manualCutParts } from '../../preview/manualCut.ts'
+import { useLocalOtioImport } from '../../preview/useLocalOtioImport.ts'
 import { allHostNodes, compileHostComponent, flushHost, hostNode, hostRenderer, hostText } from './support/vueHost.ts'
 
 class ControlledPreview extends SequencePreview {
@@ -36,11 +37,13 @@ const component = compileHostComponent(new URL('../../preview/LocalCutApp.vue', 
   './LocalDraftPanel.vue': { default: emptyPanel, __esModule: true },
   './LocalManualRanges.vue': { default: emptyPanel, __esModule: true },
   './LocalOfflinePanel.vue': { default: emptyPanel, __esModule: true },
+  './LocalOtioPanel.vue': { default: emptyPanel, __esModule: true },
   './demoOtio': {},
   './localCut': localCut,
   './localMp4': { maxLocalMp4Ms: 180_000 },
   './localVideo': { localVideoMime },
   './manualCut': { manualCutParts },
+  './useLocalOtioImport': { useLocalOtioImport },
   './useLocalBrowserDraft': {
     useLocalBrowserDraft: () => ({
       pending: shallowRef(null), reading: ref(false), feedback: shallowRef(null), progress: ref(0),

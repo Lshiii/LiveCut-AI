@@ -8,12 +8,14 @@ import { WebVttError, webVttToSrt } from '../src/webVtt'
 import LocalDraftPanel from './LocalDraftPanel.vue'
 import LocalManualRanges from './LocalManualRanges.vue'
 import LocalOfflinePanel from './LocalOfflinePanel.vue'
+import LocalOtioPanel from './LocalOtioPanel.vue'
 import { localOtio } from './demoOtio'
 import { LocalSrtError, localCaptionTimeMs, localCutParts, localCutSrt, localSrtForParts, maxSrtBytes, maxSrtCues, parseLocalSrt, type LocalCue } from './localCut'
 import { maxLocalMp4Ms, prepareLocalMp4 } from './localMp4'
 import { localVideoMime } from './localVideo'
 import { manualCutParts, type ManualCutEntry } from './manualCut'
 import { useLocalBrowserDraft } from './useLocalBrowserDraft'
+import { useLocalOtioImport } from './useLocalOtioImport'
 import { downloadBlob, useMp4Export } from './useMp4Export'
 import './preview.css'
 import './local-cut.css'
@@ -218,10 +220,17 @@ const pendingTimeRefinement = shallowRef<readonly SequencePreviewPart[] | null>(
 const timeRefinementComplete = ref(false)
 const hasDraftEdits = computed(() => !!subtitles.value || manualRanges.value.length > 0 || kept.value.size > 0)
 const draftReady = computed(() => !!media.value && ready.value && !readingSrt.value)
+const sourceHashes = new WeakMap<File, string>()
 const {
   pending: pendingDraft, reading: readingDraft, feedback: draftFeedback, progress: draftProgress,
   open: openDraft, dismiss: dismissDraft, save: saveBrowserDraft, restore: restoreBrowserDraft, cancel: cancelDraft,
-} = useLocalBrowserDraft()
+} = useLocalBrowserDraft(sourceHashes)
+const {
+  pending: pendingOtio, reading: readingOtio, feedback: otioFeedback, progress: otioProgress,
+  open: openOtio, dismiss: dismissOtio, apply: applyOtio, cancel: cancelOtio,
+} = useLocalOtioImport(sourceHashes)
+const otioDisabled = computed(() => readingDraft.value || draftProgress.value !== null)
+const otioReady = computed(() => draftReady.value && !pendingVideo.value)
 const subtitleParts = computed(() => localCutParts(cues.value, kept.value, durationMs.value))
 const canRefineTime = computed(() => editMode.value === 'subtitles' && ready.value
   && !pendingVideo.value && !readingSrt.value && subtitleParts.value.length > 0)
@@ -276,6 +285,8 @@ watch(includeAudio, value => {
 watch([media, parts, includeAudio], () => cancelMp4('mp4DraftChanged'), { flush: 'sync' })
 watch([media, durationMs, subtitles, readingSrt, kept, manualRanges, editMode, includeAudio, showSubtitles],
   () => cancelDraft('changed'), { flush: 'sync' })
+watch([media, pendingVideo, durationMs, subtitles, readingSrt, kept, manualRanges, editMode, includeAudio, otioDisabled],
+  () => cancelOtio('changed'), { flush: 'sync' })
 watch([media, pendingVideo, durationMs, ready, subtitles, readingSrt, kept, manualRanges, editMode], () => {
   pendingTimeRefinement.value = null
   timeRefinementComplete.value = false
@@ -321,10 +332,17 @@ function chooseEditMode(mode: EditMode) {
   exportStatus.value = null
   editMode.value = mode
 }
-function applyTimeRefinement(selected: readonly SequencePreviewPart[]) {
+function replaceManualParts(selected: readonly SequencePreviewPart[]) {
   const firstId = manualRanges.value.reduce((next, range) => Math.max(next, range.id + 1), 1)
-  manualRanges.value = selected.map((part, index) => ({ ...part, id: firstId + index }))
-  chooseEditMode('manual')
+  const ranges = selected.map((part, index) => ({ ...part, id: firstId + index }))
+  if (editMode.value === 'manual') changeManualRanges(ranges)
+  else {
+    manualRanges.value = ranges
+    chooseEditMode('manual')
+  }
+}
+function applyTimeRefinement(selected: readonly SequencePreviewPart[]) {
+  replaceManualParts(selected)
   timeRefinementComplete.value = true
   void nextTick(() => { if (timeRefinementComplete.value) timeModeButton.value?.focus() })
 }
@@ -666,6 +684,14 @@ function restoreDraft() {
     positionMs.value = 0
   })
 }
+function applyImportedOtio() {
+  const file = media.value?.file
+  if (!file || !otioReady.value || otioDisabled.value) return
+  return applyOtio(file, durationMs.value, timeline => {
+    replaceManualParts(timeline.parts)
+    includeAudio.value = timeline.includeAudio
+  })
+}
 function downloadOtio() {
   if (!media.value || !total.value) return
   try {
@@ -750,6 +776,9 @@ onBeforeUnmount(() => {
       <LocalDraftPanel :locale="locale" :can-save="draftReady && hasDraftEdits" :ready="draftReady"
         :replacing="hasDraftEdits" :reading="readingDraft" :pending="pendingDraft" :progress="draftProgress" :feedback="draftFeedback"
         @save="saveDraft" @open="openDraft" @restore="restoreDraft" @dismiss="dismissDraft" @cancel="cancelDraft()" />
+      <LocalOtioPanel :locale="locale" :ready="otioReady" :replacing="manualRanges.length > 0"
+        :disabled="otioDisabled" :reading="readingOtio" :pending="pendingOtio" :progress="otioProgress" :feedback="otioFeedback"
+        @open="openOtio" @apply="applyImportedOtio" @dismiss="dismissOtio" @cancel="cancelOtio()" />
 
       <div class="local-workbench">
         <section class="preview-panel preview-watch" aria-labelledby="local-monitor-heading">
