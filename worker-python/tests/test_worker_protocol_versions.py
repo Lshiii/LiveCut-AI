@@ -32,6 +32,28 @@ def test_context_bootstrap_advertises_only_exact_supported_versions(new_protocol
     assert "/api/clip-capabilities/anchor-context" in paths
 
 
+@pytest.mark.parametrize("local,remote,expected", [(False, True, (1, 2)), (True, False, (1, 2)), (True, True, (1, 2, 9))])
+def test_review_protocol_requires_both_local_model_profile_and_server(local, remote, expected, monkeypatch):
+    paths = []
+    for name, value in {"MODEL": "review-model", "BASE_URL": "https://review.example/v1",
+                        "API_STYLE": "openai", "API_KEY": "synthetic-review-key"}.items():
+        monkeypatch.delenv(f"LIVECUT_CLIP_REVIEW_{name}", raising=False)
+        if local:
+            monkeypatch.setenv(f"LIVECUT_CLIP_REVIEW_{name}", value)
+
+    def receive(request):
+        paths.append(request.url.path)
+        if request.url.path.endswith("speech-lookup"):
+            return httpx.Response(200, json={"speech_lookup_supported": True, "worker_protocol": 2})
+        if request.url.path.endswith("independent-review"):
+            return httpx.Response(200, json={"independent_review_supported": remote, "worker_protocol": 9})
+        return httpx.Response(404)
+
+    with closing(WorkerClient("http://localhost", "synthetic-key", transport=httpx.MockTransport(receive))) as client:
+        assert client.worker_protocol_versions() == expected
+    assert ("/api/clip-capabilities/independent-review" in paths) == local
+
+
 @pytest.mark.parametrize("status,body", [(503, {}), (200, {"anchor_context_supported": False, "worker_protocol": 5}),
     (200, {"anchor_context_supported": True, "worker_protocol": True}),
     (200, {"anchor_context_supported": True, "worker_protocol": 6}),
@@ -74,6 +96,20 @@ def test_context_only_worker_sessions_negotiate_new_versions(tmp_path, stage):
     (1, "SEGMENT", {"agent_turn": {"kind": "PAPER_CUT", "paper_context": {}}}, False),
     (8, "ASR", {"agent_turn": {"kind": "PAPER_CUT", "paper_context": {}}}, False),
     (8, "SEGMENT", {"agent_turn": {"kind": "VIDEO"}}, False),
+    (9, "SEGMENT", {"clip_request": {"review_mode": "independent_v1", "review_model_id": "review-model",
+                                     "text_model_id": "planner-model", "max_text_calls": 3}}, True),
+    (9, "SEGMENT", {"clip_request": {"review_mode": "independent_v1", "review_model_id": "review-model",
+                                     "text_model_id": "planner-model", "max_text_calls": 3,
+                                     "output_policy": "single_montage_v1"}}, True),
+    (9, "SEGMENT", {"clip_request": {"review_mode": "independent_v1", "review_model_id": "planner-model",
+                                     "text_model_id": "planner-model", "max_text_calls": 3}}, False),
+    (9, "SEGMENT", {"clip_request": {"review_mode": "independent_v1", "review_model_id": "Planner-Model",
+                                     "text_model_id": "planner-model", "max_text_calls": 3}}, False),
+    (9, "SEGMENT", {"clip_request": {"review_mode": "independent_v1", "review_model_id": "review-model",
+                                     "max_text_calls": 2}}, False),
+    (9, "SEGMENT", {"clip_request": {}}, False),
+    (1, "SEGMENT", {"clip_request": {"review_mode": "independent_v1", "review_model_id": "review-model",
+                                     "max_text_calls": 3}}, False),
 ])
 def test_context_protocols_are_bound_to_exact_execution_policy(protocol, stage, config, accepted):
     value = claim(stage_type=stage, config=config, **({"required_worker_protocol": protocol} if protocol != 1 else {}))
@@ -141,7 +177,7 @@ def test_only_actual_http_404_can_select_old_protocol(status, body):
     assert requests == ["/api/agent-capabilities/speech-lookup"]
 
 
-@pytest.mark.parametrize("versions", [[], [True], [1, 1], [9], [None], "1,2"])
+@pytest.mark.parametrize("versions", [[], [True], [1, 1], [10], [None], "1,2"])
 def test_invalid_registration_versions_are_rejected_before_dispatch(versions):
     client = WorkerClient("http://localhost", "synthetic-key", transport=httpx.MockTransport(lambda _: pytest.fail("No register dispatch")))
     try:

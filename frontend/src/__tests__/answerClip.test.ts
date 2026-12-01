@@ -12,6 +12,20 @@ const SESSION = '33333333-3333-4333-8333-333333333333', TURN = '44444444-4444-44
 const REQUEST = '55555555-5555-4555-8555-555555555555', STAGE = '66666666-6666-4666-8666-666666666666'
 const KEY = '77777777-7777-4777-8777-777777777777', NEXT = '88888888-8888-4888-8888-888888888888'
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value))
+test('review mode survives an unknown receipt and a draft without becoming a default', () => {
+  const payload = intentCreatePayload('保留条件和例外', 3, null, 'independent_v1')
+  const saved = intentCreateReceipt(null, payload, () => KEY)
+  assert.equal(parseIntentCreatePayload(JSON.parse(saved.input))?.review_mode, 'independent_v1')
+  assert.throws(() => intentCreateReceipt(saved, intentCreatePayload(payload.instruction, 3), () => NEXT), IntentCreateError)
+  assert.equal(parseIntentCreatePayload({ ...payload, max_text_calls: 2 }), null)
+  assert.equal(parseIntentCreatePayload({ ...payload, source_answer: { turn_id: TURN, utterance_ids: ['u1'] } }), null)
+  const raw = captureIntentDraft(JOB, payload.instruction, 3, null, null, saved, 'independent_v1')
+  assert.equal(parseIntentDraft(raw, JOB)?.review_mode, 'independent_v1')
+  assert.equal(parseIntentDraft({ ...raw as object, review_mode: undefined }, JOB), null)
+  const pending = { instruction: payload.instruction, budget: { max_text_calls: 3 }, review_mode: 'independent_v1' } as IntentSnapshot
+  assert.equal(intentCreateResponseMatches(pending, payload, null), true)
+  assert.equal(intentCreateResponseMatches({ ...pending, review_mode: undefined }, payload, null), false)
+})
 function videoAnswer() {
   const utterances = Array.from({ length: 4 }, (_, index) => ({ utterance_id: `u${index + 1}`, start_ms: index * 1000, end_ms: (index + 1) * 1000,
     text: ['同词但不同语义的缓存例子', '另一处干扰缓存', '真正要切出的缓存失效解释', '本段结尾与解决方法'][index]! }))

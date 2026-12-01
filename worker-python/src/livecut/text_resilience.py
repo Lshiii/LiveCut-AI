@@ -482,7 +482,15 @@ class ResilientTextTransport(httpx.BaseTransport):
         except (ValueError, KeyError, TypeError):
             raise ModelBudgetError("INVALID_PROVIDER_REQUEST") from None
         primary = _Profile("primary", str(request.url), "openai" if request.url.path.endswith("/chat/completions") else "dashscope", model)
-        profiles = [primary, *self.fallbacks]
+        clip_request = self.context.lease.config.get("clip_request")
+        reviewer = (clip_request.get("review_model_id") if isinstance(clip_request, dict)
+                    and clip_request.get("review_mode") == "independent_v1" else None)
+        # The reviewer must use its own route, and normal recovery cannot promote it to planner.
+        profiles = [primary]
+        if not isinstance(reviewer, str):
+            profiles.extend(self.fallbacks)
+        elif model.casefold() != reviewer.casefold():
+            profiles.extend(profile for profile in self.fallbacks if profile.model.casefold() != reviewer.casefold())
         credentials = ["Bearer " + os.environ[p.key_env] if p.key_env
                        else request.headers.get("Authorization", "") for p in profiles]
         health_keys = [profile_key(p, credential) for p, credential in zip(profiles, credentials)]

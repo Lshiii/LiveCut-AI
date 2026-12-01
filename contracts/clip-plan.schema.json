@@ -36,7 +36,8 @@
         "text_model_id": {"type": "string", "minLength": 1, "maxLength": 128},
         "prompt_version": {"enum": ["intent-clips-v1", "montage-clips-v1", "anchor-clips-v1", "anchor-clips-v2"]},
         "retrieval_mode": {"enum": ["bm25", "bm25_dense_rrf", "anchor_context"]},
-        "index_hash": {"$ref": "#/$defs/hash"}
+        "index_hash": {"$ref": "#/$defs/hash"},
+        "independent_review": {"$ref": "#/$defs/independentReview"}
       },
       "allOf": [
         {"if": {"properties": {"prompt_version": {"enum": ["anchor-clips-v1", "anchor-clips-v2"]}}}, "then": {"properties": {"retrieval_mode": {"const": "anchor_context"}}}},
@@ -66,6 +67,31 @@
     }
   ],
   "$defs": {
+    "independentReview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model_id", "verdicts"],
+      "properties": {
+        "model_id": {"$ref": "#/$defs/id"},
+        "verdicts": {
+          "type": "array", "minItems": 1, "maxItems": 6,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["output_id", "status", "reason", "evidence_utterance_ids"],
+            "properties": {
+              "output_id": {"$ref": "#/$defs/id"},
+              "status": {"enum": ["SUPPORTED", "DISPUTED", "UNCHECKED"]},
+              "reason": {"type": "string", "minLength": 1, "maxLength": 1000, "pattern": "\\S"},
+              "evidence_utterance_ids": {"type": "array", "maxItems": 12, "uniqueItems": true, "items": {"$ref": "#/$defs/id"}}
+            },
+            "allOf": [
+              {"if": {"properties": {"status": {"enum": ["SUPPORTED", "DISPUTED"]}}}, "then": {"properties": {"evidence_utterance_ids": {"minItems": 1}}}},
+              {"if": {"properties": {"status": {"const": "UNCHECKED"}}}, "then": {"properties": {"evidence_utterance_ids": {"maxItems": 0}}}}
+            ]
+          }
+        }
+      }
+    },
     "component": {
       "type": "object", "additionalProperties": false, "required": ["component_id", "title", "choices"],
       "properties": {

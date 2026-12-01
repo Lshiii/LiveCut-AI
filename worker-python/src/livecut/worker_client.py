@@ -187,7 +187,24 @@ class WorkerClient:
             versions = (*versions, 7)
         if self._context_capability("/api/clip-capabilities/paper-cut-suggestions", "paper_cut_supported", 8):
             versions = (*versions, 8)
+        from .clip_independent_review import REVIEW_PROTOCOL, configured_reviewer
+
+        if configured_reviewer() and self.independent_clip_review_supported():
+            versions = (*versions, REVIEW_PROTOCOL)
         return versions
+
+    def independent_clip_review_supported(self) -> bool:
+        try:
+            capability = self._request("GET", "/api/clip-capabilities/independent-review")
+        except WorkerClientError as error:
+            if error.status_code == 404:
+                return False
+            raise
+        if (set(capability) != {"independent_review_supported", "worker_protocol"}
+                or type(capability["independent_review_supported"]) is not bool
+                or type(capability["worker_protocol"]) is not int or capability["worker_protocol"] != 9):
+            raise WorkerClientError("INVALID_WORKER_PROTOCOL_CAPABILITY")
+        return capability["independent_review_supported"]
 
     def _context_capability(self, path: str, field: str, protocol: int) -> bool:
         try:
@@ -289,7 +306,7 @@ class WorkerClient:
                    "session_id": self._session_id(session_id), "stage_types": stage_types, "slots": 1}
         if supported_protocol_versions is not None:
             if (not isinstance(supported_protocol_versions, list) or not supported_protocol_versions
-                    or any(type(v) is not int or v not in {1, 2, 3, 4, 5, 6, 7, 8} for v in supported_protocol_versions)
+                    or any(type(v) is not int or v not in {1, 2, 3, 4, 5, 6, 7, 8, 9} for v in supported_protocol_versions)
                     or len(set(supported_protocol_versions)) != len(supported_protocol_versions)):
                 raise WorkerClientError("INVALID_WORKER_PROTOCOL_VERSIONS")
             payload["supported_protocol_versions"] = sorted(supported_protocol_versions)

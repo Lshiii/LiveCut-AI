@@ -4,7 +4,7 @@ import { reactive } from 'vue'
 import type { TextProgress } from '../textProgress.ts'
 import { editIntentBoundary, intentCanCancel, intentCanConfirm, intentCanExport, intentCanResume, intentDeliveryOrder, intentOutputValidation, intentPartIds,
   intentPayload, IntentReadScope, IntentResponseError, newestIntentSnapshot, parseIntentSnapshot,
-  parseResumedIntentSnapshot, intentResumeReceipt, refreshIntentEvidence, type IntentSnapshot } from '../intentClips.ts'
+  parseResumedIntentSnapshot, intentResumeReceipt, refreshIntentEvidence, supportsIndependentReview, type IntentSnapshot } from '../intentClips.ts'
 
 const JOB = '11111111-1111-4111-8111-111111111111'
 const REQUEST = '22222222-2222-4222-8222-222222222222'
@@ -58,6 +58,41 @@ test('a montage keeps one output with ordered source ranges and accepts only ord
   }
   plan.provenance.retrieval_mode = 'anchor_context'
   assert.throws(() => parseIntentSnapshot(value, JOB), IntentResponseError)
+})
+test('independent review binds every verdict to one candidate and to real source utterances', () => {
+  const value = snapshot()
+  value.review_mode = 'independent_v1'
+  value.plan!.outputs[1]!.status = 'NEEDS_REVIEW'
+  value.plan!.provenance.independent_review = { model_id: 'deepseek-review', verdicts: [
+    { output_id: 'output-cause', status: 'SUPPORTED', reason: '原句完整解释原因。', evidence_utterance_ids: ['u2'] },
+    { output_id: 'output-solution', status: 'DISPUTED', reason: '原句没有说明适用条件。', evidence_utterance_ids: ['u4'] },
+  ] }
+  assert.deepEqual(parseIntentSnapshot(value, JOB), { ...value, source_answer: null })
+  for (const alter of [
+    (bad: IntentSnapshot) => { delete bad.review_mode },
+    (bad: IntentSnapshot) => { delete bad.plan!.provenance.independent_review },
+    (bad: IntentSnapshot) => { bad.budget.max_text_calls = 2 },
+    (bad: IntentSnapshot) => { bad.plan!.provenance.independent_review!.model_id = bad.plan!.provenance.text_model_id.toUpperCase() },
+    (bad: IntentSnapshot) => { bad.plan!.provenance.independent_review!.verdicts[1]!.output_id = 'output-cause' },
+    (bad: IntentSnapshot) => { bad.plan!.provenance.independent_review!.verdicts[0]!.evidence_utterance_ids = [] },
+    (bad: IntentSnapshot) => { bad.plan!.provenance.independent_review!.verdicts[0]!.evidence_utterance_ids = ['u50'] },
+    (bad: IntentSnapshot) => { bad.plan!.provenance.independent_review!.verdicts[1]!.evidence_utterance_ids = [] },
+    (bad: IntentSnapshot) => { bad.plan!.provenance.independent_review!.verdicts[1]!.evidence_utterance_ids = ['made-up'] },
+    (bad: IntentSnapshot) => { bad.plan!.provenance.independent_review!.verdicts[1]!.evidence_utterance_ids = ['u4', 'u2'] },
+    (bad: IntentSnapshot) => { bad.plan!.provenance.independent_review!.verdicts[1]!.status = 'UNCHECKED' },
+    (bad: IntentSnapshot) => { bad.plan!.outputs[1]!.status = 'FOUND' },
+  ]) {
+    const invalid = structuredClone(value); alter(invalid)
+    assert.throws(() => parseIntentSnapshot(invalid, JOB), IntentResponseError)
+  }
+  const changed = structuredClone(value)
+  changed.revision++; changed.state_version++; changed.plan_hash = 'e'.repeat(64)
+  assert.equal(newestIntentSnapshot(value, changed), changed)
+  changed.plan!.provenance.independent_review!.verdicts[1]!.reason = '改写最初结论'
+  assert.throws(() => newestIntentSnapshot(value, changed), IntentResponseError)
+  assert.equal(supportsIndependentReview({ independent_review_supported: true, worker_protocol: 9 }), true)
+  assert.equal(supportsIndependentReview({ independent_review_supported: true, worker_protocol: 7 }), false)
+  assert.equal(supportsIndependentReview({ independent_review_supported: false, worker_protocol: 9 }), false)
 })
 test('optional recovery metadata preserves clip plan and dirty-draft identity even when malformed', () => {
   const value = snapshot()

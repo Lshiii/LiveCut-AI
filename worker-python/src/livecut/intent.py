@@ -7,10 +7,20 @@ import math
 import os
 import re
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 
+from .clip_independent_review import (
+    REVIEW_MODE,
+    REVIEW_SYSTEM,
+    read_review,
+    review_payload,
+    unchecked,
+    validate_review,
+)
 from .intent_retrieval import Embedder, build_index, retrieve
+from .model_budget import ModelBudgetError
 from .montage_candidates import component_candidates
 from .segmentation import (
     DEFAULT_BASE_URL,
@@ -25,6 +35,8 @@ from .segmentation import (
     _text_api_key,
     _unique_model_object,
 )
+from .text_resilience import TextRecoveryError
+from .worker_client import WorkerClientError
 
 PROMPT_VERSION = "intent-clips-v1"
 MONTAGE_VERSION = "montage-clips-v1"
@@ -295,7 +307,8 @@ def validate_clip_plan(plan: dict, utterances: list[dict], *, expected: dict | N
         checked = _goals({"output": {"choices": [{"finish_reason": "stop", "message": {"content": _json(internal)}}]}})
         _rows(plan["outputs"], checked["goals"], items, timed=True, allow_enabled=allow_enabled)
         provenance = plan["provenance"]
-        if (not isinstance(provenance, dict) or set(provenance) != {"text_model_id", "prompt_version", "retrieval_mode", "index_hash"}
+        provenance_fields = {"text_model_id", "prompt_version", "retrieval_mode", "index_hash"}
+        if (not isinstance(provenance, dict) or set(provenance) not in (provenance_fields, provenance_fields | {"independent_review"})
                 or not isinstance(provenance["text_model_id"], str) or not _ID.fullmatch(provenance["text_model_id"])
                 or provenance["prompt_version"] not in {PROMPT_VERSION, MONTAGE_VERSION, "anchor-clips-v1", "anchor-clips-v2"}
                 or provenance["retrieval_mode"] not in ({"anchor_context"} if provenance["prompt_version"] in {"anchor-clips-v1", "anchor-clips-v2"} else {"bm25", "bm25_dense_rrf"})
@@ -305,6 +318,11 @@ def validate_clip_plan(plan: dict, utterances: list[dict], *, expected: dict | N
             raise _InvalidOutput("MONTAGE_GOAL_COUNT")
         if "component_candidates" in plan:
             _validate_components(plan, items, not allow_enabled)
+        if "independent_review" in provenance:
+            if provenance["prompt_version"] not in {PROMPT_VERSION, MONTAGE_VERSION} or "component_candidates" in plan:
+                raise _InvalidOutput("INDEPENDENT_REVIEW_MODE")
+            validate_review(provenance["independent_review"], provenance["text_model_id"], plan["outputs"], items,
+                            initial=not allow_enabled)
         if provenance["prompt_version"] in {"anchor-clips-v1", "anchor-clips-v2"}:
             if answer_source is None:
                 raise _InvalidOutput("ANCHOR_SOURCE_REQUIRED")
@@ -321,7 +339,7 @@ def validate_clip_plan(plan: dict, utterances: list[dict], *, expected: dict | N
         raise SegmentationError("INVALID_CLIP_PLAN", "Clip plan is malformed") from exc
 
 
-def _checkpoint(value: object, fingerprint: str) -> dict:
+def _checkpoint(value: object, fingerprint: str, review: bool = False) -> dict:
     if not isinstance(value, dict) or set(value) != {"config_hash", "calls"} or value["config_hash"] != fingerprint or not isinstance(value["calls"], list):
         raise SegmentationError("INVALID_CHECKPOINT", "Clip checkpoint belongs to different inputs")
     seen = set()
@@ -329,7 +347,8 @@ def _checkpoint(value: object, fingerprint: str) -> dict:
         if not isinstance(call, dict):
             raise SegmentationError("INVALID_CHECKPOINT", "Clip call record is malformed")
         phase, attempt = call.get("window_index"), call.get("attempt")
-        if (type(phase) is not int or phase not in {0, 1} or type(attempt) is not int or attempt not in {0, 1}
+        if (type(phase) is not int or phase not in ({0, 1, 2} if review else {0, 1})
+                or type(attempt) is not int or attempt not in {0, 1} or phase == 2 and attempt != 0
                 or (phase, attempt) in seen or call.get("status") not in {"started", "received", "uncertain"}
                 or call.get("response_file") != f"window-{phase:04d}-attempt-{attempt}.json"):
             raise SegmentationError("INVALID_CHECKPOINT", "Clip call record is malformed")
@@ -343,7 +362,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                     max_calls: int = 6, client: httpx.Client | None = None, timeout_seconds: float = 300,
                     dense_embedder: Embedder | None = None, embedding_model_id: str | None = None,
                     index_cache_dir: str | Path | None = None, output_policy: str | None = None,
-                    component_candidates_enabled: bool = False) -> dict:
+                    component_candidates_enabled: bool = False, review_model: str | None = None,
+                    review_endpoint: str | None = None, review_key: str | None = None) -> dict:
     items = _inputs(utterances, duration_ms)
     if (not isinstance(instruction, str) or not 1 <= len(instruction.strip()) <= 2000
             or any(not isinstance(v, str) or not _ID.fullmatch(v) for v in (request_id, job_id, video_id, model))
@@ -358,17 +378,31 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
     if output_policy not in (None, "single_montage_v1"):
         raise SegmentationError("INVALID_INPUT", "Unsupported clip output policy")
     montage = output_policy == "single_montage_v1"
+    if any(value is not None for value in (review_model, review_endpoint, review_key)):
+        if (not isinstance(review_model, str) or not _ID.fullmatch(review_model) or review_model.casefold() == model.casefold()
+                or not isinstance(review_endpoint, str) or not isinstance(review_key, str) or not review_key.strip()
+                or "\r" in review_key or "\n" in review_key or max_calls < 3):
+            raise SegmentationError("INVALID_CLIP_REVIEW_CONFIGURATION", "A distinct reviewer and at least three calls are required")
+        reviewer_url = urlsplit(review_endpoint)
+        if (reviewer_url.scheme != "https" or not reviewer_url.hostname or reviewer_url.username or reviewer_url.password
+                or reviewer_url.query or reviewer_url.fragment or not reviewer_url.path.endswith(
+                    ("/chat/completions", "/services/aigc/text-generation/generation"))):
+            raise SegmentationError("INVALID_CLIP_REVIEW_CONFIGURATION", "Invalid review endpoint")
+        component_candidates_enabled = False
     version = MONTAGE_VERSION if montage else PROMPT_VERSION
     config = {"prompt_version": version, "utterances": items, "duration_ms": duration_ms,
               "instruction": instruction, "request_id": request_id, "job_id": job_id, "video_id": video_id,
               "source_hash": source_hash, "transcript_hash": transcript_hash, "model": model, "endpoint": endpoint,
               "embedding_model_id": embedding_model_id, "dense_enabled": dense_embedder is not None}
+    if review_model is not None:
+        config["review"] = {"mode": REVIEW_MODE, "model": review_model, "endpoint": review_endpoint}
     fingerprint = hashlib.sha256(_json(config).encode()).hexdigest()
     root, directory = Path(output_dir), Path(output_dir) / "intent"
     with _discovery_directory_lock(directory):
         state_path = directory / "state.json"
         try:
-            state = _checkpoint(json.loads(state_path.read_text(encoding="utf-8")), fingerprint) if state_path.exists() else {
+            state = _checkpoint(json.loads(state_path.read_text(encoding="utf-8")), fingerprint,
+                                review_model is not None) if state_path.exists() else {
                 "config_hash": fingerprint, "calls": []}
         except (OSError, ValueError) as exc:
             if isinstance(exc, SegmentationError):
@@ -386,7 +420,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                 _save(directory / f"phase-{number}-input.json", {"system": system, "payload": payload})
                 for attempt in (0, 1):
                     raw = _request(active, endpoint=endpoint, key=key, model=model, messages=messages,
-                                   directory=directory, state=state, window_index=number, attempt=attempt, max_calls=max_calls)
+                                   directory=directory, state=state, window_index=number, attempt=attempt,
+                                   max_calls=max_calls - int(review_model is not None))
                     try:
                         parsed = parser(raw)
                         _save(directory / f"phase-{number}-accepted.json", parsed)
@@ -466,9 +501,56 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                                "retrieval_mode": index["retrieval_mode"], "index_hash": index["index_hash"]}}
             if components:
                 result["component_candidates"] = components
+            if review_model is not None:
+                result["provenance"]["independent_review"] = _run_review(
+                    active, directory, state, review_model, review_endpoint, review_key, max_calls,
+                    instruction, outputs, goals, items, index, dense_embedder)
             validate_clip_plan(result, items)
             _save(root / "clip-plan.json", result)
             return result
         finally:
             if owned:
                 active.close()
+
+
+def _run_review(client, directory, state, model, endpoint, key, max_calls, instruction, outputs,
+                goals, items, index, dense_embedder):
+    payload, selected, visible = review_payload(instruction, outputs, goals, items, index, dense_embedder)
+    checked = {}
+    default_reason = "能提供给复核模型的转写不足，或选中范围超出本次复核输入上限。"
+    if payload["outputs"]:
+        _save(directory / "phase-2-input.json", {"system": REVIEW_SYSTEM, "payload": payload})
+        messages = [{"role": "system", "content": REVIEW_SYSTEM},
+                    {"role": "user", "content": _json(payload)}]
+        try:
+            raw = _request(client, endpoint=endpoint, key=key, model=model, messages=messages,
+                           directory=directory, state=state, window_index=2, attempt=0, max_calls=max_calls)
+            checked = read_review(_object(raw), selected, visible, items)
+        except UnicodeError:
+            default_reason = "复核结果格式无效，无法用于确认选段。"
+        except SegmentationError as error:
+            if error.code not in {"PROVIDER_ERROR", "BUDGET_EXHAUSTED", "INVALID_MODEL_OUTPUT", "CALL_STATE_UNCERTAIN"}:
+                raise
+            default_reason = "复核未收到有效结论，请查看原句并人工核对。"
+        except ValueError:
+            default_reason = "复核结果未通过原句证据校验，请人工核对。"
+        except (ModelBudgetError, WorkerClientError) as error:
+            if error.code not in {"MODEL_BUDGET_EXHAUSTED", "MODEL_CALL_REQUIRES_RECOVERY",
+                                  "TEXT_PREVIOUS_OUTCOME_UNKNOWN"}:
+                raise
+            default_reason = "复核请求额度不足，或原请求仍待核对。"
+        except TextRecoveryError as error:
+            if error.code not in {"TEXT_RETRY_DEADLINE_EXCEEDED", "TEXT_RETRIES_EXHAUSTED"}:
+                raise
+            default_reason = "复核模型未在本轮时限内返回可用结果。"
+    verdicts = []
+    for output in outputs:
+        output_id = output["output_id"]
+        row = checked.get(output_id)
+        if row is None:
+            row = unchecked(output_id, default_reason)
+        if output["status"] == "FOUND" and row["status"] != "SUPPORTED":
+            output["status"] = "NEEDS_REVIEW"
+        verdicts.append(row)
+    _save(directory / "phase-2-accepted.json", {"verdicts": verdicts})
+    return {"model_id": model, "verdicts": verdicts}

@@ -16,6 +16,16 @@ export interface IntentOutput {
   status: 'FOUND' | 'NOT_FOUND' | 'NEEDS_REVIEW'; reason: string; enabled: boolean
   parts: IntentPart[]; excluded: { utterance_id: string; reason: string }[]; evidence_utterance_ids: string[]
 }
+export const INDEPENDENT_REVIEW = 'independent_v1'
+export const MIN_INDEPENDENT_REVIEW_CALLS = 3
+export type IntentReviewMode = typeof INDEPENDENT_REVIEW
+export interface IntentReviewVerdict {
+  output_id: string
+  status: 'SUPPORTED' | 'DISPUTED' | 'UNCHECKED'
+  reason: string
+  evidence_utterance_ids: string[]
+}
+export interface IntentIndependentReview { model_id: string; verdicts: IntentReviewVerdict[] }
 export interface IntentPlan {
   component_candidates?: MontageComponent[]
   schema_version: '1.0'; request_id: string; job_id: string; video_id: string
@@ -23,11 +33,12 @@ export interface IntentPlan {
   goals: { goal_id: string; description: string }[]
   constraints: { keep_explanation_complete: boolean; exclude: string[] }
   outputs: IntentOutput[]
-  provenance: { text_model_id: string; prompt_version: string; retrieval_mode: string; index_hash: string }
+  provenance: { text_model_id: string; prompt_version: string; retrieval_mode: string; index_hash: string; independent_review?: IntentIndependentReview }
 }
 export interface IntentSnapshot {
   id: string; job_id: string; video_id: string; instruction: string
   resumed_from_request_id?: string
+  review_mode?: IntentReviewMode
   status: 'QUEUED' | 'RUNNING' | 'PLAN_READY' | 'FAILED' | 'CANCELLED'; state_version: number
   created_at: string; updated_at: string
   budget: { max_text_calls: number; text_calls_reserved: number }
@@ -51,6 +62,39 @@ function id(value: unknown): value is string { return typeof value === 'string' 
 function digest(value: unknown): value is string { return typeof value === 'string' && hash.test(value) }
 function date(value: unknown): value is string { return typeof value === 'string' && Number.isFinite(Date.parse(value)) }
 function invalid(): never { throw new IntentResponseError() }
+
+export function supportsIndependentReview(value: unknown): boolean {
+  return row(value) && Object.keys(value).length === 2
+    && value.independent_review_supported === true && value.worker_protocol === 9
+}
+
+function validIndependentReview(report: unknown, plan: IntentPlan, utterances: IntentUtterance[], automatic: boolean): boolean {
+  if (!row(report) || Object.keys(report).length !== 2 || !id(report.model_id) || plan.component_candidates !== undefined
+    || report.model_id.toLowerCase() === plan.provenance.text_model_id.toLowerCase() || !Array.isArray(report.verdicts)
+    || report.verdicts.length !== plan.outputs.length) return false
+  const candidates = new Map(plan.outputs.map(output => [output.output_id, output]))
+  const sourceOrder = new Map(utterances.map((utterance, index) => [utterance.utterance_id, index]))
+  for (const value of report.verdicts) {
+    if (!row(value) || Object.keys(value).length !== 4 || !id(value.output_id)
+      || typeof value.reason !== 'string' || !value.reason.trim() || value.reason.length > 1000
+      || !Array.isArray(value.evidence_utterance_ids) || value.evidence_utterance_ids.length > 12) return false
+    const output = candidates.get(value.output_id)
+    if (!output || (output.status === 'FOUND' && value.status !== 'SUPPORTED')
+      || (value.status === 'SUPPORTED' && output.status === 'NOT_FOUND')) return false
+    if (value.status === 'SUPPORTED' || value.status === 'DISPUTED') {
+      if (!value.evidence_utterance_ids.length) return false
+    } else if (value.status !== 'UNCHECKED' || value.evidence_utterance_ids.length) return false
+    let previous = -1
+    for (const evidence of value.evidence_utterance_ids) {
+      const index = typeof evidence === 'string' ? sourceOrder.get(evidence) : undefined
+      if (index === undefined || index <= previous || (automatic && value.status === 'SUPPORTED' && !output.parts.some(part =>
+        index >= sourceOrder.get(part.start_utterance_id)! && index <= sourceOrder.get(part.end_utterance_id)!))) return false
+      previous = index
+    }
+    candidates.delete(value.output_id)
+  }
+  return true
+}
 
 /** Evidence is mapped from source order, never by lexicographic ID order. */
 export function intentPartIds(part: IntentPart, utterances: IntentUtterance[]): string[] {
@@ -104,6 +148,7 @@ export function parseIntentSnapshot(raw: unknown, jobId: string, requestId?: str
     || !integer(raw.state_version) || !date(raw.created_at) || !date(raw.updated_at)
     || !row(raw.budget) || !integer(raw.budget.max_text_calls, 1) || !integer(raw.budget.text_calls_reserved)
     || raw.budget.text_calls_reserved > raw.budget.max_text_calls
+    || (raw.review_mode !== undefined && (raw.review_mode !== INDEPENDENT_REVIEW || raw.budget.max_text_calls < MIN_INDEPENDENT_REVIEW_CALLS))
     || !row(raw.stage) || typeof raw.stage.id !== 'string' || !uuid.test(raw.stage.id)
     || !['SEGMENT', 'ANCHOR_CLIP'].includes(raw.stage.stage_type as string) || !stageStates.has(raw.stage.status as string) || !integer(raw.stage.attempt)
     || !(raw.stage.error_code === null || (typeof raw.stage.error_code === 'string' && /^[A-Z][A-Z0-9_]{0,79}$/.test(raw.stage.error_code)))
@@ -116,7 +161,7 @@ export function parseIntentSnapshot(raw: unknown, jobId: string, requestId?: str
   let sourceAnswer: AnswerClipSource | null = null
   try { if (raw.source_answer !== undefined && raw.source_answer !== null) sourceAnswer = parseAnswerClipSource(raw.source_answer, jobId, raw.video_id, raw.source as unknown as { video_sha256: string; transcript_hash: string; duration_ms: number }) }
   catch { invalid() }
-  if ((raw.stage.stage_type === 'ANCHOR_CLIP') !== !!sourceAnswer) invalid()
+  if ((raw.stage.stage_type === 'ANCHOR_CLIP') !== !!sourceAnswer || (sourceAnswer && raw.review_mode)) invalid()
   const ids = new Set<string>(); let end = 0
   for (const value of raw.utterances) {
     if (!row(value) || !id(value.utterance_id) || ids.has(value.utterance_id) || !text(value.text, 20000)
@@ -157,6 +202,9 @@ export function parseIntentSnapshot(raw: unknown, jobId: string, requestId?: str
       if (!row(output) || !Array.isArray(output.parts) || output.parts.some(value => !row(value)) || !Array.isArray(output.excluded) || output.excluded.some(value => !row(value))) invalid()
     }
     if (intentOutputValidation(plan.outputs as unknown as IntentOutput[], raw.utterances as unknown as IntentUtterance[], raw.source.duration_ms, plan.goals as IntentPlan['goals'], sourceAnswer)) invalid()
+    if (raw.review_mode === INDEPENDENT_REVIEW
+      ? !validIndependentReview(plan.provenance.independent_review, plan as unknown as IntentPlan, raw.utterances as unknown as IntentUtterance[], raw.revision === 0)
+      : plan.provenance.independent_review !== undefined) invalid()
     if (!validComponentCache(plan as unknown as IntentPlan, raw.utterances as unknown as IntentUtterance[], raw.revision === 0)) invalid()
   }
   const { text_progress: rawProgress, ...stage } = raw.stage
@@ -176,7 +224,8 @@ export function parseResumedIntentSnapshot(raw: unknown, source: IntentSnapshot,
   if (value.id === source.id || value.resumed_from_request_id !== source.id || value.video_id !== source.video_id
     || value.instruction !== source.instruction || value.source.video_sha256 !== source.source.video_sha256
     || value.source.transcript_hash !== source.source.transcript_hash || value.source.duration_ms !== source.source.duration_ms
-    || value.budget.max_text_calls !== maxTextCalls || !sameAnswerClipSource(value.source_answer, source.source_answer)) invalid()
+    || value.budget.max_text_calls !== maxTextCalls || value.review_mode !== source.review_mode
+    || !sameAnswerClipSource(value.source_answer, source.source_answer)) invalid()
   return value
 }
 
@@ -200,12 +249,20 @@ export function intentCanResume(snapshot: IntentSnapshot | null, unsavedInput: b
 export function newestIntentSnapshot(known: IntentSnapshot | null | undefined, incoming: IntentSnapshot): IntentSnapshot {
   if (!known || known.id !== incoming.id) return incoming
   if (known.job_id !== incoming.job_id || known.video_id !== incoming.video_id || known.instruction !== incoming.instruction
-    || known.resumed_from_request_id !== incoming.resumed_from_request_id || known.source.duration_ms !== incoming.source.duration_ms
+    || known.resumed_from_request_id !== incoming.resumed_from_request_id || known.review_mode !== incoming.review_mode || known.source.duration_ms !== incoming.source.duration_ms
     || known.source.video_sha256 !== incoming.source.video_sha256 || known.source.transcript_hash !== incoming.source.transcript_hash
     || !sameAnswerClipSource(known.source_answer, incoming.source_answer)) invalid()
   if (incoming.state_version < known.state_version || incoming.revision < known.revision
     || (incoming.state_version === known.state_version && incoming.status !== known.status)
     || known.confirmed_revisions.some(value => !incoming.confirmed_revisions.includes(value))) return known
+  const knownReview = known.plan?.provenance.independent_review, incomingReview = incoming.plan?.provenance.independent_review
+  if (knownReview && (!incomingReview || knownReview.model_id !== incomingReview.model_id
+    || knownReview.verdicts.length !== incomingReview.verdicts.length || knownReview.verdicts.some((verdict, index) => {
+      const candidate = incomingReview.verdicts[index]!
+      return verdict.output_id !== candidate.output_id || verdict.status !== candidate.status || verdict.reason !== candidate.reason
+        || verdict.evidence_utterance_ids.length !== candidate.evidence_utterance_ids.length
+        || verdict.evidence_utterance_ids.some((id, index) => id !== candidate.evidence_utterance_ids[index])
+    }))) invalid()
   if (incoming.revision === known.revision) {
     // Both the pending request and the first published plan have revision zero.
     if (incoming.plan_hash !== known.plan_hash) {

@@ -679,14 +679,15 @@ def _text_api_key(explicit: str | None, endpoint: str) -> str:
             or (os.environ.get("DASHSCOPE_API_KEY", "") if not endpoint.endswith("/chat/completions") else ""))
 
 
-def _endpoint(base_url: str) -> str:
+def _endpoint(base_url: str, *, style: str | None = None) -> str:
     parsed = urlsplit(base_url)
     if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
         raise SegmentationError("INVALID_INPUT", "base_url must be an HTTPS URL without credentials")
     if parsed.query or parsed.fragment:
         raise SegmentationError("INVALID_INPUT", "base_url must not contain query or fragment")
     path = base_url.rstrip("/")
-    style = os.environ.get("LIVECUT_TEXT_API_STYLE", "dashscope")
+    if style is None:
+        style = os.environ.get("LIVECUT_TEXT_API_STYLE", "dashscope")
     if style not in {"dashscope", "openai"}:
         raise SegmentationError("INVALID_INPUT", "LIVECUT_TEXT_API_STYLE must be dashscope or openai")
     if style == "openai":

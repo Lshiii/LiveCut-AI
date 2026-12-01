@@ -80,6 +80,94 @@ def test_two_goals_source_order_multi_part_exclusion_and_safe_replay(tmp_path):
     validate_clip_plan(result, source)
 
 
+def test_independent_review_uses_separate_route_and_preserves_disputed_footage(tmp_path, monkeypatch):
+    monkeypatch.setenv("LIVECUT_TEXT_API_STYLE", "dashscope")
+    hits = []
+    verdicts = {"verdicts": [
+        {"output_id": "output-001", "status": "SUPPORTED", "reason": "保留了解释。",
+         "evidence_utterance_ids": ["a2"]},
+        {"output_id": "output-002", "status": "DISPUTED", "reason": "受关注引导影响，需要检查上下文。",
+         "evidence_utterance_ids": ["h8"]},
+    ]}
+
+    def provider(request):
+        body = json.loads(request.content)
+        hits.append((request.url.host, request.headers["Authorization"], body["model"]))
+        if request.url.host == "review.example":
+            payload = json.loads(body["messages"][-1]["content"])
+            assert payload["instruction"] == arguments(tmp_path)["instruction"]
+            assert payload["outputs"][1]["selected_utterances"][0]["utterance_id"] == "f5"
+            seen = {u["utterance_id"] for u in payload["outputs"][1]["surrounding_utterances"]}
+            assert "h8" in seen
+            return httpx.Response(200, json={"choices": raw(verdicts)["output"]["choices"]})
+        return httpx.Response(200, json=raw(demand() if len(hits) == 1 else plan()))
+
+    with httpx.Client(transport=httpx.MockTransport(provider)) as client:
+        options = arguments(tmp_path, client=client, max_calls=3, model="planner-model",
+                            base_url="https://planner.example", review_model="review-model",
+                            review_endpoint="https://review.example/v1/chat/completions", review_key="review-key")
+        result = build_clip_plan(**options)
+        assert build_clip_plan(**options) == result
+    assert hits == [
+        ("planner.example", "Bearer synthetic-key", "planner-model"),
+        ("planner.example", "Bearer synthetic-key", "planner-model"),
+        ("review.example", "Bearer review-key", "review-model"),
+    ]
+    cause, solution = result["outputs"]
+    assert cause["status"] == "FOUND" and not cause["enabled"]
+    assert solution["status"] == "NEEDS_REVIEW" and not solution["enabled"]
+    assert solution["parts"][0]["start_ms"] == 4000 and solution["parts"][0]["end_ms"] == 6900
+    assert result["provenance"]["independent_review"] == {"model_id": "review-model", **verdicts}
+    validate_clip_plan(result, utterances())
+
+
+@pytest.mark.parametrize("fail", ["provider", "unseen_id", "budget", "invalid_shape", "unsupported_dispute"])
+def test_unavailable_or_unsupported_judge_cannot_keep_found(tmp_path, fail):
+    from livecut.worker_client import WorkerClientError
+
+    hits = []
+    def provider(request):
+        hits.append(request)
+        if len(hits) <= 2:
+            return httpx.Response(200, json=raw(demand() if len(hits) == 1 else plan()))
+        if fail == "provider":
+            return httpx.Response(503)
+        if fail == "budget":
+            raise WorkerClientError("MODEL_BUDGET_EXHAUSTED", status_code=409)
+        if fail == "invalid_shape":
+            return httpx.Response(200, json=raw({"verdicts": []}))
+        if fail == "unsupported_dispute":
+            return httpx.Response(200, json=raw({"verdicts": [
+                {"output_id": uid, "status": "DISPUTED", "reason": "缺少原句。",
+                 "evidence_utterance_ids": []} for uid in ("output-001", "output-002")
+            ]}))
+        return httpx.Response(200, json=raw({"verdicts": [
+            {"output_id": "output-001", "status": "SUPPORTED", "reason": "无效依据。",
+             "evidence_utterance_ids": ["h8"]},
+            {"output_id": "output-002", "status": "SUPPORTED", "reason": "保留了解释。",
+             "evidence_utterance_ids": ["g7"]},
+        ]}))
+    with httpx.Client(transport=httpx.MockTransport(provider)) as client:
+        result = build_clip_plan(**arguments(tmp_path, client=client, max_calls=3, review_model="review-model",
+                         review_endpoint="https://review.example/v1/chat/completions", review_key="review-key"))
+    assert len(hits) == 3
+    assert all(row["status"] == "NEEDS_REVIEW" and row["parts"] and not row["enabled"] for row in result["outputs"])
+    assert all(row["status"] == "UNCHECKED" and not row["evidence_utterance_ids"]
+               for row in result["provenance"]["independent_review"]["verdicts"])
+
+
+def test_independent_montage_reviews_one_final_cut_and_omits_replacement_suggestions(tmp_path):
+    verdicts = {"verdicts": [{"output_id": "output-001", "status": "DISPUTED",
+                            "reason": "还需核对边界。", "evidence_utterance_ids": ["f5"]}]}
+    result, requests = run(tmp_path, [demand(), plan(), verdicts], max_calls=3, output_policy="single_montage_v1",
+                           component_candidates_enabled=True, review_model="review-model",
+                           review_endpoint="https://review.example/v1/chat/completions", review_key="review-key")
+    payload = json.loads(requests[2]["messages"][1]["content"])
+    assert len(payload["outputs"]) == 1 and len(payload["outputs"][0]["parts"]) == 3
+    assert result["outputs"][0]["status"] == "NEEDS_REVIEW"
+    assert "component_candidates" not in result
+
+
 def test_missing_goal_receives_exactly_one_structure_repair(tmp_path):
     invalid = {"outputs": plan()["outputs"][:1]}
     result, requests = run(tmp_path, [demand(), invalid, plan()])

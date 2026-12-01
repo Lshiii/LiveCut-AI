@@ -90,6 +90,20 @@
 .intent-panel .intent-create-row input { width: 72px; }
 .intent-create-row > span { flex: 1 1 180px; line-height: 1.7; }
 .intent-compose-actions { margin-top: 8px; text-align: right; }
+.intent-review-option { padding: 10px 0 0; }
+.intent-review-toggle { display: flex; gap: 9px; align-items: flex-start; cursor: pointer; }
+.intent-review-toggle strong { display: block; font-weight: 600; }
+.intent-review-toggle small { display: block; color: var(--workspace-muted); font-size: 12px; line-height: 1.5; }
+.intent-review-models { display: flex; flex-wrap: wrap; gap: 4px 10px; padding: 9px 12px; margin: 0 0 12px; border: 1px solid var(--workspace-border); border-radius: 6px; color: var(--workspace-muted); font-size: 12px; overflow-wrap: anywhere; }
+.intent-review-models b { color: var(--workspace-text); }
+.intent-independent-verdict { margin: 8px 0; padding: 6px 10px; border-inline-start: 2px solid var(--workspace-control-border); background: var(--workspace-canvas); color: var(--workspace-muted); font-size: 13px; overflow-wrap: anywhere; }
+.intent-independent-verdict[data-verdict="DISPUTED"] { border-color: var(--studio-warning); }
+.intent-independent-verdict[data-verdict="DISPUTED"] summary { color: var(--studio-warning); }
+.intent-independent-verdict[data-verdict="SUPPORTED"] summary { color: var(--workspace-accent); }
+.intent-independent-verdict summary { cursor: pointer; padding-block: 4px; font-weight: 600; }
+.intent-independent-verdict p { margin: 4px 0 0; }
+.intent-verdict-evidence button { display: block; margin-top: 6px; text-align: left; overflow-wrap: anywhere; }
+.intent-verdict-evidence button span { display: inline-block; margin-inline-end: 8px; font-family: var(--workspace-mono); }
 .intent-draft-hint { margin-top: 12px; padding: 10px 12px; border-radius: 8px; background: color-mix(in srgb, var(--studio-warning) 12%, var(--workspace-surface)); color: var(--workspace-muted, #675f56); font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }
 .intent-guide, .intent-original-details { margin: 14px 0 0; color: var(--workspace-muted, #675f56); font-size: 13px; line-height: 1.8; }
 .intent-guide summary, .intent-original-details summary, .intent-evidence summary, .intent-excluded summary { cursor: pointer; padding: 5px 0; }

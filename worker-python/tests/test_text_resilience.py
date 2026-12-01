@@ -75,6 +75,40 @@ def test_transient_response_then_success_counts_both_calls(tmp_path, first):
     assert (ctx.directory / "text-execution-trace.json").exists()
 
 
+def test_clip_review_retries_same_model_without_any_planner_fallback(tmp_path, monkeypatch):
+    profiles = [{"name": "review", "base_url": "https://review.example",
+                 "api_style": "openai", "model": "review-model", "key_env": "LIVECUT_SYNTHETIC_REVIEW"},
+                {"name": "backup", "base_url": "https://backup.example",
+                 "api_style": "openai", "model": "backup-model", "key_env": "LIVECUT_SYNTHETIC_BACKUP"}]
+    monkeypatch.setenv("LIVECUT_TEXT_FALLBACKS_JSON", json.dumps(profiles))
+    monkeypatch.setenv("LIVECUT_SYNTHETIC_REVIEW", "synthetic-review")
+    monkeypatch.setenv("LIVECUT_SYNTHETIC_BACKUP", "synthetic-backup")
+    config = {"clip_request": {"review_mode": "independent_v1", "review_model_id": "review-model",
+                              "text_model_id": "primary-model", "max_text_calls": 5},
+              "text_fallback_models": ["review-model", "backup-model"]}
+    lease = Lease.parse(claim(stage_type="SEGMENT", config=config, required_worker_protocol=9))
+    ctx = StageContext(lease, tmp_path, tmp_path / "attempt", LeaseGuard(lease, threading.Event()))
+    hits = []
+
+    def provider(request):
+        model = json.loads(request.content)["model"]
+        hits.append((request.url.host, model))
+        if model == "primary-model":
+            return httpx.Response(401)
+        if model == "review-model" and hits.count(("review.example", "review-model")) == 1:
+            return httpx.Response(503)
+        return httpx.Response(200, json={"choices": []})
+
+    client, ledger, _ = setup(tmp_path, provider, context=ctx)
+    with client:
+        assert client.post(URL, json=BODY).status_code == 200
+        assert client.post("https://review.example/chat/completions",
+                           json={**BODY, "model": "review-model"}).status_code == 200
+    assert hits == [("primary.example", "primary-model"), ("backup.example", "backup-model"),
+                    ("review.example", "review-model"), ("review.example", "review-model")]
+    assert [row["model_id"] for row in ledger.calls.values()] == [m for _, m in hits]
+
+
 @pytest.mark.parametrize("exception", [httpx.ConnectTimeout, httpx.ConnectError, httpx.ReadTimeout,
                                         httpx.WriteTimeout, httpx.RemoteProtocolError])
 def test_unknown_outcome_is_preserved_and_new_slot_is_bounded(tmp_path, exception):

@@ -10,8 +10,10 @@ import tools.jackson.databind.JsonNode;
 public final class ClipRequestModels {
     private ClipRequestModels() {}
     public record CreateRequest(String instruction, @JsonProperty("max_text_calls") Integer maxTextCalls,
-            @JsonProperty("source_answer") JsonNode sourceAnswer) {
-        public CreateRequest(String instruction,Integer maxTextCalls){this(instruction,maxTextCalls,null);}
+            @JsonProperty("source_answer") JsonNode sourceAnswer,
+            @JsonProperty("review_mode") String reviewMode) {
+        public CreateRequest(String instruction,Integer maxTextCalls){this(instruction,maxTextCalls,null,null);}
+        public CreateRequest(String instruction,Integer maxTextCalls,JsonNode sourceAnswer){this(instruction,maxTextCalls,sourceAnswer,null);}
     }
     public record ResumeRequest(@JsonProperty("max_text_calls") Integer maxTextCalls) {}
     public record Budget(@JsonProperty("max_text_calls") int maxTextCalls,
@@ -31,7 +33,8 @@ public final class ClipRequestModels {
         @JsonProperty("plan_hash") String planHash,@JsonProperty("confirmed_revisions") List<Long> confirmedRevisions,
         JsonNode plan,JsonNode utterances,
         @JsonProperty("resumed_from_request_id") @JsonInclude(JsonInclude.Include.NON_NULL) String resumedFromRequestId,
-        @JsonProperty("source_answer") JsonNode sourceAnswer,@JsonProperty("manual_review") JsonNode manualReview) {}
+        @JsonProperty("source_answer") JsonNode sourceAnswer,@JsonProperty("manual_review") JsonNode manualReview,
+        @JsonProperty("review_mode") @JsonInclude(JsonInclude.Include.NON_NULL) String reviewMode) {}
     public record Page(List<Snapshot> items) {}
     /** Metadata only: this is neither an editable plan nor proof of its frozen source. */
     public record HistoryItem(String id,@JsonProperty("job_id") String jobId,

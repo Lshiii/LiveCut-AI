@@ -20,6 +20,10 @@ public class ClipRequestController {
     public java.util.Map<String,Object> singleMontageCapability(){
         return java.util.Map.of("single_montage_supported",true,"worker_protocol",ClipOutputPolicy.MONTAGE_PROTOCOL);
     }
+    @GetMapping("/api/clip-capabilities/independent-review")
+    public java.util.Map<String,Object> independentReviewCapability(){
+        return java.util.Map.of("independent_review_supported",requests.independentReviewConfigured(),"worker_protocol",ClipIndependentReview.PROTOCOL);
+    }
     @PostMapping("/api/jobs/{jobId}/clip-requests")
     public ClipRequestModels.Snapshot create(@PathVariable String jobId,@RequestBody ClipRequestModels.CreateRequest request,@RequestHeader(value="Idempotency-Key",required=false) String key){return requests.create(jobId,request,key);}
     @GetMapping("/api/jobs/{jobId}/clip-requests")

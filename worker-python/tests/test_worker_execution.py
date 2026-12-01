@@ -52,6 +52,75 @@ def predecessor(ctx, stage_type, kind, content):
     return path, file
 
 
+@pytest.mark.parametrize("judge_model", ["reviewer-model", "wrong-reviewer"])
+def test_frozen_clip_reviewer_uses_worker_budget_transport_without_resubmitting_asr(
+    tmp_path, monkeypatch, judge_model
+):
+    from dataclasses import replace
+
+    from livecut.model_budget import transport_factory
+    from test_intent import arguments, demand, plan, raw, utterances
+    from test_text_resilience import Ledger
+
+    for name, value in {
+        "LIVECUT_TEXT_API_KEY": "synthetic-text-key",
+        "LIVECUT_TEXT_BASE_URL": "https://planning.example",
+        "LIVECUT_TEXT_API_STYLE": "dashscope",
+        "LIVECUT_TEXT_FALLBACKS_JSON": "[]",
+        "LIVECUT_CLIP_REVIEW_MODEL": judge_model,
+        "LIVECUT_CLIP_REVIEW_BASE_URL": "https://review.example/v1",
+        "LIVECUT_CLIP_REVIEW_API_STYLE": "openai",
+        "LIVECUT_CLIP_REVIEW_API_KEY": "synthetic-review-key",
+    }.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv("LIVECUT_INTENT_EMBEDDING_DIR", raising=False)
+    ctx = context(tmp_path, "SEGMENT")
+    ctx.lease = replace(ctx.lease, required_worker_protocol=9)
+    predecessor(ctx, "MEDIA", "media_info", {"duration_ms": 9000})
+    _, transcript = predecessor(ctx, "ASR", "transcript", utterances())
+    ctx.lease.config.update(clip_request={
+        "request_id": "request-1", "instruction": arguments(tmp_path)["instruction"],
+        "source_job_id": "job-1", "source_transcript_key": transcript.relative_to(ctx.storage_root).as_posix(),
+        "source_transcript_hash": sha256(transcript), "duration_ms": 9000,
+        "max_text_calls": 3, "text_model_id": "primary-model",
+        "review_mode": "independent_v1", "review_model_id": "reviewer-model",
+    }, text_fallback_models=[])
+    hits = []
+
+    def provider(request):
+        hits.append(request)
+        if len(hits) <= 2:
+            return httpx.Response(200, json=raw(demand() if len(hits) == 1 else plan()))
+        verdicts = {"verdicts": [
+            {"output_id": "output-001", "status": "SUPPORTED", "reason": "原句支持。", "evidence_utterance_ids": ["z10"]},
+            {"output_id": "output-002", "status": "DISPUTED", "reason": "漏掉前提。", "evidence_utterance_ids": ["h8"]},
+        ]}
+        return httpx.Response(200, json={"choices": raw(verdicts)["output"]["choices"]})
+
+    class ApiFixture(Ledger):
+        def callback(self, *_):
+            return {"outcome": "UPDATED"}
+
+    monkeypatch.setattr("livecut.text_resilience.DeadlineHTTPTransport", lambda: httpx.MockTransport(provider))
+    ledger = ApiFixture(limit=3)
+    executor = AnalysisStageExecutor(transport_factory=transport_factory(ledger))
+    if judge_model == "wrong-reviewer":
+        with pytest.raises(WorkerError, match="INVALID_CLIP_REVIEW_CONFIGURATION"):
+            executor(ctx)
+        assert not hits and not ledger.calls
+        return
+    manifest = executor(ctx)
+    result = json.loads((ctx.directory / "clip-plan.json").read_text(encoding="utf-8"))
+    assert result["provenance"]["independent_review"]["model_id"] == "reviewer-model"
+    assert [row["status"] for row in result["outputs"]] == ["FOUND", "NEEDS_REVIEW"]
+    assert [row["model_id"] for row in ledger.calls.values()] == ["primary-model", "primary-model", "reviewer-model"]
+    assert all(row["kind"] == "TEXT" and row["status"] == "SUCCEEDED" for row in ledger.calls.values())
+    assert {row["kind"] for row in manifest["artifacts"]} == {
+        "clip_plan", "retrieval_index", "retrieval_trace", "text_execution_trace",
+    }
+    assert len(hits) == 3
+
+
 def test_predecessor_rejects_changed_content(tmp_path):
     ctx = context(tmp_path, "ASR")
     _, file = predecessor(ctx, "MEDIA", "audio", {"fixture": True})

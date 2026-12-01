@@ -189,13 +189,22 @@ class Lease:
         clip = value["config"].get("clip_request", {})
         anchor_source = clip.get("answer_source", {}) if isinstance(clip, dict) else {}
         has_output_policy = isinstance(clip, dict) and "output_policy" in clip
+        has_review = isinstance(clip, dict) and ("review_mode" in clip or "review_model_id" in clip)
         anchor_v2 = isinstance(anchor_source, dict) and anchor_source.get("schema_version") == "1.1"
         qa_policy = turn.get("qa_policy") if isinstance(turn, dict) else None
         paper = isinstance(turn, dict) and turn.get("kind") == "PAPER_CUT"
-        if (type(protocol) is not int or protocol not in {1, 2, 3, 4, 5, 6, 7, 8}
-                or "required_worker_protocol" in value and protocol not in {2, 3, 4, 5, 6, 7, 8}
+        if (type(protocol) is not int or protocol not in {1, 2, 3, 4, 5, 6, 7, 8, 9}
+                or "required_worker_protocol" in value and protocol not in {2, 3, 4, 5, 6, 7, 8, 9}
                 or has_output_policy and clip["output_policy"] != "single_montage_v1"
-                or has_output_policy != (protocol == 7)
+                or protocol == 7 and not has_output_policy or has_output_policy and protocol not in {7, 9}
+                or has_review != (protocol == 9)
+                or has_review and (clip.get("review_mode") != "independent_v1"
+                    or not isinstance(clip.get("review_model_id"), str)
+                    or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}", clip["review_model_id"])
+                    or not isinstance(clip.get("text_model_id"), str)
+                    or clip["review_model_id"].casefold() == clip["text_model_id"].casefold()
+                    or type(clip.get("max_text_calls")) is not int or not 3 <= clip["max_text_calls"] <= 24
+                    or "answer_source" in clip or "agent_turn" in value["config"] or value["stage_type"] != "SEGMENT")
                 or paper != (protocol == 8)
                 or paper and (value["stage_type"] != "SEGMENT" or not isinstance(turn.get("paper_context"), dict)
                               or "clip_request" in value["config"])
@@ -703,7 +712,7 @@ class StageWorker:
                 if (not isinstance(protocols, tuple) or any(type(v) is not int for v in protocols)
                         or protocols not in {(1,), (3,)} and (protocols[:2] != (1, 2)
                             or protocols != tuple(sorted(set(protocols)))
-                            or any(v not in {1, 2, 3, 4, 5, 6, 7, 8} for v in protocols))):
+                            or any(v not in {1, 2, 3, 4, 5, 6, 7, 8, 9} for v in protocols))):
                     raise WorkerClientError("INVALID_WORKER_PROTOCOL_CAPABILITY")
                 self._evidence_protocol_versions = tuple(protocols)
             self._protocol_versions = self._evidence_protocol_versions
@@ -915,7 +924,7 @@ class StageWorker:
                         _identifier(row.get("id"))
                         protocol = row.get("required_worker_protocol", 1)
                         if (type(protocol) is not int or protocol not in (self._protocol_versions or (1,))
-                                or "required_worker_protocol" in row and protocol not in {2, 3, 4, 5, 6, 7, 8}):
+                                or "required_worker_protocol" in row and protocol not in {2, 3, 4, 5, 6, 7, 8, 9}):
                             raise WorkerError("INVALID_WORKER_PROTOCOL")
                         if self.target_job_id is not None and row.get("job_id") != self.target_job_id:
                             raise WorkerError("CLAIM_TARGET_CHANGED")
@@ -934,7 +943,7 @@ class StageWorker:
                     raise WorkerError("CLAIM_STAGE_TYPE_CHANGED")
                 pending = {"stage_id": _identifier(item.get("id")),
                            "worker_id": self.worker_id, "claim_request_id": str(uuid4()), **target}
-                if item.get("required_worker_protocol") in {2, 3, 4, 5, 6, 7, 8}:
+                if item.get("required_worker_protocol") in {2, 3, 4, 5, 6, 7, 8, 9}:
                     pending["required_worker_protocol"] = item["required_worker_protocol"]
                 _write(claim_path, pending)
             if pending.get("worker_id") != self.worker_id:
@@ -1445,6 +1454,7 @@ class AnalysisStageExecutor:
                 "data_kind": "model_result", "review_status": "DRAFT", "artifacts": artifacts}
 
     def _execute_intent(self, context: StageContext) -> dict:
+        from .clip_independent_review import REVIEW_MODE, REVIEW_PROTOCOL, configured_reviewer
         from .intent import build_clip_plan
 
         lease, directory = context.lease, context.directory
@@ -1468,6 +1478,15 @@ class AnalysisStageExecutor:
         if anchored and ((config["answer_source"].get("schema_version") == "1.1")
                          != (lease.required_worker_protocol == 5)):
             raise WorkerError("INVALID_ANCHOR_CLIP_INPUT")
+        review_options = {}
+        if ("review_mode" in config or "review_model_id" in config) != (lease.required_worker_protocol == REVIEW_PROTOCOL):
+            raise WorkerError("INVALID_CLIP_REVIEW_CONFIGURATION")
+        if lease.required_worker_protocol == REVIEW_PROTOCOL:
+            reviewer = configured_reviewer()
+            if (config.get("review_mode") != REVIEW_MODE or anchored or reviewer is None
+                    or reviewer[0] != config.get("review_model_id")):
+                raise WorkerError("INVALID_CLIP_REVIEW_CONFIGURATION")
+            review_options = dict(zip(("review_model", "review_endpoint", "review_key"), reviewer, strict=True))
         transcript_path = context.predecessor("ASR", "transcript")
         expected_path = shared_path(context.storage_root, config["source_transcript_key"], must_exist=True)
         if (transcript_path != expected_path
@@ -1524,7 +1543,8 @@ class AnalysisStageExecutor:
                     embedding_model_id=embedder.model_id if embedder else None,
                     output_policy=config.get("output_policy"),
                     component_candidates_enabled=config.get("component_candidates_enabled") is True,
-                    index_cache_dir=_native_path(context.storage_root / "cache" / "intent-index-v1"))
+                    index_cache_dir=_native_path(context.storage_root / "cache" / "intent-index-v1"),
+                    **review_options)
         context.guard.check()
         artifacts = [context.artifact(kind, directory / filename) for kind, filename in (
             ("clip_plan", "clip-plan.json"), ("retrieval_index", "retrieval-index.json"),

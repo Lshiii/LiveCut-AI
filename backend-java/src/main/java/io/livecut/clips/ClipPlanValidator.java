@@ -31,7 +31,10 @@ public final class ClipPlanValidator {
         JsonNode constraints=plan.path("constraints");fields(constraints,Set.of("keep_explanation_complete","exclude"));
         if(!constraints.path("keep_explanation_complete").isBoolean())throw bad("Invalid completeness constraint");
         Set<String> exclusionRules=new HashSet<>();for(JsonNode e:array(constraints,"exclude",0,8))if(!e.isString()||e.stringValue().isBlank()||e.stringValue().length()>120||!exclusionRules.add(e.stringValue()))throw bad("Invalid exclusion");
-        JsonNode provenance=plan.path("provenance");fields(provenance,Set.of("text_model_id","prompt_version","retrieval_mode","index_hash"));
+        JsonNode provenance=plan.path("provenance");
+        var provenanceFields=new HashSet<>(Set.of("text_model_id","prompt_version","retrieval_mode","index_hash"));
+        if(provenance.has(ClipIndependentReview.FIELD))provenanceFields.add(ClipIndependentReview.FIELD);
+        fields(provenance,provenanceFields);
         equal(provenance,"text_model_id",String.valueOf(request.get("text_model_id")));
         var answer = AnswerClipSource.stored(request);
         boolean anchored = answer != null;
@@ -75,6 +78,7 @@ public final class ClipPlanValidator {
             if (initial) ComponentCandidates.validate(plan, utterances, order);
         }
         AnswerClipSource.validatePlan(plan,request,initial);
+        ClipIndependentReview.validate(plan,request,order,initial);
         return plan;
     }
     /** Ordinary review edits retain the identities and classifications published by the worker. */

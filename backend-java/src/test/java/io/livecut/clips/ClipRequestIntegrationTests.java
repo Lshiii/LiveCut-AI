@@ -254,6 +254,65 @@ class ClipRequestIntegrationTests {
         assertEquals("CLIP_REQUEST",jdbc.queryForObject("SELECT owner_type FROM model_call WHERE request_id=?",String.class,requestId));
     }
 
+    @Test void independentReviewReservesItsOwnSlotAndRequiresLedgerBackedEvidence() throws Exception {
+        var f=fixture();
+        String path="/api/jobs/"+f.job()+"/clip-requests";
+        var input=new ClipRequestModels.CreateRequest("分别找原因和方法",3,null,"independent_v1");
+        String key=UUID.randomUUID().toString(), reviewer="independent-test-model";
+        org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredReviewer",reviewer);
+        try {
+            assertEquals(400,send("POST",path,Map.of("instruction",input.instruction(),"max_text_calls",2,"review_mode",input.reviewMode()),UUID.randomUUID().toString(),false).statusCode());
+            assertEquals(200,send("GET","/api/clip-capabilities/independent-review",null,null,false).statusCode());
+            var created=send("POST",path,input,key,false);
+            assertEquals(200,created.statusCode());
+            JsonNode response=JSON.readTree(created.body());
+            var request=clips.get(response.path("id").asText());
+            assertEquals("independent_v1",request.reviewMode());
+            assertEquals(request.id(),clips.create(f.job(),input,key).id());
+            assertEquals("IDEMPOTENCY_CONFLICT",failure(()->clips.create(f.job(),new ClipRequestModels.CreateRequest(input.instruction(),3),key)));
+            var capacity=app.getBean(WorkerCapacityService.class);
+            String oldWorker="old-review-"+UUID.randomUUID(), oldSession=UUID.randomUUID().toString();
+            String worker="clip-review-"+UUID.randomUUID(), session=UUID.randomUUID().toString();
+            ownWorkers.addAll(List.of(oldWorker,worker));
+            capacity.register(new WorkerModels.Registration(oldWorker,oldSession,List.of("SEGMENT"),1,f.job(),List.of(1,8)));
+            assertTrue(jobs.ready("SEGMENT",10,f.job(),oldWorker,oldSession).isEmpty());
+            capacity.register(new WorkerModels.Registration(worker,session,List.of("SEGMENT"),1,f.job(),List.of(1,9)));
+            var lease=jobs.claim(new ClaimRequest(request.stage().id(),worker,UUID.randomUUID().toString(),f.job(),session));
+            assertEquals(9,lease.requiredWorkerProtocol());
+            assertEquals(reviewer,((Map<?,?>)lease.config().get("clip_request")).get("review_model_id"));
+            for(int index=0;index<2;index++)
+                assertEquals("RESERVED",calls.reserve(new ReserveRequest(lease.stageId(),lease.attempt(),lease.runToken(),UUID.randomUUID().toString(),"a".repeat(64),"planner-"+index,"qwen-plus","TEXT")).outcome());
+            assertEquals("MODEL_BUDGET_EXHAUSTED",failure(()->calls.reserve(new ReserveRequest(lease.stageId(),lease.attempt(),lease.runToken(),UUID.randomUUID().toString(),"a".repeat(64),"extra-planner","qwen-plus","TEXT"))));
+            assertEquals("MODEL_CONFIG_CONFLICT",failure(()->calls.reserve(new ReserveRequest(lease.stageId(),lease.attempt(),lease.runToken(),UUID.randomUUID().toString(),"a".repeat(64),"invented-review","another-model","TEXT"))));
+            var result=publishPlan(f,request,lease,plan->independentReport(plan,reviewer,"u2"));
+            assertEquals("INVALID_CLIP_PLAN",failure(()->jobs.complete(lease.stageId(),result)));
+            String judgeCall=UUID.randomUUID().toString();
+            assertEquals("RESERVED",calls.reserve(new ReserveRequest(lease.stageId(),lease.attempt(),lease.runToken(),judgeCall,"b".repeat(64),"review",reviewer,"TEXT")).outcome());
+            calls.update(judgeCall,new UpdateRequest(lease.stageId(),lease.attempt(),lease.runToken(),"DISPATCHING",null,Map.of()));
+            String responseKey=prefix(lease)+"provider-responses/"+judgeCall+".json";
+            byte[] responseBytes="{\"choices\":[]}".getBytes(StandardCharsets.UTF_8);
+            write(responseKey,responseBytes);
+            calls.update(judgeCall,new UpdateRequest(lease.stageId(),lease.attempt(),lease.runToken(),"SUCCEEDED",null,Map.of(),responseKey,sha(responseBytes)));
+            var fake=publishPlan(f,request,lease,plan->independentReport(plan,reviewer,"nonexistent-id"));
+            assertEquals("INVALID_CLIP_PLAN",failure(()->jobs.complete(lease.stageId(),fake)));
+            var valid=publishPlan(f,request,lease,plan->independentReport(plan,reviewer,"u2"));
+            assertEquals("ACCEPTED",jobs.complete(lease.stageId(),valid).outcome());
+            var reviewed=clips.get(request.id());
+            assertEquals(3,reviewed.budget().textCallsReserved());
+            assertEquals("NEEDS_REVIEW",reviewed.plan().path("outputs").get(0).path("status").asText());
+            assertEquals("SUPPORTED",reviewed.plan().path("provenance").path("independent_review").path("verdicts").get(1).path("status").asText());
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredReviewer","");
+        }
+    }
+
+    private static void independentReport(ObjectNode plan,String reviewer,String outsideEvidence) {
+        ((ObjectNode)plan.path("outputs").get(0)).put("status","NEEDS_REVIEW");
+        var verdicts=((ObjectNode)plan.path("provenance")).putObject("independent_review").put("model_id",reviewer).putArray("verdicts");
+        verdicts.addObject().put("output_id","out-cause").put("status","DISPUTED").put("reason","条件还需要核对").putArray("evidence_utterance_ids").add(outsideEvidence);
+        verdicts.addObject().put("output_id","out-method").put("status","SUPPORTED").put("reason","原句覆盖目标").putArray("evidence_utterance_ids").add("u4");
+    }
+
     @Test void readOnlyCallLookupDoesNotReserveOrResetExhaustedBudget() throws Exception {
         Fixture f=fixture();var request=create(f,1);var lease=claim(request);
         var input=new ReserveRequest(lease.stageId(),lease.attempt(),lease.runToken(),"9".repeat(64),"8".repeat(64),"lookup-only","qwen-plus","TEXT");

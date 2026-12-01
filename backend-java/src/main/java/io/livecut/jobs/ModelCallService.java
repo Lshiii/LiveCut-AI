@@ -96,7 +96,13 @@ public class ModelCallService {
                     ||active.stage().requiredWorkerProtocol()!=io.livecut.agent.AgentSpeechLookup.requiredProtocol(jdbc.queryForMap("SELECT visual_mode,evidence_mode,evidence_policy FROM agent_turn WHERE id=?",active.stage().ownerId())))){
                 throw error(HttpStatus.CONFLICT,"MODEL_CONFIG_CONFLICT","Visual stages require their frozen planner without text fallback");
             }
-            if (!request.modelId().equals(expectedModel)&&!fallbackModels.contains(request.modelId())) {
+            String reviewer = clipRequest ? jdbc.queryForObject(
+                "SELECT review_model_id FROM clip_request WHERE id=?",String.class,active.stage().ownerId()) : null;
+            if (clipRequest && (reviewer != null) != (active.stage().requiredWorkerProtocol() == 9)) {
+                throw error(HttpStatus.CONFLICT, "MODEL_CONFIG_CONFLICT", "Clip review must match its immutable stage protocol");
+            }
+            boolean independentReview = reviewer != null && reviewer.equals(request.modelId());
+            if (!independentReview&&!request.modelId().equals(expectedModel)&&!fallbackModels.contains(request.modelId())) {
                 throw error(HttpStatus.CONFLICT, "MODEL_CONFIG_CONFLICT", "Model must match the immutable job configuration");
             }
             List<CallRow> byId = find("request_id = ?", request.requestId());
@@ -111,6 +117,7 @@ public class ModelCallService {
             }
             String used = "TEXT".equals(request.kind()) ? "text_calls_reserved" : "asr_calls_reserved";
             String limit = "TEXT".equals(request.kind()) ? "max_text_calls" : "max_asr_submissions";
+            if (reviewer != null && !independentReview) limit += " - 1";
             String table=ownedText?textTable:"analysis_job", owner=ownedText?active.stage().ownerId():active.jobId();
             int changed = jdbc.update("UPDATE "+table+" SET " + used + " = " + used
                     + " + 1, state_version = state_version + 1, updated_at = CURRENT_TIMESTAMP(6) WHERE id = ? AND " + used + " < " + limit, owner);
