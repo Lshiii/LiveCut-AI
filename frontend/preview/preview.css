@@ -89,7 +89,8 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid 
 .preview-verdict { padding: 0 5px; border-radius: 4px; font-size: 11px; font-weight: 700; }
 .preview-verdict[data-verdict="disputed"] { background: var(--preview-amber-soft); color: var(--preview-amber); }
 .preview-verdict[data-verdict="supported"] { background: #e1f1e8; color: var(--preview-green); }
-.preview-evidence { margin: 11px; padding: 8px 9px; border: 1px solid var(--preview-line); border-inline-start: 3px solid var(--preview-green); border-radius: 5px; }
+.preview-evidence { margin: 11px; padding: 8px 9px; border: 1px solid var(--preview-line); border-inline-start: 3px solid var(--preview-green); border-radius: 5px; scroll-margin-block-start: 12px; }
+.preview-evidence:focus-visible { outline: 2px solid var(--preview-green); outline-offset: 2px; }
 .preview-evidence[data-verdict="disputed"] { border-inline-start-color: #bc8d39; }
 .preview-evidence h3 { font-size: 11px; color: var(--preview-muted); font-weight: 650; }
 .preview-evidence-verdict { margin-block: 2px 4px; color: var(--preview-green); font-weight: 750; }

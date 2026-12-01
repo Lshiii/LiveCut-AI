@@ -32,6 +32,7 @@ const feedbackMessage = computed(() => {
 const manualShare = ref(false)
 const shareField = ref<HTMLInputElement | null>(null)
 const shareButton = ref<HTMLButtonElement | null>(null)
+const evidenceArea = ref<HTMLElement | null>(null)
 const exportArea = ref<HTMLElement | null>(null)
 let shareAttempt = 0
 const handoffStatus = ref<'handoffPreparing' | 'handoffStarted' | 'handoffFailed' | null>(null)
@@ -208,10 +209,11 @@ function closeShare() {
   manualShare.value = false
   shareButton.value?.focus()
 }
-function focusExport(event: MouseEvent) {
-  if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+function focusSection(event: MouseEvent, section: HTMLElement | null) {
+  if (!section || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
   event.preventDefault()
-  exportArea.value?.focus()
+  section.focus({ preventScroll: true })
+  section.scrollIntoView({ block: 'start' })
 }
 watch(shareUrl, () => {
   shareAttempt++
@@ -277,11 +279,11 @@ onBeforeUnmount(() => {
         <div>
           <p class="preview-kicker">{{ t.sample(demoDurationMs / 1000) }}</p>
           <h1>{{ t.heading }}</h1>
-          <p class="preview-description">{{ t.introduction }}
-            <a class="preview-link" href="#preview-export" @click="focusExport">{{ t.exportLink }}</a>
-          </p>
+          <p class="preview-description">{{ t.introduction }}</p>
         </div>
         <div class="preview-intro-actions">
+          <a class="preview-button preview-primary preview-link" href="#preview-evidence" @click="focusSection($event, evidenceArea)">{{ t.reviewLink }}</a>
+          <a class="preview-button preview-link" href="#preview-export" @click="focusSection($event, exportArea)">{{ t.exportLink }}</a>
           <button ref="shareButton" type="button" class="preview-button" @click="shareDemo">{{ t.share }}</button>
           <button type="button" class="preview-button" @click="resetDemo">{{ t.reset }}</button>
           <a class="preview-button preview-link" :href="'./local.html?lang=' + locale">{{ t.editLocal }}</a>
@@ -321,8 +323,9 @@ onBeforeUnmount(() => {
               <span class="preview-candidate-description">{{ item.description[locale] }}</span>
             </button>
           </div>
-          <div class="preview-evidence" :data-verdict="candidate.verdict">
-            <h3>{{ t.review }}</h3>
+          <div id="preview-evidence" ref="evidenceArea" class="preview-evidence" role="group" aria-labelledby="preview-evidence-heading"
+            :data-verdict="candidate.verdict" tabindex="-1">
+            <h3 id="preview-evidence-heading">{{ t.review }}</h3>
             <div class="preview-evidence-verdict">{{ t.reviewVerdict[candidate.verdict] }}</div>
             <p>{{ candidate.reason[locale] }}</p>
             <button class="preview-evidence-link" type="button" :disabled="!ready" @click="locateEvidence">
