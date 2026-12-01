@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content="Turn a brief into a reviewable cut from a long video. Check the source, try the browser demo, and see how LiveCut AI was tested on a two-hour lecture." />
     <meta name="theme-color" content="#101b17" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self' data:; media-src https://cdn.cs50.net; base-uri 'none'; form-action 'none'" />
     <link rel="canonical" href="https://lshiii.github.io/LiveCut-AI/start.en.html" />
     <link rel="alternate" hreflang="zh-CN" href="https://lshiii.github.io/LiveCut-AI/start.html" />
     <link rel="alternate" hreflang="en" href="https://lshiii.github.io/LiveCut-AI/start.en.html" />
@@ -58,16 +58,29 @@
           <div class="proof-context">
             <h2 id="proof-title">Finding one color change in a two-hour lecture</h2>
             <p class="example-request">Find where the demo changes from red to blue, and keep enough of the video to show both colors.</p>
-            <p>We used a CS50 lecture with 2,350 official subtitle cues and nine prepared chapters. The worker found a candidate in two text requests and checked two source frames in one vision request. After a human reviewed and confirmed the cut, the workbench exported an H.264/AAC MP4.</p>
+            <p>We used a CS50 lecture with 2,350 official subtitle cues and nine prepared chapters. The worker found a candidate in two text requests and scanned that short section for a change.</p>
+            <p>One vision request checked two frames, 0.500 seconds apart at <span class="timecode">01:29:44.833</span> and <span class="timecode">01:29:45.333</span> in the source. It found that the background changed from red to blue as the browser narrowed.</p>
             <a class="text-link" href="https://github.com/Lshiii/LiveCut-AI/blob/main/docs/37-按需求检索与剪辑方案.md#按需核验画面">Read the test record (Chinese)</a>
           </div>
           <div class="proof-result">
+            <figure class="case-media">
+              <figcaption id="case-video-label">
+                <strong>Watch the original lecture excerpt</strong>
+                <span class="timecode">01:29:35.800–01:29:48.700</span>
+              </figcaption>
+              <video controls preload="none" playsinline width="640" height="360" aria-labelledby="case-video-label">
+                <source src="https://cdn.cs50.net/web/2020/spring/lectures/0/lecture0-360p.mp4#t=5375.8,5388.7" type="video/mp4" />
+              </video>
+              <div class="case-media-links">
+                <a href="https://video.cs50.io/zFZrkCIc2Oc?screen=HbCJtscq-U8&amp;start=5375.8&amp;end=5388.7">Open this excerpt in the CS50 player</a>
+                <a href="https://cs50.harvard.edu/web/weeks/0/">Course source</a>
+              </div>
+            </figure>
             <dl class="proof-times">
               <div><dt>Source lecture</dt><dd>2:03:31.625</dd></div>
               <div><dt>Exported cut</dt><dd>00:12.917</dd></div>
             </dl>
-            <p>The candidate ran from <span class="timecode">01:29:35.800</span> to <span class="timecode">01:29:48.700</span> in the source.</p>
-            <p>Frame-by-frame inspection found the red-to-blue change at <span class="timecode">9.500</span> seconds in the cut, with more than a second on either side. This result comes from a single lecture.</p>
+            <p>After human confirmation, the workbench exported an H.264/AAC MP4. The color changes at <span class="timecode">9.500</span> seconds in the cut, with more than a second on either side. This result comes from a single lecture.</p>
           </div>
         </div>
       </section>

@@ -83,7 +83,44 @@ jobs:
           import json
           import os
           import re
+          from html.parser import HTMLParser
           from pathlib import Path
+
+          class ProofPage(HTMLParser):
+              def __init__(self):
+                  super().__init__(convert_charrefs=True)
+                  self.videos, self.sources, self.links, self.policies = [], [], [], []
+
+              def handle_starttag(self, tag, attributes):
+                  attrs = dict(attributes)
+                  assert tag not in {"script", "iframe"}, "Landing pages must not contain scripts or iframes"
+                  if tag == "video":
+                      assert "autoplay" not in attrs, "Proof media must not autoplay"
+                      self.videos.append(attrs)
+                  if tag in {"video", "source"} and "src" in attrs:
+                      self.sources.append(attrs["src"])
+                  if tag == "a":
+                      self.links.append(attrs.get("href", ""))
+                  if tag == "meta" and attrs.get("http-equiv", "").lower() == "content-security-policy":
+                      self.policies.append(attrs.get("content", ""))
+
+              handle_startendtag = handle_starttag
+
+          def verify_proof_page(html, name):
+              page = ProofPage()
+              page.feed(html)
+              assert len(page.videos) == 1, (name, "Expected one native proof video")
+              video = page.videos[0]
+              assert {"controls", "playsinline"} <= video.keys() and video.get("preload", "").lower() == "none", name
+              assert page.sources == ["https://cdn.cs50.net/web/2020/spring/lectures/0/lecture0-360p.mp4#t=5375.8,5388.7"], (name, "Unexpected proof media URL")
+              assert page.links.count("https://video.cs50.io/zFZrkCIc2Oc?screen=HbCJtscq-U8&start=5375.8&end=5388.7") == 1, (name, "Missing official fallback")
+              assert len(page.policies) == 1, (name, "Expected one default-deny CSP")
+              parts = [item.split() for item in page.policies[0].split(";") if item.strip()]
+              csp = {item[0].lower(): item[1:] for item in parts}
+              assert len(csp) == len(parts) and csp.get("default-src") == ["'none'"], (name, "CSP must retain default deny")
+              media = csp.get("media-src", [])
+              assert "https://cdn.cs50.net" in media and set(media) <= {"'self'", "https://cdn.cs50.net"}, (name, "Unexpected media CSP source")
+              assert all(csp.get(kind, ["'none'"]) == ["'none'"] for kind in ("script-src", "frame-src")), name
 
           root = Path("preview/dist")
           worker = "local-offline-worker.js"
@@ -91,6 +128,8 @@ jobs:
                       "sitemap.xml", worker, "THIRD-PARTY-NOTICES.md", "sample/lesson.mp4", "social-preview.jpg"}
           for name in required:
               assert (root / name).is_file() and (root / name).stat().st_size, name
+          for name in ("start.html", "start.en.html"):
+              verify_proof_page((root / name).read_text(encoding="utf-8"), name)
           allowed = required | {"sample/lesson.jpg"}
           for file in root.rglob("*"):
               assert not file.is_symlink(), file
