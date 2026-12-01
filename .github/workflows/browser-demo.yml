@@ -20,6 +20,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       html_sha256: ${{ steps.artifact.outputs.html_sha256 }}
+      local_html_sha256: ${{ steps.artifact.outputs.local_html_sha256 }}
       image_sha256: ${{ steps.artifact.outputs.image_sha256 }}
       lesson_sha256: ${{ steps.artifact.outputs.lesson_sha256 }}
     defaults:
@@ -44,7 +45,7 @@ jobs:
           from pathlib import Path
 
           root = Path("preview/dist")
-          required = {"index.html", "THIRD-PARTY-NOTICES.md", "sample/lesson.mp4", "social-preview.jpg"}
+          required = {"index.html", "local.html", "THIRD-PARTY-NOTICES.md", "sample/lesson.mp4", "social-preview.jpg"}
           for name in required:
               assert (root / name).is_file() and (root / name).stat().st_size, name
           allowed = required | {"sample/lesson.jpg"}
@@ -56,6 +57,7 @@ jobs:
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
               expected = (
                   ("html_sha256", "index.html"),
+                  ("local_html_sha256", "local.html"),
                   ("image_sha256", "social-preview.jpg"),
                   ("lesson_sha256", "sample/lesson.mp4"),
               )
@@ -81,20 +83,23 @@ jobs:
     steps:
       - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         id: pages
-      - name: Verify the public page, share image, and lesson video
+      - name: Verify both public pages, share image, and lesson video
         shell: bash
         env:
           PAGE_URL: ${{ steps.pages.outputs.page_url }}
           HTML_SHA256: ${{ needs.build.outputs.html_sha256 }}
+          LOCAL_HTML_SHA256: ${{ needs.build.outputs.local_html_sha256 }}
           IMAGE_SHA256: ${{ needs.build.outputs.image_sha256 }}
           LESSON_SHA256: ${{ needs.build.outputs.lesson_sha256 }}
         run: |
           base="${PAGE_URL%/}/"
           for attempt in {1..8}; do
             if curl --fail --silent --show-error --compressed --max-time 8 "${base}?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/demo.html" &&
+               curl --fail --silent --show-error --compressed --max-time 8 "${base}local.html?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/local.html" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}social-preview.jpg?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/demo-cover.jpg" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}sample/lesson.mp4?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/demo-lesson.mp4" &&
-               printf '%s  %s\n' "$HTML_SHA256" "$RUNNER_TEMP/demo.html" "$IMAGE_SHA256" "$RUNNER_TEMP/demo-cover.jpg" "$LESSON_SHA256" "$RUNNER_TEMP/demo-lesson.mp4" | sha256sum --check; then
+               printf '%s  %s\n' "$HTML_SHA256" "$RUNNER_TEMP/demo.html" "$LOCAL_HTML_SHA256" "$RUNNER_TEMP/local.html" \
+                 "$IMAGE_SHA256" "$RUNNER_TEMP/demo-cover.jpg" "$LESSON_SHA256" "$RUNNER_TEMP/demo-lesson.mp4" | sha256sum --check; then
               exit 0
             fi
             if [[ "$attempt" -lt 8 ]]; then sleep 4; fi

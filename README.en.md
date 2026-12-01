@@ -1,6 +1,6 @@
 # LiveCut AI
 
-[**Try in your browser**](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [Docker demo](#run-with-docker) · [Use your own video](docs/quickstart.en.md) · [简体中文](README.md) · [Report a problem](https://github.com/Lshiii/LiveCut-AI/issues/new/choose)
+[**Try in your browser**](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [Browser subtitle editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) · [Docker demo](#run-with-docker) · [Analyze your own video](docs/quickstart.en.md) · [简体中文](README.md) · [Report a problem](https://github.com/Lshiii/LiveCut-AI/issues/new/choose)
 
 **Find the part of a long video you want to keep, check the quoted evidence, and export the cut.**
 
@@ -26,6 +26,12 @@ The recording comes from the [Docker demo](#run-with-docker) with a synthetic ca
 Open the [English browser demo](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short). Click the **00:13.500** citation, then keep the missing prerequisite to extend the cut from 9 to 14 seconds. Use **Share link** to copy the current edit, including the kept sentences, candidate, and language. The demo uses a synthetic lesson with fixed candidates. [Open the 14-second edit with the prerequisite included](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short&keep=stale-while-refresh%2Cbackground%2Csame-schema)
 
 Click **Download timeline ZIP** below the cut timeline to export your current edit as `livecut-demo.zip`. Extract `livecut-demo.otio` and the source `lesson.mp4` into the same folder, then open `livecut-demo.otio` in an editor that supports OpenTimelineIO. If the editor asks you to relink the source, select `lesson.mp4` in that folder. Use Docker to render an MP4.
+
+### Edit your own MP4 with subtitles in the browser
+
+Choose a browser-playable MP4 and a UTF-8 SRT file up to 1 MiB. Search the captions, seek to the original footage, keep the lines you want, and preview the joined cut. Your media and captions stay in the browser. [Open the browser subtitle editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en)
+
+Download the OTIO file and keep it beside the original MP4. Open it in an editor that supports OpenTimelineIO and relink the MP4 if prompted. The full workbench provides automatic transcription, natural-language clip search, and MP4 rendering. [Set up the full workbench](docs/quickstart.en.md)
 
 ### Run with Docker
 

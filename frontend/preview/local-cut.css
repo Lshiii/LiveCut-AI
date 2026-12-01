@@ -1,0 +1,115 @@
+.local-privacy {
+  max-width: 42ch;
+  border-inline-start: 2px solid #a7c0b4;
+  padding-inline-start: 10px;
+  color: var(--preview-muted);
+  font-size: 12px;
+}
+.local-files {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-bottom: 12px;
+}
+.local-file {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 10px;
+  align-items: center;
+  min-width: 0;
+  padding: 12px 14px;
+}
+.local-file + .local-file { border-inline-start: 1px solid var(--preview-line); }
+.local-file-label { font-weight: 700; }
+.local-file-status {
+  display: flex;
+  gap: 2px 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+  color: var(--preview-muted);
+  font-size: 12px;
+}
+.local-file-status strong {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--preview-ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.local-picker { position: relative; grid-column: 2; grid-row: 1 / span 2; }
+.local-picker .preview-button { display: inline-grid; place-items: center; }
+.local-picker:hover .preview-button { border-color: var(--preview-green); color: var(--preview-green); }
+.local-picker:focus-within .preview-button { outline: 2px solid var(--preview-green); outline-offset: 3px; }
+.local-file-input { position: absolute; inset: 0; width: 100%; min-width: 0; opacity: 0; cursor: pointer; }
+.local-error { grid-column: 1 / -1; color: #942d26; font-size: 13px; }
+
+.local-workbench {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr);
+  grid-template-areas: 'watch transcript' 'timeline timeline';
+  gap: 12px;
+  align-items: start;
+}
+.local-monitor { padding: 0; max-height: 420px; }
+.local-monitor > p { padding: 12px; color: #dcebe4; text-align: center; }
+.local-monitor video { max-height: 420px; }
+.local-source-control {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  padding: 9px 13px 0;
+}
+.local-source-control input { flex: 1 1 125px; min-width: 0; height: 22px; margin: 0; accent-color: var(--preview-green); }
+.local-transport { padding-top: 7px; }
+.local-playback-error { padding: 0 13px 10px; }
+
+.local-transcript-tools { display: grid; gap: 5px; padding: 9px 12px 6px; }
+.local-transcript-tools input {
+  min-width: 0;
+  min-height: 38px;
+  padding: 6px 9px;
+  border: 1px solid #bdccc4;
+  border-radius: 6px;
+  background: var(--preview-paper);
+  color: var(--preview-ink);
+}
+.local-transcript-notice { color: var(--preview-amber); font-size: 12px; }
+.local-lines { max-height: 330px; overflow-y: auto; }
+.local-lines .preview-line-text { padding-block: 8px; }
+.local-lines .preview-line-text:disabled { cursor: default; opacity: .68; }
+.local-cue-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.local-lines small { color: var(--preview-amber); font-size: 11px; }
+.local-lines .preview-keep { min-width: 46px; }
+.local-empty { padding: 12px; color: var(--preview-muted); }
+.local-pager {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--preview-line);
+  color: var(--preview-muted);
+  font-size: 12px;
+}
+.local-pager .preview-button { padding-inline: 8px; }
+.local-preview-note { margin-top: 7px; color: var(--preview-muted); font-size: 12px; }
+.local-export { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.local-export label { display: inline-flex; align-items: center; gap: 6px; font-weight: 650; cursor: pointer; }
+.local-export input { width: 17px; height: 17px; margin: 0; accent-color: var(--preview-green); }
+
+@media (max-width: 700px) {
+  .local-workbench {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'watch' 'transcript' 'timeline';
+  }
+  .local-monitor { max-height: 52vh; }
+  .local-monitor video { max-height: 52vh; }
+}
+@media (max-width: 620px) {
+  .local-files { grid-template-columns: minmax(0, 1fr); }
+  .local-file + .local-file { border-inline-start: 0; border-top: 1px solid var(--preview-line); }
+  .local-privacy { max-width: none; }
+  .local-lines { max-height: 308px; }
+  .local-shell .preview-brand-note { display: none; }
+}

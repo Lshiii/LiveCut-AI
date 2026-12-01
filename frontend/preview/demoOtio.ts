@@ -14,25 +14,44 @@ function item(schema: 'Stack.1' | 'Track.1' | 'Clip.1', name: string) {
   return { OTIO_SCHEMA: schema, name, enabled: true, source_range: null, metadata: {}, markers: [], effects: [] }
 }
 
-/** Serialize hard cuts of the bundled picture-only sample using its original source clock. */
-export function demoOtio(parts: readonly SequencePreviewPart[], title: string): string {
-  if (typeof title !== 'string' || !title.trim()) throw new TypeError('A demo timeline title is required.')
+interface OtioSource { filename: string; durationMs: number; includeAudio: boolean }
+
+function serializeOtio(
+  parts: readonly SequencePreviewPart[], title: string, source: OtioSource, label: 'demo' | 'local',
+): string {
+  if (typeof title !== 'string' || !title.trim()) throw new TypeError(`A ${label} timeline title is required.`)
   const spans = editSpans(parts)
   const last = spans.at(-1)
-  if (!last || last.end_ms > demoDurationMs) throw new RangeError('Invalid demo timeline intervals.')
+  if (!last || last.end_ms > source.durationMs) throw new RangeError(`Invalid ${label} timeline intervals.`)
 
   const reference = {
-    OTIO_SCHEMA: 'ExternalReference.1', name: demoMediaFilename, target_url: './' + demoMediaFilename,
-    available_range: range(0, demoDurationMs), available_image_bounds: null, metadata: {},
+    OTIO_SCHEMA: 'ExternalReference.1', name: source.filename, target_url: './' + encodeURIComponent(source.filename),
+    available_range: range(0, source.durationMs), available_image_bounds: null, metadata: {},
   }
   const clips = spans.map(span => ({
     ...item('Clip.1', `${title} · ${span.partIndex + 1}`),
     source_range: range(span.start_ms, span.end_ms), media_reference: reference,
   }))
-  const video = { ...item('Track.1', 'V1'), kind: 'Video', children: clips }
+  const tracks = [{ ...item('Track.1', 'V1'), kind: 'Video', children: clips }]
+  if (source.includeAudio) tracks.push({ ...item('Track.1', 'A1'), kind: 'Audio', children: clips })
   const timeline = {
     OTIO_SCHEMA: 'Timeline.1', name: title, metadata: {}, global_start_time: time(0),
-    tracks: { ...item('Stack.1', 'tracks'), children: [video] },
+    tracks: { ...item('Stack.1', 'tracks'), children: tracks },
   }
   return JSON.stringify(timeline, null, 2) + '\n'
+}
+
+/** Serialize hard cuts of the bundled picture-only sample using its original source clock. */
+export function demoOtio(parts: readonly SequencePreviewPart[], title: string): string {
+  return serializeOtio(parts, title, { filename: demoMediaFilename, durationMs: demoDurationMs, includeAudio: false }, 'demo')
+}
+
+/** Reference the selected MP4 by its original basename so it can sit beside the downloaded timeline. */
+export function localOtio(parts: readonly SequencePreviewPart[], title: string, source: OtioSource): string {
+  const { filename, durationMs, includeAudio } = source
+  if (typeof filename !== 'string' || filename.length <= 4 || !/\.mp4$/i.test(filename)
+    || /[/\\:\p{Cc}\uD800-\uDFFF]/u.test(filename)) throw new TypeError('A single MP4 filename is required.')
+  if (!Number.isSafeInteger(durationMs) || durationMs <= 0) throw new RangeError('Invalid local media duration.')
+  if (typeof includeAudio !== 'boolean') throw new TypeError('An audio-track selection is required.')
+  return serializeOtio(parts, title, source, 'local')
 }

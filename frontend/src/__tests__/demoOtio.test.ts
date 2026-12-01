@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { demoOtio } from '../../preview/demoOtio.ts'
+import { demoOtio, localOtio } from '../../preview/demoOtio.ts'
 
 const time = (value: number) => ({ OTIO_SCHEMA: 'RationalTime.1', value, rate: 1000 })
 const range = (startMs: number, durationMs: number) => ({
@@ -47,4 +47,53 @@ test('demo OTIO rejects empty, out-of-bounds, noninteger and disordered cuts', (
   for (const parts of invalid) assert.throws(() => demoOtio(parts, 'Trial'), RangeError)
   assert.doesNotThrow(() => demoOtio([{ start_ms: 0, end_ms: 1 }, { start_ms: 1, end_ms: 25000 }], 'Trial'))
   assert.throws(() => demoOtio([{ start_ms: 0, end_ms: 25000 }], ' '), TypeError)
+})
+
+test('local OTIO preserves the MP4 basename and aligns video and optional audio', () => {
+  const filename = '片段 😀 #100%.MP4'
+  const targetUrl = './%E7%89%87%E6%AE%B5%20%F0%9F%98%80%20%23100%25.MP4'
+  const parts = [{ start_ms: 151, end_ms: 1201 }, { start_ms: 2100, end_ms: 5237 }]
+  const source = { filename, durationMs: 5237, includeAudio: true }
+  const timeline = JSON.parse(localOtio(parts, 'Local trial', source))
+  const [video, audio] = timeline.tracks.children
+  assert.equal(timeline.OTIO_SCHEMA, 'Timeline.1')
+  assert.equal(timeline.name, 'Local trial')
+  assert.deepEqual(timeline.global_start_time, time(0))
+  assert.deepEqual(timeline.metadata, {})
+  assert.deepEqual(timeline.tracks.children.map((track: { name: string; kind: string }) => [track.name, track.kind]),
+    [['V1', 'Video'], ['A1', 'Audio']])
+  assert.deepEqual(video.children, audio.children)
+  assert.deepEqual(video.children.map((clip: { source_range: unknown }) => clip.source_range),
+    [range(151, 1050), range(2100, 3137)])
+  for (const clip of video.children) {
+    assert.equal(clip.OTIO_SCHEMA, 'Clip.1')
+    assert.deepEqual(clip.media_reference, {
+      OTIO_SCHEMA: 'ExternalReference.1', name: filename, target_url: targetUrl,
+      available_range: range(0, source.durationMs), available_image_bounds: null, metadata: {},
+    })
+  }
+  const silent = JSON.parse(localOtio(parts, 'Local trial', { ...source, includeAudio: false }))
+  assert.deepEqual(silent.tracks.children, [video])
+})
+
+test('local OTIO rejects invalid media and cuts against the selected source duration', () => {
+  const parts = [{ start_ms: 0, end_ms: 1000 }]
+  const source = { filename: 'source.mp4', durationMs: 1000, includeAudio: false }
+  const invalidFilenames = [
+    'not-mp4.mov', 'source.mp4.exe', '.mp4', '../source.mp4', 'dir/source.mp4', 'dir\\source.mp4',
+    'C:source.mp4', 'https://example.test/source.mp4', 'bad\u0000.mp4', 'bad\n.mp4', 'bad\u009f.mp4', 'bad\uD800.mp4',
+  ]
+  for (const filename of invalidFilenames) {
+    assert.throws(() => localOtio(parts, 'Local trial', { ...source, filename }), TypeError)
+  }
+  for (const durationMs of [0, NaN, Infinity, -1, 1000.5, Number.MAX_SAFE_INTEGER + 1, 999]) {
+    assert.throws(() => localOtio(parts, 'Local trial', { ...source, durationMs }), RangeError)
+  }
+  const invalidCuts = [
+    [], [{ start_ms: -1, end_ms: 500 }], [{ start_ms: 100.1, end_ms: 500 }],
+    [{ start_ms: 100, end_ms: 500 }, { start_ms: 499, end_ms: 1000 }],
+    [{ start_ms: 500, end_ms: 900 }, { start_ms: 0, end_ms: 400 }],
+  ]
+  for (const cuts of invalidCuts) assert.throws(() => localOtio(cuts, 'Local trial', source), RangeError)
+  assert.throws(() => localOtio(parts, ' ', source), TypeError)
 })

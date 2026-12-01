@@ -20,7 +20,9 @@ npm --prefix frontend run build:demo
 npm --prefix frontend run serve:demo -- --base /LiveCut-AI/
 ```
 
-打开终端打印的本机地址。构建输出在 `frontend/preview/dist`。Pages 构建仅上传这个目录，包含前端静态文件、合成课程、分享预览图和打包依赖的许可声明。分享图取自英文工作台在 **13.500 秒**的实际界面。
+打开终端打印的本机地址。内置合成示例是 `index.html`，本机字幕试剪是 `local.html`。构建输出在 `frontend/preview/dist`。Pages 构建仅上传这个目录，包含静态页面、合成课程、分享预览图和打包依赖的许可声明。分享图取自英文工作台在 **13.500 秒**的实际界面。
+
+本机字幕试剪读取本地 MP4 和 UTF-8 SRT。视频使用对象 URL，字幕在浏览器中解析。导出的 OTIO 用相对地址引用原片，可与原片放在同一目录。页面的内容安全策略禁用网络连接，视频元素只接受本地对象 URL。
 
 ## 重建素材
 

@@ -268,6 +268,7 @@ onBeforeUnmount(() => {
         <div class="preview-intro-actions">
           <button ref="shareButton" type="button" class="preview-button" @click="shareDemo">{{ t.share }}</button>
           <button type="button" class="preview-button" @click="resetDemo">{{ t.reset }}</button>
+          <a class="preview-button preview-link" :href="'./local.html?lang=' + locale">{{ t.editLocal }}</a>
         </div>
       </header>
       <div v-if="manualShare" class="preview-share-panel" @keydown.esc.prevent.stop="closeShare">
