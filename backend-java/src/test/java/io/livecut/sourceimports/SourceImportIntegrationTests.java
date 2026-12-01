@@ -165,9 +165,32 @@ class SourceImportIntegrationTests {
         assertArrayEquals(bytes,Files.readAllBytes(temporary.resolve("videos/"+video+".mp4")));
         assertEquals(first,request(post("/internal/source-imports/"+task.id()+"/complete").header("X-Worker-Key",KEY),input,200));
         assertEquals("HEADER_CHECKED",videos.find(video).orElseThrow().mediaValidationStatus());
-        assertEquals(video,request(get("/api/videos/"+video),null,200).path("id").asText());
+        var asset=request(get("/api/videos/"+video),null,200);
+        assertEquals(video,asset.path("id").asText());
+        assertEquals("link-import-"+task.id()+".mp4",asset.path("original_filename").asText());
         var different=new HashMap<>(input);different.put("sha256","0".repeat(64));
         assertCode("SOURCE_IMPORT_RESULT_CONFLICT",()->service.complete(task.id(),node(different)));
+    }
+    @Test void platformTitleNamesNewAssetAndCannotRenameItOnReplay() throws Exception {
+        var task=create();
+        var lease=claim(worker(),"title");
+        byte[] bytes=mp4();
+        source(lease,bytes);
+        var input=completion(lease,bytes);
+        String endpoint="/internal/source-imports/"+task.id()+"/complete";
+        String header=SourceImportTitle.HEADER;
+        String title=Base64.getUrlEncoder().withoutPadding().encodeToString(
+            "  东方甄选 / 鱼柳与玉米油\r\n\u202e📹.MP4".getBytes(StandardCharsets.UTF_8));
+        var receipt=request(post(endpoint).header("X-Worker-Key",KEY).header(header,title),input,200);
+        String video=receipt.path("video_id").asText();
+        var asset=request(get("/api/videos/"+video),null,200);
+        assertEquals("东方甄选 鱼柳与玉米油 📹.mp4",asset.path("original_filename").asText());
+        assertEquals(hash(bytes),asset.path("content_hash").asText());
+        assertArrayEquals(bytes,Files.readAllBytes(temporary.resolve("videos/"+video+".mp4")));
+
+        assertEquals(receipt,request(post(endpoint).header("X-Worker-Key",KEY),input,200));
+        assertEquals(receipt,request(post(endpoint).header("X-Worker-Key",KEY).header(header,"QmFk"),input,200));
+        assertEquals(asset,request(get("/api/videos/"+video),null,200));
     }
     @Test void badHashOrHeaderNeverRegistersAVideoAndCleansItsOwnTemporary() throws Exception {
         var task=create();var lease=claim(worker(),"bad");byte[] bytes=mp4();source(lease,bytes);

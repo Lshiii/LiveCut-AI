@@ -11,6 +11,10 @@ public class InternalSourceImportController {
     public InternalSourceImportController(SourceImportService service) { this.service=service; }
     @PostMapping("/claim") public SourceImportModels.ClaimResponse claim(@RequestBody JsonNode input) { return service.claim(input); }
     @PostMapping("/{id}/heartbeat") public SourceImportModels.Heartbeat heartbeat(@PathVariable String id,@RequestBody JsonNode input) { return service.heartbeat(id,input); }
-    @PostMapping("/{id}/complete") public SourceImportModels.Snapshot complete(@PathVariable String id,@RequestBody JsonNode input) { return service.complete(id,input); }
+    @PostMapping("/{id}/complete")
+    public SourceImportModels.Snapshot complete(@PathVariable String id, @RequestBody JsonNode input,
+        @RequestHeader(name=SourceImportTitle.HEADER,required=false) String title) {
+        return service.complete(id,input,title);
+    }
     @PostMapping("/{id}/fail") public SourceImportModels.Snapshot fail(@PathVariable String id,@RequestBody JsonNode input) { return service.fail(id,input); }
 }

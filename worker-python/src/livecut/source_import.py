@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import math
@@ -18,7 +19,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from .media import MediaError, _require_aligned_timeline, _run_process, probe_media
-from .source_import_download import ImportDownloadError, validate_url
+from .source_import_download import ImportDownloadError, display_title, validate_url
 from .worker import _single_worker
 from .worker_client import WorkerClient, WorkerClientError
 
@@ -140,7 +141,14 @@ class SourceImportClient:
         _uuid(import_id)
         if action not in {"heartbeat", "complete", "fail"}:
             raise SourceImportError("SOURCE_IMPORT_INVALID_JOURNAL")
-        value = self.client._request("POST", f"/internal/source-imports/{import_id}/{action}", json=body)
+        request_body = dict(body)
+        title = request_body.pop("title", None) if action == "complete" else None
+        headers = {}
+        if title is not None:
+            encoded = base64.urlsafe_b64encode(title.encode("utf-8")).decode("ascii").rstrip("=")
+            headers["X-LiveCut-Source-Title"] = encoded
+        value = self.client._request("POST", f"/internal/source-imports/{import_id}/{action}",
+                                     json=request_body, headers=headers)
         if action != "heartbeat":
             fields = {"id", "url", "status", "phase", "progress_percent", "downloaded_bytes",
                       "video_id", "error_code", "attempt", "created_at", "updated_at"}
@@ -368,7 +376,12 @@ class SourceImportWorker:
             raise SourceImportError("SOURCE_IMPORT_INVALID_JOURNAL")
         _uuid(value["id"])
         body = value["body"]
-        fields = {"attempt", "run_token"} | ({"sha256", "size_bytes"} if value["action"] == "complete" else {"error_code"})
+        complete = value["action"] == "complete"
+        fields = {"attempt", "run_token"} | ({"sha256", "size_bytes"} if complete else {"error_code"})
+        if complete and "title" in body:
+            if not isinstance(body["title"], str) or display_title(body["title"]) != body["title"]:
+                raise SourceImportError("SOURCE_IMPORT_INVALID_JOURNAL")
+            fields.add("title")
         if set(body) != fields or type(body["attempt"]) is not int or not 1 <= body["attempt"] <= 3:
             raise SourceImportError("SOURCE_IMPORT_INVALID_JOURNAL")
         _uuid(body["run_token"])
@@ -424,6 +437,8 @@ class SourceImportWorker:
                 guard.check()
                 result = self.downloader(claim, directory, guard)
                 body = self.normalizer(result, claim, directory, guard)
+                if title := display_title(result.get("title")):
+                    body = {**body, "title": title}
                 action = "complete"
             except WorkerClientError as error:
                 # Cancellation/lease fencing and uncertain heartbeat responses

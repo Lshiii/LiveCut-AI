@@ -13,6 +13,7 @@ import re
 import socket
 import sys
 import time
+import unicodedata
 import urllib.request
 from html.parser import HTMLParser
 from pathlib import Path
@@ -21,6 +22,23 @@ from urllib.parse import parse_qs, urlsplit
 from .source_import_errors import ImportDownloadError
 
 _WINDOWS = os.name == "nt"
+_UNSAFE_TITLE_CHARS = '\\/<>:"|?*%'
+_MAX_TITLE_LENGTH = 120
+
+
+def display_title(value: object) -> str | None:
+    """Reduce untrusted extractor text to an optional, portable display stem."""
+    if not isinstance(value, str):
+        return None
+    safe = "".join(
+        " " if (char in _UNSAFE_TITLE_CHARS or char.isspace()
+                or unicodedata.category(char).startswith("C")) else char
+        for char in value[:1024]
+    )
+    title = " ".join(safe.split())[:_MAX_TITLE_LENGTH].strip(" .")
+    while title.lower().endswith(".mp4"):
+        title = title[:-4].rstrip(" .")
+    return title or None
 
 
 def validate_url(url: str) -> str:
@@ -488,8 +506,11 @@ def download(url: str, directory: Path, max_bytes: int, *, metadata_only=False) 
         duration = info.get("duration")
         if not isinstance(duration, (int, float)) or duration <= 0 or duration > 4 * 3600:
             raise ImportDownloadError("SOURCE_IMPORT_DURATION_LIMIT")
+        title = display_title(info.get("title"))
+        metadata = {"title": title} if title else {}
         if metadata_only:
-            return {"extractor": extractor, "duration_seconds": duration, "streams": len(streams)}
+            return {"extractor": extractor, "duration_seconds": duration, "streams": len(streams),
+                    **metadata}
         total = 0
         files = []
         progress = _DownloadProgress(directory / "download-progress.json")
@@ -518,7 +539,7 @@ def download(url: str, directory: Path, max_bytes: int, *, metadata_only=False) 
                 raise ImportDownloadError("SOURCE_IMPORT_EMPTY_DOWNLOAD")
             files.append(target.name)
         progress.update(total, final=True)
-        return {"files": files, "downloaded_bytes": total, "duration_seconds": duration}
+        return {"files": files, "downloaded_bytes": total, "duration_seconds": duration, **metadata}
 
 
 def main() -> int:

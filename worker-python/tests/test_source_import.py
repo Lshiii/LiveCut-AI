@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import base64
 import hashlib
+import io
 import json
 import shutil
 import socket
@@ -37,7 +39,7 @@ def snapshot(claim, action, body):
             "created_at": instant(time.time()), "updated_at": instant(time.time())}
 
 
-def fake_client(claim, *, lose_complete=False, stale=False):
+def fake_client(claim, *, lose_complete=False, stale=False, title=None):
     calls = []
     def handle(request):
         assert request.headers["X-Worker-Key"] == "local-test-key"
@@ -51,6 +53,9 @@ def fake_client(claim, *, lose_complete=False, stale=False):
             return httpx.Response(409, json={"error_code": "STALE_IMPORT_ATTEMPT"})
         if action == "heartbeat":
             return httpx.Response(200, json={k: claim[k] for k in ("lease_until", "hard_deadline_at")})
+        if action == "complete":
+            encoded = base64.urlsafe_b64encode(title.encode()).decode().rstrip("=") if title else None
+            assert request.headers.get("X-LiveCut-Source-Title") == encoded
         if lose_complete and action == "complete" and sum(p.endswith("complete") for p, _ in calls) == 1:
             raise httpx.ReadError("lost acknowledgement")
         return httpx.Response(200, json=snapshot(claim, action, body))
@@ -163,12 +168,13 @@ def test_metadata_downgrades_to_fit_total_input_budget():
     assert dl._streams({"formats": rows}, 200)[0]["height"] == 360
 
 
-def test_complete_lost_ack_replays_exact_body_without_redownload(tmp_path, claim):
-    client, calls = fake_client(claim, lose_complete=True)
+@pytest.mark.parametrize("title", [None, "直播回放 📹 鱼柳与玉米油"])
+def test_complete_lost_ack_replays_exact_body_without_redownload(tmp_path, claim, title):
+    client, calls = fake_client(claim, lose_complete=True, title=title)
     downloads = []
     def download(*args):
         downloads.append(1)
-        return {}
+        return {"title": title}
     body = {"attempt": claim["attempt"], "run_token": claim["run_token"], "sha256": "a" * 64, "size_bytes": 123}
     def normalize(result, parsed, directory, guard):
         (directory / "source.mp4").write_bytes(b"verified-final")
@@ -178,7 +184,8 @@ def test_complete_lost_ack_replays_exact_body_without_redownload(tmp_path, claim
         downloader=download, normalizer=normalize)
     with pytest.raises(WorkerClientError, match="JAVA_UNAVAILABLE"):
         worker.run_once()
-    assert (tmp_path / "journal/pending-callback.json").exists()
+    journal = tmp_path / "journal/pending-callback.json"
+    assert json.loads(journal.read_text())["body"] == (dict(body, title=title) if title else body)
     assert worker.run_once() == "callback_replayed"
     assert len(downloads) == 1
     complete = [b for p, b in calls if p.endswith("/complete")]
@@ -187,6 +194,62 @@ def test_complete_lost_ack_replays_exact_body_without_redownload(tmp_path, claim
     final = tmp_path / "storage/imports" / claim["id"] / "attempts/1" / claim["run_token"] / "source.mp4"
     assert final.read_bytes() == b"verified-final"
     assert not final.with_name("stream-0.media").exists()
+
+
+@pytest.mark.parametrize("metadata_only", [True, False])
+def test_downloader_keeps_only_the_portable_video_title(monkeypatch, tmp_path, metadata_only):
+    import yt_dlp
+
+    url = "https://www.bilibili.com/video/BV1xx411c7mD"
+    media_url = "https://example.org/video"
+    info = {
+        "extractor_key": "BiliBili", "duration": 5,
+        "title": '鱼柳与玉米油 / 回放\r\n\u202e<>:"?*%.MP4', "description": "Do not return this",
+        "formats": [{"protocol": "https", "url": media_url, "vcodec": "avc1", "acodec": "aac"}],
+    }
+
+    class YoutubeDL:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def add_info_extractor(self, extractor):
+            pass
+
+        def build_request_director(self, handlers):
+            return None
+
+        def extract_info(self, source, *, download, ie_key):
+            assert (source, download, ie_key) == (url, False, "BiliBili")
+            return info
+
+        def urlopen(self, request):
+            assert not metadata_only
+            assert request.url == media_url
+            response = io.BytesIO(b"video bytes")
+            response.url, response.headers = media_url, {"Content-Length": "11"}
+            return response
+
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", YoutubeDL)
+    monkeypatch.setattr(dl, "install_network_guard", lambda: None)
+    monkeypatch.setattr(dl.sys, "addaudithook", lambda hook: None)
+    result = dl.download(url, tmp_path, 1024, metadata_only=metadata_only)
+    assert result["title"] == "鱼柳与玉米油 回放"
+    assert "description" not in result and "url" not in result
+    if not metadata_only:
+        assert result["files"] == ["stream-0.media"]
+        assert (tmp_path / "stream-0.media").read_bytes() == b"video bytes"
+
+
+def test_title_caps_unicode_codepoints_and_ignores_invalid_metadata():
+    assert dl.display_title("📹" * 122) == "📹" * 120
+    assert dl.display_title("../\\\n\u202e") is None
+    assert dl.display_title({"title": "Not extractor text"}) is None
 
 
 def test_unknown_claim_same_session_reuses_key_but_new_session_does_not(tmp_path, claim):

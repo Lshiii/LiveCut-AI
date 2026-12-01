@@ -120,8 +120,12 @@ public class SourceImportService {
             active(row,credential);jdbc.update("UPDATE source_import SET status='FAILED',phase='FAILED',progress_percent=NULL,error_code=?,lease_until=NULL,hard_deadline_at=NULL,updated_at=CURRENT_TIMESTAMP(6) WHERE id=?",code,id);return snapshot(row(id,false));});
     }
     public Snapshot complete(String value,JsonNode input){
+        return complete(value,input,null);
+    }
+    public Snapshot complete(String value,JsonNode input,String title){
         fields(input,Set.of("attempt","run_token","sha256","size_bytes"));String id=uuid(value),hash=text(input,"sha256");Credential credential=credential(input);
         if(!hash.matches("[0-9a-f]{64}"))throw bad("INVALID_ARGUMENT");long size=number(input,"size_bytes",1,1L<<30);expire(id);
+        String filename=SourceImportTitle.filename(title,"link-import-"+id+".mp4",hash);
         var before=row(id,false);admitCompletion(before,credential,hash,size);
         for(int round=0;round<2;round++) {
           SourceImportStorage.Prepared prepared=null;
@@ -135,7 +139,7 @@ public class SourceImportService {
                 storage.publish(ready);
                 String videoId=String.valueOf(current.get("reserved_video_id"));
                 var stored=videos.find(videoId);
-                if(stored.isEmpty())videos.insert(new VideoStorage.StoredVideo(videoId,"link-import-"+id+".mp4",hash,"videos/"+videoId+".mp4",size));
+                if(stored.isEmpty())videos.insert(new VideoStorage.StoredVideo(videoId,filename,hash,"videos/"+videoId+".mp4",size));
                 else if(!stored.get().contentHash().equals(hash)||stored.get().sizeBytes()!=size||!stored.get().sourceKey().equals("videos/"+videoId+".mp4"))throw conflict("SOURCE_IMPORT_CONTENT_CHANGED");
                 if(!"COMPLETED".equals(current.get("status")))jdbc.update("UPDATE source_import SET status='COMPLETED',phase='COMPLETED',progress_percent=100,result_hash=?,result_size=?,error_code=NULL,lease_until=NULL,hard_deadline_at=NULL,updated_at=CURRENT_TIMESTAMP(6) WHERE id=?",hash,size,id);
                 return snapshot(row(id,false));});
