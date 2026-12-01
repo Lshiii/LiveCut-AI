@@ -29,39 +29,59 @@ export function filmstripTimes(parts: readonly SequencePreviewPart[], from: numb
   })
 }
 
+/** Fill both ends first, then bisect the gaps so slow loading is spread across the timeline. */
+export function filmstripReadOrder(times: readonly number[]) {
+  if (times.length < 2) return [...times]
+  const last = times.length - 1
+  const samples = new Set([times[0]!, times[last]!])
+  const gaps: [number, number][] = [[0, last]]
+  for (const [left, right] of gaps) {
+    if (right - left < 2) continue
+    const middle = Math.floor((left + right) / 2)
+    samples.add(times[middle]!)
+    gaps.push([left, middle], [middle, right])
+  }
+  return [...samples]
+}
+
 const frames = new Map<string, string>()
-function keep(key: string, url: string) {
+export function cachedFilmstripFrame(url: string, ms: number) {
+  return frames.get(url + '|' + ms)
+}
+
+function keep(key: string, image: string) {
   if (frames.size >= 96) frames.delete(frames.keys().next().value!)
-  frames.set(key, url)
+  frames.set(key, image)
 }
 
 /** A single muted decoder per visible strip, sequential seeks, no playback or server-side jobs. */
 export async function readFilmstrip(url: string, times: readonly number[], signal: AbortSignal,
-  publish: (index: number, image: string) => void) {
+  publish: (ms: number, image: string) => void) {
   let media: HTMLVideoElement | undefined
   const canvas = document.createElement('canvas')
   const ctx = canvas.getContext('2d')
   if (!ctx) return
-  function waitFor(video: HTMLVideoElement, event: string, action: () => void) {
+  function waitFor(video: HTMLVideoElement, event: string, action: () => void, ready = () => true) {
     return new Promise<void>((resolve, reject) => {
-      function done() { cleanup(); resolve() }
+      function done() { if (ready()) { cleanup(); resolve() } }
       function fail() { cleanup(); reject(new Error('Frame unavailable')) }
       function cleanup() {
         clearTimeout(timer); video.removeEventListener(event, done); video.removeEventListener('error', fail)
         signal.removeEventListener('abort', fail)
       }
       const timer = window.setTimeout(fail, 5000)
-      video.addEventListener(event, done, { once: true }); video.addEventListener('error', fail, { once: true })
+      video.addEventListener(event, done); video.addEventListener('error', fail, { once: true })
       signal.addEventListener('abort', fail, { once: true })
       if (signal.aborted) { fail(); return }
       try { action() } catch { fail() }
     })
   }
   try {
-    for (const [index, ms] of times.entries()) {
+    let consecutiveMisses = 0
+    for (const ms of times) {
       if (signal.aborted) return
-      const key = url + '|' + ms, cached = frames.get(key)
-      if (cached) { publish(index, cached); continue }
+      const cached = cachedFilmstripFrame(url, ms)
+      if (cached) { publish(ms, cached); continue }
       if (!media) {
         media = document.createElement('video'); media.muted = true; media.playsInline = true; media.preload = 'metadata'
         await waitFor(media, 'loadedmetadata', () => { media!.src = url })
@@ -70,15 +90,25 @@ export async function readFilmstrip(url: string, times: readonly number[], signa
         canvas.width = size.width
         canvas.height = size.height
       }
-      if (!Number.isFinite(media.duration) || ms >= media.duration * 1000) return
-      if (media.currentTime !== ms / 1000 || media.readyState < 2) {
-        await waitFor(media, 'seeked', () => { media!.currentTime = ms / 1000 })
+      const seconds = ms / 1000
+      if (!Number.isFinite(media.duration) || seconds >= media.duration) continue
+      const decoder = media
+      const frameReady = () => !decoder.seeking && decoder.readyState >= 2
+      if (decoder.currentTime !== seconds || !frameReady()) {
+        try {
+          await waitFor(decoder, 'seeked', () => { decoder.currentTime = seconds }, frameReady)
+        } catch {
+          // One unavailable frame should not leave the rest blank. Stop on a stuck decoder.
+          if (signal.aborted || decoder.error || ++consecutiveMisses >= 2) return
+          continue
+        }
       }
+      consecutiveMisses = 0
       if (signal.aborted || !media.videoWidth || !media.videoHeight) return
       // Cache the full frame at its native aspect. Each timeline fits it to its own cell.
       ctx.drawImage(media, 0, 0, canvas.width, canvas.height)
       const image = canvas.toDataURL('image/jpeg', .68)
-      keep(key, image); publish(index, image)
+      keep(url + '|' + ms, image); publish(ms, image)
     }
   } finally {
     if (media) { media.removeAttribute('src'); media.load() }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { filmstripCellCount, filmstripTimes, thumbnailSize } from '../filmstrip.ts'
+import { cachedFilmstripFrame, filmstripCellCount, filmstripReadOrder, filmstripTimes, readFilmstrip, thumbnailSize } from '../filmstrip.ts'
 
 const parts = [{ start_ms: 125, end_ms: 1125 }, { start_ms: 4301, end_ms: 5301 }]
 
@@ -27,4 +27,49 @@ test('a missing or invalid viewport never schedules out-of-range or unbounded im
     assert.deepEqual(filmstripTimes(parts, from!, to!, count!), [])
   }
   assert.deepEqual(filmstripTimes([], 0, 2000, 6), [])
+})
+
+test('the strip paints both ends and the middle early, with one read per distinct time', () => {
+  const samples = [0, 500, 1000, 1500, 2000, 2500, 3000, 3500, 4000]
+  assert.deepEqual(filmstripReadOrder(samples), [0, 4000, 2000, 1000, 3000, 500, 1500, 2500, 3500])
+  assert.deepEqual(filmstripReadOrder([131, 131, 131]), [131])
+  assert.deepEqual(filmstripReadOrder([]), [])
+})
+
+test('an unavailable or out-of-range frame leaves only its own slot empty', async t => {
+  let mediaTime = 0
+  const decoder = Object.assign(new EventTarget(), {
+    videoWidth: 864, videoHeight: 1920, duration: 7, readyState: 2, seeking: false, error: null,
+    removeAttribute: t.mock.fn(),
+    load: t.mock.fn(),
+  })
+  Object.defineProperties(decoder, {
+    src: { set() { queueMicrotask(() => decoder.dispatchEvent(new Event('loadedmetadata'))) } },
+    currentTime: {
+      get() { return mediaTime },
+      set(time: number) {
+        mediaTime = time
+        if (time !== 2) queueMicrotask(() => decoder.dispatchEvent(new Event('seeked')))
+      },
+    },
+  })
+  const testWindow = { setTimeout: (callback: () => void) => setTimeout(callback, 5) }
+  const canvas = { getContext: () => ({ drawImage() {} }), toDataURL: () => 'thumbnail-' + mediaTime }
+  const testDocument = { createElement: (tag: string) => tag === 'video' ? decoder : canvas }
+  Object.defineProperties(globalThis, {
+    window: { value: testWindow, configurable: true },
+    document: { value: testDocument, configurable: true },
+  })
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, 'window')
+    Reflect.deleteProperty(globalThis, 'document')
+  })
+
+  const publish = t.mock.fn()
+  await readFilmstrip('/test-filmstrip.mp4', [1000, 9000, 2000, 3000], new AbortController().signal, publish)
+  assert.deepEqual(publish.mock.calls.map(call => call.arguments), [[1000, 'thumbnail-1'], [3000, 'thumbnail-3']])
+  assert.equal(cachedFilmstripFrame('/test-filmstrip.mp4', 2000), undefined)
+  assert.equal(cachedFilmstripFrame('/other.mp4', 3000), undefined)
+  assert.equal(cachedFilmstripFrame('/test-filmstrip.mp4', 3000), 'thumbnail-3')
+  assert.equal(decoder.load.mock.callCount(), 1)
 })
