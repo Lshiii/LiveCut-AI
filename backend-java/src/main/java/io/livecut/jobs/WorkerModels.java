@@ -12,14 +12,21 @@ public final class WorkerModels {
                                @JsonProperty("session_id") String sessionId,
                                @JsonProperty("stage_types") List<String> stageTypes,
                                Integer slots, @JsonProperty("target_job_id") String targetJobId,
-                               @JsonProperty("supported_protocol_versions") List<Integer> supportedProtocolVersions) {
+                               @JsonProperty("supported_protocol_versions") List<Integer> supportedProtocolVersions,
+                               @JsonProperty("analysis_readiness") AnalysisReadiness analysisReadiness) {
         public Registration {
             supportedProtocolVersions=supportedProtocolVersions==null?List.of(1):List.copyOf(supportedProtocolVersions);
         }
         public Registration(String workerId,String sessionId,List<String> stageTypes,Integer slots,String targetJobId){
-            this(workerId,sessionId,stageTypes,slots,targetJobId,List.of(1));
+            this(workerId,sessionId,stageTypes,slots,targetJobId,List.of(1),null);
+        }
+        public Registration(String workerId,String sessionId,List<String> stageTypes,Integer slots,String targetJobId,List<Integer> supportedProtocolVersions){
+            this(workerId,sessionId,stageTypes,slots,targetJobId,supportedProtocolVersions,null);
         }
     }
+    /** Local configuration observations, not a successful provider probe or execution permission. */
+    public record AnalysisReadiness(String asr, String text, String ocr) {}
+    public record AnalysisReadinessCapability(@JsonProperty("analysis_readiness_supported") boolean analysisReadinessSupported) {}
     public record Session(@JsonProperty("worker_id") String workerId,
                           @JsonProperty("session_id") String sessionId) {}
     public record Receipt(String outcome, @JsonProperty("worker_id") String workerId,
@@ -49,5 +56,11 @@ public final class WorkerModels {
                            @JsonProperty("total_slots") int totalSlots,
                            @JsonProperty("busy_slots") int busySlots,
                            @JsonProperty("available_slots") int availableSlots,
-                           List<WorkerView> workers, List<StageView> stages, List<ResourceView> resources) {}
+                           List<WorkerView> workers, List<StageView> stages, List<ResourceView> resources,
+                           @JsonProperty("analysis_readiness") @JsonInclude(JsonInclude.Include.NON_NULL) AnalysisReadiness analysisReadiness) {
+        public Snapshot(Instant generatedAt,int heartbeatTimeoutSeconds,int onlineWorkers,int totalSlots,int busySlots,int availableSlots,
+                        List<WorkerView> workers,List<StageView> stages,List<ResourceView> resources){
+            this(generatedAt,heartbeatTimeoutSeconds,onlineWorkers,totalSlots,busySlots,availableSlots,workers,stages,resources,null);
+        }
+    }
 }

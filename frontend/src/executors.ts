@@ -1,6 +1,11 @@
 export const EXECUTOR_STAGES = ['MEDIA', 'ASR', 'SEGMENT', 'TIMELINE', 'EXPORT_CLIP', 'CAPTION_PROOFREAD', 'ANCHOR_CLIP', 'AGENT_VISUAL', 'AGENT_VISUAL_FOCUS', 'AGENT_EVIDENCE'] as const
 export type ExecutorStageType = typeof EXECUTOR_STAGES[number]
 export type ExecutorReason = 'AVAILABLE' | 'NO_EXECUTOR' | 'BUSY' | 'RESOURCE_BUSY'
+const readinessKeys = ['asr', 'text', 'ocr'] as const
+type ReadinessKey = typeof readinessKeys[number]
+const readinessValues = ['CONFIGURED', 'MISSING', 'INVALID', 'UNKNOWN', 'NO_EXECUTOR'] as const
+type ReadinessStatus = typeof readinessValues[number]
+type AnalysisReadiness = Record<ReadinessKey, ReadinessStatus>
 export interface ExecutorCapacity {
   online_workers: number
   total_slots: number
@@ -22,6 +27,7 @@ export interface ExecutorSnapshot extends ExecutorCapacity {
   workers: ExecutorWorker[]
   stages: (ExecutorCapacity & { stage_type: ExecutorStageType; reason: ExecutorReason })[]
   resources: { name: 'FFMPEG' | 'ASR' | 'TEXT'; limit: number; in_use: number }[]
+  analysis_readiness?: AnalysisReadiness
 }
 export class ExecutorSnapshotError extends Error {
   constructor() { super('INVALID_EXECUTOR_SNAPSHOT') }
@@ -32,6 +38,14 @@ function integer(value: unknown, minimum = 0): value is number { return Number.i
 function date(value: unknown): value is string { return typeof value === 'string' && Number.isFinite(Date.parse(value)) }
 function stage(value: unknown): value is ExecutorStageType { return typeof value === 'string' && (EXECUTOR_STAGES as readonly string[]).includes(value) }
 function invalid(): never { throw new ExecutorSnapshotError() }
+function readinessStatus(value: unknown): value is ReadinessStatus {
+  return typeof value === 'string' && (readinessValues as readonly string[]).includes(value)
+}
+function parseAnalysisReadiness(value: unknown): AnalysisReadiness | undefined {
+  if (!row(value) || Object.keys(value).length !== readinessKeys.length) return undefined
+  const { asr, text, ocr } = value
+  if (readinessStatus(asr) && readinessStatus(text) && readinessStatus(ocr)) return { asr, text, ocr }
+}
 function capacity(value: Row): ExecutorCapacity {
   if (!integer(value.online_workers) || !integer(value.total_slots) || !integer(value.busy_slots)
       || !integer(value.available_slots) || value.available_slots > value.total_slots) invalid()
@@ -79,13 +93,21 @@ export function parseExecutorSnapshot(raw: unknown): ExecutorSnapshot {
       || (stageIds.has('AGENT_VISUAL_FOCUS') && !stageIds.has('AGENT_VISUAL'))
       || (stageIds.has('AGENT_EVIDENCE') && !stageIds.has('AGENT_VISUAL_FOCUS'))
       || workers.some(worker => worker.stage_types.some(type => !stageIds.has(type)))) invalid()
+  const readiness = parseAnalysisReadiness(raw.analysis_readiness)
   return { ...top, generated_at: raw.generated_at, heartbeat_timeout_seconds: raw.heartbeat_timeout_seconds,
-    workers, stages, resources }
+    workers, stages, resources, ...(readiness && { analysis_readiness: readiness }) }
 }
 
 export interface ExecutorState {
   status: 'loading' | 'fresh' | 'unavailable' | 'stale'
   snapshot: ExecutorSnapshot | null
+}
+const checkLabels: Record<ReadinessKey, string> = { asr: '语音转写', text: '文本模型', ocr: '画面文字与文本模型' }
+export function analysisReadinessChecks(state: ExecutorState, useOcr: boolean, reuseAsr: boolean) {
+  const readiness = state.status === 'fresh' ? state.snapshot?.analysis_readiness : undefined
+  return readinessKeys
+    .filter(key => (key !== 'asr' || !reuseAsr) && (key !== 'ocr' || useOcr))
+    .map(key => ({ key, label: checkLabels[key], status: readiness?.[key] ?? 'UNKNOWN' as const }))
 }
 export interface ExecutorClock {
   now(): number

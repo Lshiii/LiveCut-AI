@@ -183,6 +183,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.command == "worker":
+            from .analysis_readiness import local_analysis_readiness
             from .model_budget import transport_factory
             from .worker import AnalysisStageExecutor, StageWorker
             from .worker_client import WorkerClient
@@ -228,6 +229,8 @@ def main(argv: list[str] | None = None) -> int:
                 target = {"target_job_id": args.job_id} if args.job_id is not None else {}
                 if args.cached_answer_replay_only:
                     target["cached_answer_replay_only"] = True
+                elif args.job_id is None and args.stage_type in {None, "ASR", "SEGMENT"}:
+                    target["analysis_readiness"] = local_analysis_readiness()
                 runner = StageWorker(client, args.storage_root, args.journal_dir, args.worker_id, executor,
                                      registration_wait_seconds=registration_wait_seconds,
                                      reconnect_wait_seconds=reconnect_wait_seconds,

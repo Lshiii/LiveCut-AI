@@ -14,6 +14,7 @@ from uuid import UUID
 
 import httpx
 
+from .analysis_readiness import ANALYSIS_READINESS_KEYS, ANALYSIS_READINESS_STATES
 from .text_resilience import DeadlineHTTPTransport, TextRecoveryError
 
 
@@ -288,9 +289,20 @@ class WorkerClient:
             raise WorkerClientError("INVALID_WORKER_RESPONSE")
         return response
 
+    def analysis_readiness_supported(self) -> bool:
+        try:
+            response = self._request("GET", "/internal/workers/analysis-readiness-capability",
+                                     timeout=min(1.0, self._timeout_seconds))
+        except WorkerClientError as error:
+            if error.status_code == 404:
+                return False
+            raise
+        return set(response) == {"analysis_readiness_supported"} and response["analysis_readiness_supported"] is True
+
     def register_worker(self, worker_id: str, session_id: str, stage_types: list[str],
                         *, target_job_id: str | None = None,
                         supported_protocol_versions: list[int] | None = None,
+                        analysis_readiness: dict[str, str] | None = None,
                         timeout_seconds: float | None = None,
                         request_guard: Callable[[], None] | None = None) -> dict:
         if (timeout_seconds is not None
@@ -312,6 +324,12 @@ class WorkerClient:
             payload["supported_protocol_versions"] = sorted(supported_protocol_versions)
         if target_job_id is not None:
             payload["target_job_id"] = self._job_id(target_job_id)
+        if analysis_readiness is not None:
+            if (not isinstance(analysis_readiness, dict) or analysis_readiness.keys() != ANALYSIS_READINESS_KEYS
+                    or any(not isinstance(state, str) or state not in ANALYSIS_READINESS_STATES
+                           for state in analysis_readiness.values())):
+                raise WorkerClientError("INVALID_ANALYSIS_READINESS")
+            payload["analysis_readiness"] = dict(analysis_readiness)
         timeout = self._timeout_seconds if timeout_seconds is None else min(
             self._timeout_seconds, timeout_seconds)
         extensions = {"livecut_deadline_at": time.monotonic() + timeout}

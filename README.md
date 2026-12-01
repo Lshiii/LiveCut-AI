@@ -225,6 +225,8 @@ npm --prefix frontend run dev
 
 打开 **<http://127.0.0.1:5173/>**，并在 [API 健康检查](http://127.0.0.1:8080/actuator/health)确认状态为 `UP`。日常使用时保持 Worker 终端运行，`-Once` 用于单次阶段执行。
 
+选用素材后，可在「分析前检查」查看语音转写和文本模型配置。启用 OCR 时，也会检查同一个执行器是否具备画面文字和文本分析所需的配置。缺少配置时，在运行 Worker 的环境里补齐后重启。这里显示的是本地配置，凭证权限和服务可达性由实际任务验证。[状态说明](docs/36-执行器感知与资源调度.md#分析前检查)
+
 如果使用其他 OpenAI-compatible 文本服务，在本地 `.env.java` 配置 `LIVECUT_TEXT_API_STYLE`、`LIVECUT_TEXT_BASE_URL`、`LIVECUT_TEXT_API_KEY`、`LIVECUT_TEXT_MODEL`；ASR 仍需自己的 DashScope 凭证。详见[文本服务与备用平台配置](docs/38-文本请求自动恢复.md)。
 
 **需要从链接导入视频时**，等 Java API 就绪后另开一个 PowerShell 终端，在仓库根目录执行。

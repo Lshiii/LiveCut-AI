@@ -22,8 +22,11 @@ public class WorkerController {
             if(!versions.isArray())throw new VideoApiException(HttpStatus.BAD_REQUEST,"INVALID_WORKER","Worker protocol versions must be an explicit integer list");
             for(JsonNode version:versions)if(!version.isIntegralNumber()||!version.canConvertToInt())throw new VideoApiException(HttpStatus.BAD_REQUEST,"INVALID_WORKER","Worker protocol versions must be integers");
         }
+        if(input.has("analysis_readiness"))WorkerAnalysisReadiness.wire(input.get("analysis_readiness"));
         return service.register(json.treeToValue(input,Registration.class));
     }
+    @GetMapping("/internal/workers/analysis-readiness-capability")
+    public AnalysisReadinessCapability analysisReadinessCapability(){return new AnalysisReadinessCapability(true);}
     @PostMapping("/internal/workers/heartbeat")
     public Receipt heartbeat(@RequestBody Session request) { return service.heartbeat(request); }
     @PostMapping("/internal/workers/unregister")

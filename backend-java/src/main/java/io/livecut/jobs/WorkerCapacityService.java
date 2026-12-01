@@ -26,13 +26,14 @@ public class WorkerCapacityService {
     private final int timeout;
     private final boolean required;
     private final Map<String, Integer> limits;
-    private record Instance(String id, String session, List<String> types, List<Integer> protocols, int slots, String target,
+    private record Instance(String id, String session, List<String> types, List<Integer> protocols, AnalysisReadiness readiness, int slots, String target,
                             boolean accepting, Instant seen) {}
     record ReadyCapabilities(List<String> types,List<Integer> protocols,String target) {}
     private record Occupancy(String worker, String type) {}
     private static final RowMapper<Instance> ROW = (row, index) -> new Instance(row.getString("worker_id"),
         row.getString("session_id"), Arrays.asList(JSON.readValue(row.getString("stage_types"), String[].class)),
         readProtocols(row.getString("supported_protocol_versions")),
+        WorkerAnalysisReadiness.stored(row.getString("analysis_readiness")),
         row.getInt("slots"), row.getString("target_job_id"), row.getBoolean("accepting"), row.getTimestamp("last_seen_at").toInstant());
 
     public WorkerCapacityService(JdbcTemplate jdbc, PlatformTransactionManager manager,
@@ -62,13 +63,14 @@ public class WorkerCapacityService {
         }
         List<String> types = TYPES.stream().filter(request.stageTypes()::contains).toList();
         List<Integer> protocols=protocols(request.supportedProtocolVersions());
+        AnalysisReadiness readiness=WorkerAnalysisReadiness.normalize(request.analysisReadiness());
         return transaction.execute(tx -> {
             lockCapacity();
             Instant now = now();
             Instance old = instance(id);
             if (old != null && old.session().equals(session)) {
                 if (!online(old, now)) { throw expired(); }
-                if (!old.types().equals(types) || !old.protocols().equals(protocols) || old.slots() != request.slots() || !Objects.equals(old.target(), target)) {
+                if (!old.types().equals(types) || !old.protocols().equals(protocols) || !old.readiness().equals(readiness) || old.slots() != request.slots() || !Objects.equals(old.target(), target)) {
                     throw conflict("WORKER_REGISTRATION_CONFLICT", "A session's capabilities are immutable");
                 }
             } else if (old != null) {
@@ -77,8 +79,8 @@ public class WorkerCapacityService {
                     throw expired();
                 }
             }
-            jdbc.update("INSERT INTO worker_instance (worker_id,session_id,stage_types,supported_protocol_versions,slots,target_job_id,accepting,last_seen_at) VALUES (?,?,?,?,?,?,TRUE,?) ON DUPLICATE KEY UPDATE session_id=VALUES(session_id),stage_types=VALUES(stage_types),supported_protocol_versions=VALUES(supported_protocol_versions),slots=VALUES(slots),target_job_id=VALUES(target_job_id),accepting=TRUE,last_seen_at=VALUES(last_seen_at)",
-                id, session, JSON.writeValueAsString(types), JSON.writeValueAsString(protocols), request.slots(), target, Timestamp.from(now));
+            jdbc.update("INSERT INTO worker_instance (worker_id,session_id,stage_types,supported_protocol_versions,analysis_readiness,slots,target_job_id,accepting,last_seen_at) VALUES (?,?,?,?,?,?,?,TRUE,?) ON DUPLICATE KEY UPDATE session_id=VALUES(session_id),stage_types=VALUES(stage_types),supported_protocol_versions=VALUES(supported_protocol_versions),analysis_readiness=VALUES(analysis_readiness),slots=VALUES(slots),target_job_id=VALUES(target_job_id),accepting=TRUE,last_seen_at=VALUES(last_seen_at)",
+                id, session, JSON.writeValueAsString(types), JSON.writeValueAsString(protocols), WorkerAnalysisReadiness.encode(readiness), request.slots(), target, Timestamp.from(now));
             jdbc.update("INSERT IGNORE INTO worker_session_history (worker_id,session_id) VALUES (?,?)", id, session);
             return receipt("REGISTERED", id, session, now);
         });
@@ -164,7 +166,17 @@ public class WorkerCapacityService {
                 stages.add(new StageView(type, stageOnline, stageTotal, stageBusy, Math.min(stageAvailable, resourceRemaining), reason));
             }
             List<ResourceView> resources = List.of("FFMPEG", "ASR", "TEXT").stream().map(name -> new ResourceView(name, limits.get(name), resourceBusy(name, occupancy))).toList();
-            return new Snapshot(now, timeout, online, total, busy, available, workers, stages, resources);
+            // First analysis (including a new job created by resume) needs an unbound v1 worker.
+            // This advisory configuration summary deliberately ignores both the queried job/protocol
+            // and current slot/resource occupancy. Busy is not a configuration failure.
+            List<Instance> analysisWorkers=all.stream().filter(w->online(w,now)&&w.target()==null&&w.protocols().contains(1)).toList();
+            List<AnalysisReadiness> asrReports=analysisWorkers.stream().filter(w->w.types().contains("ASR")).map(Instance::readiness).toList();
+            List<AnalysisReadiness> segmentReports=analysisWorkers.stream().filter(w->w.types().contains("SEGMENT")).map(Instance::readiness).toList();
+            AnalysisReadiness readiness=new AnalysisReadiness(
+                WorkerAnalysisReadiness.aggregate(asrReports.stream().map(AnalysisReadiness::asr).toList()),
+                WorkerAnalysisReadiness.aggregate(segmentReports.stream().map(AnalysisReadiness::text).toList()),
+                WorkerAnalysisReadiness.aggregate(segmentReports.stream().map(WorkerAnalysisReadiness::ocr).toList()));
+            return new Snapshot(now, timeout, online, total, busy, available, workers, stages, resources, readiness);
         });
     }
 

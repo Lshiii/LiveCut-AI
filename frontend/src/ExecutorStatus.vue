@@ -6,6 +6,7 @@ import { ExecutorMonitor, executorQueueHint, type ExecutorState } from './execut
 // Workbench keys this component by the selected job. Unmount aborts the old
 // request and its timers before another job can adopt an availability report.
 const props = defineProps<{ job: AnalysisJob | null }>()
+const emit = defineEmits<{ 'snapshot-state': [jobId: string | null, state: ExecutorState] }>()
 const state = ref<ExecutorState>({ status: 'loading', snapshot: null })
 const hint = computed(() => executorQueueHint(props.job, state.value))
 const snapshot = computed(() => state.value.snapshot)
@@ -18,7 +19,10 @@ const title = computed(() => {
 })
 const monitor = new ExecutorMonitor({
   fetchSnapshot: (jobId, signal) => api<unknown>(`/api/executors${jobId ? `?job_id=${encodeURIComponent(jobId)}` : ''}`, { signal }),
-  onState: value => { state.value = value },
+  onState: value => {
+    state.value = value
+    emit('snapshot-state', props.job?.id ?? null, value)
+  },
 })
 function checkedAt(value: string) { return new Date(value).toLocaleTimeString('zh-CN', { hour12: false }) }
 onMounted(() => monitor.select(props.job?.id ?? null))

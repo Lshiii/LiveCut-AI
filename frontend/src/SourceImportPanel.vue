@@ -4,7 +4,7 @@ import { api, type VideoAsset } from './api'
 import { assertSourceReceipt, createSourceReceipt, finishSourceReceipt, loadSourceReceipts, newestSourceImport, parseSourceImport, parseSourceImports,
   sourceImportErrorText, sourceImportNotFound, sourceImportTerminal, sourceImportVideo, type ImportStorage, type SourceImportReceipt, type SourceImportSnapshot } from './sourceImports'
 
-const props = withDefaults(defineProps<{ canStart: () => boolean; active?: boolean; toggleTarget?: string }>(), { active: true })
+const props = withDefaults(defineProps<{ canStart: () => boolean; active?: boolean; toggleTarget?: string; videoTitles?: ReadonlyMap<string, string> }>(), { active: true })
 const emit = defineEmits<{ busy: [value: boolean]; started: []; complete: [video: VideoAsset] }>()
 const expanded = ref(false), input = ref<HTMLInputElement | null>(null), url = ref(''), items = ref<SourceImportSnapshot[]>([])
 const receipts = ref<SourceImportReceipt[]>([]), error = ref(''), notice = ref(''), storageError = ref(''), reading = ref(false), action = ref(''), replayKey = ref('')
@@ -172,6 +172,7 @@ defineExpose({ open, pending, refresh })
       <ol class="source-list">
         <li v-for="item in items" :key="item.id" :class="`source-item-${item.status.toLowerCase()}`">
           <div class="source-item-top"><strong>{{ labels[item.phase] }}</strong><span>{{ item.attempt === 0 ? '等待首次执行' : `第 ${item.attempt} / 3 次尝试` }}<span v-if="item.progress_percent !== null"> · {{ Math.round(item.progress_percent) }}%</span></span></div>
+          <p v-if="item.video_id && videoTitles?.has(item.video_id)" class="source-asset-title">{{ videoTitles.get(item.video_id) }}</p>
           <p class="source-url">{{ item.url }}</p>
           <progress v-if="item.status === 'RUNNING'" :value="item.progress_percent ?? undefined" max="100" :aria-label="labels[item.phase]"></progress>
           <p v-if="item.status === 'RUNNING'" class="source-download-note">已下载 {{ bytes(item.downloaded_bytes) }} · 关闭页面后仍在后台运行</p>
@@ -202,7 +203,8 @@ defineExpose({ open, pending, refresh })
 .source-receipt-count { padding-left: 8px; border-left: 1px solid var(--workspace-border, #e4e0d8); color: var(--workspace-accent, #a94424); font-size: 12px; }
 .source-content { padding: 16px 0; border-top: 1px solid var(--workspace-border, #e4e0d8); margin-top: 8px; }
 .source-help { max-width: 72ch; font-size: 14px; line-height: 24px; color: var(--workspace-muted, #675f56); }
-.source-help, .source-url, .source-receipt p, .source-limitations { overflow-wrap: anywhere; }
+.source-help, .source-url, .source-asset-title, .source-receipt p, .source-limitations { overflow-wrap: anywhere; }
+.source-asset-title { margin: 4px 0; font-size: 14px; font-weight: 600; }
 .source-form { margin: 16px 0 8px; }
 .source-form > label { display: block; margin-bottom: 8px; font-size: 13px; line-height: 20px; font-weight: 500; }
 .source-input-row { display: flex; gap: 8px; }

@@ -9,6 +9,8 @@ import EditStartPanel from './EditStartPanel.vue'
 import FailureDiagnostic from './FailureDiagnostic.vue'
 import TextRequestProgress from './TextRequestProgress.vue'
 import ExecutorStatus from './ExecutorStatus.vue'
+import AnalysisReadiness from './AnalysisReadiness.vue'
+import type { ExecutorState } from './executors'
 import VideoAliasEditor from './VideoAliasEditor.vue'
 import { createVideoAliases, videoSearchName } from './videoAliases'
 import { DEFAULT_OCR_MAX_FRAMES, newAnalysisConfig, samplingLabel } from './sampling'
@@ -24,6 +26,15 @@ const videoAliases = createVideoAliases(() => window.localStorage)
 watch(() => videos.value.map(video => video.id), ids => videoAliases.load(ids), { flush: 'sync' })
 function videoStorageChanged(event: StorageEvent) { videoAliases.storageChanged(event.key) }
 const selectedVideoId = ref(''), selectedJob = ref<AnalysisJob | null>(null)
+const executorScope = ref<{ jobId: string | null; state: ExecutorState }>()
+const setupExecutorState = computed<ExecutorState>(() => {
+  const current = executorScope.value
+  return current && current.jobId === (selectedJob.value?.id ?? null)
+    ? current.state : { status: 'loading', snapshot: null }
+})
+function updateExecutorState(jobId: string | null, state: ExecutorState) {
+  if (jobId === (selectedJob.value?.id ?? null)) executorScope.value = { jobId, state }
+}
 const pending = ref(''), errorMessage = ref(''), listConnectionError = ref(''), detailConnectionError = ref(''), notice = ref('')
 const connectionError = computed(() => detailConnectionError.value || listConnectionError.value)
 const online = ref(false), loading = ref(true), query = ref(''), filter = ref('ALL')
@@ -275,6 +286,7 @@ function adoptHttpSnapshot(snapshot: AnalysisJob) {
 }
 function originalVideoName(id: string) { return videos.value.find(v => v.id === id)?.original_filename ?? `视频 ${id.slice(0, 8)}` }
 function videoName(id: string) { return videoAliases.names.get(id) || originalVideoName(id) }
+const importVideoTitles = computed(() => new Map(videos.value.map(video => [video.id, videoName(video.id)])))
 function videoSearchText(id: string) { return videoSearchName(originalVideoName(id), videoAliases.names.get(id)) }
 function stageLabel(type: string) {
   if (selectedJob.value?.resumed_from_job_id && type === 'MEDIA') return '复用音频'
@@ -606,7 +618,7 @@ onUnmounted(() => { stopped = true; window.removeEventListener('storage', videoS
       <div id="workbench-material-actions" class="workspace-material-actions" role="group" aria-label="视频素材操作"><button class="header-upload secondary" aria-label="上传视频" title="上传视频" :disabled="!!pending" @click="chooseUpload"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 16V4m-4 4 4-4 4 4M5 15v4a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4"/></svg><span class="header-upload-label">上传视频</span><span class="header-upload-short">上传</span></button></div>
       </div>
       <div class="workspace-messages"><div v-if="errorMessage || connectionError" class="message error" role="alert"><span>{{ errorMessage || connectionError }}</span><button aria-label="关闭错误提示" @click="dismissErrors">×</button></div><div v-if="notice" class="message notice" role="status"><span>{{ notice }}</span><button aria-label="关闭操作提示" @click="notice = ''">×</button></div></div>
-      <div class="upload-host"><UploadPanel ref="uploadPanel" :can-start="canStartUpload" @busy="uploadBusy" @started="uploadStarted" @complete="uploaded" /><SourceImportPanel ref="sourceImportPanel" toggle-target="#workbench-material-actions" :can-start="canStartSourceImport" @busy="sourceImportBusy" @started="uploadStarted" @complete="uploaded" /></div>
+      <div class="upload-host"><UploadPanel ref="uploadPanel" :can-start="canStartUpload" @busy="uploadBusy" @started="uploadStarted" @complete="uploaded" /><SourceImportPanel ref="sourceImportPanel" toggle-target="#workbench-material-actions" :can-start="canStartSourceImport" :video-titles="importVideoTitles" @busy="sourceImportBusy" @started="uploadStarted" @complete="uploaded" /></div>
       <div class="workbench-content">
         <div v-if="activeEditor && !editorOpened(activeEditor)" class="editor-load-state" :role="editorLoadErrors[activeEditor] ? 'alert' : 'status'">
           <template v-if="editorLoadErrors[activeEditor]">
@@ -652,6 +664,7 @@ onUnmounted(() => { stopped = true; window.removeEventListener('storage', videoS
                 <div v-if="selectedJob.actions?.can_resume_from_asr" class="analysis-recovery">
                   <label class="field-label" for="recovery-text-budget">新文本请求上限</label><div class="number-field"><input id="recovery-text-budget" v-model.number="recoveryBudget" type="number" min="1" max="100" step="1" :disabled="!!pending"><span>次 / 新分析</span></div>
                   <p class="help">将复用已完成的音频与转写，不新增 ASR 请求；使用当前文本模型重新分析，按新上限计数。原任务、审核、导出与调用记录保留。</p>
+                  <AnalysisReadiness v-if="online" :state="setupExecutorState" :use-ocr="selectedJob.config?.visual_provider === 'ocr'" reuse-asr />
                   <button class="primary create-button" :disabled="!canResumeFromAsr || !online" @click="resumeFromAsr">{{ pending === 'resume' ? '正在创建新分析…' : '复用转写重新分析' }}</button>
                 </div>
                 <p v-else-if="selectedJob.actions?.resume_from_asr_block_reason === 'PREPARATION_NOT_READY'" class="help">原任务的音频或转写尚未完成，暂时无法复用转写重新分析。</p>
@@ -675,13 +688,15 @@ onUnmounted(() => { stopped = true; window.removeEventListener('storage', videoS
                   <p class="help">按视频时长在整段取样，用画面文字辅助语音判断。提高上限会增加本地识别耗时，也可能增加模型输入；取样不代表全程视觉核验。</p>
                 </template>
                 <label class="field-label" for="text-budget">文本请求上限</label><div class="number-field"><input id="text-budget" v-model.number="maxTextCalls" type="number" min="1" max="100" step="1"><span>次 / 本次分析</span></div><p class="help">每 10 分钟语音窗口通常需要 1 次文本请求，格式修复最多再请求 1 次。短暂服务故障会自动恢复，恢复请求也计入次数。默认上限 24 次；超长视频可提高。ASR 默认最多提交 1 次。</p>
-                </details><button class="primary create-button" :disabled="!selectedVideoId || !!pending || !online" @click="createJob">{{ pending === 'create' ? '正在创建…' : '创建分析任务' }} <span>→</span></button>
+                </details>
+                <AnalysisReadiness v-if="currentVideo && online" :state="setupExecutorState" :use-ocr="visualProvider === 'ocr'" />
+                <button class="primary create-button" :disabled="!selectedVideoId || !!pending || !online" @click="createJob">{{ pending === 'create' ? '正在创建…' : '创建分析任务' }} <span>→</span></button>
                 <p class="footnote">关闭页面后，任务仍在后台运行。</p>
                 </div>
               </template>
             </div>
           </section>
-          <details class="executor-disclosure"><summary>执行服务状态</summary><ExecutorStatus :key="selectedJob?.id ?? 'workspace'" :job="selectedJob" /></details>
+          <details class="executor-disclosure"><summary>执行服务状态</summary><ExecutorStatus :key="selectedJob?.id ?? 'workspace'" :job="selectedJob" @snapshot-state="updateExecutorState" /></details>
         </SourceStudio>
           <div v-else-if="loading" class="import-stage" role="status">正在读取素材库…</div>
           <div v-else-if="!online" class="import-stage" role="status"><div class="import-stage-body"><h1>暂时无法读取素材库</h1><button class="secondary" @click="refresh">重新连接</button></div></div>
@@ -693,7 +708,7 @@ onUnmounted(() => { stopped = true; window.removeEventListener('storage', videoS
               <div><button class="primary" :disabled="!!pending" @click="chooseUpload">上传本地视频</button><button class="secondary" :disabled="!!pending" @click="chooseSourceImport">从链接导入</button></div>
             </div>
           </section>
-          <details v-if="!selectedJob && !videos.length && online" class="executor-disclosure"><summary>执行服务状态</summary><ExecutorStatus :job="null" /></details>
+          <details v-if="!selectedJob && !videos.length && online" class="executor-disclosure"><summary>执行服务状态</summary><ExecutorStatus :job="null" @snapshot-state="updateExecutorState" /></details>
         </div>
       </div>
     </main>

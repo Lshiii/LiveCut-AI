@@ -376,6 +376,7 @@ class StageWorker:
         reconnect_wait_seconds: float = 180,
         lifecycle_observer: Callable[[dict], None] | None = None,
         cached_answer_replay_only: bool = False,
+        analysis_readiness: dict[str, str] | None = None,
     ) -> None:
         self.client, self.storage_root = client, storage_root.resolve()
         self.journal_dir, self.worker_id, self.executor = journal_dir.resolve(), _identifier(worker_id), executor
@@ -388,6 +389,7 @@ class StageWorker:
         if type(cached_answer_replay_only) is not bool or cached_answer_replay_only and not registry_enabled:
             raise WorkerError("INVALID_CACHED_REPLAY_CONFIGURATION")
         self.cached_answer_replay_only = cached_answer_replay_only
+        self.analysis_readiness = None if analysis_readiness is None else dict(analysis_readiness)
         self.worker_heartbeat_seconds = worker_heartbeat_seconds
         if (type(registration_wait_seconds) not in (int, float)
                 or not 0 <= registration_wait_seconds <= 3600
@@ -729,6 +731,19 @@ class StageWorker:
             self._presence_renewals = 0
             self._ready_epoch = None
         target = {"target_job_id": self.target_job_id} if self.target_job_id is not None else {}
+        readiness_supported = getattr(self.client, "analysis_readiness_supported", None)
+        if self.analysis_readiness is not None and callable(readiness_supported):
+            try:
+                with self._client_scope(deadline=lambda: self._runtime_deadline, guard=self._registration_guard):
+                    if readiness_supported() is True:
+                        target["analysis_readiness"] = self.analysis_readiness
+            except WorkerClientError as error:
+                if error.code == "WORKER_STOPPED" and self.stop.is_set():
+                    yield False
+                    return
+                if error.code == "WORKER_RECONNECT_EXHAUSTED":
+                    raise
+                # This optional read must not prevent normal stage registration.
         registration = self._register_with_wait(session_id, capabilities, target)
         if registration is None:
             yield False

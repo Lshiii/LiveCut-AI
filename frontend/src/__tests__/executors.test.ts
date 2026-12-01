@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { EXECUTOR_STAGES, ExecutorMonitor, ExecutorSnapshotError, executorQueueHint, parseExecutorSnapshot,
+import { EXECUTOR_STAGES, ExecutorMonitor, ExecutorSnapshotError, analysisReadinessChecks, executorQueueHint, parseExecutorSnapshot,
   type ExecutorClock, type ExecutorState } from '../executors.ts'
 
 const JOB_A = 'aaaaaaaa-1111-2222-3333-444444444444', JOB_B = 'bbbbbbbb-1111-2222-3333-444444444444'
@@ -65,6 +65,24 @@ test('the public view keeps the target scope but drops undeclared private execut
   const result = parseExecutorSnapshot(raw)
   assert.equal(result.workers[0]!.target_job_id, JOB_A)
   assert.ok(!JSON.stringify(result).includes('private'))
+})
+
+test('analysis setup reads optional configuration, stays compatible with old servers and ignores a malformed extension', () => {
+  const value = snapshot()
+  const analysis_readiness = { asr: 'MISSING', text: 'CONFIGURED', ocr: 'NO_EXECUTOR' }
+  const parsed = parseExecutorSnapshot({ ...value, analysis_readiness })
+  assert.deepEqual(parsed.analysis_readiness, analysis_readiness)
+  assert.deepEqual(analysisReadinessChecks({ status: 'fresh', snapshot: parsed }, false, false).map(row => [row.key, row.status]),
+    [['asr', 'MISSING'], ['text', 'CONFIGURED']])
+  assert.deepEqual(analysisReadinessChecks({ status: 'fresh', snapshot: parsed }, true, true).map(row => [row.key, row.status]),
+    [['text', 'CONFIGURED'], ['ocr', 'NO_EXECUTOR']])
+  assert.ok(analysisReadinessChecks({ status: 'stale', snapshot: parsed }, true, false).every(row => row.status === 'UNKNOWN'))
+  for (const extension of [undefined, null, { ...analysis_readiness, asr: 'secret' }, { ...analysis_readiness, token: 'secret' }]) {
+    const legacy = parseExecutorSnapshot({ ...value, analysis_readiness: extension })
+    assert.equal(legacy.online_workers, 1)
+    assert.equal(legacy.analysis_readiness, undefined)
+    assert.ok(analysisReadinessChecks({ status: 'fresh', snapshot: legacy }, true, false).every(row => row.status === 'UNKNOWN'))
+  }
 })
 
 test('queued work distinguishes no executor, busy slots, global resources and ready capacity', () => {
