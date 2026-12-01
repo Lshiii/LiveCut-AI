@@ -6,7 +6,8 @@ function planIdentity(plan: IntentPlan) {
     video_id: plan.video_id, source_hash: plan.source_hash, transcript_hash: plan.transcript_hash,
     duration_ms: plan.duration_ms, instruction: plan.instruction,
     goals: plan.goals.map(goal => ({ goal_id: goal.goal_id, description: goal.description })),
-    constraints: { keep_explanation_complete: plan.constraints.keep_explanation_complete, exclude: [...plan.constraints.exclude] },
+    constraints: { keep_explanation_complete: plan.constraints.keep_explanation_complete, exclude: [...plan.constraints.exclude],
+      max_duration_ms: plan.constraints.max_duration_ms },
     provenance: { text_model_id: plan.provenance.text_model_id, prompt_version: plan.provenance.prompt_version,
       retrieval_mode: plan.provenance.retrieval_mode, index_hash: plan.provenance.index_hash },
     permissions: plan.outputs.map(output => ({ output_id: output.output_id, goal_id: output.goal_id, status: output.status })) })
@@ -27,6 +28,7 @@ export function intentSaveRecovered(known: IntentSnapshot | null, incoming: Inte
       || latest.revision === previous.revision && latest.plan_hash !== previous.plan_hash
       || previous.video_id !== latest.video_id || previous.instruction !== latest.instruction
       || previous.resumed_from_request_id !== latest.resumed_from_request_id || previous.created_at !== latest.created_at
+      || previous.output_policy !== latest.output_policy
       || previous.source.video_sha256 !== latest.source.video_sha256 || previous.source.transcript_hash !== latest.source.transcript_hash
       || previous.source.duration_ms !== latest.source.duration_ms
       || !sameAnswerClipSource(previous.source_answer, latest.source_answer)

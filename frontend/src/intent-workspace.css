@@ -90,6 +90,7 @@
 .intent-panel .intent-create-row input { width: 72px; }
 .intent-create-row > span { flex: 1 1 180px; line-height: 1.7; }
 .intent-compose-actions { margin-top: 8px; text-align: right; }
+.intent-rough-cut-option { margin-bottom: 14px; padding: 9px 10px; border: 1px solid var(--workspace-control-border); border-radius: 8px; }
 .intent-review-option { padding: 10px 0 0; }
 .intent-review-toggle { display: flex; gap: 9px; align-items: flex-start; cursor: pointer; }
 .intent-review-toggle strong { display: block; font-weight: 600; }

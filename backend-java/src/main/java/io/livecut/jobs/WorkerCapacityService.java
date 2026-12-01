@@ -19,6 +19,7 @@ import static io.livecut.jobs.WorkerModels.*;
 /** Instance liveness and conservative stage capacity; not a provider-side concurrency guarantee. */
 @Service
 public class WorkerCapacityService {
+    static final int MAX_WORKER_PROTOCOL = 10;
     static final List<String> TYPES = List.of("MEDIA", "ASR", "SEGMENT", "TIMELINE", "EXPORT_CLIP", "CAPTION_PROOFREAD","ANCHOR_CLIP","AGENT_VISUAL","AGENT_VISUAL_FOCUS","AGENT_EVIDENCE");
     private static final ObjectMapper JSON = new ObjectMapper();
     private final JdbcTemplate jdbc;
@@ -203,7 +204,7 @@ public class WorkerCapacityService {
         return new ReadyCapabilities(available, worker.protocols(), worker.target());
     }
     private static List<Integer> protocols(List<Integer> values){
-        if(values==null||values.isEmpty()||values.size()>9||new HashSet<>(values).size()!=values.size()||values.stream().anyMatch(value->value==null||value<1||value>9))throw bad("INVALID_WORKER","Worker protocol versions are invalid");
+        if(values==null||values.isEmpty()||values.size()>MAX_WORKER_PROTOCOL||new HashSet<>(values).size()!=values.size()||values.stream().anyMatch(value->value==null||value<1||value>MAX_WORKER_PROTOCOL))throw bad("INVALID_WORKER","Worker protocol versions are invalid");
         return values.stream().sorted().toList();
     }
     private static List<Integer> readProtocols(String raw){
@@ -211,7 +212,7 @@ public class WorkerCapacityService {
         List<Integer> result=new ArrayList<>();for(var value:values){if(!value.isIntegralNumber()||!value.canConvertToInt())throw conflict("WORKER_PROTOCOL_INVALID","Stored worker protocols are invalid");result.add(value.intValue());}
         try{return protocols(result);}catch(VideoApiException failure){throw conflict("WORKER_PROTOCOL_INVALID","Stored worker protocols are invalid");}
     }
-    static void requiredProtocol(int value){if(value<1||value>9)throw bad("INVALID_WORKER_PROTOCOL","Worker protocol must be between 1 and 9");}
+    static void requiredProtocol(int value){if(value<1||value>MAX_WORKER_PROTOCOL)throw bad("INVALID_WORKER_PROTOCOL","Worker protocol must be between 1 and "+MAX_WORKER_PROTOCOL);}
     private static boolean applies(Instance worker, String job) { return job == null || worker.target() == null || job.equals(worker.target()); }
     private static int busy(String id, List<Occupancy> occupancy) { return (int) occupancy.stream().filter(o -> id.equals(o.worker())).count(); }
     private static int resourceBusy(String name, List<Occupancy> occupancy) { return (int) occupancy.stream().filter(o -> resources(o.type()).contains(name)).count(); }

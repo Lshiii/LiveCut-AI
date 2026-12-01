@@ -143,7 +143,8 @@ def _index_file(path: Path, fingerprint: str, chunks: list[dict], source_hash: s
 
 def retrieve(index: dict, queries: list[str], items: list[dict], *, dense_embedder: Embedder | None = None,
              top_k: int = 4, context_before: int = 1, context_after: int = 2,
-             max_visible_chars: int = 16000, montage_description: str | None = None) -> dict:
+             max_visible_chars: int = 16000, montage_description: str | None = None,
+             rough_cut_duration_ms: int | None = None, section_hints: tuple[dict, ...] = ()) -> dict:
     """Rank each goal independently, then expose bounded whole-sentence context."""
     if (not isinstance(queries, list) or not 1 <= len(queries) <= 3
             or any(not isinstance(q, str) or not 1 <= len(q) <= 300 for q in queries)
@@ -152,9 +153,16 @@ def retrieve(index: dict, queries: list[str], items: list[dict], *, dense_embedd
             or type(context_after) is not int or not 0 <= context_after <= 5
             or type(max_visible_chars) is not int or max_visible_chars < 100):
         raise SegmentationError("INVALID_INPUT", "Invalid retrieval bounds")
+    if (rough_cut_duration_ms is not None and (type(rough_cut_duration_ms) is not int or rough_cut_duration_ms <= 0)
+            or section_hints and rough_cut_duration_ms is None):
+        raise SegmentationError("INVALID_INPUT", "Invalid whole-video retrieval bounds")
     chunks = index["chunks"]
     if not chunks:
-        return {"queries": queries, "candidates": [], "utterances": [], "context_truncated": False}
+        empty = {"queries": queries, "candidates": [], "utterances": [], "context_truncated": False}
+        if rough_cut_duration_ms is not None:
+            empty["coverage"] = {"scanned_chunks": 0, "time_bands": 0, "matched_bands": [], "visible_bands": [],
+                                 "section_ids": []}
+        return empty
     corpus = [Counter(terms(c["text"])) for c in chunks]
     frequencies = Counter(token for document in corpus for token in document)
     lengths = [sum(document.values()) for document in corpus]
@@ -181,6 +189,9 @@ def retrieve(index: dict, queries: list[str], items: list[dict], *, dense_embedd
         for rank, i in enumerate(ranking, 1):
             fused[i] += 1 / (60 + rank)
     ranking = sorted(fused, key=lambda i: (-fused[i], i))
+    if rough_cut_duration_ms is not None:
+        return _rough_cut_evidence(chunks, items, queries, ranking, fused, rough_cut_duration_ms, section_hints,
+                                   top_k, context_before, context_after, max_visible_chars)
     if montage_description:
         # Keep a slot for the passage that introduces a term. An exact term can
         # be far more frequent in later benchmarks than in its ASR introduction.
@@ -219,3 +230,94 @@ def retrieve(index: dict, queries: list[str], items: list[dict], *, dense_embedd
                            "rank_score": fused[i]})
     return {"queries": queries, "candidates": candidates,
             "utterances": [items[i] for i in sorted(visible)], "context_truncated": truncated}
+
+
+def _rough_cut_evidence(chunks, items, queries, ranking, fused, duration_ms, sections,
+                        top_k, context_before, context_after, char_limit):
+    """Survey scored hits across the whole source before filling nearby context."""
+    band_count = min(12, (duration_ms + 299_999) // 300_000)
+
+    def band(row):
+        midpoint = (row["start_ms"] + row["end_ms"]) // 2
+        return min(band_count - 1, midpoint * band_count // duration_ms)
+
+    by_band = {}
+    for i in ranking:
+        by_band.setdefault(band(chunks[i]), i)
+
+    order = {item["utterance_id"]: pos for pos, item in enumerate(items)}
+    hinted = []
+    for section in sections:
+        candidates = [i for i, chunk in enumerate(chunks)
+                      if chunk["start_ms"] < section["end_ms"] and section["start_ms"] < chunk["end_ms"]]
+        if candidates:
+            # Use the section's best scored hit, or its first source chunk when the wording does not match.
+            hinted.append((max(candidates, key=lambda i: (fused[i], -i)), section))
+
+    chosen = []
+    for i in dict.fromkeys([*ranking[:1], *(i for i, _ in hinted), *by_band.values(), *ranking]):
+        chunk = chunks[i]
+        bounds = order[chunk["utterance_ids"][0]], order[chunk["utterance_ids"][-1]]
+        if any(bounds[0] <= last and first <= bounds[1] for _, first, last in chosen):
+            continue
+        chosen.append((i, *bounds))
+        if len(chosen) == top_k:
+            break
+
+    query_terms = {token for query in queries for token in terms(query)}
+
+    def center(first, last):
+        return max(range(first, last + 1),
+                   key=lambda pos: (len(query_terms.intersection(terms(items[pos]["text"]))), -pos))
+
+    windows = []
+    for _, first, last in chosen:
+        windows.append((center(first, last), max(0, first - context_before), min(len(items) - 1, last + context_after)))
+
+    # Explicit chapter hints deserve a larger contiguous passage around the hit. The whole chapter can be much longer.
+    guided = []
+    for i, section in hinted:
+        chunk = chunks[i]
+        first = max(order[chunk["utterance_ids"][0]], order[section["start_utterance_id"]])
+        last = min(order[chunk["utterance_ids"][-1]], order[section["end_utterance_id"]])
+        anchor = center(first, last)
+        near = range(max(order[section["start_utterance_id"]], anchor - 16),
+                     min(order[section["end_utterance_id"]], anchor + 16) + 1)
+        bounded = [pos for pos in near if items[anchor]["start_ms"] - items[pos]["start_ms"] <= 60_000
+                   and items[pos]["end_ms"] - items[anchor]["end_ms"] <= 60_000]
+        guided.append((anchor, bounded[0], bounded[-1]))
+
+    visible, used = set(), 2  # The evidence array's opening and closing brackets.
+
+    def take(pos):
+        nonlocal used
+        if pos in visible:
+            return
+        cost = len(_json(items[pos])) + int(bool(visible))
+        if used + cost <= char_limit:
+            visible.add(pos)
+            used += cost
+
+    for anchor, _, _ in (*guided, *windows):
+        take(anchor)
+    # Preserve one hit per region when possible, then complete passages without leaping over unaffordable sentences.
+    for group in (guided, windows):
+        farthest = max((max(anchor - first, last - anchor) for anchor, first, last in group), default=0)
+        for distance in range(1, farthest + 1):
+            for anchor, first, last in group:
+                before, after = anchor - distance, anchor + distance
+                if before >= first and before + 1 in visible:
+                    take(before)
+                if after <= last and after - 1 in visible:
+                    take(after)
+
+    selected = [items[pos] for pos in sorted(visible)]
+    visible_bands = {band(row) for row in selected}
+    candidates = [{"chunk_id": chunks[i]["chunk_id"], "rank_score": fused[i],
+                   "utterance_ids": [items[pos]["utterance_id"] for pos in range(first, last + 1) if pos in visible]}
+                  for i, first, last in chosen if any(pos in visible for pos in range(first, last + 1))]
+    truncated = any(pos not in visible for _, first, last in (*guided, *windows) for pos in range(first, last + 1))
+    return {"queries": queries, "candidates": candidates, "utterances": selected,
+            "context_truncated": truncated or not set(by_band).issubset(visible_bands),
+            "coverage": {"scanned_chunks": len(chunks), "time_bands": band_count, "matched_bands": sorted(by_band),
+                         "visible_bands": sorted(visible_bands), "section_ids": [s["segment_id"] for s in sections]}}

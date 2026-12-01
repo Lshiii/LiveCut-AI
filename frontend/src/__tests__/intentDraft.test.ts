@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { reactive } from 'vue'
-import { intentPayload, type IntentSnapshot } from '../intentClips.ts'
+import { intentPayload, WHOLE_VIDEO_ROUGH_CUT, type IntentSnapshot } from '../intentClips.ts'
+import { intentCreatePayload, intentCreateReceipt, intentCreateResponseMatches, parseIntentCreatePayload, prepareIntentCreateReceipt } from '../intentCreate.ts'
 import { assessIntentDraft, captureIntentDraft, parseIntentDraft, restoreIntentDraft } from '../intentDraft.ts'
 
 const JOB = '11111111-1111-4111-8111-111111111111', REQUEST = '22222222-2222-4222-8222-222222222222'
@@ -53,6 +54,39 @@ test('instruction and bounded raw budget drafts round-trip without silently repl
   const invalid = captureIntentDraft(JOB, '仍需保留下载的要求', Number.POSITIVE_INFINITY, null)
   assert.notEqual(invalid, null, 'invalid capture is not a clean signal')
   assert.equal(parseIntentDraft(invalid, JOB), null)
+})
+
+test('unknown whole-video submissions replay the same key and body, and drafts stay bound to their original mode and source', () => {
+  const key = '55555555-5555-4555-8555-555555555555'
+  const instruction = '保留主要结论，开场寒暄跳过，不超过 3 分钟。'
+  const payload = intentCreatePayload(instruction, 2, null, undefined, WHOLE_VIDEO_ROUGH_CUT)
+  const receipt = intentCreateReceipt(null, payload, () => key)
+  const restored = restoreIntentDraft(captureIntentDraft(JOB, instruction, 2, null, null, receipt, undefined, WHOLE_VIDEO_ROUGH_CUT), JOB, null)
+  assert.equal(restored.ok, true)
+  if (!restored.ok) return
+  assert.equal(restored.draft.output_policy, WHOLE_VIDEO_ROUGH_CUT)
+  assert.deepEqual(prepareIntentCreateReceipt(() => JSON.stringify(receipt), restored.draft.create_receipt!, payload,
+    () => { throw new Error('an unknown outcome must reuse the original key') }), receipt)
+  assert.throws(() => intentCreateReceipt(receipt, intentCreatePayload(instruction, 2), () => key), /CLIP_SUBMISSION_UNKNOWN/)
+  assert.equal(parseIntentDraft({ ...restored.draft, output_policy: undefined }, JOB), null)
+  assert.equal(parseIntentCreatePayload({ ...payload, max_text_calls: 1 }), null)
+  assert.equal(parseIntentCreatePayload({ ...payload, max_text_calls: 3, review_mode: 'independent_v1' }), null)
+  assert.equal(parseIntentCreatePayload({ ...payload, source_answer: { turn_id: key, utterance_ids: ['u1'] } }), null)
+  const matching = { ...server(), instruction, budget: { max_text_calls: 2, text_calls_reserved: 0 }, output_policy: WHOLE_VIDEO_ROUGH_CUT }
+  assert.equal(intentCreateResponseMatches(matching, payload, null), true)
+  assert.equal(intentCreateResponseMatches({ ...matching, output_policy: undefined }, payload, null), false)
+
+  const current = server()
+  current.output_policy = WHOLE_VIDEO_ROUGH_CUT
+  current.plan!.provenance.prompt_version = 'rough-cut-clips-v1'
+  const backup = captureIntentDraft(JOB, '', 6, { snapshot: current, outputs: current.plan!.outputs,
+    baseRevision: 0, basePlanHash: current.plan_hash, needsCheck: false })
+  assert.equal(parseIntentDraft(backup, JOB)?.plan?.output_policy, WHOLE_VIDEO_ROUGH_CUT)
+  assert.equal(restoreIntentDraft(backup, JOB, current).ok, true)
+  assert.equal(restoreIntentDraft(backup, JOB, server()).ok, false)
+  const otherVideo = '66666666-6666-4666-8666-666666666666'
+  const moved = { ...current, video_id: otherVideo, plan: { ...current.plan!, video_id: otherVideo } }
+  assert.equal(restoreIntentDraft(backup, JOB, moved).ok, false)
 })
 
 test('empty title, incomplete IDs and negative-one pending times survive local restoration untouched', () => {

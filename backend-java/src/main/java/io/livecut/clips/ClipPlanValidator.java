@@ -28,7 +28,12 @@ public final class ClipPlanValidator {
         for(JsonNode u:utterances){String id=text(u,"utterance_id",128);order.put(id,order.size());byId.put(id,u);}
         Set<String> goals=new HashSet<>();
         for(JsonNode g:array(plan,"goals",1,6)){fields(g,Set.of("goal_id","description"));String goal=id(g,"goal_id");if(goal.length()>64||!goals.add(goal))throw bad("Duplicate or invalid goal");text(g,"description",300);}
-        JsonNode constraints=plan.path("constraints");fields(constraints,Set.of("keep_explanation_complete","exclude"));
+        boolean roughCut = ClipOutputPolicy.WHOLE_VIDEO.equals(request.get("output_policy"));
+        JsonNode constraints=plan.path("constraints");
+        boolean hasMaxDuration=roughCut&&constraints.has("max_duration_ms");
+        fields(constraints,hasMaxDuration?Set.of("keep_explanation_complete","exclude","max_duration_ms"):Set.of("keep_explanation_complete","exclude"));
+        long maxDuration=hasMaxDuration?number(constraints,"max_duration_ms"):Long.MAX_VALUE;
+        if(hasMaxDuration&&(maxDuration<1||maxDuration>1_800_000))throw bad("Invalid rough-cut duration limit");
         if(!constraints.path("keep_explanation_complete").isBoolean())throw bad("Invalid completeness constraint");
         Set<String> exclusionRules=new HashSet<>();for(JsonNode e:array(constraints,"exclude",0,8))if(!e.isString()||e.stringValue().isBlank()||e.stringValue().length()>120||!exclusionRules.add(e.stringValue()))throw bad("Invalid exclusion");
         JsonNode provenance=plan.path("provenance");
@@ -39,8 +44,10 @@ public final class ClipPlanValidator {
         var answer = AnswerClipSource.stored(request);
         boolean anchored = answer != null;
         boolean montage = ClipOutputPolicy.SINGLE_MONTAGE.equals(request.get("output_policy"));
-        if(montage && (goals.size()!=1 || plan.path("outputs").size()!=1)) throw bad("A montage request requires a single goal and output");
-        String ordinaryPrompt = montage ? ClipOutputPolicy.MONTAGE_PROMPT : "intent-clips-v1";
+        if((montage||roughCut) && (anchored || goals.size()!=1 || plan.path("outputs").size()!=1))
+            throw bad("A single-video request requires one unanchored goal and output");
+        if(roughCut&&!goals.contains("montage"))throw bad("A rough cut must use the single montage goal");
+        String ordinaryPrompt = roughCut ? ClipOutputPolicy.ROUGH_CUT_PROMPT : montage ? ClipOutputPolicy.MONTAGE_PROMPT : "intent-clips-v1";
         equal(provenance,"prompt_version",anchored?AnswerClipSource.prompt(answer.source()):ordinaryPrompt);String mode=text(provenance,"retrieval_mode",64);
         if(!(anchored?Set.of("anchor_context"):Set.of("bm25","bm25_dense_rrf")).contains(mode))throw bad("Invalid retrieval mode");hash(text(provenance,"index_hash",64));
         Set<String> outputIds=new HashSet<>(),seenGoals=new HashSet<>();
@@ -51,7 +58,7 @@ public final class ClipPlanValidator {
             text(output,"title",120);String state=text(output,"status",20);text(output,"reason",1000);
             if(!Set.of("FOUND","NOT_FOUND","NEEDS_REVIEW").contains(state)||!output.path("enabled").isBoolean())throw bad("Invalid output status");
             if((initial&&output.path("enabled").booleanValue())||(!state.equals("FOUND")&&output.path("enabled").booleanValue()))throw bad("Unverified output cannot be selected");
-            JsonNode parts=array(output,"parts",0,12);Set<String> included=new HashSet<>();int previous=-1;
+            JsonNode parts=array(output,"parts",0,12);Set<String> included=new HashSet<>();int previous=-1;long plannedDuration=0;
             for(JsonNode part:parts){
                 fields(part,Set.of("start_utterance_id","end_utterance_id","start_ms","end_ms"));
                 String first=id(part,"start_utterance_id"),last=id(part,"end_utterance_id");
@@ -59,6 +66,10 @@ public final class ClipPlanValidator {
                 int start=order.get(first),end=order.get(last);
                 if(start>end||start<=previous)throw bad("Output parts must be chronological and disjoint");previous=end;
                 if(number(part,"start_ms")!=number(byId.get(first),"start_ms")||number(part,"end_ms")!=number(byId.get(last),"end_ms"))throw bad("Part time must equal source ASR boundaries");
+                if(initial&&hasMaxDuration){
+                    plannedDuration+=part.path("end_ms").asLong()-part.path("start_ms").asLong();
+                    if(plannedDuration>maxDuration)throw bad("Automatic rough cut exceeds the requested duration limit");
+                }
                 for(int i=start;i<=end;i++)included.add(utterances.get(i).path("utterance_id").asText());
             }
             Set<String> exclusions=new HashSet<>();

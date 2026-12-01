@@ -222,6 +222,58 @@ class ClipRequestIntegrationTests {
         assertFalse(((Map<?,?>)oldLease.config().get("clip_request")).containsKey("output_policy"));
     }
 
+    @Test void wholeVideoRoughCutFreezesOverviewAndPublishesOneBoundedOutput() throws Exception {
+        var f=fixture();
+        var capability=send("GET","/api/clip-capabilities/whole-video-rough-cut",null,null,false);
+        assertEquals(200,capability.statusCode());
+        assertEquals(JSON.valueToTree(Map.of("whole_video_rough_cut_supported",true,"worker_protocol",10)),JSON.readTree(capability.body()));
+
+        String path="/api/jobs/"+f.job()+"/clip-requests", key="rough-"+UUID.randomUUID();
+        var body=JSON.createObjectNode().put("instruction","提炼核心解释，不超过 2 秒")
+            .put("output_policy","whole_video_rough_cut_v1").put("max_text_calls",2);
+        var submitted=send("POST",path,body,key,false);
+        assertEquals(200,submitted.statusCode(),()->new String(submitted.body(),StandardCharsets.UTF_8));
+        var created=JSON.readTree(submitted.body());
+        assertEquals("whole_video_rough_cut_v1",created.path("output_policy").asText());
+        String requestId=created.path("id").asText();
+        assertEquals(requestId,JSON.readTree(send("POST",path,body,key,false).body()).path("id").asText());
+        var legacyBody=body.deepCopy();legacyBody.remove("output_policy");
+        assertEquals(409,send("POST",path,legacyBody,key,false).statusCode());
+        assertEquals(400,send("POST",path,body.deepCopy().put("max_text_calls",1),UUID.randomUUID().toString(),false).statusCode());
+        clips.cancel(requestId);
+        assertEquals("INVALID_CLIP_REQUEST",failure(()->clips.resume(requestId,new ClipRequestModels.ResumeRequest(1),UUID.randomUUID().toString())));
+        var resumed=clips.resume(requestId,new ClipRequestModels.ResumeRequest(2),UUID.randomUUID().toString());
+        assertEquals("whole_video_rough_cut_v1",resumed.outputPolicy());
+        assertEquals(requestId,resumed.resumedFromRequestId());
+        var capacity=app.getBean(WorkerCapacityService.class);
+        String older="rough-old-"+UUID.randomUUID(),worker="rough-new-"+UUID.randomUUID();
+        String oldSession=UUID.randomUUID().toString(),session=UUID.randomUUID().toString();
+        ownWorkers.addAll(List.of(older,worker));
+        capacity.register(new WorkerModels.Registration(older,oldSession,List.of("SEGMENT"),1,f.job(),List.of(1,7)));
+        assertEquals("WORKER_PROTOCOL_MISMATCH",failure(()->jobs.claim(new ClaimRequest(resumed.stage().id(),older,UUID.randomUUID().toString(),f.job(),oldSession))));
+        capacity.register(new WorkerModels.Registration(worker,session,List.of("SEGMENT"),1,f.job(),List.of(1,10)));
+        var lease=jobs.claim(new ClaimRequest(resumed.stage().id(),worker,UUID.randomUUID().toString(),f.job(),session));
+        assertEquals(10,lease.requiredWorkerProtocol());
+        var frozen=JSON.valueToTree(lease.config()).path("clip_request");
+        assertEquals("whole_video_rough_cut_v1",frozen.path("output_policy").asText());
+        assertEquals(JSON.valueToTree(List.of(Map.of("segment_id","topic-1","title","缓存","summary","合成缓存示例",
+            "start_ms",0,"end_ms",4000,"start_utterance_id","u1","end_utterance_id","u4"))),frozen.path("topic_hints"));
+
+        java.util.function.Consumer<ObjectNode> single=plan->{
+            plan.putArray("goals").addObject().put("goal_id","montage").put("description","核心解释");
+            ((tools.jackson.databind.node.ArrayNode)plan.path("outputs")).remove(1);
+            ((ObjectNode)plan.at("/outputs/0")).put("goal_id","montage");
+            ((ObjectNode)plan.path("provenance")).put("prompt_version","rough-cut-clips-v1");
+        };
+        var excessive=publishPlan(f,resumed,lease,plan->{single.accept(plan);((ObjectNode)plan.path("constraints")).put("max_duration_ms",1999);});
+        assertEquals("INVALID_CLIP_PLAN",failure(()->jobs.complete(lease.stageId(),excessive)));
+        var bounded=publishPlan(f,resumed,lease,plan->{single.accept(plan);((ObjectNode)plan.path("constraints")).put("max_duration_ms",2000);});
+        assertEquals("ACCEPTED",jobs.complete(lease.stageId(),bounded).outcome());
+        var selected=select(clips.get(resumed.id()));
+        clips.confirm(selected.id(),confirmation(selected));
+        assertEquals(1,exports.createClipRequest(selected.id(),exportInput(selected)).clips().size());
+    }
+
     @Test void incompleteAndTamperedSourcesAreRejectedBeforeCreatingAnyRequest() throws Exception {
         Fixture f=fixture();jdbc.update("UPDATE analysis_job SET status='RUNNING' WHERE id=?",f.job());
         assertEquals("CLIP_SOURCE_NOT_READY",failure(()->create(f,4)));jdbc.update("UPDATE analysis_job SET status='REVIEW_READY' WHERE id=?",f.job());

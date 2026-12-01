@@ -189,14 +189,22 @@ class Lease:
         clip = value["config"].get("clip_request", {})
         anchor_source = clip.get("answer_source", {}) if isinstance(clip, dict) else {}
         has_output_policy = isinstance(clip, dict) and "output_policy" in clip
+        output_policy = clip.get("output_policy") if isinstance(clip, dict) else None
+        rough_cut = output_policy == "whole_video_rough_cut_v1"
         has_review = isinstance(clip, dict) and ("review_mode" in clip or "review_model_id" in clip)
         anchor_v2 = isinstance(anchor_source, dict) and anchor_source.get("schema_version") == "1.1"
         qa_policy = turn.get("qa_policy") if isinstance(turn, dict) else None
         paper = isinstance(turn, dict) and turn.get("kind") == "PAPER_CUT"
-        if (type(protocol) is not int or protocol not in {1, 2, 3, 4, 5, 6, 7, 8, 9}
-                or "required_worker_protocol" in value and protocol not in {2, 3, 4, 5, 6, 7, 8, 9}
-                or has_output_policy and clip["output_policy"] != "single_montage_v1"
-                or protocol == 7 and not has_output_policy or has_output_policy and protocol not in {7, 9}
+        if (type(protocol) is not int or not 1 <= protocol <= 10
+                or "required_worker_protocol" in value and protocol == 1
+                or has_output_policy and output_policy not in ("single_montage_v1", "whole_video_rough_cut_v1")
+                or protocol == 7 and output_policy != "single_montage_v1"
+                or output_policy == "single_montage_v1" and protocol not in {7, 9}
+                or rough_cut != (protocol == 10)
+                or isinstance(clip, dict) and ("topic_hints" in clip) != rough_cut
+                or rough_cut and (not isinstance(clip.get("topic_hints"), list)
+                    or len(clip["topic_hints"]) > 48 or type(clip.get("max_text_calls")) is not int
+                    or not 2 <= clip["max_text_calls"] <= 24 or "component_candidates_enabled" in clip)
                 or has_review != (protocol == 9)
                 or has_review and (clip.get("review_mode") != "independent_v1"
                     or not isinstance(clip.get("review_model_id"), str)
@@ -208,7 +216,7 @@ class Lease:
                 or paper != (protocol == 8)
                 or paper and (value["stage_type"] != "SEGMENT" or not isinstance(turn.get("paper_context"), dict)
                               or "clip_request" in value["config"])
-                or protocol == 7 and (value["stage_type"] != "SEGMENT" or "answer_source" in clip
+                or protocol in {7, 10} and (value["stage_type"] != "SEGMENT" or "answer_source" in clip
                                       or "agent_turn" in value["config"])
                 or protocol == 5 and (value["stage_type"] != "ANCHOR_CLIP" or not anchor_v2)
                 or anchor_v2 and protocol != 5
@@ -715,7 +723,7 @@ class StageWorker:
                 if (not isinstance(protocols, tuple) or any(type(v) is not int for v in protocols)
                         or protocols not in {(1,), (3,)} and (protocols[:2] != (1, 2)
                             or protocols != tuple(sorted(set(protocols)))
-                            or any(v not in {1, 2, 3, 4, 5, 6, 7, 8, 9} for v in protocols))):
+                            or any(not 1 <= v <= 10 for v in protocols))):
                     raise WorkerClientError("INVALID_WORKER_PROTOCOL_CAPABILITY")
                 self._evidence_protocol_versions = tuple(protocols)
             self._protocol_versions = self._evidence_protocol_versions
@@ -943,7 +951,7 @@ class StageWorker:
                         _identifier(row.get("id"))
                         protocol = row.get("required_worker_protocol", 1)
                         if (type(protocol) is not int or protocol not in (self._protocol_versions or (1,))
-                                or "required_worker_protocol" in row and protocol not in {2, 3, 4, 5, 6, 7, 8, 9}):
+                                or "required_worker_protocol" in row and not 2 <= protocol <= 10):
                             raise WorkerError("INVALID_WORKER_PROTOCOL")
                         if self.target_job_id is not None and row.get("job_id") != self.target_job_id:
                             raise WorkerError("CLAIM_TARGET_CHANGED")
@@ -962,7 +970,7 @@ class StageWorker:
                     raise WorkerError("CLAIM_STAGE_TYPE_CHANGED")
                 pending = {"stage_id": _identifier(item.get("id")),
                            "worker_id": self.worker_id, "claim_request_id": str(uuid4()), **target}
-                if item.get("required_worker_protocol") in {2, 3, 4, 5, 6, 7, 8, 9}:
+                if item.get("required_worker_protocol") in range(2, 11):
                     pending["required_worker_protocol"] = item["required_worker_protocol"]
                 _write(claim_path, pending)
             if pending.get("worker_id") != self.worker_id:
@@ -1561,6 +1569,7 @@ class AnalysisStageExecutor:
                     base_url=os.environ.get("LIVECUT_TEXT_BASE_URL"), dense_embedder=embedder,
                     embedding_model_id=embedder.model_id if embedder else None,
                     output_policy=config.get("output_policy"),
+                    **({"topic_hints": config["topic_hints"]} if lease.required_worker_protocol == 10 else {}),
                     component_candidates_enabled=config.get("component_candidates_enabled") is True,
                     index_cache_dir=_native_path(context.storage_root / "cache" / "intent-index-v1"),
                     **review_options)

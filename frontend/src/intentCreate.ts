@@ -1,6 +1,13 @@
 import { parseAnswerClipBinding, sameAnswerClipBinding, type AnswerClipBinding } from './answerClip.ts'
-import { INDEPENDENT_REVIEW, MIN_INDEPENDENT_REVIEW_CALLS, type IntentReviewMode, type IntentSnapshot } from './intentClips.ts'
-export interface IntentCreatePayload { instruction: string; max_text_calls: number; source_answer?: { turn_id: string; utterance_ids: string[] }; review_mode?: IntentReviewMode }
+import { INDEPENDENT_REVIEW, MIN_INDEPENDENT_REVIEW_CALLS, MIN_WHOLE_VIDEO_ROUGH_CUT_CALLS, WHOLE_VIDEO_ROUGH_CUT,
+  type IntentOutputPolicy, type IntentReviewMode, type IntentSnapshot } from './intentClips.ts'
+export interface IntentCreatePayload {
+  instruction: string
+  max_text_calls: number
+  source_answer?: { turn_id: string; utterance_ids: string[] }
+  review_mode?: IntentReviewMode
+  output_policy?: IntentOutputPolicy
+}
 export interface IntentCreateReceipt { input: string; key: string; source_answer?: AnswerClipBinding }
 export class IntentCreateError extends Error {
   code: 'INVALID_CLIP_REQUEST' | 'CLIP_SUBMISSION_UNKNOWN' | 'CLIP_SUBMISSION_OTHER_PAGE' | 'CLIP_RECEIPT_STORAGE_UNAVAILABLE'
@@ -11,7 +18,7 @@ const id = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/
 const row = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
 export function parseIntentCreatePayload(raw: unknown): IntentCreatePayload | null {
   if (!row(raw) || !Object.hasOwn(raw, 'instruction') || !Object.hasOwn(raw, 'max_text_calls')
-    || Object.keys(raw).some(key => !['instruction', 'max_text_calls', 'source_answer', 'review_mode'].includes(key))
+    || Object.keys(raw).some(key => !['instruction', 'max_text_calls', 'source_answer', 'review_mode', 'output_policy'].includes(key))
     || typeof raw.instruction !== 'string' || !raw.instruction.trim() || raw.instruction !== raw.instruction.trim() || raw.instruction.length > 2000
     || !Number.isInteger(raw.max_text_calls) || (raw.max_text_calls as number) < 1 || (raw.max_text_calls as number) > 24) return null
   if (raw.source_answer !== undefined && (!row(raw.source_answer) || Object.keys(raw.source_answer).length !== 2
@@ -21,15 +28,19 @@ export function parseIntentCreatePayload(raw: unknown): IntentCreatePayload | nu
     || new Set(raw.source_answer.utterance_ids).size !== raw.source_answer.utterance_ids.length)) return null
   if (raw.review_mode !== undefined && (raw.review_mode !== INDEPENDENT_REVIEW || raw.source_answer
     || (raw.max_text_calls as number) < MIN_INDEPENDENT_REVIEW_CALLS)) return null
+  if (raw.output_policy !== undefined && (raw.output_policy !== WHOLE_VIDEO_ROUGH_CUT || raw.source_answer || raw.review_mode
+    || (raw.max_text_calls as number) < MIN_WHOLE_VIDEO_ROUGH_CUT_CALLS)) return null
   return { instruction: raw.instruction, max_text_calls: raw.max_text_calls as number,
     ...(raw.source_answer ? { source_answer: { turn_id: raw.source_answer.turn_id as string, utterance_ids: [...raw.source_answer.utterance_ids as string[]] } } : {}),
-    ...(raw.review_mode === INDEPENDENT_REVIEW ? { review_mode: INDEPENDENT_REVIEW } : {}) }
+    ...(raw.review_mode === INDEPENDENT_REVIEW ? { review_mode: INDEPENDENT_REVIEW } : {}),
+    ...(raw.output_policy === WHOLE_VIDEO_ROUGH_CUT ? { output_policy: WHOLE_VIDEO_ROUGH_CUT } : {}) }
 }
-export function intentCreatePayload(instruction: string, maxCalls: number, binding?: AnswerClipBinding | null, reviewMode?: IntentReviewMode): IntentCreatePayload {
+export function intentCreatePayload(instruction: string, maxCalls: number, binding?: AnswerClipBinding | null, reviewMode?: IntentReviewMode,
+  outputPolicy?: IntentOutputPolicy): IntentCreatePayload {
   const anchor = binding ? parseAnswerClipBinding(binding) : null
   const payload = parseIntentCreatePayload({ instruction: instruction.trim(), max_text_calls: maxCalls,
     ...(anchor ? { source_answer: { turn_id: anchor.turn_id, utterance_ids: anchor.utterance_ids } } : {}),
-    ...(reviewMode ? { review_mode: reviewMode } : {}) })
+    ...(reviewMode ? { review_mode: reviewMode } : {}), ...(outputPolicy ? { output_policy: outputPolicy } : {}) })
   if (!payload) throw new IntentCreateError('INVALID_CLIP_REQUEST')
   return payload
 }
@@ -59,6 +70,7 @@ export function intentCreateReceipt(previous: IntentCreateReceipt | null, payloa
 }
 export function intentCreateResponseMatches(value: IntentSnapshot, payload: IntentCreatePayload, binding: AnswerClipBinding | null): boolean {
   return value.instruction === payload.instruction && value.budget.max_text_calls === payload.max_text_calls && value.review_mode === payload.review_mode
+    && value.output_policy === payload.output_policy
     && sameAnswerClipBinding(value.source_answer, binding)
 }
 /** Existing frozen snapshots may fail ANSWER_SOURCE_INVALID after creation: keep that UNKNOWN receipt. */

@@ -4,7 +4,8 @@ import { reactive } from 'vue'
 import type { TextProgress } from '../textProgress.ts'
 import { editIntentBoundary, intentCanCancel, intentCanConfirm, intentCanExport, intentCanResume, intentDeliveryOrder, intentOutputValidation, intentPartIds,
   intentPayload, IntentReadScope, IntentResponseError, newestIntentSnapshot, parseIntentSnapshot,
-  parseResumedIntentSnapshot, intentResumeReceipt, refreshIntentEvidence, supportsIndependentReview, type IntentSnapshot } from '../intentClips.ts'
+  parseResumedIntentSnapshot, intentResumeReceipt, refreshIntentEvidence, supportsIndependentReview, supportsWholeVideoRoughCut,
+  WHOLE_VIDEO_ROUGH_CUT, type IntentSnapshot } from '../intentClips.ts'
 
 const JOB = '11111111-1111-4111-8111-111111111111'
 const REQUEST = '22222222-2222-4222-8222-222222222222'
@@ -58,6 +59,43 @@ test('a montage keeps one output with ordered source ranges and accepts only ord
   }
   plan.provenance.retrieval_mode = 'anchor_context'
   assert.throws(() => parseIntentSnapshot(value, JOB), IntentResponseError)
+})
+test('whole-video rough cuts bind one source-grounded output and preserve the original duration limit', () => {
+  const value = snapshot(), plan = value.plan!
+  value.output_policy = WHOLE_VIDEO_ROUGH_CUT
+  value.source.duration_ms = plan.duration_ms = 7200000
+  plan.goals.pop(); plan.outputs.pop()
+  plan.provenance.prompt_version = 'rough-cut-clips-v1'
+  plan.constraints.max_duration_ms = 3000
+  assert.equal(parseIntentSnapshot(value, JOB).plan?.constraints.max_duration_ms, 3000)
+  for (const alter of [
+    (bad: IntentSnapshot) => { delete bad.output_policy },
+    (bad: IntentSnapshot) => { bad.review_mode = 'independent_v1' },
+    (bad: IntentSnapshot) => { bad.budget = { max_text_calls: 1, text_calls_reserved: 1 } },
+    (bad: IntentSnapshot) => { bad.plan!.provenance.prompt_version = 'montage-clips-v1' },
+    (bad: IntentSnapshot) => { bad.plan!.goals.push(snapshot().plan!.goals[1]!); bad.plan!.outputs.push(snapshot().plan!.outputs[1]!) },
+    (bad: IntentSnapshot) => { bad.plan!.constraints.max_duration_ms = 2999 },
+    (bad: IntentSnapshot) => { bad.plan!.constraints.max_duration_ms = 1800001 },
+    (bad: IntentSnapshot) => { bad.source.video_sha256 = 'f'.repeat(64) },
+    (bad: IntentSnapshot) => { bad.source.transcript_hash = 'f'.repeat(64) },
+  ]) {
+    const forged = structuredClone(value); alter(forged)
+    assert.throws(() => parseIntentSnapshot(forged, JOB), IntentResponseError)
+  }
+  const edited = structuredClone(value)
+  edited.revision = 1; edited.state_version++; edited.plan_hash = 'e'.repeat(64)
+  edited.plan!.outputs[0]!.parts.push({ start_utterance_id: 'u50', end_utterance_id: 'u6', start_ms: 4000, end_ms: 6000 })
+  assert.equal(newestIntentSnapshot(parseIntentSnapshot(value, JOB), parseIntentSnapshot(edited, JOB)).revision, 1)
+  edited.plan!.constraints.max_duration_ms = 4000
+  assert.throws(() => newestIntentSnapshot(parseIntentSnapshot(value, JOB), parseIntentSnapshot(edited, JOB)), IntentResponseError)
+
+  const legacy = snapshot()
+  assert.equal(parseIntentSnapshot({ ...legacy, output_policy: null }, JOB).output_policy, undefined)
+  legacy.plan!.constraints.max_duration_ms = 3000
+  assert.throws(() => parseIntentSnapshot(legacy, JOB), IntentResponseError)
+  assert.equal(supportsWholeVideoRoughCut({ whole_video_rough_cut_supported: true, worker_protocol: 10 }), true)
+  assert.equal(supportsWholeVideoRoughCut({ whole_video_rough_cut_supported: true, worker_protocol: 9 }), false)
+  assert.equal(supportsWholeVideoRoughCut({ whole_video_rough_cut_supported: true, worker_protocol: 10, extra: true }), false)
 })
 test('independent review binds every verdict to one candidate and to real source utterances', () => {
   const value = snapshot()
@@ -287,6 +325,15 @@ test('resume accepts the new request already running but never changes old accou
   assert.equal(JSON.stringify(source), old)
   assert.equal(source.budget.text_calls_reserved, 2)
   assert.equal(accepted.budget.text_calls_reserved, 1)
+})
+
+test('resuming a whole-video request cannot silently switch to the older output policy', () => {
+  const source = failedSnapshot()
+  source.output_policy = WHOLE_VIDEO_ROUGH_CUT
+  const next = continuedSnapshot(source)
+  assert.equal(parseResumedIntentSnapshot(next, source, 6).output_policy, WHOLE_VIDEO_ROUGH_CUT)
+  assert.throws(() => parseResumedIntentSnapshot({ ...next, output_policy: undefined }, source, 6), IntentResponseError)
+  assert.throws(() => newestIntentSnapshot(next, { ...next, output_policy: undefined }), IntentResponseError)
 })
 
 test('an unrelated or source-changed resume response cannot replace the selected request', () => {

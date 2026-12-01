@@ -19,6 +19,9 @@ export interface IntentOutput {
 export const INDEPENDENT_REVIEW = 'independent_v1'
 export const MIN_INDEPENDENT_REVIEW_CALLS = 3
 export type IntentReviewMode = typeof INDEPENDENT_REVIEW
+export const WHOLE_VIDEO_ROUGH_CUT = 'whole_video_rough_cut_v1'
+export const MIN_WHOLE_VIDEO_ROUGH_CUT_CALLS = 2
+export type IntentOutputPolicy = typeof WHOLE_VIDEO_ROUGH_CUT
 export interface IntentReviewVerdict {
   output_id: string
   status: 'SUPPORTED' | 'DISPUTED' | 'UNCHECKED'
@@ -31,7 +34,7 @@ export interface IntentPlan {
   schema_version: '1.0'; request_id: string; job_id: string; video_id: string
   source_hash: string; transcript_hash: string; duration_ms: number; instruction: string
   goals: { goal_id: string; description: string }[]
-  constraints: { keep_explanation_complete: boolean; exclude: string[] }
+  constraints: { keep_explanation_complete: boolean; exclude: string[]; max_duration_ms?: number }
   outputs: IntentOutput[]
   provenance: { text_model_id: string; prompt_version: string; retrieval_mode: string; index_hash: string; independent_review?: IntentIndependentReview }
 }
@@ -39,6 +42,7 @@ export interface IntentSnapshot {
   id: string; job_id: string; video_id: string; instruction: string
   resumed_from_request_id?: string
   review_mode?: IntentReviewMode
+  output_policy?: IntentOutputPolicy
   status: 'QUEUED' | 'RUNNING' | 'PLAN_READY' | 'FAILED' | 'CANCELLED'; state_version: number
   created_at: string; updated_at: string
   budget: { max_text_calls: number; text_calls_reserved: number }
@@ -66,6 +70,11 @@ function invalid(): never { throw new IntentResponseError() }
 export function supportsIndependentReview(value: unknown): boolean {
   return row(value) && Object.keys(value).length === 2
     && value.independent_review_supported === true && value.worker_protocol === 9
+}
+
+export function supportsWholeVideoRoughCut(value: unknown): boolean {
+  return row(value) && Object.keys(value).length === 2
+    && value.whole_video_rough_cut_supported === true && value.worker_protocol === 10
 }
 
 function validIndependentReview(report: unknown, plan: IntentPlan, utterances: IntentUtterance[], automatic: boolean): boolean {
@@ -149,6 +158,8 @@ export function parseIntentSnapshot(raw: unknown, jobId: string, requestId?: str
     || !row(raw.budget) || !integer(raw.budget.max_text_calls, 1) || !integer(raw.budget.text_calls_reserved)
     || raw.budget.text_calls_reserved > raw.budget.max_text_calls
     || (raw.review_mode !== undefined && (raw.review_mode !== INDEPENDENT_REVIEW || raw.budget.max_text_calls < MIN_INDEPENDENT_REVIEW_CALLS))
+    || (raw.output_policy != null && (raw.output_policy !== WHOLE_VIDEO_ROUGH_CUT || raw.review_mode
+      || raw.budget.max_text_calls < MIN_WHOLE_VIDEO_ROUGH_CUT_CALLS))
     || !row(raw.stage) || typeof raw.stage.id !== 'string' || !uuid.test(raw.stage.id)
     || !['SEGMENT', 'ANCHOR_CLIP'].includes(raw.stage.stage_type as string) || !stageStates.has(raw.stage.status as string) || !integer(raw.stage.attempt)
     || !(raw.stage.error_code === null || (typeof raw.stage.error_code === 'string' && /^[A-Z][A-Z0-9_]{0,79}$/.test(raw.stage.error_code)))
@@ -161,7 +172,8 @@ export function parseIntentSnapshot(raw: unknown, jobId: string, requestId?: str
   let sourceAnswer: AnswerClipSource | null = null
   try { if (raw.source_answer !== undefined && raw.source_answer !== null) sourceAnswer = parseAnswerClipSource(raw.source_answer, jobId, raw.video_id, raw.source as unknown as { video_sha256: string; transcript_hash: string; duration_ms: number }) }
   catch { invalid() }
-  if ((raw.stage.stage_type === 'ANCHOR_CLIP') !== !!sourceAnswer || (sourceAnswer && raw.review_mode)) invalid()
+  const wholeVideo = raw.output_policy === WHOLE_VIDEO_ROUGH_CUT
+  if ((raw.stage.stage_type === 'ANCHOR_CLIP') !== !!sourceAnswer || (sourceAnswer && (raw.review_mode || wholeVideo))) invalid()
   const ids = new Set<string>(); let end = 0
   for (const value of raw.utterances) {
     if (!row(value) || !id(value.utterance_id) || ids.has(value.utterance_id) || !text(value.text, 20000)
@@ -188,10 +200,11 @@ export function parseIntentSnapshot(raw: unknown, jobId: string, requestId?: str
       || !Array.isArray(plan.goals) || !plan.goals.length || plan.goals.length > 6
       || !row(plan.constraints) || typeof plan.constraints.keep_explanation_complete !== 'boolean'
       || !Array.isArray(plan.constraints.exclude) || plan.constraints.exclude.length > 8 || new Set(plan.constraints.exclude).size !== plan.constraints.exclude.length || plan.constraints.exclude.some(value => !text(value, 120))
+      || (plan.constraints.max_duration_ms !== undefined && (!wholeVideo || !integer(plan.constraints.max_duration_ms, 1) || plan.constraints.max_duration_ms > 1800000))
       || !row(plan.provenance) || !text(plan.provenance.text_model_id, 200) || !text(plan.provenance.prompt_version, 200)
       || (sourceAnswer ? plan.provenance.prompt_version !== (sourceAnswer.schema_version === '1.1' ? 'anchor-clips-v2' : 'anchor-clips-v1') || plan.provenance.retrieval_mode !== 'anchor_context'
-        : !['intent-clips-v1', 'montage-clips-v1'].includes(plan.provenance.prompt_version) || !['bm25', 'bm25_dense_rrf'].includes(plan.provenance.retrieval_mode as string))
-      || (plan.provenance.prompt_version === 'montage-clips-v1' && plan.goals.length !== 1)
+        : !(wholeVideo ? ['rough-cut-clips-v1'] : ['intent-clips-v1', 'montage-clips-v1']).includes(plan.provenance.prompt_version) || !['bm25', 'bm25_dense_rrf'].includes(plan.provenance.retrieval_mode as string))
+      || ((wholeVideo || plan.provenance.prompt_version === 'montage-clips-v1') && plan.goals.length !== 1)
       || !digest(plan.provenance.index_hash) || !Array.isArray(plan.outputs)) invalid()
     const goals = new Set<string>()
     for (const goal of plan.goals) {
@@ -201,7 +214,11 @@ export function parseIntentSnapshot(raw: unknown, jobId: string, requestId?: str
     for (const output of plan.outputs) {
       if (!row(output) || !Array.isArray(output.parts) || output.parts.some(value => !row(value)) || !Array.isArray(output.excluded) || output.excluded.some(value => !row(value))) invalid()
     }
-    if (intentOutputValidation(plan.outputs as unknown as IntentOutput[], raw.utterances as unknown as IntentUtterance[], raw.source.duration_ms, plan.goals as IntentPlan['goals'], sourceAnswer)) invalid()
+    const outputs = plan.outputs as unknown as IntentOutput[]
+    if (intentOutputValidation(outputs, raw.utterances as unknown as IntentUtterance[], raw.source.duration_ms, plan.goals as IntentPlan['goals'], sourceAnswer)) invalid()
+    const cap = plan.constraints.max_duration_ms
+    if (wholeVideo && raw.revision === 0 && typeof cap === 'number'
+      && outputs[0]!.parts.reduce((duration, part) => duration + part.end_ms - part.start_ms, 0) > cap) invalid()
     if (raw.review_mode === INDEPENDENT_REVIEW
       ? !validIndependentReview(plan.provenance.independent_review, plan as unknown as IntentPlan, raw.utterances as unknown as IntentUtterance[], raw.revision === 0)
       : plan.provenance.independent_review !== undefined) invalid()
@@ -209,12 +226,13 @@ export function parseIntentSnapshot(raw: unknown, jobId: string, requestId?: str
   }
   const { text_progress: rawProgress, ...stage } = raw.stage
   const progress = parseTextProgress(rawProgress)
-  const { resumed_from_request_id: resumedFrom, ...value } = raw
+  const { resumed_from_request_id: resumedFrom, output_policy: outputPolicy, ...value } = raw
   let manualReview: IntentManualReview | null = null
   try { if (raw.manual_review !== undefined && raw.manual_review !== null) manualReview = parseIntentManualReview(raw.manual_review, raw as unknown as IntentSnapshot, raw as unknown as IntentSnapshot) }
   catch { invalid() }
   if (Object.hasOwn(raw, 'manual_review') && raw.manual_review === undefined || manualReview && raw.status !== 'PLAN_READY') invalid()
   return { ...value, source_answer: sourceAnswer, ...(Object.hasOwn(raw, 'manual_review') ? { manual_review: manualReview } : {}), ...(typeof resumedFrom === 'string' ? { resumed_from_request_id: resumedFrom } : {}),
+    ...(outputPolicy === WHOLE_VIDEO_ROUGH_CUT ? { output_policy: outputPolicy } : {}),
     stage: { ...stage, ...(progress ? { text_progress: progress } : {}) } } as unknown as IntentSnapshot
 }
 
@@ -224,7 +242,7 @@ export function parseResumedIntentSnapshot(raw: unknown, source: IntentSnapshot,
   if (value.id === source.id || value.resumed_from_request_id !== source.id || value.video_id !== source.video_id
     || value.instruction !== source.instruction || value.source.video_sha256 !== source.source.video_sha256
     || value.source.transcript_hash !== source.source.transcript_hash || value.source.duration_ms !== source.source.duration_ms
-    || value.budget.max_text_calls !== maxTextCalls || value.review_mode !== source.review_mode
+    || value.budget.max_text_calls !== maxTextCalls || value.review_mode !== source.review_mode || value.output_policy !== source.output_policy
     || !sameAnswerClipSource(value.source_answer, source.source_answer)) invalid()
   return value
 }
@@ -250,11 +268,14 @@ export function newestIntentSnapshot(known: IntentSnapshot | null | undefined, i
   if (!known || known.id !== incoming.id) return incoming
   if (known.job_id !== incoming.job_id || known.video_id !== incoming.video_id || known.instruction !== incoming.instruction
     || known.resumed_from_request_id !== incoming.resumed_from_request_id || known.review_mode !== incoming.review_mode || known.source.duration_ms !== incoming.source.duration_ms
+    || known.output_policy !== incoming.output_policy
     || known.source.video_sha256 !== incoming.source.video_sha256 || known.source.transcript_hash !== incoming.source.transcript_hash
     || !sameAnswerClipSource(known.source_answer, incoming.source_answer)) invalid()
   if (incoming.state_version < known.state_version || incoming.revision < known.revision
     || (incoming.state_version === known.state_version && incoming.status !== known.status)
     || known.confirmed_revisions.some(value => !incoming.confirmed_revisions.includes(value))) return known
+  if (known.plan && incoming.output_policy === WHOLE_VIDEO_ROUGH_CUT
+    && (!incoming.plan || known.plan.constraints.max_duration_ms !== incoming.plan.constraints.max_duration_ms)) invalid()
   const knownReview = known.plan?.provenance.independent_review, incomingReview = incoming.plan?.provenance.independent_review
   if (knownReview && (!incomingReview || knownReview.model_id !== incomingReview.model_id
     || knownReview.verdicts.length !== incomingReview.verdicts.length || knownReview.verdicts.some((verdict, index) => {

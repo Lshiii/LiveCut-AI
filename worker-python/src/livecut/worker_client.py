@@ -192,6 +192,8 @@ class WorkerClient:
 
         if configured_reviewer() and self.independent_clip_review_supported():
             versions = (*versions, REVIEW_PROTOCOL)
+        if self._context_capability("/api/clip-capabilities/whole-video-rough-cut", "whole_video_rough_cut_supported", 10):
+            versions = (*versions, 10)
         return versions
 
     def independent_clip_review_supported(self) -> bool:
@@ -318,7 +320,7 @@ class WorkerClient:
                    "session_id": self._session_id(session_id), "stage_types": stage_types, "slots": 1}
         if supported_protocol_versions is not None:
             if (not isinstance(supported_protocol_versions, list) or not supported_protocol_versions
-                    or any(type(v) is not int or v not in {1, 2, 3, 4, 5, 6, 7, 8, 9} for v in supported_protocol_versions)
+                    or any(type(v) is not int or not 1 <= v <= 10 for v in supported_protocol_versions)
                     or len(set(supported_protocol_versions)) != len(supported_protocol_versions)):
                 raise WorkerClientError("INVALID_WORKER_PROTOCOL_VERSIONS")
             payload["supported_protocol_versions"] = sorted(supported_protocol_versions)
