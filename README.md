@@ -89,7 +89,9 @@ flowchart LR
 
 ### 在线试剪
 
-直接打开[在线试剪](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short)。点击候选漏掉的原句跳到 **13.500 秒**，将这句保留后，成片由 **9 秒**变为 **14 秒**。可以拖动时间轴或播放拼接后的区间。页面支持中英文切换和分享当前示例候选。实际 MP4 导出可用下面的 Docker 演示。
+直接打开[在线试剪](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short)。点击候选漏掉的原句跳到 **13.500 秒**，将这句保留后，成片由 **9 秒**变为 **14 秒**。可以拖动时间轴或播放拼接后的区间。页面支持中英文切换和分享当前示例候选。
+
+点击成片时间轴下方的 **下载时间线 ZIP**，将当前剪辑导出为 `livecut-demo.zip`。把包内的 `livecut-demo.otio` 和原片 `lesson.mp4` 解压到同一文件夹，在支持 OpenTimelineIO 的剪辑器中打开 `livecut-demo.otio`。如果剪辑器提示素材离线，选择同一文件夹里的 `lesson.mp4` 重新链接。实际 MP4 导出可用下面的 Docker 演示。
 
 ### 用 Docker 启动
 

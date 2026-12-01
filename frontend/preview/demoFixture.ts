@@ -1,6 +1,8 @@
 export const demoDurationMs = 25_000
-export const demoVideo = import.meta.env.BASE_URL + 'sample/lesson.mp4'
-export const demoPoster = import.meta.env.BASE_URL + 'sample/lesson.jpg'
+export const demoMediaFilename = 'lesson.mp4'
+const baseUrl = import.meta.env?.BASE_URL ?? '/'
+export const demoVideo = baseUrl + 'sample/' + demoMediaFilename
+export const demoPoster = baseUrl + 'sample/lesson.jpg'
 type Translation = Record<'zh-CN' | 'en', string>
 
 export const demoLines = [

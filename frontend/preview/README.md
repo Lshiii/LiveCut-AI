@@ -4,6 +4,14 @@
 
 分享链接显式携带语言和示例候选，如 [英文版复核分歧样例](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short)。语言可选 `zh-CN` 或 `en`，候选可选 `short` 或 `complete`。页面内切换语言会保留当前编辑。
 
+## 下载可编辑时间线 / Download an editable timeline
+
+保留至少一条原句后，在成片时间轴下方点击 **下载时间线 ZIP**。将包内的 `livecut-demo.otio` 和原片 `lesson.mp4` 解压到同一文件夹，在支持 OpenTimelineIO 的剪辑器中打开 `livecut-demo.otio`。如需重新链接素材，选择同目录的 `lesson.mp4`。
+
+Keep at least one source sentence, then click **Download timeline ZIP** below the cut timeline. Extract `livecut-demo.otio` and `lesson.mp4` into the same folder. Open `livecut-demo.otio` in an editor that supports OpenTimelineIO. If prompted to relink the source, select `lesson.mp4` in that folder.
+
+## 本地构建
+
 从仓库根目录构建和预览。第二条命令构建独立页面，第三条用和 GitHub Pages 一样的子路径来浏览。
 
 ```sh

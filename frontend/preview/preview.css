@@ -125,6 +125,21 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid 
   --studio-well: #e4ece8;
 }
 .preview-empty { padding: 8px 0; color: var(--preview-muted); }
+.preview-handoff {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--preview-line);
+  border-radius: 0 0 9px 9px;
+  background: #f5f9f6;
+}
+.preview-handoff-copy { flex: 1 1 360px; min-width: 0; color: var(--preview-muted); font-size: 12px; }
+.preview-handoff-status { margin-top: 3px; color: var(--preview-green); font-weight: 650; }
+.preview-handoff-status[data-error="true"] { color: #9c3830; }
+.preview-handoff button[aria-busy="true"] { opacity: .65; cursor: wait; }
 .preview-footer { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 7px 14px; padding: 16px 0 2px; color: var(--preview-muted); font-size: 12px; }
 .preview-screen-reader { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 

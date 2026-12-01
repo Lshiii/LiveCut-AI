@@ -5,6 +5,7 @@ import { editSpans, editToSource, sourceToEdit } from '../src/editTimeline'
 import { SequencePreview, type SequencePreviewPart, type SequencePreviewState } from '../src/sequencePreview'
 import { topicTime } from '../src/topics'
 import { demoCandidates, demoDurationMs, demoLines, demoPoster, demoVideo, type DemoCandidate, type DemoLineId } from './demoFixture'
+import { prepareDemoHandoff } from './demoHandoff'
 import { previewCopy } from './previewCopy'
 import { usePreviewLocation } from './previewLocation'
 import './preview.css'
@@ -31,6 +32,8 @@ const manualShare = ref(false)
 const shareField = ref<HTMLInputElement | null>(null)
 const shareButton = ref<HTMLButtonElement | null>(null)
 let shareAttempt = 0
+const handoffStatus = ref<'handoffPreparing' | 'handoffStarted' | 'handoffFailed' | null>(null)
+let handoffJob: AbortController | null = null
 const draftTimeline = ref(0)
 const playbackStart = ref(0), attainedEnd = ref(false)
 const parts = computed(() => {
@@ -197,10 +200,40 @@ watch(locale, value => {
   document.documentElement.lang = value
   document.title = 'LiveCut AI · ' + previewCopy[value].demo
 }, { immediate: true })
+async function downloadTimeline() {
+  if (handoffJob || !parts.value.length) return
+  const selection = parts.value.map(part => ({ start_ms: part.start_ms, end_ms: part.end_ms }))
+  const title = candidate.value.title[locale.value]
+  const job = new AbortController()
+  handoffJob = job
+  handoffStatus.value = 'handoffPreparing'
+  try {
+    const zip = await prepareDemoHandoff(selection, title, job.signal)
+    if (handoffJob !== job || job.signal.aborted) return
+
+    const link = document.createElement('a')
+    const url = URL.createObjectURL(zip)
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    link.href = url
+    link.download = 'livecut-demo.zip'
+    document.body.append(link)
+    try { link.click() } finally { link.remove() }
+    handoffStatus.value = 'handoffStarted'
+  } catch {
+    if (handoffJob === job && !job.signal.aborted) handoffStatus.value = 'handoffFailed'
+  } finally {
+    if (handoffJob === job) handoffJob = null
+  }
+}
 function timeLabel(ms: number) {
   return topicTime(ms).replace('.000', '')
 }
-onBeforeUnmount(() => { shareAttempt++; stopPlayback() })
+onBeforeUnmount(() => {
+  shareAttempt++
+  handoffJob?.abort()
+  handoffJob = null
+  stopPlayback()
+})
 </script>
 
 <template>
@@ -294,6 +327,18 @@ onBeforeUnmount(() => { shareAttempt++; stopPlayback() })
             <CutScrubber v-if="total" :key="draftTimeline" :parts="parts" :position-ms="positionMs" :disabled="!ready" :locale="locale"
               :video-url="demoVideo" :source-aspect="aspect" @seek="seekCut" />
             <p v-else class="preview-empty">{{ t.empty }}</p>
+          </div>
+          <div class="preview-handoff">
+            <div class="preview-handoff-copy">
+              <p id="preview-handoff-instructions">{{ t.handoffInstructions }}</p>
+              <p class="preview-handoff-status" :data-error="handoffStatus === 'handoffFailed'" role="status"
+                :class="{ 'preview-screen-reader': !handoffStatus }">{{ handoffStatus ? t[handoffStatus] : '' }}</p>
+            </div>
+            <button type="button" class="preview-button preview-primary" :disabled="!total"
+              :aria-disabled="handoffStatus === 'handoffPreparing' || undefined" :aria-busy="handoffStatus === 'handoffPreparing'"
+              aria-describedby="preview-handoff-instructions" @click="downloadTimeline">
+              {{ handoffStatus === 'handoffFailed' ? t.handoffRetry : t.handoffDownload }}
+            </button>
           </div>
         </section>
       </div>
