@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import CutScrubber from '../src/CutScrubber.vue'
 import { editSpans, editToSource } from '../src/editTimeline'
-import { SequencePreview, type SequencePreviewPlayer, type SequencePreviewState } from '../src/sequencePreview'
+import { SequencePreview, type SequencePreviewPart, type SequencePreviewPlayer, type SequencePreviewState } from '../src/sequencePreview'
 import { topicTime } from '../src/topics'
 import { WebVttError, webVttToSrt } from '../src/webVtt'
 import LocalDraftPanel from './LocalDraftPanel.vue'
@@ -39,6 +39,10 @@ const copy = {
     playCut: '预览成片', pauseCut: '暂停成片', failedPlayback: '暂时无法播放，请调整播放位置后重试。',
     showSubtitles: '显示字幕',
     editMethod: '剪辑方式', byTime: '按时间', bySubtitles: '按字幕',
+    refineTime: '按时间微调', refineHelp: '微调时可以调整剪点，并使用保留区间内的字幕。',
+    replaceRangesTitle: '替换时间选段？', replaceRanges: '替换时间选段', cancelRefine: '取消',
+    replaceRangesHelp: '现有的时间选段会被替换，原字幕选择会保留。',
+    rangesCopied: '已将字幕选段复制到按时间剪辑。',
     transcript: '原片字幕', search: '搜索字幕', noMatches: '没有匹配的字幕。',
     chooseSrt: '选择字幕文件后可以按句定位和选段。', needVideo: '选择视频后可以定位和保留字幕。',
     count: (kept: number, total: number) => `保留 ${kept} / ${total} 条`,
@@ -91,6 +95,10 @@ const copy = {
     playCut: 'Preview cut', pauseCut: 'Pause cut', failedPlayback: 'Playback failed. Seek to another position and try again.',
     showSubtitles: 'Show subtitles',
     editMethod: 'Cut by', byTime: 'By time', bySubtitles: 'By subtitles',
+    refineTime: 'Refine cut by time', refineHelp: 'Adjust the cut points and use subtitles within the retained ranges.',
+    replaceRangesTitle: 'Replace time ranges?', replaceRanges: 'Replace time ranges', cancelRefine: 'Cancel',
+    replaceRangesHelp: 'This replaces your existing time ranges and keeps your subtitle selections.',
+    rangesCopied: 'Subtitle ranges copied to time editing.',
     transcript: 'Source subtitles', search: 'Search subtitles', noMatches: 'No matching subtitles.',
     chooseSrt: 'Choose a subtitle file to seek and select by subtitle.', needVideo: 'Choose a video to seek and keep subtitles.',
     count: (kept: number, total: number) => `Kept ${kept} of ${total}`,
@@ -203,15 +211,21 @@ const kept = shallowRef<ReadonlySet<number>>(new Set())
 const editMode = ref<EditMode>('manual')
 const manualRanges = shallowRef<readonly ManualCutEntry[]>([])
 const manualFormRevision = ref(0)
+const timeModeButton = ref<HTMLButtonElement | null>(null)
+const refineTimeButton = ref<HTMLButtonElement | null>(null)
+const cancelRefineButton = ref<HTMLButtonElement | null>(null)
+const pendingTimeRefinement = shallowRef<readonly SequencePreviewPart[] | null>(null)
+const timeRefinementComplete = ref(false)
 const hasDraftEdits = computed(() => !!subtitles.value || manualRanges.value.length > 0 || kept.value.size > 0)
 const draftReady = computed(() => !!media.value && ready.value && !readingSrt.value)
 const {
   pending: pendingDraft, reading: readingDraft, feedback: draftFeedback, progress: draftProgress,
   open: openDraft, dismiss: dismissDraft, save: saveBrowserDraft, restore: restoreBrowserDraft, cancel: cancelDraft,
 } = useLocalBrowserDraft()
-const parts = computed(() => editMode.value === 'manual'
-  ? manualCutParts(manualRanges.value, durationMs.value)
-  : localCutParts(cues.value, kept.value, durationMs.value))
+const subtitleParts = computed(() => localCutParts(cues.value, kept.value, durationMs.value))
+const canRefineTime = computed(() => editMode.value === 'subtitles' && ready.value
+  && !pendingVideo.value && !readingSrt.value && subtitleParts.value.length > 0)
+const parts = computed(() => editMode.value === 'manual' ? manualCutParts(manualRanges.value, durationMs.value) : subtitleParts.value)
 const spans = computed(() => editSpans(parts.value))
 const total = computed(() => spans.value.at(-1)?.editEndMs ?? 0)
 const cutSrt = computed(() => !subtitles.value || !total.value ? '' : editMode.value === 'manual'
@@ -262,6 +276,10 @@ watch(includeAudio, value => {
 watch([media, parts, includeAudio], () => cancelMp4('mp4DraftChanged'), { flush: 'sync' })
 watch([media, durationMs, subtitles, readingSrt, kept, manualRanges, editMode, includeAudio, showSubtitles],
   () => cancelDraft('changed'), { flush: 'sync' })
+watch([media, pendingVideo, durationMs, ready, subtitles, readingSrt, kept, manualRanges, editMode], () => {
+  pendingTimeRefinement.value = null
+  timeRefinementComplete.value = false
+}, { flush: 'sync' })
 watch(showSubtitles, value => {
   if (value) scheduleCaptionFrame()
   else cancelCaptionFrame()
@@ -302,6 +320,32 @@ function chooseEditMode(mode: EditMode) {
   playbackIssue.value = false
   exportStatus.value = null
   editMode.value = mode
+}
+function applyTimeRefinement(selected: readonly SequencePreviewPart[]) {
+  const firstId = manualRanges.value.reduce((next, range) => Math.max(next, range.id + 1), 1)
+  manualRanges.value = selected.map((part, index) => ({ ...part, id: firstId + index }))
+  chooseEditMode('manual')
+  timeRefinementComplete.value = true
+  void nextTick(() => { if (timeRefinementComplete.value) timeModeButton.value?.focus() })
+}
+function requestTimeRefinement() {
+  if (!canRefineTime.value || pendingTimeRefinement.value) return
+  const selected = subtitleParts.value
+  if (!manualRanges.value.length) {
+    applyTimeRefinement(selected)
+    return
+  }
+  pendingTimeRefinement.value = selected
+  void nextTick(() => { if (pendingTimeRefinement.value === selected) cancelRefineButton.value?.focus() })
+}
+function confirmTimeRefinement() {
+  const selected = pendingTimeRefinement.value
+  if (selected && canRefineTime.value && selected === subtitleParts.value) applyTimeRefinement(selected)
+}
+function cancelTimeRefinement() {
+  if (!pendingTimeRefinement.value) return
+  pendingTimeRefinement.value = null
+  void nextTick(() => { if (canRefineTime.value && !pendingTimeRefinement.value) refineTimeButton.value?.focus() })
 }
 function changeManualRanges(ranges: ManualCutEntry[]) {
   if (!ready.value || editMode.value !== 'manual') return
@@ -735,11 +779,12 @@ onBeforeUnmount(() => {
 
         <section class="preview-panel preview-transcript local-transcript" :aria-label="t.editMethod">
           <div class="local-edit-method" role="group" :aria-label="t.editMethod">
-            <button type="button" class="preview-button" :class="{ 'preview-primary': editMode === 'manual' }" :aria-pressed="editMode === 'manual'"
+            <button ref="timeModeButton" type="button" class="preview-button" :class="{ 'preview-primary': editMode === 'manual' }" :aria-pressed="editMode === 'manual'"
               aria-controls="local-manual-editor" @click="chooseEditMode('manual')">{{ t.byTime }}</button>
             <button type="button" class="preview-button" :class="{ 'preview-primary': editMode === 'subtitles' }" :aria-pressed="editMode === 'subtitles'"
               aria-controls="local-subtitle-editor" @click="chooseEditMode('subtitles')">{{ t.bySubtitles }}</button>
           </div>
+          <p class="local-refine-status" :class="{ 'preview-screen-reader': !timeRefinementComplete }" role="status">{{ timeRefinementComplete ? t.rangesCopied : '' }}</p>
           <LocalManualRanges v-show="editMode === 'manual'" :key="(media?.url ?? '') + ':' + manualFormRevision" id="local-manual-editor" :locale="locale" :source-ms="sourceMs"
             :read-playhead="readPlayhead" :duration-ms="durationMs" :ranges="manualRanges" :disabled="!ready" @update:ranges="changeManualRanges" @seek="seekSource" />
           <div v-show="editMode === 'subtitles'" id="local-subtitle-editor">
@@ -750,6 +795,21 @@ onBeforeUnmount(() => {
                 <p v-if="!ready" class="local-transcript-notice">{{ t.needVideo }}</p>
                 <p v-if="outsideCount" class="local-transcript-notice">{{ t.outside(outsideCount) }}</p>
                 <p v-if="clippedCount" class="local-transcript-notice">{{ t.clipped(clippedCount) }}</p>
+              </div>
+              <div v-if="canRefineTime" class="local-refine">
+                <div v-if="pendingTimeRefinement" class="local-refine-confirm" role="group" aria-labelledby="local-refine-title"
+                  aria-describedby="local-refine-description" @keydown.esc.stop="cancelTimeRefinement">
+                  <strong id="local-refine-title">{{ t.replaceRangesTitle }}</strong>
+                  <p id="local-refine-description">{{ t.replaceRangesHelp }}</p>
+                  <div class="local-refine-actions">
+                    <button ref="cancelRefineButton" type="button" class="preview-button" @click="cancelTimeRefinement">{{ t.cancelRefine }}</button>
+                    <button type="button" class="preview-button preview-primary" @click="confirmTimeRefinement">{{ t.replaceRanges }}</button>
+                  </div>
+                </div>
+                <template v-else>
+                  <button ref="refineTimeButton" type="button" class="preview-button" aria-describedby="local-refine-help" @click="requestTimeRefinement">{{ t.refineTime }}</button>
+                  <p id="local-refine-help">{{ t.refineHelp }}</p>
+                </template>
               </div>
               <ol v-if="shownCues.length" ref="cueList" class="preview-lines local-lines">
                 <li v-for="cue in shownCues" :key="cue.id" class="preview-line"

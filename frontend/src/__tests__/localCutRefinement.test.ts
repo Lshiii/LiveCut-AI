@@ -1,0 +1,277 @@
+import assert from 'node:assert/strict'
+import test, { type TestContext } from 'node:test'
+import { defineComponent, h, ref, shallowRef } from 'vue'
+import * as editTimeline from '../editTimeline.ts'
+import { SequencePreview } from '../sequencePreview.ts'
+import { topicTime } from '../topics.ts'
+import * as webVtt from '../webVtt.ts'
+import * as demoOtio from '../../preview/demoOtio.ts'
+import { decodeLocalBrowserDraft, encodeLocalBrowserDraft, type LocalDraftEdit } from '../../preview/localBrowserDraft.ts'
+import * as localCut from '../../preview/localCut.ts'
+import { localVideoMime } from '../../preview/localVideo.ts'
+import { manualCutParts, type ManualCutEntry } from '../../preview/manualCut.ts'
+import { allHostNodes, compileHostComponent, flushHost, hostNode, hostRenderer, hostText } from './support/vueHost.ts'
+
+const SRT = '1\n00:00:04,500 --> 00:00:08,500\nFirst\n\n'
+  + '2\n00:00:08,000 --> 00:00:10,500\nOverlapping\n\n'
+  + '3\n00:00:13,500 --> 00:00:26,500\nClipped at the source end\n'
+const PARTS = [{ start_ms: 4500, end_ms: 10500 }, { start_ms: 13500, end_ms: 25000 }]
+const OLD_RANGES = [{ id: 7, start_ms: 1000, end_ms: 2500 }]
+const labels = {
+  en: { refine: 'Refine cut by time', time: 'By time', subtitles: 'By subtitles', keep: 'Keep subtitle ',
+    source: 'Play source', copied: 'Subtitle ranges copied to time editing.' },
+  'zh-CN': { refine: '按时间微调', time: '按时间', subtitles: '按字幕', keep: '保留第 ',
+    source: '播放原片', copied: '已将字幕选段复制到按时间剪辑。' },
+}
+
+class ControlledPreview extends SequencePreview {
+  constructor(changed: ConstructorParameters<typeof SequencePreview>[0]) {
+    super(changed, { setTimeout: () => 1, clearTimeout: () => {} })
+  }
+}
+
+async function fixture(t: TestContext, locale: keyof typeof labels = 'en') {
+  const root = hostNode('root'), text = labels[locale]
+  const nodes = () => allHostNodes(root)
+  const findButton = (label: string) => nodes().find(node => node.type === 'button' && hostText(node).trim() === label)
+  const button = (label: string) => { const node = findButton(label); assert.ok(node, `Expected button: ${label}`); return node }
+  const drafts: { file: File; duration: number; edit: LocalDraftEdit }[] = []
+  const exports: { blob: Blob; filename: string }[] = []
+  const renders: { source: File; parts: typeof PARTS; includeAudio: boolean }[] = []
+  const globals = {
+    window: { setTimeout, clearTimeout, requestAnimationFrame: () => 0, cancelAnimationFrame: () => {} },
+    location: { href: `http://test/local.html?lang=${locale}` },
+    HTMLMediaElement: { HAVE_CURRENT_DATA: 2 },
+    document: {
+      documentElement: {},
+      getElementById: (id: string) => nodes().find(node => node.props.id === id) ?? null,
+      createElement: () => {
+        const listeners = new Map<string, () => void>()
+        return { src: '', duration: 25, videoHeight: 180, videoWidth: 320, readyState: 2,
+          addEventListener: (name: string, listener: () => void) => listeners.set(name, listener),
+          removeEventListener: (name: string) => listeners.delete(name),
+          removeAttribute() { this.src = '' },
+          load() { if (this.src) queueMicrotask(() => listeners.get('loadeddata')?.()) } }
+      },
+    },
+  }
+  for (const [key, value] of Object.entries(globals)) {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, key)
+    Object.defineProperty(globalThis, key, { value, configurable: true })
+    t.after(() => descriptor ? Object.defineProperty(globalThis, key, descriptor) : Reflect.deleteProperty(globalThis, key))
+  }
+  const scrubber = defineComponent({ props: ['parts', 'positionMs'], emits: ['seek'],
+    setup: (props, { emit }) => () => h('button', { 'data-cut-parts': JSON.stringify(props.parts),
+      'data-cut-position': props.positionMs, onClick: () => emit('seek', 4500) }, 'Seek cut by test') })
+  const manual = defineComponent({ props: ['ranges'], emits: ['update:ranges'],
+    setup: (props, { emit }) => () => h('button', { 'data-manual-ranges': JSON.stringify(props.ranges),
+      onClick: (event: { ranges: ManualCutEntry[] }) => emit('update:ranges', event.ranges) }, 'Set ranges by test') })
+  const draft = defineComponent({ emits: ['save'], setup: (_props, { emit }) => () =>
+    h('button', { onClick: () => emit('save') }, 'Save draft by test') })
+  const empty = defineComponent({ render: () => null })
+  const component = compileHostComponent(new URL('../../preview/LocalCutApp.vue', import.meta.url), {
+    '../src/CutScrubber.vue': { default: scrubber, __esModule: true },
+    '../src/editTimeline': editTimeline, '../src/sequencePreview': { SequencePreview: ControlledPreview },
+    '../src/topics': { topicTime }, '../src/webVtt': webVtt,
+    './LocalDraftPanel.vue': { default: draft, __esModule: true },
+    './LocalManualRanges.vue': { default: manual, __esModule: true },
+    './LocalOfflinePanel.vue': { default: empty, __esModule: true },
+    './demoOtio': demoOtio, './localCut': localCut, './manualCut': { manualCutParts }, './localVideo': { localVideoMime },
+    './localMp4': { maxLocalMp4Ms: 180_000, prepareLocalMp4: async () => {} },
+    './useLocalBrowserDraft': { useLocalBrowserDraft: () => ({
+      pending: shallowRef(null), reading: ref(false), feedback: shallowRef(null), progress: ref(0), cancel: () => {},
+      save: (file: File, duration: number, edit: LocalDraftEdit) => drafts.push({ file, duration, edit: structuredClone(edit) }),
+    }) },
+    './useMp4Export': { downloadBlob: (blob: Blob, filename: string) => exports.push({ blob, filename }),
+      useMp4Export: () => ({ supported: true, progress: ref(null), stopping: ref(false), feedback: ref(null),
+        cancel: () => {}, start: (request: typeof renders[number]) => renders.push(request) }) },
+    './preview.css': {}, './local-cut.css': {},
+  })
+  hostRenderer.render(h(component), root)
+  t.after(() => hostRenderer.render(null, root))
+  const choose = (id: string, file: File) => nodes().find(node => node.props.id === id)!.props.onChange({
+    currentTarget: { files: { item: () => file }, value: file.name } })
+  const file = new File(['same local source bytes'], 'source.mp4', { type: 'video/mp4' })
+  await choose('local-video', file)
+  await flushHost()
+  let video = nodes().find(node => node.type === 'video')!
+  const patchVideo = () => {
+    video = nodes().find(node => node.type === 'video')!
+    Object.assign(video, { duration: 25, videoHeight: 180, videoWidth: 320, load: () => {},
+      getAttribute: (name: string) => video.props[name], removeAttribute: (name: string) => { delete video.props[name] } })
+  }
+  patchVideo()
+  const mediaEvent = (type: string) => video.props['on' + type[0]!.toUpperCase() + type.slice(1)]({ currentTarget: video, type })
+  mediaEvent('loadedmetadata')
+  await choose('local-subtitles', new File([SRT], 'same.srt'))
+  await flushHost()
+  const keep = async (number: number, checked: boolean) => {
+    const label = text.keep + number + (locale === 'zh-CN' ? ' 条字幕' : '')
+    nodes().find(node => node.props['aria-label'] === label)!.props.onChange({ currentTarget: { checked } })
+    await flushHost()
+  }
+  for (const number of [1, 2, 3]) await keep(number, true)
+  const click = async (label: string) => { await button(label).props.onClick(); await flushHost() }
+  const ranges = () => JSON.parse(button('Set ranges by test').props['data-manual-ranges']) as ManualCutEntry[]
+  const parts = () => {
+    const value = findButton('Seek cut by test')?.props['data-cut-parts']
+    return value ? JSON.parse(value) : []
+  }
+  const setRanges = async (ranges: ManualCutEntry[]) => {
+    button('Set ranges by test').props.onClick({ ranges }); await flushHost()
+  }
+  const existingRanges = async () => {
+    await click(text.time); await setRanges(OLD_RANGES); await click(text.subtitles)
+  }
+  const isSubtitleMode = () => button(text.subtitles).props['aria-pressed'] === true
+  return { root, nodes, get video() { return video }, patchVideo, file, text, button, findButton, click, choose, keep,
+    ranges, parts, setRanges, existingRanges, isSubtitleMode, mediaEvent, drafts, exports, renders }
+}
+
+for (const locale of ['en', 'zh-CN'] as const) test(`subtitle refinement copies canonical ranges without moving either cursor (${locale})`, async t => {
+  const ui = await fixture(t, locale)
+  await ui.click('Seek cut by test')
+  await ui.click(ui.text.source)
+  ui.video.currentTime = 16.25
+  ui.mediaEvent('timeupdate')
+  await flushHost()
+  const originalSource = ui.video.props.src
+  assert.equal(ui.button('Seek cut by test').props['data-cut-position'], 4500)
+  assert.equal(ui.video.paused, false)
+  let focused = false
+  ui.button(ui.text.time).focus = () => { focused = true }
+  await ui.click(ui.text.refine)
+  assert.equal(ui.isSubtitleMode(), false)
+  assert.deepEqual(ui.ranges().map(({ start_ms, end_ms }) => ({ start_ms, end_ms })), PARTS)
+  assert.equal(new Set(ui.ranges().map(range => range.id)).size, 2)
+  assert.deepEqual(ui.parts(), PARTS)
+  assert.equal(ui.video.props.src, originalSource)
+  assert.equal(ui.video.currentTime, 16.25)
+  assert.equal(ui.button('Seek cut by test').props['data-cut-position'], 4500)
+  assert.equal(ui.video.paused, true)
+  assert.equal(focused, true)
+  assert.ok(hostText(ui.root).includes(ui.text.copied))
+  await ui.click('Save draft by test')
+  const saved = ui.drafts.at(-1)!
+  assert.equal(saved.file, ui.file)
+  assert.equal(saved.duration, 25_000)
+  assert.deepEqual(saved.edit.ranges, PARTS)
+  assert.deepEqual(saved.edit.kept, [1, 2, 3])
+  assert.equal(saved.edit.mode, 'manual')
+  assert.equal(saved.edit.sourceMs, 16_250)
+  const decoded = decodeLocalBrowserDraft(encodeLocalBrowserDraft({ filename: ui.file.name,
+    sizeBytes: ui.file.size, sha256: 'a'.repeat(64), durationMs: 25_000 }, saved.edit))
+  assert.equal(decoded.draft.version, 1)
+  assert.deepEqual(decoded.draft.edit, saved.edit)
+  await ui.click(locale === 'en' ? 'Render MP4' : '生成 MP4')
+  assert.equal(ui.renders[0]!.source, ui.file)
+  assert.deepEqual(ui.renders[0]!.parts, PARTS)
+  await ui.click(locale === 'en' ? 'Download OTIO' : '下载 OTIO')
+  const otio = JSON.parse(await ui.exports[0]!.blob.text())
+  assert.equal(otio.OTIO_SCHEMA, 'Timeline.1')
+  assert.deepEqual(otio.tracks.children[0].children.map((clip: any) => [clip.source_range.start_time.value,
+    clip.source_range.duration.value]), [[4500, 6000], [13500, 11500]])
+  await ui.click(ui.text.subtitles)
+  assert.deepEqual(ui.parts(), PARTS, 'Transfer must not change the retained subtitle selection')
+})
+
+test('a plain mode switch never copies subtitles into manual ranges', async t => {
+  const ui = await fixture(t)
+  await ui.click('By time')
+  assert.deepEqual(ui.ranges(), [])
+  assert.deepEqual(ui.parts(), [])
+  await ui.click('By subtitles')
+  assert.deepEqual(ui.parts(), PARTS)
+})
+
+test('refining during cut playback pauses it without resetting the edit position', async t => {
+  const ui = await fixture(t)
+  await ui.click('Preview cut')
+  ui.video.currentTime = 5.25
+  ui.mediaEvent('timeupdate')
+  await flushHost()
+  assert.equal(ui.button('Seek cut by test').props['data-cut-position'], 750)
+  assert.equal(ui.video.paused, false)
+  await ui.click(ui.text.refine)
+  assert.equal(ui.video.paused, true)
+  assert.equal(ui.video.currentTime, 5.25)
+  assert.equal(ui.button('Seek cut by test').props['data-cut-position'], 750)
+  assert.equal(ui.findButton('Pause cut'), undefined)
+  assert.deepEqual(ui.parts(), PARTS)
+})
+
+test('existing manual ranges require explicit replacement and cancel leaves both drafts alone', async t => {
+  const ui = await fixture(t)
+  await ui.existingRanges()
+  await ui.click(ui.text.refine)
+  assert.equal(ui.isSubtitleMode(), true)
+  assert.deepEqual(ui.ranges(), OLD_RANGES)
+  assert.ok(hostText(ui.root).includes('Replace time ranges?'))
+  await ui.click('Cancel')
+  assert.equal(ui.findButton('Replace time ranges'), undefined)
+  assert.equal(ui.isSubtitleMode(), true)
+  assert.deepEqual(ui.ranges(), OLD_RANGES)
+  await ui.click(ui.text.refine)
+  await ui.click('Replace time ranges')
+  assert.equal(ui.isSubtitleMode(), false)
+  assert.deepEqual(ui.parts(), PARTS)
+})
+
+for (const changed of ['kept', 'duration', 'mode', 'manual', 'subtitles', 'media'] as const) {
+  test(`a stale replacement cannot apply after ${changed} changes, even if values return`, async t => {
+    const ui = await fixture(t)
+    await ui.existingRanges()
+    await ui.click(ui.text.refine)
+    const staleReplace = ui.button('Replace time ranges').props.onClick
+    if (changed === 'kept') { await ui.keep(2, false); await ui.keep(2, true) }
+    if (changed === 'duration') {
+      ui.video.duration = 24; ui.mediaEvent('loadedmetadata'); await flushHost()
+      ui.video.duration = 25; ui.mediaEvent('loadedmetadata'); await flushHost()
+    }
+    if (changed === 'mode' || changed === 'manual') {
+      await ui.click('By time')
+      if (changed === 'manual') await ui.setRanges([{ id: 9, start_ms: 2000, end_ms: 3000 }])
+      await ui.click('By subtitles')
+    }
+    if (changed === 'subtitles') {
+      await ui.choose('local-subtitles', new File([SRT], 'same.srt'))
+      await flushHost()
+      for (const number of [1, 2, 3]) await ui.keep(number, true)
+    }
+    if (changed === 'media') {
+      await ui.choose('local-video', new File(['replacement source'], 'source.mp4', { type: 'video/mp4' }))
+      await flushHost()
+      ui.patchVideo()
+      ui.mediaEvent('loadedmetadata')
+      await ui.choose('local-subtitles', new File([SRT], 'same.srt'))
+      await flushHost()
+      for (const number of [1, 2, 3]) await ui.keep(number, true)
+    }
+    assert.equal(ui.findButton('Replace time ranges'), undefined)
+    const retainedManual = ui.ranges()
+    await staleReplace()
+    await flushHost()
+    assert.deepEqual(ui.ranges(), retainedManual)
+    assert.equal(ui.isSubtitleMode(), true)
+  })
+}
+
+test('starting a new subtitle read invalidates replacement before its bytes arrive', async t => {
+  const ui = await fixture(t)
+  await ui.existingRanges()
+  await ui.click(ui.text.refine)
+  const staleReplace = ui.button('Replace time ranges').props.onClick
+  let complete!: (value: ArrayBuffer) => void
+  const delayed = new File([SRT], 'delayed.srt')
+  delayed.arrayBuffer = () => new Promise<ArrayBuffer>(resolve => { complete = resolve })
+  const reading = ui.choose('local-subtitles', delayed)
+  await flushHost()
+  await staleReplace()
+  await flushHost()
+  assert.deepEqual(ui.ranges(), OLD_RANGES)
+  assert.equal(ui.isSubtitleMode(), true)
+  complete(new TextEncoder().encode(SRT).buffer)
+  await reading
+  await flushHost()
+  assert.equal(ui.findButton('Replace time ranges'), undefined)
+})

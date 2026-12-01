@@ -14,7 +14,7 @@ The demo uses a synthetic lesson and fixed candidates. The browser seeks to the 
 
 | What you want to do | Where to start |
 | --- | --- |
-| Cut a video you already have | Open an MP4, MOV, or WebM, then mark ranges or select subtitle cues. Export MP4, SRT, or OTIO in your browser. [Open the local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) |
+| Cut a video you already have | Open an MP4, MOV, or WebM, select subtitle cues, and fine-tune the cut before exporting MP4, SRT, or OTIO. [Open the local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) |
 | See the full review and export workflow | Open the workbench with a built-in sample and a ready-to-review plan. [Run the Docker demo](#run-with-docker) |
 | Use AI to find moments in your own video | Start the workbench with Docker Compose, upload an MP4, then transcribe it or supply an SRT or WebVTT file before describing the cut. [Set up the full workbench](docs/quickstart.en.md) |
 
@@ -42,7 +42,9 @@ Choose an MP4, MOV, or WebM your browser can play. In **By time** mode, mark an 
 
 The cut keeps its own preview position while you inspect the source or click subtitles. **Preview cut** starts at the first kept range the first time. Scrub the cut timeline to start somewhere else.
 
-Add a UTF-8 SRT or WebVTT file up to 1 MiB to search and keep cues in **By subtitles** mode. The browser converts WebVTT to plain SRT for the edit. Each mode keeps its own selection while the page is open. If a replacement file fails to load, the current source and edits remain available. Once a replacement loads, choose the subtitles for the new video.
+Add a UTF-8 SRT or WebVTT file up to 1 MiB to search and keep cues in **By subtitles** mode. Select **Refine cut by time** to copy the retained ranges and adjust their in and out points. The editor asks before replacing existing time ranges. Switch back to **By subtitles** to revisit your cue selection. In time mode, the exported SRT includes subtitle cues that intersect the retained ranges.
+
+If a replacement file fails to load, the current source and edits remain available. Once a replacement loads, choose the subtitles for the new video.
 
 To resume later, click **Download draft** and keep the JSON alongside the source video. When you return, choose the source and open the draft, then click **Apply draft**. The JSON includes both selections, any imported subtitle text, the playhead, and audio options. The browser checks the full SHA-256 of the chosen video, so you can restore from a renamed copy of the same file.
 
