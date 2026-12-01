@@ -416,6 +416,8 @@ def test_native_client_stop_still_unregisters_with_bounded_cleanup_scope(tmp_pat
 
     def handle(request):
         requests.append(request)
+        if request.url.path == '/api/job-capabilities/silent-srt-transcript':
+            return httpx.Response(404, json={'error_code': 'NOT_FOUND'})
         if request.url.path.endswith('/ready'):
             stop.set()
             return httpx.Response(200, json={'items': []})
@@ -431,7 +433,7 @@ def test_native_client_stop_still_unregisters_with_bounded_cleanup_scope(tmp_pat
     finally:
         client.close()
     assert [request.url.path.rsplit('/', 1)[-1] for request in requests] == [
-        'register', 'ready', 'unregister']
+        'silent-srt-transcript', 'register', 'ready', 'unregister']
     assert requests[-1].extensions['timeout']['pool'] <= 2
     assert stop.is_set()
 
