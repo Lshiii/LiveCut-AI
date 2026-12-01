@@ -48,8 +48,11 @@ def wait_for(check, *, seconds=90):
 
 @contextmanager
 def process(command, log, **kwargs):
+    # Route Ctrl+C to the launcher. The launcher shuts each owned service down.
+    group = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
+             else {"start_new_session": True})
     with log.open("wb") as stream:
-        child = subprocess.Popen(command, stdout=stream, stderr=subprocess.STDOUT, **kwargs)
+        child = subprocess.Popen(command, stdout=stream, stderr=subprocess.STDOUT, **group, **kwargs)
         try:
             yield child
         finally:
@@ -98,13 +101,14 @@ def demo_database(work, mysql_bin):
                 try:
                     yield port, password
                 finally:
-                    shutdown = subprocess.run(
-                        [str(mysql_bin.with_name("mysqladmin" + mysql_bin.suffix)), "--no-defaults",
-                         "--protocol=TCP", "--host=127.0.0.1", f"--port={port}", "--user=root", "shutdown"],
-                        env={**os.environ, "MYSQL_PWD": password}, check=False, timeout=15,
-                    )
-                    if shutdown.returncode == 0:
-                        child.wait(timeout=15)
+                    if child.poll() is None:
+                        shutdown = subprocess.run(
+                            [str(mysql_bin.with_name("mysqladmin" + mysql_bin.suffix)), "--no-defaults",
+                             "--protocol=TCP", "--host=127.0.0.1", f"--port={port}", "--user=root", "shutdown"],
+                            env={**os.environ, "MYSQL_PWD": password}, check=False, timeout=15,
+                        )
+                        if shutdown.returncode == 0:
+                            child.wait(timeout=15)
         return
 
     name = f"livecut-demo-{uuid4().hex[:10]}"
