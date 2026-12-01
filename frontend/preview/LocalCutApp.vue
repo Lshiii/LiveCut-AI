@@ -6,6 +6,7 @@ import { SequencePreview, type SequencePreviewState } from '../src/sequencePrevi
 import { topicTime } from '../src/topics'
 import LocalDraftPanel from './LocalDraftPanel.vue'
 import LocalManualRanges from './LocalManualRanges.vue'
+import LocalOfflinePanel from './LocalOfflinePanel.vue'
 import { localOtio } from './demoOtio'
 import { LocalSrtError, localCaptionTimeMs, localCutParts, localCutSrt, localSrtForParts, maxSrtBytes, parseLocalSrt, type LocalCue } from './localCut'
 import { maxLocalMp4Ms, prepareLocalMp4 } from './localMp4'
@@ -708,6 +709,7 @@ onBeforeUnmount(() => {
           </div>
         </section>
       </div>
+      <LocalOfflinePanel :locale="locale" />
       <footer class="preview-footer local-licenses">
         <a class="preview-link" href="./THIRD-PARTY-NOTICES.md" target="_blank" rel="noopener noreferrer">{{ t.notices }}</a>
         <a class="preview-link" href="https://github.com/Vanilagy/mediabunny/tree/52ca0157194bad6ae3f2a4238cf7cffaa7b8449a" target="_blank" rel="noopener noreferrer">{{ t.mediabunny }}</a>

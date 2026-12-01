@@ -30,6 +30,8 @@ npm --prefix frontend run serve:demo -- --base /LiveCut-AI/
 
 **生成 MP4** 在浏览器内解码保留的片段，并以 H.264 重编码，最长保留 3 分钟。可保留单声道或双声道原声并编码为 AAC。视频与成片 SRT 分开下载。浏览器缺少所需编解码器时仍可下载 OTIO 与成片 SRT。
 
+**准备离线使用** 会安装本机剪辑页的离线资源。构建时从 `local.html` 追踪所需的静态依赖和编码组件，安装前逐项核对 SHA-256。剪辑页可在断网后重新打开，视频和草稿由用户重新选择。更新准备好后，关闭本机剪辑的标签页，再打开地址即可切到新版本。清除浏览器网站数据后，可以联网重新准备离线资源。
+
 浏览器 MP4 导出打包了未修改的 Mediabunny 1.66.5，以 MPL 2.0 许可分发。 [对应版本源码](https://github.com/Vanilagy/mediabunny/tree/52ca0157194bad6ae3f2a4238cf7cffaa7b8449a) · [Mediabunny 许可](https://github.com/Vanilagy/mediabunny/blob/52ca0157194bad6ae3f2a4238cf7cffaa7b8449a/LICENSE) · [打包依赖许可声明](https://lshiii.github.io/LiveCut-AI/THIRD-PARTY-NOTICES.md)
 
 ## 重建素材

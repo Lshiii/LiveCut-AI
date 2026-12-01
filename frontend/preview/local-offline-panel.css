@@ -1,0 +1,16 @@
+.local-offline-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+}
+.local-offline-copy { flex: 1 1 285px; min-width: 0; color: var(--preview-muted); font-size: 12px; }
+.local-offline-copy h2 { margin-bottom: 2px; color: var(--preview-ink); font-size: 13px; }
+.local-offline-panel[data-offline-state="ready"] .local-offline-status { color: var(--preview-green); font-weight: 650; }
+.local-offline-error { color: #9c3830; }
+.local-offline-storage { margin-top: 3px; color: var(--preview-amber); }
+.local-offline-copy progress { display: block; width: min(220px, 100%); height: 10px; margin-top: 5px; accent-color: var(--preview-green); }
+.local-offline-panel button[aria-disabled="true"] { opacity: .55; cursor: wait; }

@@ -21,6 +21,7 @@ jobs:
     outputs:
       html_sha256: ${{ steps.artifact.outputs.html_sha256 }}
       local_html_sha256: ${{ steps.artifact.outputs.local_html_sha256 }}
+      offline_worker_sha256: ${{ steps.artifact.outputs.offline_worker_sha256 }}
       image_sha256: ${{ steps.artifact.outputs.image_sha256 }}
       lesson_sha256: ${{ steps.artifact.outputs.lesson_sha256 }}
     defaults:
@@ -41,11 +42,14 @@ jobs:
         run: |
           python3 - <<'PY'
           import hashlib
+          import json
           import os
+          import re
           from pathlib import Path
 
           root = Path("preview/dist")
-          required = {"index.html", "local.html", "THIRD-PARTY-NOTICES.md", "sample/lesson.mp4", "social-preview.jpg"}
+          worker = "local-offline-worker.js"
+          required = {"index.html", "local.html", worker, "THIRD-PARTY-NOTICES.md", "sample/lesson.mp4", "social-preview.jpg"}
           for name in required:
               assert (root / name).is_file() and (root / name).stat().st_size, name
           allowed = required | {"sample/lesson.jpg"}
@@ -54,10 +58,23 @@ jobs:
               if file.is_file():
                   bundled = file.parent == root / "assets" and file.suffix in (".js", ".css")
                   assert bundled or file.relative_to(root).as_posix() in allowed, file
+          config = re.search(r"^const config = (\{[^\n]+\});?$", (root / worker).read_text(encoding="utf-8"), re.MULTILINE)
+          assert config, "Missing offline manifest"
+          offline = json.loads(config.group(1))
+          assert re.fullmatch(r"[0-9a-f]{64}", offline["revision"])
+          paths = []
+          for entry in offline["files"]:
+              path = entry["path"]
+              assert path in {"local.html", "THIRD-PARTY-NOTICES.md"} or re.fullmatch(r"assets/[\w.-]+\.(js|css)", path), path
+              assert hashlib.sha256((root / path).read_bytes()).hexdigest() == entry["sha256"], path
+              paths.append(path)
+          assert {"local.html", "THIRD-PARTY-NOTICES.md"} <= set(paths)
+          assert paths == sorted(set(paths)) and any(path.endswith(".js") for path in paths)
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
               expected = (
                   ("html_sha256", "index.html"),
                   ("local_html_sha256", "local.html"),
+                  ("offline_worker_sha256", worker),
                   ("image_sha256", "social-preview.jpg"),
                   ("lesson_sha256", "sample/lesson.mp4"),
               )
@@ -83,12 +100,13 @@ jobs:
     steps:
       - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         id: pages
-      - name: Verify both public pages, share image, and lesson video
+      - name: Verify both public pages, offline worker, share image, and lesson video
         shell: bash
         env:
           PAGE_URL: ${{ steps.pages.outputs.page_url }}
           HTML_SHA256: ${{ needs.build.outputs.html_sha256 }}
           LOCAL_HTML_SHA256: ${{ needs.build.outputs.local_html_sha256 }}
+          OFFLINE_WORKER_SHA256: ${{ needs.build.outputs.offline_worker_sha256 }}
           IMAGE_SHA256: ${{ needs.build.outputs.image_sha256 }}
           LESSON_SHA256: ${{ needs.build.outputs.lesson_sha256 }}
         run: |
@@ -96,9 +114,11 @@ jobs:
           for attempt in {1..8}; do
             if curl --fail --silent --show-error --compressed --max-time 8 "${base}?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/demo.html" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}local.html?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/local.html" &&
+               curl --fail --silent --show-error --compressed --max-time 8 "${base}local-offline-worker.js?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/local-offline-worker.js" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}social-preview.jpg?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/demo-cover.jpg" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}sample/lesson.mp4?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/demo-lesson.mp4" &&
                printf '%s  %s\n' "$HTML_SHA256" "$RUNNER_TEMP/demo.html" "$LOCAL_HTML_SHA256" "$RUNNER_TEMP/local.html" \
+                 "$OFFLINE_WORKER_SHA256" "$RUNNER_TEMP/local-offline-worker.js" \
                  "$IMAGE_SHA256" "$RUNNER_TEMP/demo-cover.jpg" "$LESSON_SHA256" "$RUNNER_TEMP/demo-lesson.mp4" | sha256sum --check; then
               exit 0
             fi
