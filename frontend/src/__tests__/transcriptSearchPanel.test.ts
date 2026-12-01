@@ -220,6 +220,6 @@ test('Workbench starts topic results in editing and keyboard navigation follows 
   topic.value = false; activeTab.value = 'topics'; assert.equal(await key('ArrowRight'), 'task'); assert.equal(await key('Home'), 'topics')
   results.value = false; activeTab.value = 'task'; assert.equal(await key('ArrowLeft'), 'task')
   for (const tab of ['agent', 'transcript', 'topics', 'clips', 'task']) assert.ok(source.includes(`v-show="activeTab === '${tab}'"`))
-  assert.match(source, /<TranscriptSearchPanel[^>]+:active="activeTab === 'transcript'"/)
+  assert.match(source, /<component :is="editorComponents\.transcript"[^>]+editorOpened\('transcript'\)[^>]+:active="activeTab === 'transcript'"/)
   const css = readFileSync(new URL('../workbench.css', import.meta.url), 'utf8'); assert.match(css, /\.workspace-tabs \{[^}]*overflow-x: auto/)
 })

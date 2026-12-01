@@ -253,6 +253,8 @@
 
 /* Shared workbench chrome, material bin and docked inspector. */
 .workbench-shell { --workspace-preview-width:clamp(320px,42%,630px); }
+.editor-load-state { display:grid; gap:12px; padding:20px; margin:12px; border:1px solid var(--workspace-border); border-radius:8px; background:var(--workspace-surface); }
+.editor-load-state > div { display:flex; flex-wrap:wrap; gap:8px; }
 .workbench-shell .panel { background:var(--workspace-surface); }
 .workbench-shell .secondary { background:var(--studio-raised); color:var(--workspace-text); }
 .workbench-shell .primary { color:var(--studio-ink); }

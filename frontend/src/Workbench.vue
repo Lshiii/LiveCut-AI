@@ -1,11 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowReactive, watch, type Component } from 'vue'
 import { api, ApiError, post, type AnalysisJob, type Page, type VideoAsset } from './api'
-import ReviewPanel from './ReviewPanel.vue'
-import TopicReviewPanel from './TopicReviewPanel.vue'
-import IntentClipPanel from './IntentClipPanel.vue'
-import VideoAgentPanel from './VideoAgentPanel.vue'
-import TranscriptSearchPanel from './TranscriptSearchPanel.vue'
 import type { AnswerClipSelection } from './answerClip'
 import UploadPanel from './UploadPanel.vue'
 import SourceImportPanel from './SourceImportPanel.vue'
@@ -44,6 +39,19 @@ const agentEditor = ref<{ dirty: boolean; pending: boolean } | null>(null)
 const transcriptEditor = ref<{ dirty: boolean; pending: boolean; openRangeSelection(): void } | null>(null)
 type WorkbenchTab = 'agent' | 'transcript' | 'topics' | 'clips' | 'task'
 const activeTab = ref<WorkbenchTab>('task'), mobileTasksOpen = ref(false)
+// Keep the library and ingest controls available before any editing code loads.
+const editorLoaders = {
+  agent: () => import('./VideoAgentPanel.vue'),
+  clips: () => import('./IntentClipPanel.vue'),
+  transcript: () => import('./TranscriptSearchPanel.vue'),
+  topics: () => import('./TopicReviewPanel.vue'),
+  products: () => import('./ReviewPanel.vue'),
+}
+type EditorPane = keyof typeof editorLoaders
+const editorComponents = shallowReactive<Partial<Record<EditorPane, Component>>>({})
+const editorLoads = new Map<EditorPane, Promise<boolean>>()
+const editorLoadErrors = shallowReactive<Partial<Record<EditorPane, boolean>>>({})
+const openedEditors = ref<Partial<Record<EditorPane, string>>>({})
 const compactLayout = ref(window.matchMedia('(max-width: 1100px)').matches)
 const sidebarCollapsed = ref(new URL(location.href).searchParams.has('job'))
 const historyExpanded = ref(new URL(location.href).searchParams.has('job'))
@@ -129,14 +137,58 @@ const topicResultsAvailable = computed(() => resultsAvailable.value && topicMode
 const toolSource = computed(() => selectedJob.value ?? continuation.value)
 const toolsAvailable = computed(() => !!currentVideo.value && toolSource.value?.status === 'REVIEW_READY')
 const topicToolsAvailable = computed(() => toolsAvailable.value && toolSource.value?.config?.analysis_mode === 'topics')
+const activeEditor = computed<EditorPane | null>(() => {
+  if (!resultsAvailable.value || activeTab.value === 'task') return null
+  if (activeTab.value === 'topics') return topicMode.value ? 'topics' : 'products'
+  return topicMode.value ? activeTab.value : null
+})
 let requestedTab = 0, openingTool = false
+let editorEntry: { id: string; request: number; mode: 'compose' | 'range' } | null = null
 watch(() => selectedJob.value?.id, (id, previous) => {
   if (id === previous) return
-  activeTab.value = id && selectedJob.value?.status === 'REVIEW_READY' ? topicMode.value ? 'clips' : 'topics' : 'task'
+  openedEditors.value = {}
+  if (!openingTool) activeTab.value = id && selectedJob.value?.status === 'REVIEW_READY' ? topicMode.value ? 'clips' : 'topics' : 'task'
   closeTasks()
 })
+function loadEditor(pane: EditorPane): Promise<boolean> {
+  if (editorComponents[pane]) return Promise.resolve(true)
+  const existing = editorLoads.get(pane)
+  if (existing) return existing
+  editorLoadErrors[pane] = false
+  const loading = editorLoaders[pane]().then(module => {
+    editorComponents[pane] = module.default
+    return true
+  }).catch(() => {
+    editorLoadErrors[pane] = true
+    return false
+  }).finally(() => editorLoads.delete(pane))
+  editorLoads.set(pane, loading)
+  return loading
+}
+function editorOpened(pane: EditorPane) {
+  return resultsAvailable.value && openedEditors.value[pane] === selectedJob.value?.id
+}
+async function openVisibleEditor() {
+  const pane = activeEditor.value, id = selectedJob.value?.id
+  if (!pane || !id) return
+  const current = () => !stopped && activeEditor.value === pane && selectedJob.value?.id === id
+  if (!await loadEditor(pane) || !current()) return
+  openedEditors.value[pane] = id
+  const entry = editorEntry
+  if (!entry || entry.id !== id || entry.request !== requestedTab) return
+  editorEntry = null
+  await nextTick()
+  if (!current() || entry.request !== requestedTab) return
+  if (entry.mode === 'compose') intentEditor.value?.openComposer()
+  else transcriptEditor.value?.openRangeSelection()
+}
+watch([activeEditor, () => selectedJob.value?.id], openVisibleEditor)
+function reloadWorkbench() {
+  if (!editorsDirty.value && !editorsPending.value && !pending.value) window.location.reload()
+}
 async function setTab(tab: WorkbenchTab, entry?: 'compose' | 'range') {
   const request = ++requestedTab
+  editorEntry = null
   if (tab === 'task' && openingTool) { selectionVersion++; openingTool = false }
   if (!selectedJob.value && tab !== 'task') {
     const id = continuation.value?.id
@@ -148,15 +200,12 @@ async function setTab(tab: WorkbenchTab, entry?: 'compose' | 'range') {
     openingTool = false
     if (!resultsAvailable.value || toolSource.value?.id !== id) return
   }
+  openingTool = false
   if ((tab === 'agent' || tab === 'transcript' || tab === 'clips') && !topicResultsAvailable.value) return
   if (tab === 'topics' && !resultsAvailable.value) return
+  if (entry && selectedJob.value) editorEntry = { id: selectedJob.value.id, request, mode: entry }
   activeTab.value = tab
-  if (entry) {
-    await nextTick()
-    if (request !== requestedTab || activeTab.value !== tab) return
-    if (entry === 'compose') intentEditor.value?.openComposer()
-    else transcriptEditor.value?.openRangeSelection()
-  }
+  if (entry) await openVisibleEditor()
 }
 function tabKey(event: KeyboardEvent) {
   if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
@@ -254,15 +303,34 @@ function formatError(error: unknown) {
 function showError(error: unknown) { errorMessage.value = formatError(error) }
 function connectionFailure(error: unknown) { return error instanceof ApiError && isConnectionErrorCode(error.code) }
 function dismissErrors() { errorMessage.value = ''; listConnectionError.value = ''; detailConnectionError.value = '' }
-function useAgentClipInstruction(value: string) {
-  if (!intentEditor.value?.prefillInstruction(value)) { errorMessage.value = '剪辑区域有未提交内容或正在提交，请先处理后再填入助手建议。'; return }
+async function handoffAgentClip(prefill: (editor: NonNullable<typeof intentEditor.value>) => boolean, failure: string, success: string) {
+  const id = selectedJob.value?.id, version = selectionVersion, request = ++requestedTab
+  if (!id) return
+  const current = () => !stopped && selectionVersion === version && requestedTab === request
+    && selectedJob.value?.id === id && topicResultsAvailable.value && activeTab.value === 'agent'
+  if (!current()) return
+  const loaded = await loadEditor('clips')
+  if (!current()) return
+  if (!loaded) { errorMessage.value = '剪辑工具加载失败，请重试送到剪辑要求。'; return }
+  openedEditors.value.clips = id
+  // Mount briefly in the background so its prefill guard can read its own pending receipt.
+  await nextTick()
+  if (!current()) return
+  if (!intentEditor.value || !prefill(intentEditor.value)) { errorMessage.value = failure; return }
   activeTab.value = 'clips'
-  notice.value = '剪辑要求已填入，请核对后点击“查找片段”。'
+  notice.value = success
+}
+function useAgentClipInstruction(value: string) {
+  void handoffAgentClip(editor => editor.prefillInstruction(value), '剪辑区域有未提交内容或正在提交，请先处理后再填入助手建议。',
+    '剪辑要求已填入，请核对后点击“查找片段”。')
 }
 function useAgentClipAnchor(value: AnswerClipSelection) {
-  if (value.binding.job_id !== selectedJob.value?.id || value.binding.video_id !== currentVideo.value?.id || value.binding.source_hash !== currentVideo.value?.content_hash
-    || !intentEditor.value?.prefillAnswerClip(value)) { errorMessage.value = '原句来源不匹配，或剪辑区域有未提交内容。请先核对并处理当前草稿。'; return }
-  activeTab.value = 'clips'; notice.value = '所选原句与回答来源已填入单目标剪辑要求；请核对后手动查找片段。'
+  if (value.binding.job_id !== selectedJob.value?.id || value.binding.video_id !== currentVideo.value?.id || value.binding.source_hash !== currentVideo.value?.content_hash) {
+    errorMessage.value = '原句来源与当前视频不匹配。'
+    return
+  }
+  void handoffAgentClip(editor => editor.prefillAnswerClip(value), '剪辑区域有未提交内容或来源变动，请先核对并处理当前草稿。',
+    '所选原句与回答来源已填入单目标剪辑要求，请核对后手动查找片段。')
 }
 async function loadDetail(id: string, background = false, allowPending = false) {
   if (stopped || !canSelect(id, allowPending)) return
@@ -540,18 +608,26 @@ onUnmounted(() => { stopped = true; window.removeEventListener('storage', videoS
       <div class="workspace-messages"><div v-if="errorMessage || connectionError" class="message error" role="alert"><span>{{ errorMessage || connectionError }}</span><button aria-label="关闭错误提示" @click="dismissErrors">×</button></div><div v-if="notice" class="message notice" role="status"><span>{{ notice }}</span><button aria-label="关闭操作提示" @click="notice = ''">×</button></div></div>
       <div class="upload-host"><UploadPanel ref="uploadPanel" :can-start="canStartUpload" @busy="uploadBusy" @started="uploadStarted" @complete="uploaded" /><SourceImportPanel ref="sourceImportPanel" toggle-target="#workbench-material-actions" :can-start="canStartSourceImport" @busy="sourceImportBusy" @started="uploadStarted" @complete="uploaded" /></div>
       <div class="workbench-content">
+        <div v-if="activeEditor && !editorOpened(activeEditor)" class="editor-load-state" :role="editorLoadErrors[activeEditor] ? 'alert' : 'status'">
+          <template v-if="editorLoadErrors[activeEditor]">
+            <p>编辑工具加载失败。</p>
+            <div><button type="button" class="secondary" @click="openVisibleEditor">重试加载</button>
+              <button v-if="!editorsDirty && !editorsPending && !pending" type="button" class="text-button" @click="reloadWorkbench">重新加载工作台</button></div>
+          </template>
+          <p v-else>正在加载编辑工具…</p>
+        </div>
         <div id="workbench-pane-agent" v-show="activeTab === 'agent'" class="workbench-pane conversation-pane" role="tabpanel" aria-labelledby="workbench-tab-agent">
-          <VideoAgentPanel v-if="selectedJob?.status === 'REVIEW_READY' && currentVideo && topicMode" :key="`agent-${selectedJob.id}`" ref="agentEditor" :active="activeTab === 'agent'" :job-id="selectedJob.id" :video-id="currentVideo.id" :video-hash="currentVideo.content_hash" :video-url="currentVideo.content_url" :clip-target-busy="!!intentEditor?.dirty || !!intentEditor?.pending" @clip-instruction="useAgentClipInstruction" @clip-anchor="useAgentClipAnchor" />
+          <component :is="editorComponents.agent" v-if="selectedJob && currentVideo && topicMode && editorOpened('agent')" :key="`agent-${selectedJob.id}`" ref="agentEditor" :active="activeTab === 'agent'" :job-id="selectedJob.id" :video-id="currentVideo.id" :video-hash="currentVideo.content_hash" :video-url="currentVideo.content_url" :clip-target-busy="!!intentEditor?.dirty || !!intentEditor?.pending" @clip-instruction="useAgentClipInstruction" @clip-anchor="useAgentClipAnchor" />
         </div>
         <div id="workbench-pane-transcript" v-show="activeTab === 'transcript'" class="workbench-pane" role="tabpanel" aria-labelledby="workbench-tab-transcript">
-          <TranscriptSearchPanel v-if="selectedJob?.status === 'REVIEW_READY' && currentVideo && topicMode" :key="`transcript-${selectedJob.id}`" ref="transcriptEditor" :active="activeTab === 'transcript'" :job-id="selectedJob.id" :video-id="currentVideo.id" :generation="selectedJob.generation" :video-hash="currentVideo.content_hash" :video-url="currentVideo.content_url" :video-name="currentVideo.original_filename" />
+          <component :is="editorComponents.transcript" v-if="selectedJob && currentVideo && topicMode && editorOpened('transcript')" :key="`transcript-${selectedJob.id}`" ref="transcriptEditor" :active="activeTab === 'transcript'" :job-id="selectedJob.id" :video-id="currentVideo.id" :generation="selectedJob.generation" :video-hash="currentVideo.content_hash" :video-url="currentVideo.content_url" :video-name="currentVideo.original_filename" />
         </div>
         <div id="workbench-pane-topics" v-show="activeTab === 'topics'" class="workbench-pane" :class="{ 'topic-workspace-pane': topicMode }" role="tabpanel" aria-labelledby="workbench-tab-topics">
-          <TopicReviewPanel v-if="selectedJob?.status === 'REVIEW_READY' && currentVideo && topicMode" :key="selectedJob.id" ref="reviewEditor" :active="activeTab === 'topics'" :job-id="selectedJob.id" :video-url="currentVideo.content_url" />
-          <ReviewPanel v-else-if="selectedJob?.status === 'REVIEW_READY' && currentVideo" :key="selectedJob.id" ref="reviewEditor" :active="activeTab === 'topics'" :job-id="selectedJob.id" :video-url="currentVideo.content_url" />
+          <component :is="editorComponents.topics" v-if="selectedJob && currentVideo && topicMode && editorOpened('topics')" :key="`topics-${selectedJob.id}`" ref="reviewEditor" :active="activeTab === 'topics'" :job-id="selectedJob.id" :video-url="currentVideo.content_url" />
+          <component :is="editorComponents.products" v-else-if="selectedJob && currentVideo && !topicMode && editorOpened('products')" :key="`products-${selectedJob.id}`" ref="reviewEditor" :active="activeTab === 'topics'" :job-id="selectedJob.id" :video-url="currentVideo.content_url" />
         </div>
         <div id="workbench-pane-clips" v-show="activeTab === 'clips'" class="workbench-pane intent-workspace-pane" role="tabpanel" aria-labelledby="workbench-tab-clips">
-          <IntentClipPanel v-if="selectedJob?.status === 'REVIEW_READY' && currentVideo && topicMode" :key="`intent-${selectedJob.id}`" ref="intentEditor" :video-name="currentVideo.original_filename" :playheads="sourcePlayheads" @select-range="setTab('transcript', 'range')" :active="activeTab === 'clips'" :job-id="selectedJob.id" :video-url="currentVideo.content_url" :video-id="currentVideo.id" :video-hash="currentVideo.content_hash" />
+          <component :is="editorComponents.clips" v-if="selectedJob && currentVideo && topicMode && editorOpened('clips')" :key="`intent-${selectedJob.id}`" ref="intentEditor" :video-name="currentVideo.original_filename" :playheads="sourcePlayheads" @select-range="setTab('transcript', 'range')" :active="activeTab === 'clips'" :job-id="selectedJob.id" :video-url="currentVideo.content_url" :video-id="currentVideo.id" :video-hash="currentVideo.content_hash" />
         </div>
         <div id="workbench-pane-task" v-show="activeTab === 'task'" class="workbench-pane task-pane" role="tabpanel" aria-labelledby="workbench-tab-task"><SourceStudio v-if="currentVideo || selectedJob || videos.length" :video="currentVideo" :active="activeTab === 'task'" :setup-first="!selectedJob" :playheads="sourcePlayheads" @cover="rememberCover">
           <template v-if="topicToolsAvailable && !newRunSettings" #start>

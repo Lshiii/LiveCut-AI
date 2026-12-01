@@ -197,7 +197,7 @@ test('manual saved revision, explicit confirmation and key-bound export reach th
 test('manual Workbench integration aggregates dirty/pending through the existing source tab without adding a sixth primary tab', () => {
   const workbench = readFileSync(new URL('../Workbench.vue', import.meta.url), 'utf8'), search = readFileSync(new URL('../TranscriptSearchPanel.vue', import.meta.url), 'utf8')
   assert.match(workbench, /const editorsDirty[^\n]+transcriptEditor\.value\?\.dirty/); assert.match(workbench, /const editorsPending[^\n]+transcriptEditor\.value\?\.pending/)
-  assert.match(workbench, /<TranscriptSearchPanel[^>]+ref="transcriptEditor"/); assert.doesNotMatch(workbench, /workbench-tab-manual/)
+  assert.match(workbench, /<component :is="editorComponents\.transcript"[^>]+ref="transcriptEditor"/); assert.doesNotMatch(workbench, /workbench-tab-manual/)
   assert.match(search, /v-show="view === 'search'"/); assert.match(search, /v-show="view === 'manual'"/); assert.match(search, /ManualClipPanel ref="manualEditor"/)
 })
 

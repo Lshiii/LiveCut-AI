@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Locale;
@@ -36,6 +37,11 @@ public final class WorkbenchDistValidator {
     private static final Pattern JS_GAP = Pattern.compile(GAP);
     private static final Pattern CSS_URL = Pattern.compile("(?i)url\\(\\s*(?:['\"]([^'\"]*)['\"]|([^\\s)'\"]+))\\s*\\)");
     private static final Pattern CSS_IMPORT = Pattern.compile("(?i)@import\\s*" + QUOTED);
+    private static final String VITE_MAP = "__vite__mapDeps";
+    private static final Pattern VITE_PRELOAD_TABLE = Pattern.compile("\\bconst " + VITE_MAP
+            + "=\\(i,m=" + VITE_MAP + ",d=\\(m\\.f\\|\\|\\(m\\.f=\\[([^\\[\\]\\r\\n]*)\\]\\)\\)\\)=>i\\.map\\(i=>d\\[i\\]\\);");
+    private static final Pattern VITE_PRELOAD_CALL = Pattern.compile("\\b" + VITE_MAP + "\\s*\\(" + GAP);
+    private static final Pattern VITE_PRELOAD_ARGUMENT = Pattern.compile("\\[((?:[0-9]+(?:,[0-9]+)*)?)\\]\\)");
 
     public static void main(String[] arguments) throws Exception {
         if (arguments.length != 5) throw invalid("Expected dist, isolated build, project, classes and test-classes paths");
@@ -114,6 +120,7 @@ public final class WorkbenchDistValidator {
                 boolean[] code = new JavascriptCode(javascript).positions();
                 collectJavascript(JS_IMPORT, javascript, code, key, files, pending);
                 collectJavascript(JS_URL, javascript, code, key, files, pending);
+                collectVitePreloads(javascript, code, key, files, pending);
                 validateJavascriptReferences(javascript, code, key, files, pending);
             } else if (key.endsWith(".css")) {
                 collectCss(utf8(bytes), key, files, pending);
@@ -131,6 +138,38 @@ public final class WorkbenchDistValidator {
     private static void collectJavascript(Pattern pattern, String text, boolean[] code, String owner, Map<String, byte[]> files, ArrayDeque<String> pending) {
         var references = pattern.matcher(text);
         while (findCode(references, code)) reference(references.group(2), owner, files, pending, false);
+    }
+
+    /** Vite places lazy-chunk styles alongside its JS dependencies in a root-relative dependency table. */
+    private static void collectVitePreloads(String javascript, boolean[] code, String owner, Map<String, byte[]> files, ArrayDeque<String> pending) {
+        var table = VITE_PRELOAD_TABLE.matcher(javascript);
+        var paths = new ArrayList<String>();
+        if (findCode(table, code)) {
+            for (String entry : table.group(1).split(",", -1)) {
+                var literal = LITERAL.matcher(entry);
+                if (!literal.matches()) throw invalid("Vite preload dependencies must use literal paths");
+                String path = literal.group(2);
+                if (!HASHED_JS.matcher(path).matches() && !HASHED_CSS.matcher(path).matches())
+                    throw invalid("Vite preload dependencies must be hashed JavaScript or CSS paths");
+                paths.add(path);
+                if (paths.size() > MAX_FILES) throw invalid("Vite preload table exceeds file bounds");
+            }
+            if (findCode(table, code)) throw invalid("Only one Vite preload table per module is supported");
+        }
+        var calls = VITE_PRELOAD_CALL.matcher(javascript);
+        Set<Integer> preloaded = new HashSet<>();
+        while (findCode(calls, code)) {
+            var argument = VITE_PRELOAD_ARGUMENT.matcher(javascript).region(calls.end(), javascript.length());
+            if (!argument.lookingAt() || paths.isEmpty()) throw invalid("Vite preloads must index the local table with constants");
+            if (argument.group(1).isEmpty()) continue;
+            for (String literal : argument.group(1).split(",")) {
+                if (literal.length() > 4) throw invalid("Invalid Vite preload index");
+                int index = Integer.parseInt(literal);
+                if (index >= paths.size()) throw invalid("Invalid Vite preload index");
+                if (preloaded.add(index)) reference("/" + paths.get(index), owner, files, pending, false);
+            }
+        }
+        if (preloaded.size() != paths.size()) throw invalid("Every Vite preload path must be referenced");
     }
 
     private static boolean findCode(java.util.regex.Matcher matcher, boolean[] code) {

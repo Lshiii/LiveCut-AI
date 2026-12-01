@@ -69,6 +69,34 @@ class WorkbenchDistValidatorTests {
     @Test void rejectsMissingReferencedChunks() throws Exception {
         Path dist = distribution(); write(dist, "assets/index-12345678.js", Files.readString(dist.resolve("assets/index-12345678.js")) + "import('./missing-abcdefgh.js');"); rejected(dist, root.resolve("output"), project());
     }
+    private static void writeVitePreloads(Path dist, String entries, String call) throws Exception {
+        String key = "assets/index-12345678.js";
+        String worker = Files.readString(dist.resolve(key));
+        write(dist, key, "const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=[" + entries + "])))=>i.map(i=>d[i]);"
+                + worker + call);
+    }
+    @Test void acceptsStylesReferencedByReachableViteLazyChunks() throws Exception {
+        Path dist = distribution();
+        writeVitePreloads(dist, "\"assets/tool-abcdefgh.js\",\"assets/tool-abcdefgh.css\"", "preload(()=>import('./tool-abcdefgh.js'),__vite__mapDeps([0,1]));");
+        write(dist, "assets/tool-abcdefgh.js", "export default 1;");
+        write(dist, "assets/tool-abcdefgh.css", "@font-face{src:url('/assets/tool-abcdefgh.woff2')}");
+        write(dist, "assets/tool-abcdefgh.woff2", "font fixture");
+        assertEquals(8, validate(dist, root.resolve("output"), project()));
+    }
+    @Test void rejectsInvalidMissingAndUnreferencedViteLazyPreloads() throws Exception {
+        Path project = project();
+        for (String entry : new String[]{"assets/missing-abcdefgh.css", "https://invalid.example/tool-abcdefgh.css", "assets/../tool-abcdefgh.css"}) {
+            Path dist = distribution();
+            writeVitePreloads(dist, "\"" + entry + "\"", "__vite__mapDeps([0]);");
+            rejected(dist, root.resolve("output"), project);
+        }
+        for (String call : new String[]{"__vite__mapDeps([1]);", "__vite__mapDeps(indices);", "const example = '__vite__mapDeps([0])';"}) {
+            Path dist = distribution();
+            write(dist, "assets/tool-abcdefgh.css", "body{color:#222}");
+            writeVitePreloads(dist, "\"assets/tool-abcdefgh.css\"", call);
+            rejected(dist, root.resolve("output"), project);
+        }
+    }
     @Test void rejectsExternalHtmlModuleWorkerAndCssResources() throws Exception {
         Path project = project();
         String[] files = {"index.html", "assets/index-12345678.js", "assets/index-12345678.js", "assets/index-12345678.css"};
