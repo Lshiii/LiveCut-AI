@@ -90,7 +90,7 @@ def test_silent_srt_preparation_protocol_wakeup(stage):
     assert validate_wakeup(encoded(value), key=value["job_id"].encode()) == value
 
 
-@pytest.mark.parametrize("protocol", [11, 14, 15])
+@pytest.mark.parametrize("protocol", [11, 14, 15, 16])
 def test_visual_rough_cut_protocol_wakeup(protocol):
     value = event(stage_type="VISUAL_ROUGH_CUT", required_worker_protocol=protocol)
     assert validate_wakeup(encoded(value), key=value["job_id"].encode()) == value
@@ -101,7 +101,7 @@ def test_visual_rough_cut_protocol_wakeup(protocol):
     {"stage_id": "not-a-uuid"}, {"event_id": str(uuid4()).upper()},
     {"required_worker_protocol": True}, {"required_worker_protocol": 12},
     {"required_worker_protocol": 13, "stage_type": "TIMELINE"},
-    {"required_worker_protocol": 14}, {"required_worker_protocol": 15},
+    {"required_worker_protocol": 14}, {"required_worker_protocol": 15}, {"required_worker_protocol": 16},
     {"reason": "CANCEL"}, {"stage_type": "UNKNOWN"}, {"stage_type": []},
     {"occurred_at": "2026-11-12T00:00:00+08:00"},
     {"occurred_at": "2026-11-12 00:00:00Z"}, {"occurred_at": "2026-02-31T00:00:00Z"},

@@ -18,6 +18,7 @@ public final class ClipVisualReview {
     public static final int LEGACY_PROTOCOL=11;
     public static final int GUIDANCE_PROTOCOL=14;
     public static final int COMPARISON_PROTOCOL=15;
+    public static final int EVIDENCE_PROTOCOL=16;
     public static final String OPERATION_PREFIX="clip-vision-";
     static final String PROMPT="rough-cut-visual-v1", FIELD="visual_review", COMPARISON_FIELD="visual_comparison";
     static final String FRAME_KIND="clip_visual_frame";
@@ -26,7 +27,11 @@ public final class ClipVisualReview {
     private ClipVisualReview() {}
 
     public static boolean supportsProtocol(int protocol) {
-        return protocol==LEGACY_PROTOCOL || protocol==GUIDANCE_PROTOCOL || protocol==COMPARISON_PROTOCOL;
+        return protocol==LEGACY_PROTOCOL || protocol==GUIDANCE_PROTOCOL || supportsComparison(protocol);
+    }
+
+    static boolean supportsComparison(int protocol) {
+        return protocol==COMPARISON_PROTOCOL || protocol==EVIDENCE_PROTOCOL;
     }
 
     static void validate(JsonNode plan,Map<String,Object> owner,long duration,boolean initial) {

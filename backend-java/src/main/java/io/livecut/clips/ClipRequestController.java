@@ -40,6 +40,10 @@ public class ClipRequestController {
     public java.util.Map<String,Object> visualRoughCutComparisonCapability(){
         return java.util.Map.of("visual_rough_cut_comparison_supported",requests.visualRoughCutConfigured(),"worker_protocol",ClipVisualReview.COMPARISON_PROTOCOL);
     }
+    @GetMapping("/api/clip-capabilities/visual-rough-cut-evidence")
+    public java.util.Map<String,Object> visualRoughCutEvidenceCapability(){
+        return java.util.Map.of("visual_rough_cut_evidence_supported",requests.visualRoughCutConfigured(),"worker_protocol",ClipVisualReview.EVIDENCE_PROTOCOL);
+    }
 
     @GetMapping("/api/clip-requests/{id}/visual-frames/{frameId}")
     public ResponseEntity<byte[]> visualFrame(@PathVariable String id,@PathVariable String frameId){

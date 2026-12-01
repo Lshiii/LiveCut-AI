@@ -38,7 +38,7 @@ function markImageFailed(id: string) {
           <h5 v-if="comparison">{{ group.label }} <small v-if="comparison.selected === group.key">优先核对结果</small></h5>
           <small v-if="comparison" :data-verdict="group.observation.status">{{ labels[group.observation.status] }}</small>
           <p>{{ group.observation.summary }}</p>
-          <small>原片 {{ topicTime(group.observation.candidate.start_ms) }} → {{ topicTime(group.observation.candidate.end_ms) }}</small>
+          <small>原片核验区间 {{ topicTime(group.observation.candidate.start_ms) }} → {{ topicTime(group.observation.candidate.end_ms) }}</small>
           <ul v-if="group.observation.frames.length" class="intent-visual-frames">
             <li v-for="frame in group.observation.frames" :key="frame.frame_id">
               <button type="button" class="text-button" :disabled="!active"
@@ -52,7 +52,7 @@ function markImageFailed(id: string) {
           </ul>
         </div>
       </div>
-      <small v-if="frameCount">本次视觉核验使用了 {{ frameCount }} 张原片截图，集中在一次模型请求中。点击截图可回看原片。</small>
+      <small v-if="frameCount">本次视觉核验使用了 {{ frameCount }} 张原片截图，集中在一次模型请求中。点击截图可定位原片。成片保留区间以剪辑方案为准。</small>
     </template>
   </section>
 </template>

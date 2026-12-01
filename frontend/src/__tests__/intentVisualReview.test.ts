@@ -24,7 +24,9 @@ test('the original visual review links verified frame ids to their actual source
     await render(report, true)
     assert.match(hostText(root), /初稿 · 抽样证据不足/)
     assert.match(hostText(root), /核验问题 · 流程图中有两个分支吗？/)
+    assert.match(hostText(root), /原片核验区间 00:01.000 → 00:02.500/)
     assert.match(hostText(root), /本次视觉核验使用了 4 张原片截图/)
+    assert.match(hostText(root), /成片保留区间以剪辑方案为准/)
     assert.deepEqual(nodes().filter(node => node.type === 'img').map(node => node.props.src),
       frames.map(frame => `/api/clip-requests/${requestId}/visual-frames/${frame.frame_id}`))
     const image = nodes().find(node => node.type === 'img')!
@@ -65,7 +67,7 @@ test('comparison shows two initial evidence groups and scrubs to the actual fram
     assert.match(hostText(root), /初稿 · 两个候选对照/)
     assert.match(hostText(root), /首选候选.*抽样画面与核验问题不符.*备选候选.*优先核对结果.*画面问题有截图支持/s)
     assert.match(hostText(root), /本次视觉核验使用了 4 张原片截图，集中在一次模型请求中/)
-    assert.match(hostText(root), /原片 00:01.000 → 00:02.400.*原片 00:03.000 → 00:04.500/s)
+    assert.match(hostText(root), /原片核验区间 00:01.000 → 00:02.400.*原片核验区间 00:03.000 → 00:04.500/s)
     assert.deepEqual(nodes.filter(node => node.type === 'img').map(node => node.props.src),
       [1, 2, 3, 4].map(id => `/api/clip-requests/${requestId}/visual-frames/f000${id}`))
     nodes.find(node => node.props['aria-label'] === '回看画面 00:01.250')!.props.onClick()

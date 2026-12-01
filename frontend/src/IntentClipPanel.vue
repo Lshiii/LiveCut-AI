@@ -1254,7 +1254,7 @@ onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose()
                 <input v-model="visualRoughCut" type="checkbox" aria-label="按需核验画面"
                   :aria-describedby="`intent-visual-rough-cut-help-${jobId} intent-visual-readiness-${jobId}`" :disabled="pending || manualReviewProtected">
                 <span><strong>按需核验画面</strong><small :id="`intent-visual-rough-cut-help-${jobId}`">
-                  Agent 先用转写和章节定位候选，按需在本地采样。需要画面时，最多用 1 次视觉模型请求核验 2 个候选，单个不超过 15 秒，合计最多发送 4 张截图。开启后模型请求上限至少为 3 次。
+                  Agent 先用转写和章节定位剪辑内容，需要画面证据时在本地取帧。最多用 1 次视觉模型请求核验 2 个原片区间，每段不超过 15 秒，合计最多发送 4 张截图。成片方案会另外列出实际保留的内容。开启后模型请求上限至少为 3 次。
                 </small><small :id="`intent-visual-readiness-${jobId}`" role="status">{{ visualReadinessCopy[visualReadiness] }}</small></span>
               </label>
             </div>

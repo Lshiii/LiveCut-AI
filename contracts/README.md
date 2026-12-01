@@ -64,9 +64,9 @@
 
 整片粗剪显式创建时携带 `output_policy: "whole_video_rough_cut_v1"`，需要至少 2 次文本预算。该模式在请求快照回显，参与幂等判定和 Worker 协议 10 的阶段身份，私有 claim 携带与转写原句边界核对过的 `topic_hints`。方案使用 `rough-cut-clips-v1`，唯一目标为 `montage`，输出一条。两个整片粗剪版本允许 `constraints.max_duration_ms`，初始自动区间的毫秒总和须小于等于上限。 [整片粗剪](../docs/37-按需求检索与剪辑方案.md#整片粗剪)
 
-按需视觉核对显式使用 `output_policy: "whole_video_visual_rough_cut_v1"`，最少三次模型额度。私有 claim 在同一组 `topic_hints` 之外冻结 `visual_model_id`。专用阶段 `VISUAL_ROUGH_CUT` 使用 Worker 协议 15，已存在的协议 11 和 14 任务沿用原行为。该阶段同时占用文本和 FFmpeg 容量。一个请求最多预留一次 `clip-vision-<sha256>` 操作，和其他文本调用共用预算。自动方案使用 `rough-cut-visual-v1`，并填入 `provenance.visual_review`。
+按需视觉核对显式使用 `output_policy: "whole_video_visual_rough_cut_v1"`，最少三次模型额度。私有 claim 在同一组 `topic_hints` 之外冻结 `visual_model_id`。专用阶段 `VISUAL_ROUGH_CUT` 使用 Worker 协议 16，已存在的协议 11、14 和 15 任务沿用原行为。该阶段同时占用文本和 FFmpeg 容量。一个请求最多预留一次 `clip-vision-<sha256>` 操作，和其他文本调用共用预算。自动方案使用 `rough-cut-visual-v1`，并填入 `provenance.visual_review`。
 
-协议 15 对照两个候选时还填入 `provenance.visual_comparison`。首选和备选对应同一个问题，各有独立、互不重叠的源区间。两组有证据时，各有两帧，并依次使用 `f0001` 至 `f0004`。两组均不可用时没有帧。`visual_review` 必须与 `selected` 指向的观察结果相同。Java 核对原句边界、最多 15 秒的各组源区间、帧的有理数源时间及其 JPEG 文件。只有存在同阶段成功的视觉调用记录才能发布截图。截图从 `GET /api/clip-requests/{id}/visual-frames/{frameId}` 获取，后续人工修订保留自动稿的原始核对证据。
+协议 15 和 16 对照两个候选时还填入 `provenance.visual_comparison`。首选和备选对应同一个问题，各有独立、互不重叠的源区间。两组有证据时，各有两帧，并依次使用 `f0001` 至 `f0004`。两组均不可用时没有帧。`visual_review` 必须与 `selected` 指向的观察结果相同。协议 16 中为完整讲解补充画面证据时，`visual_review.candidate` 保留实际采样区间，成片仍使用原先核定的保留区间。Java 核对原句边界、最多 15 秒的各组源区间、帧的有理数源时间及其 JPEG 文件。只有存在同阶段成功的视觉调用记录才能发布截图。截图从 `GET /api/clip-requests/{id}/visual-frames/{frameId}` 获取，后续人工修订保留自动稿的原始核对证据。
 
 新纯文本问答可显式提交 `qa_policy=coverage_v1`，绑定 Worker 协议 6 和 `video-agent-coverage-v1`。公开结果保持 1.0 正文/引用/工具轨迹形状，内部覆盖检查不加入公共矩阵；旧没有策略的提交仍使用 `video-agent-v1`。Java/Python/前端按冻结 owner 策略核对 prompt，不能只凭结果自报版本放行；新旧请求指纹和缓存隔离。
 

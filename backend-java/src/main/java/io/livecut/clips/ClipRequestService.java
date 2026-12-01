@@ -260,7 +260,7 @@ public class ClipRequestService {
         var manifest=artifacts.verifyClipPlanManifest(key,hash,identity);var plan=manifest.artifacts().stream().filter(a->a.kind().equals("clip_plan")).findFirst().orElseThrow();
         var checked=validate(artifacts.readJsonArtifact(plan,identity),owner,true);
         if(checked.path("provenance").has(ClipVisualReview.COMPARISON_FIELD)
-                &&stage.requiredWorkerProtocol()!=ClipVisualReview.COMPARISON_PROTOCOL)
+                &&!ClipVisualReview.supportsComparison(stage.requiredWorkerProtocol()))
             throw ClipPlanValidator.bad("Visual comparison requires its frozen worker protocol");
         if(ClipIndependentReview.hasVerdict(checked)&&!Boolean.TRUE.equals(jdbc.queryForObject(
                 "SELECT EXISTS(SELECT 1 FROM model_call WHERE stage_id=? AND model_id=? AND kind='TEXT' AND status='SUCCEEDED' AND response_key IS NOT NULL AND response_hash IS NOT NULL)",
