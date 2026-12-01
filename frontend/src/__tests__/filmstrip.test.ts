@@ -36,18 +36,25 @@ test('the strip paints both ends and the middle early, with one read per distinc
   assert.deepEqual(filmstripReadOrder([]), [])
 })
 
-test('an unavailable or out-of-range frame leaves only its own slot empty', async t => {
+test('the initial frame decodes without seeking and later frame misses stay isolated', async t => {
   let mediaTime = 0
   const decoder = Object.assign(new EventTarget(), {
-    videoWidth: 864, videoHeight: 1920, duration: 7, readyState: 2, seeking: false, error: null,
+    videoWidth: 864, videoHeight: 1920, duration: 7, readyState: 1, seeking: false, error: null,
     removeAttribute: t.mock.fn(),
     load: t.mock.fn(),
   })
   Object.defineProperties(decoder, {
     src: { set() { queueMicrotask(() => decoder.dispatchEvent(new Event('loadedmetadata'))) } },
+    preload: { set(value: string) {
+      if (value === 'auto') queueMicrotask(() => {
+        decoder.readyState = 2
+        decoder.dispatchEvent(new Event('loadeddata'))
+      })
+    } },
     currentTime: {
       get() { return mediaTime },
       set(time: number) {
+        assert.notEqual(time, 0, 'seeking to the initial position does not decode the first frame')
         mediaTime = time
         if (time !== 2) queueMicrotask(() => decoder.dispatchEvent(new Event('seeked')))
       },
@@ -66,8 +73,10 @@ test('an unavailable or out-of-range frame leaves only its own slot empty', asyn
   })
 
   const publish = t.mock.fn()
-  await readFilmstrip('/test-filmstrip.mp4', [1000, 9000, 2000, 3000], new AbortController().signal, publish)
-  assert.deepEqual(publish.mock.calls.map(call => call.arguments), [[1000, 'thumbnail-1'], [3000, 'thumbnail-3']])
+  await readFilmstrip('/test-filmstrip.mp4', [0, 1000, 9000, 2000, 3000], new AbortController().signal, publish)
+  assert.deepEqual(publish.mock.calls.map(call => call.arguments), [
+    [0, 'thumbnail-0'], [1000, 'thumbnail-1'], [3000, 'thumbnail-3'],
+  ])
   assert.equal(cachedFilmstripFrame('/test-filmstrip.mp4', 2000), undefined)
   assert.equal(cachedFilmstripFrame('/other.mp4', 3000), undefined)
   assert.equal(cachedFilmstripFrame('/test-filmstrip.mp4', 3000), 'thumbnail-3')

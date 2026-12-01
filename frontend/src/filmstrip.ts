@@ -96,7 +96,12 @@ export async function readFilmstrip(url: string, times: readonly number[], signa
       const frameReady = () => !decoder.seeking && decoder.readyState >= 2
       if (decoder.currentTime !== seconds || !frameReady()) {
         try {
-          await waitFor(decoder, 'seeked', () => { decoder.currentTime = seconds }, frameReady)
+          if (decoder.currentTime === seconds && !decoder.seeking) {
+            // At the initial position no seek is needed. Ask for the frame and wait for media data.
+            await waitFor(decoder, 'loadeddata', () => { decoder.preload = 'auto' }, frameReady)
+          } else {
+            await waitFor(decoder, 'seeked', () => { decoder.currentTime = seconds }, frameReady)
+          }
         } catch {
           // One unavailable frame should not leave the rest blank. Stop on a stuck decoder.
           if (signal.aborted || decoder.error || ++consecutiveMisses >= 2) return

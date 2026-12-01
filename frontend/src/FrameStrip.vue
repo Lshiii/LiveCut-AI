@@ -57,8 +57,8 @@ onBeforeUnmount(() => { resize?.disconnect(); observer?.disconnect(); document.r
   </div>
 </template>
 <style scoped>
-.frame-strip { display:flex; overflow:hidden; width:100%; height:100%; pointer-events:none; background:#26343a; }
-.frame-strip span { flex:1 1 0; min-width:0; background:repeating-linear-gradient(135deg,transparent 0 6px,#ffffff0b 6px 7px); }
-.frame-strip span + span { border-left:1px solid #10141780; }
+.frame-strip { display:flex; overflow:hidden; width:100%; height:100%; pointer-events:none; background:repeating-linear-gradient(135deg,transparent 0 6px,#ffffff0b 6px 7px), #26343a; }
+.frame-strip span { flex:1 1 0; min-width:0; }
 .frame-strip img { display:block; width:100%; height:100%; object-fit:cover; }
+.frame-strip span + span img { box-shadow:-1px 0 #10141780; }
 </style>
