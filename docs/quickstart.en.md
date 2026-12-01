@@ -1,10 +1,34 @@
-# Edit your own video on Windows
+# Edit your own video
 
 Analyze a local MP4 with spoken audio and export your first cut. The full workbench uses Simplified Chinese. The clip steps show the original labels with English translations.
 
 You need a DashScope API key for file transcription and the default text model. The worker sends extracted audio and text inputs to the configured services. For a quick trial with a synthetic lesson, use either demo. [Browser demo](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [Key-free Docker demo](../README.en.md#run-with-docker)
 
-## Prepare a local workbench
+## Start with Docker
+
+Install Git and Docker with Compose and a Linux container engine. The first build downloads images and dependencies.
+
+```sh
+git clone https://github.com/Lshiii/LiveCut-AI.git
+cd LiveCut-AI
+cp infra/.env.workbench.example .env.workbench
+```
+
+Edit `.env.workbench`. Enter your `DASHSCOPE_API_KEY` and use separate generated secrets for the application database password, the database administrator password, and the worker key. The default text model also uses DashScope. The template includes optional settings for a separate text or vision provider. [Environment variables](../infra/.env.workbench.example)
+
+```sh
+docker compose --env-file .env.workbench -f infra/compose.workbench.yml up --build --wait
+```
+
+Open the workbench and follow the first-export steps below. If port 18181 is busy, set `LIVECUT_WORKBENCH_PORT` in `.env.workbench`. The Docker setup supports clip analysis, optional vision, MP4 exports, and separate caption files. For local OCR and Chinese subtitle burn-in, use the native setup below. [Open the workbench](http://127.0.0.1:18181/) · [Export your first clip](#export-your-first-clip)
+
+Use `docker compose --env-file .env.workbench -f infra/compose.workbench.yml logs -f` to see startup or job logs. This command stops the stack and leaves your videos, jobs, and exports in Docker volumes.
+
+```sh
+docker compose --env-file .env.workbench -f infra/compose.workbench.yml down
+```
+
+## Native development setup on Windows
 
 Install Git, PowerShell 7, Docker Desktop with Linux containers, JDK 21, Node.js 24.12 or later, uv, and FFmpeg with ffprobe and the `libx264` encoder. Put the command-line tools on PATH. uv prepares Python 3.11 for the worker.
 
@@ -46,7 +70,7 @@ docker compose --env-file .env.compose -f infra/compose.yml up -d mysql
 docker compose --env-file .env.compose -f infra/compose.yml ps mysql
 ```
 
-## Start Java, the worker and the web page
+### Start Java, the worker and the web page
 
 Run each block in a separate PowerShell terminal opened at the repository root. Start the Java API first and wait for its health status to show `UP`. The API applies database migrations on the first start. [API health](http://127.0.0.1:8080/actuator/health)
 
@@ -77,17 +101,17 @@ npm.cmd --prefix frontend run dev
 
 The initial analysis defaults to one ASR submission and a limit of 24 text requests. Finding clips reuses the transcript and has its own text request limit. Retries and format repairs count toward the limits, and providers can charge for usage.
 
-To analyze on-screen text later, restart the worker with `.\scripts\worker.ps1` to install the OCR dependencies. Choose **本地 OCR · 识别画面文字** (local OCR) when creating an analysis.
+In the native Windows setup, you can install local OCR by restarting the worker with `.\scripts\worker.ps1`. Choose **本地 OCR · 识别画面文字** (local OCR) when creating an analysis.
 
 ## Troubleshoot
 
 | If you see | Check |
 | --- | --- |
-| **服务未连接** (service disconnected) | Check the database health, Java terminal and API health. The frontend expects the API on port `8080` and serves the workbench on `5173`. |
-| **暂无执行器** (no worker) or **缺少配置** (missing configuration) | Check terminal 2. Set the DashScope key in that terminal and restart the worker after configuration changes. **检测到配置** (configuration found) describes local settings. The actual analysis connects to the provider. |
+| **服务未连接** (service disconnected) | Check the Docker stack logs. For native development, check the database health and the Java terminal. The native frontend uses port `5173` and the API uses `8080`. |
+| **暂无执行器** (no worker) or **缺少配置** (missing configuration) | Check the worker logs and the DashScope key. In Docker, update `.env.workbench` and run the startup command again. In native development, set the key in the worker terminal and restart it. **检测到配置** (configuration found) checks local settings. The actual analysis connects to the provider. |
 | A text phase fails after transcription | Open **任务详情** (task details) for the failure. If **复用转写重新分析** (reanalyze with the existing transcript) is available, use it to retry text analysis with a new budget and reuse the saved transcript. |
 | Export is unavailable | Tick a candidate, save the plan and confirm the selected candidates. Leave the worker running to render the export. |
 
-Press Ctrl+C in each service terminal to stop the workbench and worker. Stop the MySQL container with `docker compose --env-file .env.compose -f infra/compose.yml stop mysql`.
+For native development, press Ctrl+C in each service terminal. Stop the development MySQL container with `docker compose --env-file .env.compose -f infra/compose.yml stop mysql`.
 
 [Illustrated guide in Chinese](../README.md#图文使用指南) · [Other text provider settings](38-文本请求自动恢复.md) · [Link import setup](81-视频链接导入.md)

@@ -14,7 +14,7 @@
 | --- | --- |
 | 剪一条已有的 MP4 | 在浏览器里标记区间或按字幕选段，直接导出 MP4、字幕或 OTIO。 [剪自己的视频](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN) |
 | 看完整的复核与导出流程 | 用 Docker 打开示例工作台，复核预置的候选并生成独立 MP4。 [启动 Docker 演示](#用-docker-启动) |
-| 用一句话粗剪长视频 | 配置模型后上传 MP4 或粘贴公开链接，用「整片粗剪」生成一条可回看、可调整的样片方案。 [配置完整工作台](#本地启动) · [整片粗剪](docs/37-按需求检索与剪辑方案.md#整片粗剪) |
+| 用一句话粗剪自己的长视频 | 配置模型后用 Docker 启动工作台，上传 MP4，再用「整片粗剪」生成一条可回看、可调整的样片方案。 [启动完整工作台](#用-docker-处理自己的视频) · [整片粗剪](docs/37-按需求检索与剪辑方案.md#整片粗剪) |
 
 | 你想做的事 | 工作台怎么帮你 |
 | --- | --- |
@@ -177,6 +177,30 @@ uv run --frozen --no-sync python scripts/demo-workbench.py --jar $jar
 在同一 gzip 测试服务器上，用全新 Chromium 上下文只打开素材首页，浏览器记录的首屏 JS 与 CSS 响应体由 **323,753 B 降至 93,630 B**。工作台在首次进入某个编辑工具时下载对应资源，回到同一任务已打开的标签时可继续编辑草稿。
 
 ## 本地启动
+
+### 用 Docker 处理自己的视频
+
+准备 Git、带 Compose 的 Docker（Linux 容器模式）和可用的 DashScope API Key。首次构建会拉取镜像和依赖。
+
+```sh
+git clone https://github.com/Lshiii/LiveCut-AI.git
+cd LiveCut-AI
+cp infra/.env.workbench.example .env.workbench
+```
+
+编辑仓库根目录下的 `.env.workbench`，填写 `DASHSCOPE_API_KEY`，并分别生成数据库应用密码、数据库管理员密码和 Worker 口令。默认文本模型复用 DashScope Key，也可以在同一文件里配置单独的文本或视觉服务。 [环境变量示例](infra/.env.workbench.example)
+
+```sh
+docker compose --env-file .env.workbench -f infra/compose.workbench.yml up --build --wait
+```
+
+启动后打开工作台，上传 MP4 或从公开链接导入，再依次创建分析、查找片段、确认并导出。默认端口是 18181，占用时可在 `.env.workbench` 修改 `LIVECUT_WORKBENCH_PORT`。这套容器包含转写、文本与视觉核验、MP4 和字幕文件导出。需要本地 OCR 或烧录中文字幕时，可使用后面的原生开发环境。 [打开工作台](http://127.0.0.1:18181/) · [第一次分析与导出](#图文使用指南)
+
+用 `docker compose --env-file .env.workbench -f infra/compose.workbench.yml logs -f` 查看日志。用下方命令停止服务时，Docker 卷会保留素材、任务和成片。下次在同一个仓库目录执行启动命令即可接着使用。
+
+```sh
+docker compose --env-file .env.workbench -f infra/compose.workbench.yml down
+```
 
 ### Windows 桌面快捷方式
 

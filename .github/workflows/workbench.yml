@@ -7,10 +7,13 @@ on:
       - 'frontend/**'
       - 'contracts/**'
       - 'infra/compose.demo.yml'
+      - 'infra/compose.workbench.yml'
+      - 'infra/.env.workbench.example'
       - 'infra/docker-demo.Dockerfile*'
       - 'scripts/package-workbench.ps1'
       - 'scripts/run-workbench.ps1'
       - 'scripts/demo-workbench.py'
+      - 'scripts/tests/compose-workbench-smoke.py'
       - 'worker-python/src/**'
       - 'pyproject.toml'
       - 'uv.lock'
@@ -21,10 +24,13 @@ on:
       - 'frontend/**'
       - 'contracts/**'
       - 'infra/compose.demo.yml'
+      - 'infra/compose.workbench.yml'
+      - 'infra/.env.workbench.example'
       - 'infra/docker-demo.Dockerfile*'
       - 'scripts/package-workbench.ps1'
       - 'scripts/run-workbench.ps1'
       - 'scripts/demo-workbench.py'
+      - 'scripts/tests/compose-workbench-smoke.py'
       - 'worker-python/src/**'
       - 'pyproject.toml'
       - 'uv.lock'
@@ -78,6 +84,36 @@ jobs:
       - name: Remove the demo stack
         if: always()
         run: docker compose down
+  compose-workbench:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      COMPOSE_FILE: infra/compose.workbench.yml
+      COMPOSE_PROJECT_NAME: livecut-workbench-ci
+      LIVECUT_WORKBENCH_PORT: '18181'
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Prepare isolated synthetic credentials
+        run: |
+          cat > "$RUNNER_TEMP/livecut-workbench-ci.env" <<'ENV'
+          LIVECUT_DB_PASSWORD=livecut-ci-workbench-db
+          LIVECUT_DB_ROOT_PASSWORD=livecut-ci-workbench-root
+          LIVECUT_WORKER_API_KEY=livecut-ci-workbench-worker-only
+          DASHSCOPE_API_KEY=livecut-ci-placeholder-never-dispatched
+          ENV
+      - name: Install FFmpeg
+        run: bash .github/scripts/install-ffmpeg.sh
+      - name: Verify the real-video workbench and persistence without provider calls
+        run: |
+          python3 scripts/tests/compose-workbench-smoke.py --env-file "$RUNNER_TEMP/livecut-workbench-ci.env"
+      - name: Inspect workbench on failure
+        if: failure()
+        run: |
+          docker compose --env-file "$RUNNER_TEMP/livecut-workbench-ci.env" ps -a
+          docker compose --env-file "$RUNNER_TEMP/livecut-workbench-ci.env" logs --no-color
+      - name: Remove the disposable CI workbench
+        if: always()
+        run: docker compose --env-file "$RUNNER_TEMP/livecut-workbench-ci.env" down --volumes
   package:
     runs-on: ubuntu-24.04
     timeout-minutes: 12

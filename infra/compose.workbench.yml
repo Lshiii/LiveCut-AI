@@ -1,0 +1,171 @@
+name: livecut-workbench
+
+x-application: &application
+  image: livecut-ai-workbench:local
+  pull_policy: never
+  init: true
+  restart: unless-stopped
+  read_only: true
+  tmpfs:
+    - /tmp:mode=1777
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  volumes:
+    - workbench-data:/app/data
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+x-worker-environment: &worker-environment
+  LIVECUT_WORKER_API_KEY: ${LIVECUT_WORKER_API_KEY:?Set LIVECUT_WORKER_API_KEY in .env.workbench}
+  LIVECUT_STORAGE_ROOT: /app/data/storage
+
+x-model-ids: &model-ids
+  LIVECUT_TEXT_MODEL: ${LIVECUT_TEXT_MODEL:-qwen-plus}
+  LIVECUT_TEXT_FALLBACK_MODELS: ${LIVECUT_TEXT_FALLBACK_MODELS:-}
+  LIVECUT_AGENT_VISUAL_MODEL: ${LIVECUT_AGENT_VISUAL_MODEL:-}
+  LIVECUT_CLIP_REVIEW_MODEL: ${LIVECUT_CLIP_REVIEW_MODEL:-}
+
+x-worker-process: &worker-process
+  <<: *application
+  # The production WorkerClient requires loopback for HTTP. Keep each process
+  # in its own container with a separate environment while sharing the API namespace.
+  network_mode: service:workbench
+  depends_on:
+    workbench:
+      condition: service_healthy
+      restart: true
+  stop_signal: SIGINT
+  stop_grace_period: 25s
+
+services:
+  mysql:
+    image: mysql:8.4.13@sha256:76f0358884cb92d9a086d24e5671c38048d3fef40f2588703d73eb55392d6b69
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: livecut
+      MYSQL_USER: livecut
+      MYSQL_PASSWORD: ${LIVECUT_DB_PASSWORD:?Set LIVECUT_DB_PASSWORD in .env.workbench}
+      MYSQL_ROOT_PASSWORD: ${LIVECUT_DB_ROOT_PASSWORD:?Set LIVECUT_DB_ROOT_PASSWORD in .env.workbench}
+    networks: [database]
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          MYSQL_PWD="$$MYSQL_PASSWORD" mysql --protocol=TCP --host=127.0.0.1
+          --user="$$MYSQL_USER" "$$MYSQL_DATABASE" --execute="SELECT 1"
+      interval: 3s
+      timeout: 4s
+      start_period: 20s
+      retries: 50
+
+  workbench:
+    <<: *application
+    build:
+      context: ..
+      dockerfile: infra/docker-demo.Dockerfile
+      target: workbench
+    command: [java, -jar, /app/livecut-workbench.jar]
+    environment:
+      <<: [*worker-environment, *model-ids]
+      SERVER_ADDRESS: 0.0.0.0
+      LIVECUT_API_PORT: "8080"
+      LIVECUT_DB_URL: jdbc:mysql://mysql:3306/livecut?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+      LIVECUT_DB_USER: livecut
+      LIVECUT_DB_PASSWORD: ${LIVECUT_DB_PASSWORD:?Set LIVECUT_DB_PASSWORD in .env.workbench}
+      LIVECUT_DISPATCH_MODE: poll
+    depends_on:
+      mysql:
+        condition: service_healthy
+        restart: true
+    networks: [egress, database]
+    ports:
+      - "127.0.0.1:${LIVECUT_WORKBENCH_PORT:-18181}:8080"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          from urllib.request import build_opener, ProxyHandler;
+          response = build_opener(ProxyHandler({})).open('http://127.0.0.1:8080/actuator/health', timeout=2);
+          raise SystemExit(response.status != 200)
+      interval: 3s
+      timeout: 3s
+      start_period: 20s
+      retries: 50
+
+  worker:
+    <<: *worker-process
+    command:
+      - /app/.venv/bin/python
+      - -m
+      - livecut
+      - worker
+      - --java-url
+      - http://127.0.0.1:8080
+      - --dispatch-mode
+      - poll
+      - --worker-id
+      - workbench-worker
+      - --storage-root
+      - /app/data/storage
+      - --journal-dir
+      - /app/data/journals/workbench-worker
+    environment:
+      <<: [*worker-environment, *model-ids]
+      DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:?Set DASHSCOPE_API_KEY in .env.workbench for video transcription}
+      LIVECUT_ASR_BASE_URL: ${LIVECUT_ASR_BASE_URL:-}
+      LIVECUT_TEXT_API_STYLE: ${LIVECUT_TEXT_API_STYLE:-dashscope}
+      LIVECUT_TEXT_BASE_URL: ${LIVECUT_TEXT_BASE_URL:-}
+      LIVECUT_TEXT_API_KEY: ${LIVECUT_TEXT_API_KEY:-}
+      LIVECUT_TEXT_FALLBACKS_JSON: ${LIVECUT_TEXT_FALLBACKS_JSON:-[]}
+      LIVECUT_TEXT_FALLBACK_API_KEY: ${LIVECUT_TEXT_FALLBACK_API_KEY:-}
+      LIVECUT_AGENT_VISUAL_BASE_URL: ${LIVECUT_AGENT_VISUAL_BASE_URL:-}
+      LIVECUT_AGENT_VISUAL_API_KEY: ${LIVECUT_AGENT_VISUAL_API_KEY:-}
+      LIVECUT_CLIP_REVIEW_BASE_URL: ${LIVECUT_CLIP_REVIEW_BASE_URL:-}
+      LIVECUT_CLIP_REVIEW_API_STYLE: ${LIVECUT_CLIP_REVIEW_API_STYLE:-dashscope}
+      LIVECUT_CLIP_REVIEW_API_KEY: ${LIVECUT_CLIP_REVIEW_API_KEY:-}
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import json;
+          from urllib.request import build_opener, ProxyHandler;
+          response = build_opener(ProxyHandler({})).open('http://127.0.0.1:8080/api/executors', timeout=2);
+          raise SystemExit(not any(w['worker_id'] == 'workbench-worker' and w['status'] == 'ONLINE' for w in json.load(response)['workers']))
+      interval: 3s
+      timeout: 3s
+      start_period: 15s
+      retries: 20
+
+  source-import:
+    <<: *worker-process
+    command:
+      - /app/.venv/bin/python
+      - -m
+      - livecut.source_import
+      - --java-url
+      - http://127.0.0.1:8080
+      - --worker-id
+      - workbench-source-import
+      - --storage-root
+      - /app/data/storage
+      - --journal-dir
+      - /app/data/journals/workbench-source-import
+    environment: *worker-environment
+
+networks:
+  egress:
+  database:
+    internal: true
+
+volumes:
+  mysql-data:
+  workbench-data:

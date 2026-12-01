@@ -23,7 +23,7 @@ RUN --mount=type=cache,target=/root/.m2 \
 FROM eclipse-temurin:21-jre-jammy@sha256:a1f290685211bdddc1bae17d9de360807e6e2c21db84111d9420416786905e9c AS java-runtime
 FROM ghcr.io/astral-sh/uv:0.13.5@sha256:32a7bb39b496babbd997b0a39a4d66c126bdaf5661b302bf6f06abda8deca6ff AS uv
 
-FROM python:3.11-slim-bookworm@sha256:ef56ae98435cc40d8a27020b0b32a9941515acd5840f0fba34858bb34dd362d1
+FROM python:3.11-slim-bookworm@sha256:ef56ae98435cc40d8a27020b0b32a9941515acd5840f0fba34858bb34dd362d1 AS runtime
 RUN sed -i 's|^URIs: http://deb.debian.org/|URIs: https://deb.debian.org/|' /etc/apt/sources.list.d/debian.sources \
     && apt-get -o Acquire::Retries=2 -o Acquire::https::Timeout=20 update --error-on=any \
     && apt-get -o Acquire::Retries=2 -o Acquire::https::Timeout=20 install -y --no-install-recommends ffmpeg \
@@ -42,10 +42,17 @@ RUN --mount=type=cache,target=/root/.cache/uv UV_LINK_MODE=copy \
     uv sync --locked --no-dev --python /usr/local/bin/python3.11
 
 COPY contracts/*.schema.json ./contracts/
-COPY scripts/demo-workbench.py ./scripts/
 COPY --from=java-build /build/backend-java/target-workbench/livecut-backend-*.jar ./livecut-workbench.jar
-RUN mkdir -p /app/data && chown 10001:10001 /app/data
+RUN install -d -m 0700 -o 10001 -g 10001 /app/data /app/data/storage /app/data/journals
 ENV HOME=/tmp
-USER 10001:10001
 EXPOSE 8080
+
+FROM runtime AS workbench
+RUN --mount=type=cache,target=/root/.cache/uv UV_CACHE_DIR=/root/.cache/uv UV_LINK_MODE=copy \
+    uv sync --locked --no-dev --extra source-import --python /usr/local/bin/python3.11
+USER 10001:10001
+
+FROM runtime AS demo
+COPY scripts/demo-workbench.py ./scripts/
+USER 10001:10001
 ENTRYPOINT ["/app/.venv/bin/python", "scripts/demo-workbench.py", "--jar", "/app/livecut-workbench.jar", "--compose", "--no-browser"]

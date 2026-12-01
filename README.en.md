@@ -14,7 +14,7 @@ The demo uses a synthetic lesson and fixed candidates. The browser seeks to the 
 | --- | --- |
 | Cut an MP4 you already have | Mark ranges or select subtitle cues. Export MP4, SRT, or OTIO in your browser. [Open the local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) |
 | See the full review and export workflow | Open the workbench with a built-in sample and a ready-to-review plan. [Run the Docker demo](#run-with-docker) |
-| Use AI to find moments in your own video | Configure a model, then import a video. Describe the clip you want or start from a cited answer. [Set up the full workbench](docs/quickstart.en.md) |
+| Use AI to find moments in your own video | Configure a model and start the full workbench with Docker Compose. Upload an MP4, then describe the clip you want or start from a cited answer. [Set up the full workbench](docs/quickstart.en.md) |
 
 ## What you can do
 
@@ -109,7 +109,7 @@ The demo opens on your local machine and uses no model API keys.
 
 ### Use your own video
 
-The English quickstart walks through local setup, MP4 upload, analysis, and your first export. It lists the exact Simplified Chinese labels used in the workbench. [Open the English quickstart](docs/quickstart.en.md)
+The English quickstart covers Docker setup, MP4 upload, analysis, and your first export. It lists the exact Simplified Chinese labels used in the workbench. [Open the English quickstart](docs/quickstart.en.md)
 
 Analysis uses a speech-to-text provider and a configured text model. Vision and OCR are optional. Public single-video link import supports YouTube, Bilibili, and Douyin. Availability depends on the platform and network. [Import details and verification](docs/81-视频链接导入.md)
 
