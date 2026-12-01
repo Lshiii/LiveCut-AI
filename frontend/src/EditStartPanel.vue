@@ -1,14 +1,18 @@
 <script setup lang="ts">
 defineProps<{ disabled: boolean }>()
-const emit = defineEmits<{ describe: []; range: []; resume: [] }>()
+const emit = defineEmits<{ roughCut: []; describe: []; range: []; resume: [] }>()
 </script>
 
 <template>
   <section class="edit-start" aria-label="开始剪辑">
     <header><h2>开始剪辑</h2><button class="text-button" :disabled="disabled" @click="emit('resume')">继续剪辑 →</button></header>
+    <button class="edit-path edit-path-primary" :disabled="disabled" @click="emit('roughCut')">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4zM8 6v12m8-12v12m-5-8 3 2-3 2z"/></svg>
+      <span><strong>生成一条粗剪</strong><small>描述要保留的内容，按原片顺序拼成一条</small></span><i aria-hidden="true">›</i>
+    </button>
     <button class="edit-path" :disabled="disabled" @click="emit('describe')">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4zM8 9h8m-8 3h5"/></svg>
-      <span><strong>描述需求找片段</strong><small>写下想保留的内容，让 AI 找候选</small></span><i aria-hidden="true">›</i>
+      <span><strong>按需求找片段</strong><small>查找具体内容，核对独立的候选片段</small></span><i aria-hidden="true">›</i>
     </button>
     <button class="edit-path" :disabled="disabled" @click="emit('range')">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H4v16h4m8-16h4v16h-4M8 9h8m-8 5h5"/></svg>
@@ -23,6 +27,7 @@ header { display:flex; align-items:center; justify-content:space-between; gap:8p
 h2 { font-size:16px; font-weight:650; }
 .edit-path { display:flex; align-items:center; gap:10px; width:100%; min-height:61px; padding:9px 11px; text-align:left; border:1px solid var(--workspace-border); border-radius:7px; background:var(--studio-raised); color:var(--workspace-text); }
 .edit-path + .edit-path { margin-top:7px; }
+.edit-path-primary { border-color:var(--workspace-accent); background:var(--workspace-accent-soft); }
 .edit-path:hover,.edit-path:focus-visible { border-color:var(--workspace-accent); background:var(--workspace-accent-soft); }
 .edit-path svg { width:23px; height:23px; fill:none; stroke:var(--workspace-accent); stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; flex:none; }
 .edit-path span { flex:1; min-width:0; }

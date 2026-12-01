@@ -158,7 +158,9 @@ watch([showVisualReadiness, () => props.jobId], async ([visible], _previous, onC
 }, { flush: 'sync' })
 const pendingResumes = new Map<string, IntentResumeReceipt>()
 const pending = computed(() => !!action.value || !!manualReviewEditor.value?.pending)
-const hasUnsubmittedInput = computed(() => !!instruction.value.trim() || independentReview.value || wholeVideoRoughCut.value
+const emptyRoughCutMode = computed(() => wholeVideoRoughCut.value && !instruction.value.length && maxCalls.value === 6
+  && !visualRoughCut.value && !independentReview.value && !inputAnswerBinding.value && !pendingCreate.value)
+const hasUnsubmittedInput = computed(() => !!instruction.value.trim() || independentReview.value || wholeVideoRoughCut.value && !emptyRoughCutMode.value
   || !!inputAnswerBinding.value || !!pendingCreate.value)
 const manualReviewBlocked = computed(() => !!action.value || planDirty.value || saveNeedsCheck.value || planRevisionConflict.value || !!rangePickerTarget.value
   || !!captionTarget.value || !!captionEditor.value?.dirty || !!captionEditor.value?.pending || hasUnsubmittedInput.value)
@@ -254,14 +256,33 @@ const rangePickerApplyHandler = computed(() => {
 const names: Record<string, string> = { QUEUED: '等待执行', RUNNING: '正在查找', PLAN_READY: '候选已生成', FAILED: '执行失败', CANCELLED: '已取消',
   FOUND: '已找到证据', NOT_FOUND: '未找到', NEEDS_REVIEW: '需进一步核对', READY: '等待领取', BLOCKED: '等待前序',
   RETRY_WAIT: '等待重试', SUCCEEDED: '已完成', PARTIAL_FAILED: '部分失败', SKIPPED: '已跳过' }
-defineExpose({ dirty: computed(() => dirty.value || !!captionEditor.value?.dirty), pending: computed(() => pending.value || !!captionEditor.value?.pending), prefillInstruction, prefillAnswerClip, openComposer })
-function openComposer() {
+defineExpose({ dirty: computed(() => dirty.value || !!captionEditor.value?.dirty), pending: computed(() => pending.value || !!captionEditor.value?.pending), prefillInstruction, prefillAnswerClip, openComposer, openRoughCutComposer })
+function openComposer(): boolean { return openNewComposer(false) }
+function openRoughCutComposer(): boolean { return openNewComposer(true) }
+function openNewComposer(roughCut: boolean): boolean {
+  if (stopped || props.active === false || !canChangeRequest()) return false
+  if (instruction.value.length || maxCalls.value !== 6) {
+    error.value = '本页有未提交的要求或预算设置，已保留原内容。请先提交或放弃，再切换剪辑方式。'
+    return false
+  }
+  if (!readCreateReceipt(true) || pendingCreate.value) {
+    error.value = '原提交结果尚未核对，已保留原请求。请先核对原提交，再切换剪辑方式。'
+    return false
+  }
+  wholeVideoRoughCut.value = roughCut
+  visualRoughCut.value = false
+  error.value = ''
+  notice.value = roughCut ? '已选择整片粗剪。填写要求后点击“生成粗剪方案”；画面核验需另行选择。'
+    : '已选择按需求找片段。填写要求后点击“查找片段”。'
+  closeHistory(false)
   setView('compose')
   void nextTick(() => { if (mediaActive('compose')) instructionInput.value?.focus() })
+  return true
 }
 function prefillInstruction(value: string): boolean {
   if (!canPrefillClipInstruction(value, dirty.value || !!captionEditor.value?.dirty, pending.value || !!captionEditor.value?.pending)) return false
   closeRangePicker(false)
+  if (emptyRoughCutMode.value) wholeVideoRoughCut.value = false
   instruction.value = value.trim(); answerSelection.value = null; error.value = ''; notice.value = '已填入视频助手的建议。请核对要求，再点击查找片段。'
   closeHistory(false); setView('compose')
   const version = ++focusVersion

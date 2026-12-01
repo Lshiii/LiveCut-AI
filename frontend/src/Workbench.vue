@@ -74,7 +74,7 @@ const uploadPanel = ref<{ chooseFile(): void; uploadFile(file: File): Promise<vo
 const dragOver = ref(false)
 const sourceImportPanel = ref<{ open: () => void } | null>(null)
 const reviewEditor = ref<{ dirty: boolean; pending: boolean } | null>(null)
-const intentEditor = ref<{ dirty: boolean; pending: boolean; openComposer(): void; prefillInstruction(value: string): boolean; prefillAnswerClip(value: AnswerClipSelection): boolean } | null>(null)
+const intentEditor = ref<{ dirty: boolean; pending: boolean; openComposer(): boolean; openRoughCutComposer(): boolean; prefillInstruction(value: string): boolean; prefillAnswerClip(value: AnswerClipSelection): boolean } | null>(null)
 const agentEditor = ref<{ dirty: boolean; pending: boolean } | null>(null)
 const transcriptEditor = ref<{ dirty: boolean; pending: boolean; openRangeSelection(): void } | null>(null)
 type WorkbenchTab = 'agent' | 'transcript' | 'topics' | 'clips' | 'task'
@@ -208,7 +208,7 @@ const activeEditor = computed<EditorPane | null>(() => {
   return topicMode.value ? activeTab.value : null
 })
 let requestedTab = 0, openingTool = false
-let editorEntry: { id: string; request: number; mode: 'compose' | 'range' } | null = null
+let editorEntry: { id: string; request: number; mode: 'compose' | 'rough-cut' | 'range' } | null = null
 watch(() => selectedJob.value?.id, (id, previous) => {
   if (id === previous) return
   openedEditors.value = {}
@@ -244,14 +244,15 @@ async function openVisibleEditor() {
   editorEntry = null
   await nextTick()
   if (!current() || entry.request !== requestedTab) return
-  if (entry.mode === 'compose') intentEditor.value?.openComposer()
+  if (entry.mode === 'rough-cut') intentEditor.value?.openRoughCutComposer()
+  else if (entry.mode === 'compose') intentEditor.value?.openComposer()
   else transcriptEditor.value?.openRangeSelection()
 }
 watch([activeEditor, () => selectedJob.value?.id], openVisibleEditor)
 function reloadWorkbench() {
   if (!editorsDirty.value && !editorsPending.value && !pending.value) window.location.reload()
 }
-async function setTab(tab: WorkbenchTab, entry?: 'compose' | 'range') {
+async function setTab(tab: WorkbenchTab, entry?: 'compose' | 'rough-cut' | 'range') {
   const request = ++requestedTab
   editorEntry = null
   if (tab === 'task' && openingTool) { selectionVersion++; openingTool = false }
@@ -896,7 +897,7 @@ onUnmounted(() => { stopped = true; cancelImportedSubtitleRead(); window.removeE
         </div>
         <div id="workbench-pane-task" v-show="activeTab === 'task'" class="workbench-pane task-pane" role="tabpanel" aria-labelledby="workbench-tab-task"><SourceStudio v-if="currentVideo || selectedJob || videos.length" :video="currentVideo" :active="activeTab === 'task'" :setup-first="!selectedJob" :playheads="sourcePlayheads" @cover="rememberCover">
           <template v-if="topicToolsAvailable && !newRunSettings" #start>
-            <EditStartPanel :disabled="!!pending" @describe="setTab('clips', 'compose')" @range="setTab('transcript', 'range')" @resume="setTab('clips')" />
+            <EditStartPanel :disabled="!!pending" @rough-cut="setTab('clips', 'rough-cut')" @describe="setTab('clips', 'compose')" @range="setTab('transcript', 'range')" @resume="setTab('clips')" />
           </template>
           <section class="panel setup-panel">
             <div v-if="selectedJob || videos.length" class="panel-heading"><h2>{{ selectedJob ? '任务详情' : '素材属性' }}</h2><span v-if="selectedJob" class="subtle-number">{{ streamLabels[streamMode] }} · #{{ selectedJob.id.slice(0, 8) }}</span></div>
