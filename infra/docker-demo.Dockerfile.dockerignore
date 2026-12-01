@@ -18,6 +18,7 @@ frontend/src/**/__tests__/**
 !backend-java/src/main/resources/db/migration/*.sql
 !backend-java/src/main/resources/agent-replay/*.system.txt
 !backend-java/tools/buildvalidate/WorkbenchDistValidator.java
+!infra/maven-container-settings.xml
 !pyproject.toml
 !uv.lock
 !worker-python/src/livecut/**/*.py

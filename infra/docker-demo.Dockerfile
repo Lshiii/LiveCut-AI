@@ -33,8 +33,10 @@ COPY backend-java/pom.xml ./
 COPY backend-java/src/main ./src/main
 COPY backend-java/tools/buildvalidate/WorkbenchDistValidator.java ./tools/buildvalidate/
 COPY --from=frontend /build/frontend/dist /build/frontend/dist
+COPY infra/maven-container-settings.xml /tmp/maven-settings.xml
 RUN --mount=type=cache,target=/root/.m2 \
-    /opt/maven/bin/mvn --batch-mode --no-transfer-progress -Pworkbench -Dmaven.test.skip=true package
+    /opt/maven/bin/mvn --settings /tmp/maven-settings.xml --batch-mode --no-transfer-progress \
+        -Pworkbench -Dmaven.test.skip=true package
 
 FROM eclipse-temurin:21-jre-jammy@sha256:a1f290685211bdddc1bae17d9de360807e6e2c21db84111d9420416786905e9c AS java-runtime
 FROM ghcr.io/astral-sh/uv:0.13.5@sha256:32a7bb39b496babbd997b0a39a4d66c126bdaf5661b302bf6f06abda8deca6ff AS uv
