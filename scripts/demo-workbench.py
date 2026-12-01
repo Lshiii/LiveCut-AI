@@ -16,6 +16,7 @@ import webbrowser
 from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
+from zipfile import BadZipFile, ZipFile
 
 import httpx
 from livecut import text_resilience
@@ -34,6 +35,58 @@ LINES = [
     "复用还有一个前提，模型版本和缓存策略也必须一致。",
     "我们比较的是同样的请求路径，接下来进入下一节。",
 ]
+
+
+def isolated_environment():
+    # Avoid loading any user project settings or provider credentials.
+    return {name: value for name, value in os.environ.items() if not name.startswith(
+        ("LIVECUT_", "DASHSCOPE_", "SPRING_", "SERVER_", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS")
+    )}
+
+
+def probe(command, hint, env):
+    try:
+        return subprocess.run(command, capture_output=True, text=True, errors="replace",
+                              timeout=10, check=True, env=env)
+    except (OSError, subprocess.SubprocessError):
+        raise RuntimeError(hint) from None
+
+
+def check_requirements(args, env):
+    jar_hint = "Supply the livecut-workbench.jar created by scripts/package-workbench.ps1."
+    try:
+        with ZipFile(args.jar) as bundle:
+            bundle.getinfo("BOOT-INF/classes/io/livecut/LivecutBackendApplication.class")
+            bundle.getinfo("BOOT-INF/classes/static/index.html")
+    except (OSError, BadZipFile, KeyError):
+        raise RuntimeError(f"Invalid workbench package at {args.jar}. {jar_hint}") from None
+
+    java_hint = "Install Java 21 or later and set PATH, or pass --java with the path to java."
+    java = probe([args.java, "-version"], java_hint, env)
+    version = re.search(r'\bversion "(?:1\.)?(\d+)', java.stdout + java.stderr)
+    if not version or int(version[1]) < 21:
+        raise RuntimeError(java_hint)
+    ffmpeg_hint = "Install FFmpeg and set PATH, or pass --ffmpeg with the path to ffmpeg."
+    encoders = probe([args.ffmpeg, "-hide_banner", "-encoders"], ffmpeg_hint, env).stdout
+    available = set(re.findall(r"(?m)^\s*[VA]\S{5}\s+(\S+)\s+", encoders))
+    missing = {"libx264", "aac"} - available
+    if missing:
+        raise RuntimeError(f"FFmpeg is missing {', '.join(sorted(missing))}. Install a build with both libx264 and AAC.")
+    ffprobe_hint = "Install ffprobe from FFmpeg and set PATH, or pass --ffprobe with the path to ffprobe."
+    probe([args.ffprobe, "-version"], ffprobe_hint, env)
+    if args.mysql_bin:
+        mysql = args.mysql_bin
+        admin = mysql.with_name("mysqladmin" + mysql.suffix)
+        mysql_hint = "Pass --mysql-bin with the path to MySQL 8 mysqld and its matching mysqladmin."
+        version = probe([str(mysql), "--no-defaults", "--version"], mysql_hint, env).stdout
+        if not re.search(r"\bVer\s+8\.\d+\b", version):
+            raise RuntimeError(mysql_hint)
+        probe([str(admin), "--no-defaults", "--version"], mysql_hint, env)
+    else:
+        docker_hint = "Start Docker with Linux containers, or pass --mysql-bin with the path to MySQL 8 mysqld."
+        engine = probe(["docker", "info", "--format", "{{.OSType}}"], docker_hint, env).stdout
+        if engine.strip() != "linux":
+            raise RuntimeError(docker_hint)
 
 
 def wait_for(check, *, seconds=90):
@@ -274,14 +327,10 @@ def smoke_export(api, work, worker, plan, args):
             "expected_seconds": expected, "actual_seconds": duration, "export_bytes": output.stat().st_size}
 
 
-def run(args):
+def run(args, runtime):
     work = Path("data/demo").resolve() / uuid4().hex[:12]
     work.mkdir(parents=True)
     key = secrets.token_hex(24)
-    # Avoid loading any user project settings or provider credentials.
-    runtime = {name: value for name, value in os.environ.items() if not name.startswith(
-        ("LIVECUT_", "DASHSCOPE_", "SPRING_", "SERVER_", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS")
-    )}
     os.environ.clear()
     os.environ.update(runtime)
     local = {"LIVECUT_TEXT_MODEL": PLANNER, "LIVECUT_TEXT_API_KEY": "offline-demo",
@@ -291,12 +340,13 @@ def run(args):
              "LIVECUT_CLIP_REVIEW_API_STYLE": "openai", "LIVECUT_WORKER_API_KEY": key}
     os.environ.update(local)
     text_resilience.DeadlineHTTPTransport = lambda: httpx.MockTransport(fixture_transport)
-    print(f"Isolated synthetic demo. Artifacts: {work}", flush=True)
+    print(f"Isolated synthetic demo. Artifacts: {work}\nStarting temporary MySQL…", flush=True)
     with demo_database(work, args.mysql_bin) as (port, password):
         env = {**runtime, **local, "LIVECUT_DB_USER": "livecut", "LIVECUT_DB_PASSWORD": password,
                "LIVECUT_DB_URL": f"jdbc:mysql://127.0.0.1:{port}/livecut_demo?useSSL=false&allowPublicKeyRetrieval=true",
                "LIVECUT_STORAGE_ROOT": str(work / "storage"), "LIVECUT_DISPATCH_MODE": "poll"}
         log = work / "java.log"
+        print("Starting workbench…", flush=True)
         with process([args.java, "-jar", str(args.jar), "--server.address=127.0.0.1", "--server.port=0",
                       "--spring.config.location=optional:classpath:/"], log, env=env) as java:
             def url_ready():
@@ -311,6 +361,7 @@ def run(args):
                     raise RuntimeError("Supply a packaged workbench JAR")
                 worker_client = WorkerClient(base, key, transport=httpx.HTTPTransport(trust_env=False))
                 try:
+                    print("Preparing the synthetic lesson and reviewed clip candidates…", flush=True)
                     job, plan, executor = seed(api, work, worker_client, args)
                     stop = threading.Event()
                     worker = StageWorker(worker_client, work/"storage", work/"export-journal", "demo-exporter",
@@ -333,15 +384,28 @@ def run(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--jar", type=lambda value: Path(value).resolve(strict=True), required=True)
+    parser.add_argument("--jar", type=Path, required=True, help="Path to a packaged livecut-workbench.jar")
     parser.add_argument("--java", default="java")
     parser.add_argument("--ffmpeg", default="ffmpeg")
     parser.add_argument("--ffprobe", default="ffprobe")
-    parser.add_argument("--mysql-bin", type=lambda value: Path(value).resolve(strict=True),
+    parser.add_argument("--mysql-bin", type=Path,
                         help="Use an installed mysqld executable instead of Docker")
     parser.add_argument("--no-browser", action="store_true")
-    parser.add_argument("--smoke", action="store_true", help="Run and verify an MP4 export, then exit")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--smoke", action="store_true", help="Run and verify an MP4 export, then exit")
+    mode.add_argument("--check", action="store_true", help="Check the package and tools without starting any services")
+    args = parser.parse_args()
     try:
-        run(parser.parse_args())
+        args.jar = args.jar.expanduser().resolve()
+        if args.mysql_bin:
+            args.mysql_bin = args.mysql_bin.expanduser().resolve()
+        runtime = isolated_environment()
+        check_requirements(args, runtime)
+        if args.check:
+            print("Demo requirements met. Remove --check to start the isolated workbench.")
+        else:
+            run(args, runtime)
+    except (OSError, RuntimeError, subprocess.SubprocessError, httpx.HTTPError) as error:
+        parser.exit(1, f"Demo failed: {error}\n")
     except KeyboardInterrupt:
         pass
