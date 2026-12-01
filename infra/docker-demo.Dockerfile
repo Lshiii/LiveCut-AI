@@ -9,16 +9,32 @@ COPY frontend/public ./public
 RUN npm run build
 
 FROM eclipse-temurin:21-jdk-jammy@sha256:d8f38a1b0dd10ea48bfdd161614157d29ef6154ca86371446dcd54cadcda8faf AS java-build
-# The Maven Wrapper can use wget and tar from the pinned JDK image.
 WORKDIR /build/backend-java
-COPY --chmod=0755 backend-java/mvnw ./mvnw
+COPY backend-java/.mvn/wrapper/maven-wrapper.properties /tmp/maven-wrapper.properties
+# Cache a verified Maven distribution before copying the sources. Retry only the download.
+RUN set -eu; \
+    version=3.10.0; \
+    central="https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/$version"; \
+    grep -Fxq "distributionUrl=$central/apache-maven-$version-bin.zip" /tmp/maven-wrapper.properties; \
+    archive="apache-maven-$version-bin.tar.gz"; \
+    checksum=908b1501bfb420bf7c8affb855534a9c407fd6099367bfb9f2f2dcb8e9799102bffb84518cde74c679bd76870247c6528683abdd620581bffa90f95d92d175aa; \
+    for mirror in "$central" "https://archive.apache.org/dist/maven/maven-3/$version/binaries"; do \
+        if timeout 45s wget --no-verbose --timeout=15 --tries=2 --waitretry=2 --retry-on-http-error=429,500,502,503,504 \
+            -O "/tmp/$archive" "$mirror/$archive" \
+            && printf '%s  %s\n' "$checksum" "/tmp/$archive" | sha512sum --check; then \
+            mkdir -p /opt/maven; \
+            tar -xzf "/tmp/$archive" -C /opt/maven --strip-components=1; \
+            rm "/tmp/$archive" /tmp/maven-wrapper.properties; \
+            exit 0; \
+        fi; \
+    done; \
+    echo 'Could not download the pinned Maven distribution from either host.' >&2; exit 1
 COPY backend-java/pom.xml ./
-COPY backend-java/.mvn/wrapper/maven-wrapper.properties ./.mvn/wrapper/maven-wrapper.properties
 COPY backend-java/src/main ./src/main
 COPY backend-java/tools/buildvalidate/WorkbenchDistValidator.java ./tools/buildvalidate/
 COPY --from=frontend /build/frontend/dist /build/frontend/dist
 RUN --mount=type=cache,target=/root/.m2 \
-    ./mvnw --batch-mode --no-transfer-progress -Pworkbench -Dmaven.test.skip=true package
+    /opt/maven/bin/mvn --batch-mode --no-transfer-progress -Pworkbench -Dmaven.test.skip=true package
 
 FROM eclipse-temurin:21-jre-jammy@sha256:a1f290685211bdddc1bae17d9de360807e6e2c21db84111d9420416786905e9c AS java-runtime
 FROM ghcr.io/astral-sh/uv:0.13.5@sha256:32a7bb39b496babbd997b0a39a4d66c126bdaf5661b302bf6f06abda8deca6ff AS uv

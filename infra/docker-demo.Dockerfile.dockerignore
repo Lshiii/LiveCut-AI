@@ -12,7 +12,6 @@
 !frontend/public/favicon.svg
 frontend/src/**/__tests__/**
 !backend-java/pom.xml
-!backend-java/mvnw
 !backend-java/.mvn/wrapper/maven-wrapper.properties
 !backend-java/src/main/java/**/*.java
 !backend-java/src/main/resources/application.properties
