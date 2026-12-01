@@ -159,8 +159,8 @@ cd LiveCut-AI
 ```
 
 ```powershell
-uv sync --locked --extra ocr --dev --python 3.11
-npm --prefix frontend ci
+uv sync --locked --no-dev --python 3.11
+npm.cmd --prefix frontend ci
 
 if (!(Test-Path .env.compose)) { Copy-Item infra/.env.example .env.compose }
 if (!(Test-Path .env.java)) { Copy-Item .env.java.example .env.java }
@@ -178,7 +178,7 @@ LIVECUT_API_PORT=8080
 LIVECUT_DISPATCH_MODE=poll
 ```
 
-> Compose 创建的业务库是 `livecut`；`.env.java.example` 原地址中的 `livecut_dev` 需要按上面改成 `livecut`。配置使用字面的 `NAME=value`，不要给整个值加 shell 引号，也不要把 `DASHSCOPE_API_KEY` 放进只接受 `LIVECUT_` 项的 `.env.java`。
+> `.env.java.example` 默认使用 Compose 的 `livecut` 数据库和轮询调度。配置使用字面的 `NAME=value`，不要给整个值加 shell 引号。按下文在 Worker 终端输入 `DASHSCOPE_API_KEY`。
 
 使用 Compose 时，启动 Docker Desktop，确认本机 `13306` 端口可用。以 `poll` 模式启动数据库并等待 MySQL 显示 `healthy`。
 
@@ -221,15 +221,17 @@ $package = .\scripts\package-workbench.ps1
 ```powershell
 # 终端 2：输入 DashScope 凭证，用于 ASR 与默认文本模型
 $env:DASHSCOPE_API_KEY = [Net.NetworkCredential]::new('', (Read-Host 'DashScope API key' -AsSecureString)).Password
-.\scripts\worker.ps1
+.\scripts\worker.ps1 -MinimalDependencies
 ```
 
 ```powershell
 # 终端 3：前端
-npm --prefix frontend run dev
+npm.cmd --prefix frontend run dev
 ```
 
 打开 **<http://127.0.0.1:5173/>**，并在 [API 健康检查](http://127.0.0.1:8080/actuator/health)确认状态为 `UP`。日常使用时保持 Worker 终端运行，`-Once` 用于单次阶段执行。
+
+语音转写和文本分析可以用上面的轻量启动方式。需要 OCR 画面文字时，停掉当前 Worker，运行 `.\scripts\worker.ps1` 安装 OCR 依赖并重启。
 
 选用素材后，可在「分析前检查」查看语音转写和文本模型配置。启用 OCR 时，也会检查同一个执行器是否具备画面文字和文本分析所需的配置。缺少配置时，在运行 Worker 的环境里补齐后重启。这里显示的是本地配置，凭证权限和服务可达性由实际任务验证。[状态说明](docs/36-执行器感知与资源调度.md#分析前检查)
 

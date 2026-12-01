@@ -62,6 +62,16 @@ try {
             throw 'Launcher did not restore the fixture environment.'
         }
     }
+    & $launcher -EnvFile $configPath -DispatchMode poll
+    Assert-WorkerFlag '--extra' 'ocr'
+    & $launcher -EnvFile $configPath -DispatchMode poll -MinimalDependencies
+    Assert-WorkerFlag '--dispatch-mode' 'poll'
+    if ($workerLaunchTestState.Arguments -contains '--extra' -or $workerLaunchTestState.Arguments -notcontains '--no-dev') {
+        throw 'Minimal polling must skip the OCR extra and development dependencies.'
+    }
+    & $launcher -EnvFile $configPath -DispatchMode kafka -MinimalDependencies
+    Assert-WorkerFlag '--extra' 'kafka'
+    Assert-WorkerFlag '--dispatch-mode' 'kafka'
     $stageCases = @('MEDIA', 'ASR', 'SEGMENT', 'TIMELINE', 'EXPORT_CLIP', 'CAPTION_PROOFREAD', 'ANCHOR_CLIP', 'AGENT_VISUAL', 'AGENT_VISUAL_FOCUS', 'AGENT_EVIDENCE')
     $stageJob = '11111111-1111-4111-8111-111111111111'
     foreach ($stage in $stageCases) {

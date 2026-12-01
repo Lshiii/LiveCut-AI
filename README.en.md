@@ -1,6 +1,6 @@
 # LiveCut AI
 
-[**Try in your browser**](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [Docker demo](#run-with-docker) · [Use your own video](README.md#本地启动) · [简体中文](README.md) · [Report a problem](https://github.com/Lshiii/LiveCut-AI/issues/new/choose)
+[**Try in your browser**](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [Docker demo](#run-with-docker) · [Use your own video](docs/quickstart.en.md) · [简体中文](README.md) · [Report a problem](https://github.com/Lshiii/LiveCut-AI/issues/new/choose)
 
 **Find the part of a long video you want to keep, check the quoted evidence, and export the cut.**
 
@@ -69,7 +69,11 @@ Add `--check` to verify the package and runtime dependencies without starting se
 
 The demo opens on your local machine and uses no model API keys.
 
-For your own footage, [configure the local workbench and providers](README.md#本地启动). Normal analysis uses an ASR provider and a configured text model. Vision and OCR are optional. Public single-video link import supports YouTube, Bilibili, and Douyin. Availability depends on the platform and network. [Import details and verification](docs/81-视频链接导入.md)
+### Use your own video
+
+The English quickstart walks through local setup, MP4 upload, analysis, and your first export. It lists the exact Simplified Chinese labels used in the workbench. [Open the English quickstart](docs/quickstart.en.md)
+
+Analysis uses a speech-to-text provider and a configured text model. Vision and OCR are optional. Public single-video link import supports YouTube, Bilibili, and Douyin. Availability depends on the platform and network. [Import details and verification](docs/81-视频链接导入.md)
 
 ## Implementation and verification
 

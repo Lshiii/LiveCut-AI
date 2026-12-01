@@ -16,7 +16,8 @@ param(
     [ValidateScript({ -not [double]::IsNaN($_) -and -not [double]::IsInfinity($_) -and $_ -ge 0 -and $_ -le 3600 })]
     [double]$ReconnectWaitSeconds = 180,
     [switch]$Once,
-    [switch]$CachedAnswerReplayOnly
+    [switch]$CachedAnswerReplayOnly,
+    [switch]$MinimalDependencies
 )
 $ErrorActionPreference = 'Stop'
 if ($CachedAnswerReplayOnly -and ($ReuseAsrJob -or ($StageType -and $StageType -ne 'AGENT_EVIDENCE'))) {
@@ -43,7 +44,7 @@ try {
     $selectedDispatch = if ($DispatchMode) { $DispatchMode } elseif ($env:LIVECUT_DISPATCH_MODE) { $env:LIVECUT_DISPATCH_MODE } else { 'poll' }
     if ($selectedDispatch -notin @('poll', 'kafka')) { throw 'Invalid dispatch mode; use poll or kafka.' }
     if ($selectedDispatch -eq 'kafka' -and $Once) { throw 'Kafka dispatch is continuous; omit -Once.' }
-    $dependencyArgs = @('run', '--extra', 'ocr')
+    $dependencyArgs = if ($MinimalDependencies) { @('run', '--no-dev') } else { @('run', '--extra', 'ocr') }
     if ($selectedDispatch -eq 'kafka') { $dependencyArgs += @('--extra', 'kafka') }
     $launchArgs = $dependencyArgs + @('livecut', 'worker', '--dispatch-mode', $selectedDispatch, '--java-url', $JavaUrl,
         '--worker-id', $WorkerId, '--storage-root', $storage,

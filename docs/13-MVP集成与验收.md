@@ -76,7 +76,7 @@ uv sync --extra ocr --dev
 npm --prefix frontend ci
 ```
 
-填写两个私有文件中的应用账号密码、随机 Worker API key；Verify/Test 默认读取 `.env.java-test`，Run/Package 默认读取 `.env.java`。测试 URL 必须指向 `livecut_test`，不能将开发库当测试库。模板使用原生方式的 `livecut_dev`；若使用 Compose，请将开发库名改为 Compose 建立的 `livecut`。Java 与 Worker 共用 `.env.java` 的 Worker key 和存储目录，相对 `../storage` 统一按 `backend-java` 解析。
+填写两个私有文件中的应用账号密码和随机 Worker API key。Verify/Test 默认读取 `.env.java-test`，Run/Package 默认读取 `.env.java`。测试 URL 必须指向 `livecut_test`。开发模板默认使用 Compose 的 `livecut`，按本文的原生 MySQL 步骤建库时，将 `.env.java` 的 JDBC 库名改为 `livecut_dev`。Java 与 Worker 共用 `.env.java` 的 Worker key 和存储目录，相对 `../storage` 统一按 `backend-java` 解析。
 
 终端一（Java）：
 
