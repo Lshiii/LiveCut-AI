@@ -1,0 +1,30 @@
+[
+  {
+    "utterance_id": "u0",
+    "start_ms": 0,
+    "end_ms": 2500,
+    "text": "三瓶组合仅限首次购买。",
+    "source_chunk_id": "sample"
+  },
+  {
+    "utterance_id": "u1",
+    "start_ms": 3000,
+    "end_ms": 5500,
+    "text": "看到这个商品的券要先领取。",
+    "source_chunk_id": "sample"
+  },
+  {
+    "utterance_id": "u2",
+    "start_ms": 6000,
+    "end_ms": 9000,
+    "text": "如果已经领券，到手价是三十九元。",
+    "source_chunk_id": "sample"
+  },
+  {
+    "utterance_id": "u3",
+    "start_ms": 9500,
+    "end_ms": 12000,
+    "text": "觉得实用的话点个赞再走。",
+    "source_chunk_id": "sample"
+  }
+]

@@ -1,0 +1,118 @@
+{
+  "id": "sample-reviewed",
+  "job_id": "sample-analysis",
+  "video_id": "sample-video",
+  "status": "PLAN_READY",
+  "instruction": "剪出到手价与新客领券条件，跳过点赞引导。",
+  "revision": 0,
+  "budget": {
+    "max_text_calls": 6,
+    "text_calls_reserved": 3
+  },
+  "stage": {
+    "stage_type": "SEGMENT",
+    "status": "SUCCEEDED",
+    "attempt": 1
+  },
+  "source": {
+    "video_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "transcript_hash": "4acf983a67d0ac22638f55b247baf4b280dabec954e2e527a9fb0e87ff617b82",
+    "duration_ms": 12000
+  },
+  "plan": {
+    "schema_version": "1.0",
+    "request_id": "sample-reviewed",
+    "job_id": "sample-analysis",
+    "video_id": "sample-video",
+    "source_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "transcript_hash": "4acf983a67d0ac22638f55b247baf4b280dabec954e2e527a9fb0e87ff617b82",
+    "duration_ms": 12000,
+    "instruction": "剪出到手价与新客领券条件，跳过点赞引导。",
+    "constraints": {
+      "keep_explanation_complete": true,
+      "exclude": [
+        "点赞引导"
+      ]
+    },
+    "goals": [
+      {
+        "goal_id": "price",
+        "description": "促销适用条件与到手价"
+      }
+    ],
+    "outputs": [
+      {
+        "output_id": "output-001",
+        "goal_id": "price",
+        "title": "到手价",
+        "enabled": false,
+        "status": "NEEDS_REVIEW",
+        "reason": "确认价格所用原句。",
+        "parts": [
+          {
+            "start_utterance_id": "u2",
+            "end_utterance_id": "u3",
+            "start_ms": 6000,
+            "end_ms": 12000
+          }
+        ],
+        "excluded": [],
+        "evidence_utterance_ids": [
+          "u2"
+        ]
+      }
+    ],
+    "provenance": {
+      "text_model_id": "sample-planner",
+      "prompt_version": "intent-clips-v1",
+      "retrieval_mode": "bm25",
+      "index_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "independent_review": {
+        "model_id": "sample-reviewer",
+        "verdicts": [
+          {
+            "output_id": "output-001",
+            "status": "DISPUTED",
+            "reason": "没有保留新客限制，还剪进了点赞引导。",
+            "evidence_utterance_ids": [
+              "u0",
+              "u3"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "plan_hash": "a14cbedea17b85cc9a76134842410c12401ec35d86e094eb6efa72e1b32900cf",
+  "utterances": [
+    {
+      "utterance_id": "u0",
+      "start_ms": 0,
+      "end_ms": 2500,
+      "text": "三瓶组合仅限首次购买。",
+      "source_chunk_id": "sample"
+    },
+    {
+      "utterance_id": "u1",
+      "start_ms": 3000,
+      "end_ms": 5500,
+      "text": "看到这个商品的券要先领取。",
+      "source_chunk_id": "sample"
+    },
+    {
+      "utterance_id": "u2",
+      "start_ms": 6000,
+      "end_ms": 9000,
+      "text": "如果已经领券，到手价是三十九元。",
+      "source_chunk_id": "sample"
+    },
+    {
+      "utterance_id": "u3",
+      "start_ms": 9500,
+      "end_ms": 12000,
+      "text": "觉得实用的话点个赞再走。",
+      "source_chunk_id": "sample"
+    }
+  ],
+  "review_mode": "independent_v1"
+}

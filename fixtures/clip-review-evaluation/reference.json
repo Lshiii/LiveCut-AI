@@ -1,0 +1,45 @@
+{
+  "schema_version": "1.0",
+  "data_kind": "clip_review_reference",
+  "source": {
+    "video_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "transcript_hash": "4acf983a67d0ac22638f55b247baf4b280dabec954e2e527a9fb0e87ff617b82",
+    "duration_ms": 12000,
+    "video_id": "sample-video",
+    "job_id": "sample-analysis"
+  },
+  "instruction": "剪出到手价与新客领券条件，跳过点赞引导。",
+  "provenance": {
+    "label_source": "synthetic",
+    "split": "dev",
+    "independently_reviewed": false
+  },
+  "goals": {
+    "price": {
+      "required": [
+        {
+          "id": "eligibility",
+          "acceptable_utterance_ids": [
+            "u0"
+          ]
+        },
+        {
+          "id": "coupon",
+          "acceptable_utterance_ids": [
+            "u1",
+            "u2"
+          ]
+        },
+        {
+          "id": "price",
+          "acceptable_utterance_ids": [
+            "u2"
+          ]
+        }
+      ],
+      "excluded_utterance_ids": [
+        "u3"
+      ]
+    }
+  }
+}
