@@ -1,0 +1,158 @@
+name: Downloadable Docker demo
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/demo-download.yml'
+      - 'infra/docker-demo-download.md'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: demo-download-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  BUNDLE_NAME: livecut-docker-demo-linux-amd64
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      artifact_id: ${{ steps.bundle.outputs.artifact-id }}
+      artifact_url: ${{ steps.bundle.outputs.artifact-url }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Build the Linux x64 image from this commit
+        run: |
+          image="livecut-ai-demo:git-${GITHUB_SHA}"
+          docker build --platform linux/amd64 --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --tag "$image" --file infra/docker-demo.Dockerfile .
+          echo "DEMO_IMAGE=$image" >> "$GITHUB_ENV"
+      - name: Package a Compose configuration and image for use without the checkout
+        run: |
+          bundle="$RUNNER_TEMP/$BUNDLE_NAME"
+          mkdir "$bundle"
+          docker compose -f infra/compose.demo.yml config --no-interpolate --no-path-resolution --format json > "$RUNNER_TEMP/demo-source-compose.json"
+          docker image inspect "$DEMO_IMAGE" > "$RUNNER_TEMP/demo-image-inspect.json"
+          python3 - "$bundle" <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          bundle = Path(sys.argv[1])
+          scratch = Path(os.environ["RUNNER_TEMP"])
+          revision = os.environ["GITHUB_SHA"]
+          image = os.environ["DEMO_IMAGE"]
+          compose = json.loads((scratch / "demo-source-compose.json").read_text())
+          compose["name"] = "livecut-demo-download-" + revision[:12]
+          demo = compose["services"]["demo"]
+          demo.pop("build")
+          demo.update(image=image, platform="linux/amd64")
+          for network in compose["networks"].values():
+              network.pop("name", None)
+          (bundle / "compose.json").write_text(json.dumps(compose, indent=2) + "\n")
+
+          (info,) = json.loads((scratch / "demo-image-inspect.json").read_text())
+          assert (info["Os"], info["Architecture"]) == ("linux", "amd64")
+          assert info["Config"]["Labels"]["org.opencontainers.image.revision"] == revision
+          provenance = {
+              "source": f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/commit/{revision}",
+              "source_commit": revision,
+              "platform": "linux/amd64",
+              "image": image,
+              "image_id": info["Id"],
+          }
+          (bundle / "build.json").write_text(json.dumps(provenance, indent=2) + "\n")
+          PY
+          docker compose -f "$bundle/compose.json" config --quiet
+          docker image save "$DEMO_IMAGE" | gzip -n -1 > "$bundle/livecut-demo-image.tar.gz"
+          cp infra/docker-demo-download.md "$bundle/README.md"
+          cd "$bundle"
+          sha256sum README.md build.json compose.json livecut-demo-image.tar.gz > SHA256SUMS
+      - name: Upload the Docker demo
+        id: bundle
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ${{ env.BUNDLE_NAME }}
+          path: ${{ runner.temp }}/${{ env.BUNDLE_NAME }}/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  verify:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      COMPOSE_FILE: compose.json
+      LIVECUT_DEMO_HOST_PORT: '18180'
+    steps:
+      - name: Download the exact artifact in a runner without the source checkout
+        uses: actions/download-artifact@v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          path: ${{ runner.temp }}/${{ env.BUNDLE_NAME }}/
+      - name: Verify checksums, load the image, and check runtime isolation
+        working-directory: ${{ runner.temp }}/${{ env.BUNDLE_NAME }}
+        run: |
+          sha256sum --check --strict SHA256SUMS
+          tag="livecut-ai-demo:git-${GITHUB_SHA}"
+          if docker image inspect "$tag" > /dev/null 2>&1; then
+            echo "The verification runner already has $tag loaded." >&2
+            exit 1
+          fi
+          docker image load -i livecut-demo-image.tar.gz
+          expected="$(jq -er --arg sha "$GITHUB_SHA" --arg tag "$tag" '
+            select(.source_commit == $sha and .image == $tag and .platform == "linux/amd64")
+            | [.image_id, .platform, .source_commit] | join(" ")' build.json)"
+          actual="$(docker image inspect "$tag" --format '{{.Id}} {{.Os}}/{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}}')"
+          test "$actual" = "$expected"
+          docker compose config --format json | jq -e --arg tag "$tag" '
+            (.services.demo | .image == $tag and .platform == "linux/amd64" and
+              (has("build") | not) and .pull_policy == "never" and .read_only and
+              (.ports | length == 1) and .ports[0].host_ip == "127.0.0.1") and
+            (.services.mysql | (.ports // [] | length == 0) and
+              (.tmpfs | index("/var/lib/mysql") != null)) and .networks.database.internal'
+      - name: Open the loaded demo and verify seeded candidates
+        working-directory: ${{ runner.temp }}/${{ env.BUNDLE_NAME }}
+        run: |
+          docker compose up --no-build --wait --wait-timeout 150
+          base="http://127.0.0.1:$LIVECUT_DEMO_HOST_PORT"
+          path="$(docker compose exec -T demo cat /tmp/livecut-demo-ready)"
+          job="$(python3 -c 'from uuid import UUID; import sys; assert sys.argv[1].startswith("/?job="); print(UUID(sys.argv[1][6:]))' "$path")"
+          curl --fail --silent --show-error --max-time 15 "$base$path" | grep -F 'type="module"'
+          curl --fail --silent --show-error --max-time 15 "$base/api/jobs/$job/clip-requests" |
+            jq -e '(.items | length == 1) and ([.items[0].plan.outputs[].status] == ["FOUND", "NEEDS_REVIEW"])'
+      - name: Export and decode an MP4 from the bundled image
+        working-directory: ${{ runner.temp }}/${{ env.BUNDLE_NAME }}
+        run: |
+          docker compose down
+          docker compose up --no-build --wait --wait-timeout 120 mysql
+          docker compose run --rm --no-deps --pull never demo --smoke
+      - name: Link to the verified package
+        env:
+          BUNDLE_URL: ${{ needs.build.outputs.artifact_url }}
+        run: |
+          printf '[Download the verified Linux x64 Docker demo](%s)\n\n' "$BUNDLE_URL" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Source commit: `%s`. See README.md inside the ZIP for setup.\n' "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove the demo containers and networks
+        if: always()
+        working-directory: ${{ runner.temp }}
+        run: |
+          bundle="$RUNNER_TEMP/$BUNDLE_NAME"
+          if [[ -f "$bundle/compose.json" ]]; then
+            cd "$bundle"
+            if [[ "${{ job.status }}" == "failure" ]]; then docker compose logs --no-color; fi
+            docker compose down
+          fi

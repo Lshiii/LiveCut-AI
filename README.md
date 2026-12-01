@@ -107,6 +107,10 @@ docker compose -f infra/compose.demo.yml up --build
 
 本机无需安装 Java、Node.js、Python 或 FFmpeg。演示使用临时 MySQL、生成的素材和固定模型响应，网页端口绑定 `127.0.0.1`。请先把需要保留的成片下载到本机，再按 Ctrl+C 停止。运行 `docker compose -f infra/compose.demo.yml down` 移除演示容器和网络。
 
+想跳过镜像构建，可以登录 GitHub，打开 [Docker 演示下载](https://github.com/Lshiii/LiveCut-AI/actions/workflows/demo-download.yml)，在最近一次成功的运行中下载仍可用的 `livecut-docker-demo-linux-amd64`。制品保留 14 天。解压后按包内说明用 `docker load` 加载镜像，再用 `docker compose -f compose.json up --no-build` 启动。
+
+这个包适用于 Linux/amd64 容器引擎，例如 Windows x64 上使用 Linux 容器模式的 Docker Desktop，或 x64 Linux 上的 Docker。首次启动会按需拉取 MySQL 镜像。如果制品已过期，可按上面的步骤从源码构建。
+
 <details>
 <summary>已有开发环境时，从本机脚本启动</summary>
 
