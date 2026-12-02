@@ -39,6 +39,7 @@ from .intent_visual_windows import (
 )
 from .model_budget import ModelBudgetError
 from .montage_candidates import component_candidates
+from .rough_cut_shared_ranges import shared_anchor_combinations
 from .segmentation import (
     SegmentationError,
     _configured_text_endpoint,
@@ -173,6 +174,11 @@ duration_budget.compact_combinations 列出程序已经核算过时长的整条�
 在提交 JSON 前合并全部目标的保留区间，按末句 end_ms 减首句 start_ms 核算总长度，必须满足 duration_budget.maximum_ms。
 若粗选组合过长，先收窄到直接证据或复用共有区间。可再给 shorter_outputs，逐项对应相同的 goal_id，每个目标最多一个连续区间，合并后要缩短整条成片。
 没有合适的完整选段时用 NEEDS_REVIEW，说明缺少的内容。只引用可见的完整原句，不生成毫秒或句内剪点。"""
+_SHARED_DURATION_PLAN_SUFFIX = """
+goals 的 description 和 queries 来自检索分析，只用于定位；从 instruction 确认必须保留的内容。检索描述里的额外原理、例子和背景不构成新要求。
+组合提示可共用同一条实际可见的原句，并给较长的必要讲解留出时间。先核对提示中每个目标的条件、做法和结论，再决定采用或调整范围。
+如果起句是上句的一部分，核对前一句能否补足主语或条件。优先去掉重复演示与额外铺垫，再检查整条成片时长。"""
+_ROUGH_SENTENCE_END = re.compile(r'''[.!?。！？](?:['"”’)\]]+)?\s*$''')
 _ROUGH_VISUAL_SUFFIX = """
 先给出基于原句的 outputs 草稿。如果用户的选段要求需要看实物、屏幕、代码或演示画面才能判断，另可提交一个 visual_check。
 visual_check 仅能是 null（跳过），或 {"goal_id":"已有目标ID","candidate_id":"该目标的已列候选ID","question":"核对这两张采样图应该看什么"}。
@@ -702,27 +708,66 @@ def _rough_cut_time_windows(utterances, order, goal, topics, share, maximum, *, 
     return result
 
 
-def _compact_rough_cut_combinations(goals, retrieval, items, order, maximum):
+def _rough_cut_coverage_ranges(goal, evidence, items, order, share, maximum):
+    """Offer bounded continuous alternatives with more distinct query terms."""
+    tokens = {token for query in goal["queries"] for token in terms(query)}
+    stretch = min(maximum, share + share // 4)
+    visible = {row["utterance_id"] for row in evidence["utterances"]}
+    candidates = []
+    for window in evidence["time_windows"][:3]:
+        start, end = (order[window[key]] for key in ("start_utterance_id", "end_utterance_id"))
+        rows = items[start:end + 1]
+        if any(row["utterance_id"] not in visible for row in rows):
+            continue
+        matches = [tokens.intersection(terms(row["text"])) for row in rows]
+        endings = [bool(_ROUGH_SENTENCE_END.search(row["text"])) for row in rows]
+        for first, row in enumerate(rows):
+            covered = set()
+            opens_sentence = first == 0 or endings[first - 1]
+            for last in range(first, min(len(rows), first + 28)):
+                duration = rows[last]["end_ms"] - row["start_ms"]
+                if duration > stretch:
+                    break
+                covered.update(matches[last])
+                if covered:
+                    candidates.append((not (opens_sentence and endings[last]), -sum(map(len, covered)),
+                                       duration, start + first, start + last))
+    candidates.sort()
+    within_share = [candidate for candidate in candidates if candidate[2] <= share][:2]
+    choices = dict.fromkeys([*within_share, *candidates[:2]])
+    return [((open_boundary, score), _timed_range(items, first, last))
+            for open_boundary, score, _, first, last in choices]
+
+
+def _rough_cut_union_duration(items, intervals):
+    return sum(items[last]["end_ms"] - items[first]["start_ms"] for first, last in _merge_intervals(intervals))
+
+
+def _compact_rough_cut_combinations(goals, retrieval, items, order, maximum, *, coverage_shares=None):
     """Bounded timing suggestions. The planner still verifies their meaning from source."""
     pools = []
-    for goal in goals:
+    for i, goal in enumerate(goals):
         windows = retrieval[goal["goal_id"]]["time_windows"]
-        if not windows or not windows[0]["suggested_ranges"]:
+        if coverage_shares is not None:
+            pool = _rough_cut_coverage_ranges(goal, retrieval[goal["goal_id"]], items, order, coverage_shares[i], maximum)
+        else:
+            pool = [((False, rank), part) for rank, part in enumerate(windows[0]["suggested_ranges"])] if windows else []
+        if not pool:
             return []
-        pools.append(list(enumerate(windows[0]["suggested_ranges"])))
+        pools.append(pool)
     candidates = []
     for choices in product(*pools):
-        intervals = _merge_intervals((order[part["start_utterance_id"]], order[part["end_utterance_id"]])
-                                     for _, part in choices)
-        duration = sum(items[last]["end_ms"] - items[first]["start_ms"] for first, last in intervals)
+        intervals = ((order[part["start_utterance_id"]], order[part["end_utterance_id"]]) for _, part in choices)
+        duration = _rough_cut_union_duration(items, intervals)
         if duration <= maximum:
-            candidates.append((sum(rank for rank, _ in choices), duration, choices))
-    candidates.sort(key=lambda candidate: candidate[:2])
+            candidates.append((sum(boundary for (boundary, _), _ in choices),
+                               sum(rank for (_, rank), _ in choices), duration, choices))
+    candidates.sort(key=lambda candidate: candidate[:3])
     return [{"duration_ms": duration,
              "ranges": [{"goal_id": goal["goal_id"], "start_utterance_id": part["start_utterance_id"],
                          "end_utterance_id": part["end_utterance_id"]}
                         for goal, (_, part) in zip(goals, choices, strict=True)]}
-            for _, duration, choices in candidates[:3]]
+            for _, _, duration, choices in candidates[:3]]
 
 
 def _visual_source_window(instruction):
@@ -1250,7 +1295,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                     local_prompt_profile: str | None = None,
                     declared_exclusions: tuple[str, ...] | None = None,
                     stitch_chapter_context: bool = False, extend_chapter_context: bool = False,
-                    plan_duration_together: bool = False) -> dict:
+                    plan_duration_together: bool = False, offer_shared_duration_ranges: bool = False) -> dict:
     items = _inputs(utterances, duration_ms)
     if (not isinstance(instruction, str) or not 1 <= len(instruction.strip()) <= 2000
             or any(not isinstance(v, str) or not _ID.fullmatch(v) for v in (request_id, job_id, video_id, model))
@@ -1277,6 +1322,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
             or type(stitch_chapter_context) is not bool or stitch_chapter_context and output_policy != ROUGH_CUT_POLICY
             or type(extend_chapter_context) is not bool or extend_chapter_context and not stitch_chapter_context
             or type(plan_duration_together) is not bool or plan_duration_together and not extend_chapter_context
+            or type(offer_shared_duration_ranges) is not bool or offer_shared_duration_ranges and not plan_duration_together
             or visual_tool is not None and (not visual or not callable(visual_tool)) or visual and max_calls < 3
             or type(visual_guidance_version) is not int or visual_guidance_version not in (2, 3, 4, 5, 6, 7, 8)
             or guided and not visual
@@ -1289,6 +1335,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
     topic_by_id = {topic["segment_id"]: topic for topic in topics}
     explicit_cap = _rough_cut_max_duration(instruction) if rough else None
     joint_duration_plan = plan_duration_together and explicit_cap is not None
+    shared_duration_plan = offer_shared_duration_ranges and joint_duration_plan
     if any(value is not None for value in (review_model, review_endpoint, review_key)):
         if (rough or not isinstance(review_model, str) or not _ID.fullmatch(review_model) or review_model.casefold() == model.casefold()
                 or not isinstance(review_endpoint, str) or not isinstance(review_key, str) or not review_key.strip()
@@ -1311,7 +1358,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
         if stitch_chapter_context:
             config["chapter_context_version"] = 2 if extend_chapter_context else 1
         if explicit_cap is not None:
-            config["duration_guidance_version"] = 4 if joint_duration_plan else 3
+            config["duration_guidance_version"] = 5 if shared_duration_plan else 4 if joint_duration_plan else 3
     if visual:
         config["visual_guidance_version"] = visual_guidance_version
         config["visual_tool_configured"] = visual_tool is not None
@@ -1457,6 +1504,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                 if joint_duration_plan:
                     goal_system += _JOINT_DURATION_GOAL_SUFFIX
                     plan_system += _JOINT_DURATION_PLAN_SUFFIX
+                    if shared_duration_plan:
+                        plan_system += _SHARED_DURATION_PLAN_SUFFIX
                 elif explicit_cap is not None:
                     plan_system += _LOCAL_ROUGH_DURATION_SUFFIX if compact else _ROUGH_DURATION_SUFFIX
                 if visual:
@@ -1648,8 +1697,18 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                                                                           share, explicit_cap,
                                                                           offer_alternate_anchor=joint_duration_plan)
                     if joint_duration_plan:
-                        payload["duration_budget"]["compact_combinations"] = _compact_rough_cut_combinations(
-                            demand["goals"], visible_retrieval, items, order, explicit_cap)
+                        compact_options = (demand["goals"], visible_retrieval, items, order, explicit_cap)
+                        ordinary = _compact_rough_cut_combinations(*compact_options)
+                        if shared_duration_plan:
+                            shared = shared_anchor_combinations(
+                                *compact_options, union_duration=lambda spans: _rough_cut_union_duration(items, spans))
+                            coverage = _compact_rough_cut_combinations(*compact_options, coverage_shares=soft_shares)
+                            hints = []
+                            for candidate in (*shared[:1], *coverage[:1], *ordinary, *coverage[1:], *shared[1:]):
+                                if candidate not in hints:
+                                    hints.append(candidate)
+                            ordinary = hints[:3]
+                        payload["duration_budget"]["compact_combinations"] = ordinary
                 outputs = phase(1, plan_system, payload, parse_plan, local_response_schema=plan_schema)
                 if requested_check is not None and visual_rows is not None:
                     candidate = requested_check[0]

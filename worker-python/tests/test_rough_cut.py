@@ -70,19 +70,18 @@ def phase_payload(request):
 
 
 def test_rough_cut_context_policy_does_not_reinterpret_existing_checkpoint(tmp_path):
-    policies = ((False, False, False), (True, False, False), (True, True, False), (True, True, True))
-    for version, (stitch, extend, joint) in enumerate(policies):
+    flags = ("stitch_chapter_context", "extend_chapter_context", "plan_duration_together", "offer_shared_duration_ranges")
+    for version in range(len(flags) + 1):
+        options = {name: i < version for i, name in enumerate(flags)}
         directory = tmp_path / str(version)
         result, calls = run(directory, [demand(), proposal()], again=True,
-                            **params(stitch_chapter_context=stitch, extend_chapter_context=extend,
-                                     plan_duration_together=joint, max_calls=2))
+                            **params(max_calls=2, **options))
         assert len(calls) == 2 and result["outputs"][0]["status"] == "FOUND"
-        for changed_stitch, changed_extend, changed_joint in policies:
-            if (stitch, extend, joint) != (changed_stitch, changed_extend, changed_joint):
+        for changed_version in range(len(flags) + 1):
+            if version != changed_version:
+                changed = {name: i < changed_version for i, name in enumerate(flags)}
                 with pytest.raises(SegmentationError, match="different inputs"):
-                    run(directory, [], **params(stitch_chapter_context=changed_stitch,
-                                                extend_chapter_context=changed_extend,
-                                                plan_duration_together=changed_joint, max_calls=2))
+                    run(directory, [], **params(max_calls=2, **changed))
 
 
 def test_budgeted_planning_suggests_another_cue_with_different_matched_terms():
@@ -121,6 +120,30 @@ def test_compact_timing_hints_rank_primary_matches_and_count_shared_cues_once():
                                           for goal, i in zip(goals, (0, 2), strict=True)]},
     ]
     assert _compact_rough_cut_combinations(goals, evidence, items, order, 11499) == []
+
+
+@pytest.mark.parametrize("punctuation", [".", ""])
+def test_coverage_hints_can_keep_a_complete_explanation_in_a_later_visible_window(punctuation):
+    items = [{"utterance_id": f"u{i}", "start_ms": i * 1000, "end_ms": (i + 1) * 1000,
+              "text": text + punctuation} for i, text in enumerate([
+                  "Earlier overview of a row", "A different topic", "Each row has twelve units",
+                  "Large tiles use three units", "Small tiles use six units",
+              ])]
+    order = {row["utterance_id"]: i for i, row in enumerate(items)}
+    goal = {"goal_id": "layout", "queries": ["row twelve large small three six"]}
+    windows = [{"start_utterance_id": "u0", "end_utterance_id": "u0"},
+               {"start_utterance_id": "u2", "end_utterance_id": "u4"}]
+    evidence = {"layout": {"time_windows": windows, "utterances": [items[0], *items[2:]]}}
+    options = ([goal], evidence, items, order, 4000)
+    hints = _compact_rough_cut_combinations(*options, coverage_shares=[3000])
+    assert hints[0] == {"duration_ms": 3000, "ranges": [
+        {"goal_id": "layout", "start_utterance_id": "u2", "end_utterance_id": "u4"},
+    ]}
+    evidence["layout"]["utterances"].remove(items[3])
+    hints = _compact_rough_cut_combinations(*options, coverage_shares=[3000])
+    assert hints == [{"duration_ms": 1000, "ranges": [
+        {"goal_id": "layout", "start_utterance_id": "u0", "end_utterance_id": "u0"},
+    ]}]
 
 
 def test_joint_duration_uses_shared_source_once_in_a_two_call_plan(tmp_path):
@@ -184,11 +207,12 @@ def test_joint_duration_accepts_a_longer_goal_that_shortens_the_full_cut(tmp_pat
     assert compact["outputs"][0]["status"] == "FOUND"
 
 
-@pytest.mark.parametrize("joint", [False, True])
-def test_two_hour_rough_cut_surveys_late_hits_and_verified_sections_with_two_calls(tmp_path, joint):
+@pytest.mark.parametrize("protocol", [10, 22, 23])
+def test_two_hour_rough_cut_surveys_late_hits_and_verified_sections_with_two_calls(tmp_path, protocol):
     source = transcript()
+    joint = protocol >= 22
     options = params(utterances=source, stitch_chapter_context=joint, extend_chapter_context=joint,
-                     plan_duration_together=joint)
+                     plan_duration_together=joint, offer_shared_duration_ranges=protocol == 23)
     result, calls = run(tmp_path, [demand(), proposal()], again=True, **options)
     assert len(calls) == 2
     goal_request = phase_payload(calls[0])
@@ -196,6 +220,7 @@ def test_two_hour_rough_cut_surveys_late_hits_and_verified_sections_with_two_cal
     assert goal_request["overview"] == {"duration_ms": DURATION, "sections": topics()}
     assert goal_request["explicit_max_duration_ms"] == 60_000
     plan_request = phase_payload(calls[1])
+    assert ("只用于定位" in _request_messages(calls[1])) == (protocol == 23)
     assert plan_request["constraints"]["max_duration_ms"] == 60_000
     budget = plan_request["duration_budget"].copy()
     combinations = budget.pop("compact_combinations", None)

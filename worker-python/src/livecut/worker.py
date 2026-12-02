@@ -34,6 +34,7 @@ from .clip_rough_cut_protocol import (
     ROUGH_CUT_DURATION_PROTOCOL,
     ROUGH_CUT_PROTOCOL,
     ROUGH_CUT_PROTOCOLS,
+    ROUGH_CUT_SHARED_PROTOCOL,
 )
 from .clip_vision_provider import (
     VISUAL_ROUGH_CUT_COMPARISON_PROTOCOL,
@@ -807,7 +808,8 @@ class StageWorker:
                             or VISUAL_ROUGH_CUT_SCREEN_PROTOCOL in protocols and VISUAL_ROUGH_CUT_FOCUS_PROTOCOL not in protocols
                             or ROUGH_CUT_CONTEXT_PROTOCOL in protocols and ROUGH_CUT_PROTOCOL not in protocols
                             or ROUGH_CUT_BRIDGE_PROTOCOL in protocols and ROUGH_CUT_CONTEXT_PROTOCOL not in protocols
-                            or ROUGH_CUT_DURATION_PROTOCOL in protocols and ROUGH_CUT_BRIDGE_PROTOCOL not in protocols)):
+                            or ROUGH_CUT_DURATION_PROTOCOL in protocols and ROUGH_CUT_BRIDGE_PROTOCOL not in protocols
+                            or ROUGH_CUT_SHARED_PROTOCOL in protocols and ROUGH_CUT_DURATION_PROTOCOL not in protocols)):
                     raise WorkerClientError("INVALID_WORKER_PROTOCOL_CAPABILITY")
                 self._evidence_protocol_versions = tuple(protocols)
             self._protocol_versions = self._evidence_protocol_versions
@@ -1749,10 +1751,12 @@ class AnalysisStageExecutor:
             options["local_prompt_profile"] = profile
         if lease.required_worker_protocol in ROUGH_CUT_CHAPTER_PROTOCOLS:
             options["stitch_chapter_context"] = True
-        if lease.required_worker_protocol in {ROUGH_CUT_BRIDGE_PROTOCOL, ROUGH_CUT_DURATION_PROTOCOL}:
+        if lease.required_worker_protocol in {ROUGH_CUT_BRIDGE_PROTOCOL, ROUGH_CUT_DURATION_PROTOCOL, ROUGH_CUT_SHARED_PROTOCOL}:
             options["extend_chapter_context"] = True
-        if lease.required_worker_protocol == ROUGH_CUT_DURATION_PROTOCOL:
+        if lease.required_worker_protocol in {ROUGH_CUT_DURATION_PROTOCOL, ROUGH_CUT_SHARED_PROTOCOL}:
             options["plan_duration_together"] = True
+        if lease.required_worker_protocol == ROUGH_CUT_SHARED_PROTOCOL:
+            options["offer_shared_duration_ranges"] = True
         if with_vision:
             options["visual_tool"] = check_candidate
         if with_guidance:
