@@ -1276,6 +1276,10 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                             raise
                         # Reflect only a fixed rule and verified numeric durations, never model-generated text or IDs.
                         repair = {"repair": "仅一次结构修复，重新输出完整JSON", "validation_rule": exc.rule}
+                        if key is None and number == 1 and exc.rule == "EXCLUDED_REFERENCE":
+                            repair["repair"] = ("excluded 只能包含确实不在本目标保留区间内、未重复且能在 "
+                                                "retrieval.utterances 中逐字核对 ID 的原句。普通未选内容省略即可。"
+                                                "无法核对时写 excluded: []。对 outputs 和 shorter_outputs 都适用。")
                         if exc.duration_check is not None:
                             repair["repair"] = ("成片超过用户上限。按照已核对的各段起止毫秒检查最耗时的目标，"
                                                 "优先只保留一个能说明要点的短例子，去掉重复演示。保留必要前后文，"
@@ -1330,6 +1334,10 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                 return parsed
 
             demand = phase(0, goal_system, goal_payload, parse_rough_goals if rough else _goals)
+            if key is None and rough and not demand["constraints"]["exclude"]:
+                plan_system += ("\nconstraints.exclude 为空，意味着没有指定需明确记录的排除项。"
+                                "每个 outputs 和 shorter_outputs 条目均使用 \"excluded\":[]。"
+                                "若 outputs 已完整且满足时长上限，可省略 shorter_outputs。")
             soft_shares = None
             if explicit_cap is not None:
                 share, remainder = divmod(explicit_cap, len(demand["goals"]))
