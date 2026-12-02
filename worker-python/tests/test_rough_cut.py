@@ -72,7 +72,7 @@ def phase_payload(request):
 
 def test_rough_cut_context_policy_does_not_reinterpret_existing_checkpoint(tmp_path):
     flags = ("stitch_chapter_context", "extend_chapter_context", "plan_duration_together",
-             "offer_shared_duration_ranges", "select_duration_option")
+             "offer_shared_duration_ranges", "select_duration_option", "focus_duration_repair")
     for version in range(len(flags) + 1):
         options = {name: i < version for i, name in enumerate(flags)}
         directory = tmp_path / str(version)
@@ -209,13 +209,13 @@ def test_joint_duration_accepts_a_longer_goal_that_shortens_the_full_cut(tmp_pat
     assert compact["outputs"][0]["status"] == "FOUND"
 
 
-@pytest.mark.parametrize("protocol", [10, 22, 23, 24])
+@pytest.mark.parametrize("protocol", [10, 22, 23, 24, 25])
 def test_two_hour_rough_cut_surveys_late_hits_and_verified_sections_with_two_calls(tmp_path, protocol):
     source = transcript()
     joint = protocol >= 22
     options = params(utterances=source, stitch_chapter_context=joint, extend_chapter_context=joint,
                      plan_duration_together=joint, offer_shared_duration_ranges=protocol >= 23,
-                     select_duration_option=protocol == 24)
+                     select_duration_option=protocol >= 24, focus_duration_repair=protocol == 25)
     result, calls = run(tmp_path, [demand(), proposal()], again=True, **options)
     assert len(calls) == 2
     goal_request = phase_payload(calls[0])
@@ -230,7 +230,7 @@ def test_two_hour_rough_cut_surveys_late_hits_and_verified_sections_with_two_cal
     if joint:
         assert combinations is not None and len(combinations) <= 3
         assert all(option["duration_ms"] <= 60_000 for option in combinations)
-        assert all(("combination_id" in option) == (protocol == 24) for option in combinations)
+        assert all(("combination_id" in option) == (protocol >= 24) for option in combinations)
     else:
         assert combinations is None
     assert budget == {"maximum_ms": 60_000, "goals": [
@@ -462,6 +462,74 @@ def test_overlength_first_cut_is_repaired_before_publication(tmp_path):
     with pytest.raises(SegmentationError, match="ROUGH_CUT_DURATION_LIMIT"):
         validate_clip_plan(result, transcript())
     validate_clip_plan(result, transcript(), allow_enabled=True)
+
+
+@pytest.mark.parametrize(("mode", "expected_rule"), [
+    ("accept", None), ("decline", "ROUGH_CUT_REPAIR_DECLINED"),
+    ("hidden_exclusion", "UNSEEN_SOURCE"), ("budget_exhausted", None), ("uncertain", None),
+])
+def test_overlength_plan_can_use_one_focused_source_bound_repair(tmp_path, monkeypatch, mode, expected_rule):
+    hint = {"duration_ms": 40_000, "ranges": [
+        {"goal_id": "price", "start_utterance_id": "u684", "end_utterance_id": "u686"},
+        {"goal_id": "shipping", "start_utterance_id": "u360", "end_utterance_id": "u360"},
+    ]}
+    monkeypatch.setattr("livecut.intent._compact_rough_cut_combinations", lambda *args, **kwargs: [hint])
+    monkeypatch.setattr("livecut.intent.shared_anchor_combinations", lambda *args, **kwargs: [])
+    calls = []
+
+    def provider(request):
+        body = json.loads(request.content)
+        calls.append(body)
+        if len(calls) == 1:
+            return httpx.Response(200, json=raw(demand()))
+        if len(calls) == 2:
+            primary = proposal()
+            primary["outputs"][0]["reason"] = "DO_NOT_REFLECT_THIS"
+            return httpx.Response(200, json=raw(primary))
+        assert len(calls) == 3 and mode != "budget_exhausted"
+        assert len(body["input"]["messages"]) == 2
+        payload = phase_payload(body)
+        assert set(payload) == {"instruction", "goals", "constraints", "maximum_ms", "options", "utterances",
+                                "previous_duration_check"}
+        assert [row["utterance_id"] for row in payload["utterances"]] == ["u360", "u684", "u685", "u686"]
+        assert "DO_NOT_REFLECT_THIS" not in _request_messages(body)
+        assert payload["previous_duration_check"]["over_by_ms"] == 5000
+        if mode == "decline":
+            return httpx.Response(200, json=raw({"combination_id": None}))
+        if mode == "uncertain":
+            raise httpx.ReadTimeout("Synthetic lost repair response", request=request)
+        option, = payload["options"]
+        rows = proposal("u360")["outputs"]
+        for row in rows:
+            del row["parts"]
+        if mode == "hidden_exclusion":
+            rows[1]["excluded"] = [{"utterance_id": "u361", "reason": "Only seen in the original request"}]
+        return httpx.Response(200, json=raw({"combination_id": option["combination_id"], "outputs": rows}))
+
+    with httpx.Client(transport=httpx.MockTransport(provider)) as client:
+        options = arguments(tmp_path, client=client, **params(
+            instruction="交代仓库发货，再说明玉米油到手价，不超过45秒。",
+            max_calls=2 if mode == "budget_exhausted" else 3,
+            stitch_chapter_context=True, extend_chapter_context=True, plan_duration_together=True,
+            offer_shared_duration_ranges=True, select_duration_option=True, focus_duration_repair=True))
+        if mode == "uncertain":
+            with pytest.raises(SegmentationError, match="provider transport failed"):
+                build_clip_plan(**options)
+            with pytest.raises(SegmentationError, match="did not finish safely"):
+                build_clip_plan(**options)
+            assert len(calls) == 3
+            assert not (tmp_path / "clip-plan.json").exists()
+            return
+        result = build_clip_plan(**options)
+        assert build_clip_plan(**{**options, "max_calls": 3}) == result
+    assert len(calls) == (2 if mode == "budget_exhausted" else 3)
+    output, = result["outputs"]
+    assert output["status"] == ("FOUND" if mode == "accept" else "NEEDS_REVIEW")
+    validate_clip_plan(result, options["utterances"])
+    saved = json.loads((tmp_path / "intent" / "state.json").read_text(encoding="utf-8"))
+    assert saved["calls"][1]["validation_rule"] == "ROUGH_CUT_DURATION_LIMIT"
+    if expected_rule:
+        assert saved["calls"][2]["validation_rule"] == expected_rule
 
 
 def _request_messages(body):

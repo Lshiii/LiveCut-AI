@@ -39,6 +39,11 @@ from .intent_visual_windows import (
 )
 from .model_budget import ModelBudgetError
 from .montage_candidates import component_candidates
+from .rough_cut_duration_repair import (
+    DURATION_REPAIR_SYSTEM,
+    build_duration_repair_request,
+    deduplicate_shared_repair_citations,
+)
 from .rough_cut_options import expand_rough_cut_option
 from .rough_cut_shared_ranges import shared_anchor_combinations
 from .segmentation import (
@@ -1305,7 +1310,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                     declared_exclusions: tuple[str, ...] | None = None,
                     stitch_chapter_context: bool = False, extend_chapter_context: bool = False,
                     plan_duration_together: bool = False, offer_shared_duration_ranges: bool = False,
-                    select_duration_option: bool = False) -> dict:
+                    select_duration_option: bool = False, focus_duration_repair: bool = False) -> dict:
     items = _inputs(utterances, duration_ms)
     if (not isinstance(instruction, str) or not 1 <= len(instruction.strip()) <= 2000
             or any(not isinstance(v, str) or not _ID.fullmatch(v) for v in (request_id, job_id, video_id, model))
@@ -1334,6 +1339,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
             or type(plan_duration_together) is not bool or plan_duration_together and not extend_chapter_context
             or type(offer_shared_duration_ranges) is not bool or offer_shared_duration_ranges and not plan_duration_together
             or type(select_duration_option) is not bool or select_duration_option and not offer_shared_duration_ranges
+            or type(focus_duration_repair) is not bool or focus_duration_repair and not select_duration_option
             or visual_tool is not None and (not visual or not callable(visual_tool)) or visual and max_calls < 3
             or type(visual_guidance_version) is not int or visual_guidance_version not in (2, 3, 4, 5, 6, 7, 8)
             or guided and not visual
@@ -1348,6 +1354,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
     joint_duration_plan = plan_duration_together and explicit_cap is not None
     shared_duration_plan = offer_shared_duration_ranges and joint_duration_plan
     duration_option_plan = select_duration_option and shared_duration_plan
+    focused_duration_repair = focus_duration_repair and duration_option_plan
     if any(value is not None for value in (review_model, review_endpoint, review_key)):
         if (rough or not isinstance(review_model, str) or not _ID.fullmatch(review_model) or review_model.casefold() == model.casefold()
                 or not isinstance(review_endpoint, str) or not isinstance(review_key, str) or not review_key.strip()
@@ -1371,7 +1378,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
             config["chapter_context_version"] = 2 if extend_chapter_context else 1
         if explicit_cap is not None:
             config["duration_guidance_version"] = (
-                6 if duration_option_plan else 5 if shared_duration_plan else 4 if joint_duration_plan else 3)
+                8 if focused_duration_repair else 6 if duration_option_plan else 5 if shared_duration_plan
+                else 4 if joint_duration_plan else 3)
     if visual:
         config["visual_guidance_version"] = visual_guidance_version
         config["visual_tool_configured"] = visual_tool is not None
@@ -1426,7 +1434,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
         active = client or _new_text_client(timeout_seconds, key)
         owned = client is None
         try:
-            def phase(number: int, system: str, payload: dict, parser, *, local_response_schema: dict | None = None):
+            def phase(number: int, system: str, payload: dict, parser, *, local_response_schema: dict | None = None,
+                      duration_repair=None):
                 messages = [{"role": "system", "content": system}, {"role": "user", "content": _json(payload)}]
                 phase_input = {"system": system, "payload": payload}
                 if local_response_schema is not None:
@@ -1462,6 +1471,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                     raise SegmentationError("INVALID_CHECKPOINT", "Rough-cut recovery no longer matches the verified response")
 
                 fallback = None
+                parse_attempt = parser
                 for attempt in (0, 1):
                     try:
                         raw = _request(active, endpoint=endpoint, key=key, model=model, messages=messages,
@@ -1473,7 +1483,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                             return recover(fallback[1], fallback[2])
                         raise
                     try:
-                        return accept(parser(raw))
+                        return accept(parse_attempt(raw))
                     except _InvalidOutput as exc:
                         call = next(c for c in state["calls"] if c["window_index"] == number and c["attempt"] == attempt)
                         call["validation_rule"] = exc.rule
@@ -1486,6 +1496,16 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                             if fallback is not None:
                                 return recover(fallback[1], fallback[2])
                             raise
+                        if duration_repair is not None and exc.duration_check is not None:
+                            focused = duration_repair(exc.duration_check)
+                            if focused is not None:
+                                repair_payload, parse_attempt = focused
+                                messages = [{"role": "system", "content": DURATION_REPAIR_SYSTEM},
+                                            {"role": "user", "content": _json(repair_payload)}]
+                                local_response_schema = None
+                                _save(directory / "phase-1-repair-input.json",
+                                      {"system": DURATION_REPAIR_SYSTEM, "payload": repair_payload})
+                                continue
                         # Reflect only a fixed rule and verified numeric durations, never model-generated text or IDs.
                         repair = {"repair": "仅一次结构修复，重新输出完整JSON", "validation_rule": exc.rule}
                         if key is None and number == 1 and exc.rule == "EXCLUDED_REFERENCE":
@@ -1650,7 +1670,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
             else:
                 timing_options = {}
 
-                def parse_plan(raw):
+                def parse_plan(raw, *, offered_options=None, source_visible=None):
                     nonlocal components, requested_check, comparison_candidate, visual_purpose, visual_rows, visual_original
                     value = _object(raw)
                     capped = explicit_cap is not None and soft_shares is not None
@@ -1659,8 +1679,11 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                         allowed.add("shorter_outputs")
                     if visual:
                         allowed.add("visual_check")
-                    if timing_options:
+                    options = timing_options if offered_options is None else offered_options
+                    if options:
                         allowed.add("combination_id")
+                    if offered_options is not None and value.get("combination_id") is None:
+                        raise _InvalidOutput("ROUGH_CUT_REPAIR_DECLINED")
                     if set(value) - allowed != {"outputs"}:
                         raise _InvalidOutput("OUTPUT_STRUCTURE")
                     compare = purpose = None
@@ -1674,10 +1697,13 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                     if value.get("combination_id") is not None:
                         try:
                             proposed_rows = expand_rough_cut_option(
-                                value, timing_options, demand["goals"], option_visible, items, order)
+                                value, options, demand["goals"], option_visible, items, order)
                         except SegmentationError as exc:
                             raise _InvalidOutput(exc.code) from exc
-                    rows = _rows(proposed_rows, demand["goals"], items, timed=False, visible=visible,
+                        if offered_options is not None:
+                            proposed_rows = deduplicate_shared_repair_citations(proposed_rows, option_visible, items, order)
+                    rows = _rows(proposed_rows, demand["goals"], items, timed=False,
+                                 visible=visible if source_visible is None else source_visible,
                                  normalize_source_order=capped)
                     original = rows
                     # Validate cross-component constraints inside the existing
@@ -1740,10 +1766,26 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                             if timing_options else ordinary)
                 if timing_options:
                     plan_system += _DURATION_OPTION_SELECTION
+
+                def prepare_duration_repair(duration_check):
+                    eligible, repair_payload = build_duration_repair_request(
+                        instruction, demand["goals"], demand["constraints"], timing_options, option_visible,
+                        items, order, explicit_cap, duration_check=duration_check)
+                    if not eligible:
+                        return None
+                    sent = {row["utterance_id"] for row in repair_payload["utterances"]}
+                    repair_visible = dict.fromkeys(option_visible, sent)
+
+                    def parse_repair(raw):
+                        return parse_plan(raw, offered_options=eligible, source_visible=repair_visible)
+
+                    return repair_payload, parse_repair
+
                 plan_schema = (_local_rough_response_schema(demand["goals"], capped=explicit_cap is not None,
                                                            option_ids=tuple(timing_options))
                                if profile == "focused-v3" and not demand["constraints"]["exclude"] else None)
-                outputs = phase(1, plan_system, payload, parse_plan, local_response_schema=plan_schema)
+                outputs = phase(1, plan_system, payload, parse_plan, local_response_schema=plan_schema,
+                                duration_repair=prepare_duration_repair if focused_duration_repair and timing_options else None)
                 if requested_check is not None and visual_rows is not None:
                     candidate = requested_check[0]
                     fitted = next(row for row in visual_rows if row["goal_id"] == candidate["goal_id"])

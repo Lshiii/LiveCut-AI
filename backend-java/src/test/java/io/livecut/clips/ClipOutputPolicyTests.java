@@ -4,18 +4,19 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ClipOutputPolicyTests {
-    @Test void newTranscriptRoughCutsUseOptionsProtocolWithoutTreatingOtherProtocolsAsLegacy() {
-        assertEquals(24, ClipOutputPolicy.requiredProtocol(ClipOutputPolicy.WHOLE_VIDEO, null));
+    @Test void newTranscriptRoughCutsUseRepairProtocolWithoutTreatingOtherProtocolsAsLegacy() {
+        assertEquals(25, ClipOutputPolicy.requiredProtocol(ClipOutputPolicy.WHOLE_VIDEO, null));
         assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(10));
         assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(20));
         assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(21));
         assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(22));
         assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(23));
         assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(24));
-        for (int protocol : new int[]{1,7,9,11,19,25})
+        assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(25));
+        for (int protocol : new int[]{1,7,9,11,19,26})
             assertFalse(ClipOutputPolicy.transcriptRoughCutProtocol(protocol));
         assertFalse(ClipOutputPolicy.transcriptContextProtocol(10));
-        for (int protocol : new int[]{20,21,22,23,24}) assertTrue(ClipOutputPolicy.transcriptContextProtocol(protocol));
+        for (int protocol : new int[]{20,21,22,23,24,25}) assertTrue(ClipOutputPolicy.transcriptContextProtocol(protocol));
         assertEquals(7, ClipOutputPolicy.requiredProtocol(ClipOutputPolicy.SINGLE_MONTAGE, null));
     }
 
