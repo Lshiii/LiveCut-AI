@@ -197,7 +197,7 @@ test('an existing committed request whose frozen answer becomes invalid must kee
   const receipt = intentCreateReceipt(null, payload, () => KEY, chosen.binding)
   assert.equal(intentCreateRejectedBeforeInsert('ANSWER_SOURCE_INVALID'), false)
   for (const code of ['NETWORK_UNAVAILABLE', 'REQUEST_TIMEOUT', 'HTTP_500', 'IDEMPOTENCY_CONFLICT', 'INVALID_CLIP_RESPONSE']) assert.equal(intentCreateRejectedBeforeInsert(code), false)
-  for (const code of ['INVALID_CLIP_REQUEST', 'INVALID_ANSWER_SOURCE', 'ANSWER_SOURCE_UNAVAILABLE']) assert.equal(intentCreateRejectedBeforeInsert(code), true)
+  for (const code of ['INVALID_CLIP_REQUEST', 'INVALID_ANSWER_SOURCE', 'ANSWER_SOURCE_UNAVAILABLE', 'CLIP_SCREEN_SOURCE_INVALID']) assert.equal(intentCreateRejectedBeforeInsert(code), true)
   assert.equal(intentCreateReceipt(receipt, payload, () => { throw Error('must not allocate a second key') }, chosen.binding).key, KEY)
 })
 

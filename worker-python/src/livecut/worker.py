@@ -35,6 +35,7 @@ from .clip_vision_provider import (
     VISUAL_ROUGH_CUT_POLICY,
     VISUAL_ROUGH_CUT_PROTOCOL,
     VISUAL_ROUGH_CUT_PROTOCOLS,
+    VISUAL_ROUGH_CUT_SCREEN_PROTOCOL,
     VISUAL_ROUGH_CUT_STAGE,
     configured_clip_vision,
 )
@@ -215,7 +216,7 @@ class Lease:
         anchor_v2 = isinstance(anchor_source, dict) and anchor_source.get("schema_version") == "1.1"
         qa_policy = turn.get("qa_policy") if isinstance(turn, dict) else None
         paper = isinstance(turn, dict) and turn.get("kind") == "PAPER_CUT"
-        if (type(protocol) is not int or not 1 <= protocol <= VISUAL_ROUGH_CUT_FOCUS_PROTOCOL
+        if (type(protocol) is not int or not 1 <= protocol <= VISUAL_ROUGH_CUT_SCREEN_PROTOCOL
                 or "required_worker_protocol" in value and protocol == 1
                 or not srt_claim_matches(value["config"], value["stage_type"], protocol)
                 or has_output_policy and output_policy not in ("single_montage_v1", "whole_video_rough_cut_v1", VISUAL_ROUGH_CUT_POLICY)
@@ -224,6 +225,8 @@ class Lease:
                 or rough_cut != (protocol == 10)
                 or visual_cut != (protocol in VISUAL_ROUGH_CUT_PROTOCOLS) or visual_cut != (value["stage_type"] == VISUAL_ROUGH_CUT_STAGE)
                 or isinstance(clip, dict) and ("visual_model_id" in clip) != visual_cut
+                or isinstance(clip, dict) and ("screen_context" in clip) != (protocol == VISUAL_ROUGH_CUT_SCREEN_PROTOCOL)
+                or protocol == VISUAL_ROUGH_CUT_SCREEN_PROTOCOL and not isinstance(clip.get("screen_context"), dict)
                 or visual_cut and (not isinstance(clip.get("visual_model_id"), str)
                     or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}", clip["visual_model_id"])
                     or "answer_source" in clip or "agent_turn" in value["config"])
@@ -755,12 +758,13 @@ class StageWorker:
                 if (not isinstance(protocols, tuple) or any(type(v) is not int for v in protocols)
                         or protocols not in {(1,), (3,)} and (protocols[:2] != (1, 2)
                             or protocols != tuple(sorted(set(protocols)))
-                            or any(not 1 <= v <= VISUAL_ROUGH_CUT_FOCUS_PROTOCOL for v in protocols)
+                            or any(not 1 <= v <= VISUAL_ROUGH_CUT_SCREEN_PROTOCOL for v in protocols)
                             or VISUAL_ROUGH_CUT_GUIDANCE_PROTOCOL in protocols and VISUAL_ROUGH_CUT_PROTOCOL not in protocols
                             or VISUAL_ROUGH_CUT_COMPARISON_PROTOCOL in protocols and VISUAL_ROUGH_CUT_GUIDANCE_PROTOCOL not in protocols
                             or VISUAL_ROUGH_CUT_EVIDENCE_PROTOCOL in protocols and VISUAL_ROUGH_CUT_COMPARISON_PROTOCOL not in protocols
                             or VISUAL_ROUGH_CUT_LONG_CUE_PROTOCOL in protocols and VISUAL_ROUGH_CUT_EVIDENCE_PROTOCOL not in protocols
-                            or VISUAL_ROUGH_CUT_FOCUS_PROTOCOL in protocols and VISUAL_ROUGH_CUT_LONG_CUE_PROTOCOL not in protocols)):
+                            or VISUAL_ROUGH_CUT_FOCUS_PROTOCOL in protocols and VISUAL_ROUGH_CUT_LONG_CUE_PROTOCOL not in protocols
+                            or VISUAL_ROUGH_CUT_SCREEN_PROTOCOL in protocols and VISUAL_ROUGH_CUT_FOCUS_PROTOCOL not in protocols)):
                     raise WorkerClientError("INVALID_WORKER_PROTOCOL_CAPABILITY")
                 self._evidence_protocol_versions = tuple(protocols)
             self._protocol_versions = self._evidence_protocol_versions
@@ -1011,7 +1015,7 @@ class StageWorker:
                         _identifier(row.get("id"))
                         protocol = row.get("required_worker_protocol", 1)
                         if (type(protocol) is not int or protocol not in (self._protocol_versions or (1,))
-                                or "required_worker_protocol" in row and not 2 <= protocol <= VISUAL_ROUGH_CUT_FOCUS_PROTOCOL
+                                or "required_worker_protocol" in row and not 2 <= protocol <= VISUAL_ROUGH_CUT_SCREEN_PROTOCOL
                                 or (protocol in VISUAL_ROUGH_CUT_PROTOCOLS) != (row.get("stage_type") == VISUAL_ROUGH_CUT_STAGE)
                                 or protocol == UPLOADED_SRT_PROTOCOL and row.get("stage_type") != "ASR"
                                 or protocol == SILENT_SRT_PROTOCOL and row.get("stage_type") not in {"MEDIA", "ASR"}):
@@ -1033,7 +1037,7 @@ class StageWorker:
                     raise WorkerError("CLAIM_STAGE_TYPE_CHANGED")
                 pending = {"stage_id": _identifier(item.get("id")),
                            "worker_id": self.worker_id, "claim_request_id": str(uuid4()), **target}
-                if item.get("required_worker_protocol") in range(2, VISUAL_ROUGH_CUT_FOCUS_PROTOCOL + 1):
+                if item.get("required_worker_protocol") in range(2, VISUAL_ROUGH_CUT_SCREEN_PROTOCOL + 1):
                     pending["required_worker_protocol"] = item["required_worker_protocol"]
                 _write(claim_path, pending)
             if pending.get("worker_id") != self.worker_id:
@@ -1550,7 +1554,8 @@ class AnalysisStageExecutor:
         lease, directory = context.lease, context.directory
         anchored = lease.stage_type == "ANCHOR_CLIP"
         with_vision = lease.required_worker_protocol in VISUAL_ROUGH_CUT_PROTOCOLS
-        with_focus = lease.required_worker_protocol == VISUAL_ROUGH_CUT_FOCUS_PROTOCOL
+        with_screen = lease.required_worker_protocol == VISUAL_ROUGH_CUT_SCREEN_PROTOCOL
+        with_focus = with_screen or lease.required_worker_protocol == VISUAL_ROUGH_CUT_FOCUS_PROTOCOL
         with_long_cue_windows = with_focus or lease.required_worker_protocol == VISUAL_ROUGH_CUT_LONG_CUE_PROTOCOL
         with_evidence = with_long_cue_windows or lease.required_worker_protocol == VISUAL_ROUGH_CUT_EVIDENCE_PROTOCOL
         with_comparison = with_evidence or lease.required_worker_protocol == VISUAL_ROUGH_CUT_COMPARISON_PROTOCOL
@@ -1562,6 +1567,9 @@ class AnalysisStageExecutor:
                 or config["source_job_id"] != lease.job_id
                 or type(config["max_text_calls"]) is not int or not 1 <= config["max_text_calls"] <= 24
                 or type(config["duration_ms"]) is not int or config["duration_ms"] <= 0):
+            raise WorkerError("INVALID_INTENT_INPUT")
+        if (("screen_context" in config) != with_screen
+                or with_screen and not isinstance(config["screen_context"], dict)):
             raise WorkerError("INVALID_INTENT_INPUT")
         if (anchored and (not isinstance(config.get("answer_source"), dict)
                          or lease.config.get("max_asr_submissions") != 0
@@ -1592,6 +1600,26 @@ class AnalysisStageExecutor:
         if media.get("duration_ms") != config["duration_ms"]:
             raise WorkerError("INVALID_INTENT_INPUT")
         transcript = json.loads(_native_path(transcript_path).read_text(encoding="utf-8"))
+        screen_index = None
+        if with_screen:
+            from .agent_screen import load_screen_context
+
+            analysis_path = context.predecessor("TIMELINE", "analysis_result")
+            reference = config["screen_context"].get("analysis")
+            if (not isinstance(reference, dict) or set(reference) != {"key", "sha256"}
+                    or analysis_path != shared_path(context.storage_root, reference["key"], must_exist=True)
+                    or sha256(analysis_path, guard=context.guard.check) != reference["sha256"]):
+                raise WorkerError("AGENT_SCREEN_SOURCE_INVALID")
+            analysis = _read(analysis_path)
+            validate_topic_result(analysis)
+            if (analysis.get("job_id") != lease.job_id or analysis.get("video_id") != lease.video_id
+                    or analysis.get("analysis_generation") != lease.generation
+                    or analysis.get("duration_ms") != config["duration_ms"]
+                    or analysis.get("utterances") != transcript):
+                raise WorkerError("AGENT_SCREEN_SOURCE_INVALID")
+            screen_index = load_screen_context(context.storage_root, config["screen_context"], job_id=lease.job_id,
+                video_id=lease.video_id, generation=lease.generation, source_hash=lease.source_hash,
+                duration_ms=config["duration_ms"], analysis=analysis, predecessors=lease.artifacts, guard=context.guard.check)
         if anchored:
             from .anchor_clip import validate_answer_source
             from .segmentation import _inputs
@@ -1682,6 +1710,8 @@ class AnalysisStageExecutor:
             options["visual_guidance_version"] = 6 if with_long_cue_windows else 5
         if with_focus:
             options["visual_guidance_version"] = 7
+        if with_screen:
+            options.update(visual_guidance_version=8, screen_index=screen_index)
         frames = []
         text_transport = self.transport_factory(context, "text")
         with httpx.Client(transport=text_transport,

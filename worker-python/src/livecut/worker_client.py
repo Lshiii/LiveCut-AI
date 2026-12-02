@@ -22,6 +22,7 @@ from .clip_vision_provider import (
     VISUAL_ROUGH_CUT_GUIDANCE_PROTOCOL,
     VISUAL_ROUGH_CUT_LONG_CUE_PROTOCOL,
     VISUAL_ROUGH_CUT_PROTOCOL,
+    VISUAL_ROUGH_CUT_SCREEN_PROTOCOL,
     configured_clip_vision,
 )
 from .srt_transcript import SILENT_SRT_PROTOCOL, UPLOADED_SRT_PROTOCOL
@@ -212,6 +213,7 @@ class WorkerClient:
                 (VISUAL_ROUGH_CUT_EVIDENCE_PROTOCOL, self.visual_rough_cut_evidence_supported),
                 (VISUAL_ROUGH_CUT_LONG_CUE_PROTOCOL, self.visual_rough_cut_long_cue_supported),
                 (VISUAL_ROUGH_CUT_FOCUS_PROTOCOL, self.visual_rough_cut_focus_supported),
+                (VISUAL_ROUGH_CUT_SCREEN_PROTOCOL, self.visual_rough_cut_screen_supported),
             )
             for protocol, supported in checks:
                 if not supported():
@@ -242,6 +244,10 @@ class WorkerClient:
     def visual_rough_cut_focus_supported(self) -> bool:
         return self._visual_rough_cut_capability("/api/clip-capabilities/visual-rough-cut-focus",
                                                  "visual_rough_cut_focus_supported", VISUAL_ROUGH_CUT_FOCUS_PROTOCOL)
+
+    def visual_rough_cut_screen_supported(self) -> bool:
+        return self._visual_rough_cut_capability("/api/clip-capabilities/visual-rough-cut-screen",
+                                                 "visual_rough_cut_screen_supported", VISUAL_ROUGH_CUT_SCREEN_PROTOCOL)
 
     def _visual_rough_cut_capability(self, path: str, field: str, expected_protocol: int) -> bool:
         try:
@@ -387,7 +393,7 @@ class WorkerClient:
                    "session_id": self._session_id(session_id), "stage_types": stage_types, "slots": 1}
         if supported_protocol_versions is not None:
             if (not isinstance(supported_protocol_versions, list) or not supported_protocol_versions
-                    or any(type(v) is not int or not 1 <= v <= VISUAL_ROUGH_CUT_FOCUS_PROTOCOL for v in supported_protocol_versions)
+                    or any(type(v) is not int or not 1 <= v <= VISUAL_ROUGH_CUT_SCREEN_PROTOCOL for v in supported_protocol_versions)
                     or len(set(supported_protocol_versions)) != len(supported_protocol_versions)):
                 raise WorkerClientError("INVALID_WORKER_PROTOCOL_VERSIONS")
             payload["supported_protocol_versions"] = sorted(supported_protocol_versions)

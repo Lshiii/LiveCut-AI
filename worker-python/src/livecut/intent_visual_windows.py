@@ -5,6 +5,7 @@ import math
 import re
 from bisect import bisect_left, bisect_right
 from copy import deepcopy
+from fractions import Fraction
 from operator import itemgetter
 
 from .intent_retrieval import terms
@@ -16,6 +17,84 @@ _MAX_WINDOW_MS = 15_000
 _MIN_WINDOW_MS = 1000
 MAX_FOCUS_RANGE_MS = 120_000
 _MAX_FOCUS_CANDIDATES = 3
+_MAX_SCREEN_CANDIDATES = 3
+
+
+def screen_queries(values):
+    """Ignore unusable optional search terms without spending a model repair request."""
+    from .agent_screen import screen_terms
+    from .video_agent import AgentOutputError
+
+    if not isinstance(values, list) or len(values) > 3:
+        return []
+    accepted = []
+    for query in values:
+        try:
+            screen_terms(query)
+        except (AgentOutputError, ValueError):
+            continue
+        if query not in accepted:
+            accepted.append(query)
+    return accepted
+
+
+def _screen_window(items, requested, actual, lower, upper, width):
+    start_ms, end_ms = itemgetter("start_ms"), itemgetter("end_ms")
+    nearest = bisect_right(items, min(requested, actual), key=start_ms)
+    required_end = bisect_right(items, max(requested, actual), key=end_ms)
+    options = []
+    for first in range(max(0, required_end - 15), min(nearest, required_end + 1)):
+        start = items[first]["start_ms"]
+        if start < lower:
+            continue
+        last = bisect_right(items, min(upper, start + width), lo=first, hi=min(len(items), first + 16), key=end_ms)
+        if last <= required_end or items[last - 1]["end_ms"] - start < _MIN_WINDOW_MS:
+            continue
+        end = items[last - 1]["end_ms"]
+        options.append((abs(start + end - 2 * actual), start - end, first, last))
+    for _, _, first, last in sorted(options):
+        rows = items[first:last]
+        if len(json.dumps(rows, ensure_ascii=False, allow_nan=False)) <= 8000:
+            return rows
+    return None
+
+
+def append_screen_candidates(candidates, goals, items, index, source_window, duration_ms, maximum):
+    """Search the frozen OCR samples and map exact hits to original-cue intervals."""
+    from .agent_screen import lookup_screen
+
+    lower, upper = source_window or (0, duration_ms)
+    width = min(_MAX_WINDOW_MS, maximum if maximum is not None else _MAX_WINDOW_MS)
+    if not 0 <= lower < upper <= duration_ms or width < _MIN_WINDOW_MS:
+        return candidates
+    positions = {row["ocr_frame_id"]: 1000 * row["source_pts"] * Fraction(row["source_time_base"]) for row in index["rows"]}
+    rows = [row for row in index["rows"] if lower <= row["requested_ms"] < upper
+            and lower <= positions[row["ocr_frame_id"]] < upper]
+    scoped = {**index, "rows": rows}
+    result = dict(candidates)
+    for goal in goals:
+        queries = goal.get("screen_queries") or screen_queries(goal["queries"])
+        seen = set()
+        ranges = []
+        for query in queries:
+            for hit in lookup_screen(scoped, {"query": query, "top_k": _MAX_SCREEN_CANDIDATES})["rows"]:
+                fid = hit["ocr_frame_id"]
+                if fid in seen or len(ranges) >= _MAX_SCREEN_CANDIDATES:
+                    continue
+                seen.add(fid)
+                window = _screen_window(items, hit["requested_ms"], positions[fid], lower, upper, width)
+                if not window:
+                    continue
+                start, end = window[0]["start_ms"], window[-1]["end_ms"]
+                if any(max(start, left) < min(end, right) for left, right in ranges):
+                    continue
+                identifier = f"v{len(result) + 1:03d}"
+                result[identifier] = {"candidate_id": identifier, "goal_id": goal["goal_id"],
+                    "start_ms": start, "end_ms": end, "start_utterance_id": window[0]["utterance_id"],
+                    "end_utterance_id": window[-1]["utterance_id"], "utterances": window, "screen_locator": {
+                        key: hit[key] for key in ("ocr_frame_id", "requested_ms", "source_pts", "source_time_base", "observed_text")}}
+                ranges.append((start, end))
+    return result
 
 
 def append_focus_candidates(candidates, goals, items, source_window, duration_ms, maximum):

@@ -12,6 +12,9 @@ import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import io.livecut.LivecutBackendApplication;
+import io.livecut.clips.ClipRequestModels;
+import io.livecut.clips.ClipRequestService;
+import io.livecut.clips.ClipVisualReview;
 import io.livecut.jobs.*;
 import io.livecut.jobs.JobModels.*;
 import io.livecut.jobs.ModelCallModels.*;
@@ -703,6 +706,109 @@ class AgentIntegrationTests {
         assertEquals(before,scopedState(f.job()));assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM review_document WHERE job_id=?",Integer.class,f.job()));
         assertEquals(4,JSON.readTree(send("GET","/api/agent-capabilities/screen-search",null,null).body()).path("worker_protocol").intValue());
     }
+    @Test void visualRoughCutFreezesAndClaimsOnlySameJobPublishedOcr()throws Exception{
+        var clips=app.getBean(ClipRequestService.class);var fixture=screenFixture();
+        var input=new ClipRequestModels.CreateRequest("剪出真正展示 RedisTTL 的片段",3,null,null,ClipVisualReview.POLICY);
+        String key="clip-screen-"+UUID.randomUUID();
+        var previous=org.springframework.test.util.ReflectionTestUtils.getField(clips,"configuredVisualModel");
+        try{
+            org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredVisualModel","");
+            String capability="/api/clip-capabilities/visual-rough-cut-screen";
+            assertEquals(JSON.readTree("{\"visual_rough_cut_screen_supported\":false,\"worker_protocol\":19}"),JSON.readTree(send("GET",capability,null,null).body()));
+            org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredVisualModel","qwen-vl-synthetic");
+            assertEquals(JSON.readTree("{\"visual_rough_cut_screen_supported\":true,\"worker_protocol\":19}"),JSON.readTree(send("GET",capability,null,null).body()));
+            var requested=clips.create(fixture.job(),input,key);
+            JsonNode frozen=JSON.readTree(jdbc.queryForObject("SELECT source_json FROM clip_request WHERE id=?",String.class,requested.id()));
+            var expected=AgentScreenSource.prepare(jdbc,app.getBean(ArtifactVerifier.class),fixture.job()).context();
+            assertTrue(AgentScreenSearch.same(expected,frozen.path("screen_context")));
+            assertFalse(frozen.toString().contains("screen-only RedisTTL"));
+            assertFalse(JSON.valueToTree(requested).toString().contains("screen_context"));
+
+            var old=clipVisualClaimRequest(requested,18);
+            assertTrue(jobs.ready(ClipVisualReview.STAGE,32,fixture.job(),old.workerId(),old.sessionId()).isEmpty());
+            assertEquals("WORKER_PROTOCOL_MISMATCH",failure(()->jobs.claim(old)));
+            var fresh=clipVisualClaimRequest(requested,19);
+            var lease=jobs.claim(fresh);
+            assertEquals(19,lease.requiredWorkerProtocol());
+            assertTrue(AgentScreenSearch.same(expected,JSON.valueToTree(lease.config()).at("/clip_request/screen_context")));
+            assertEquals(Set.of("MEDIA","ASR","SEGMENT","TIMELINE"),lease.artifacts().stream().map(ArtifactRef::stageType).collect(java.util.stream.Collectors.toSet()));
+            var segment=lease.artifacts().stream().filter(ref->ref.stageType().equals("SEGMENT")).findFirst().orElseThrow();
+            assertEquals(segment.manifestHash(),expected.at("/segment/manifest_hash").asText());
+            assertEquals(lease.runToken(),jobs.claim(fresh).runToken());
+            assertEquals(0,clips.get(requested.id()).budget().textCallsReserved());
+        }finally{org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredVisualModel",previous);}
+    }
+    @Test void visualRoughCutRejectsCorruptedOcrAndResumesOnlyItsOriginalDescriptor()throws Exception{
+        var clips=app.getBean(ClipRequestService.class);var fixture=screenFixture();
+        var input=new ClipRequestModels.CreateRequest("保留画面文字",3,null,null,ClipVisualReview.POLICY);
+        String key="clip-screen-"+UUID.randomUUID(),resumeKey="clip-screen-resume-"+UUID.randomUUID();
+        var previous=org.springframework.test.util.ReflectionTestUtils.getField(clips,"configuredVisualModel");
+        try{
+            org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredVisualModel","qwen-vl-synthetic");
+            var original=clips.create(fixture.job(),input,key);clips.cancel(original.id());
+            var resumed=clips.resume(original.id(),new ClipRequestModels.ResumeRequest(3),resumeKey);
+            assertEquals(19,jdbc.queryForObject("SELECT required_worker_protocol FROM job_stage WHERE id=?",Integer.class,resumed.stage().id()));
+            String source=jdbc.queryForObject("SELECT source_json FROM clip_request WHERE id=?",String.class,resumed.id());
+            assertEquals(jdbc.queryForObject("SELECT source_json FROM clip_request WHERE id=?",String.class,original.id()),source);
+            var forged=(ObjectNode)JSON.readTree(source);
+            ((ObjectNode)forged.at("/screen_context/screen_source")).put("index_hash","0".repeat(64));
+            jdbc.update("UPDATE clip_request SET source_json=? WHERE id=?",JSON.writeValueAsString(forged),resumed.id());
+            try{
+                assertEquals("CLIP_SCREEN_SOURCE_INVALID",failure(()->jobs.claim(clipVisualClaimRequest(resumed,19))));
+                assertEquals(0,clips.get(resumed.id()).stage().attempt());
+                assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM stage_claim_request WHERE stage_id=?",Integer.class,resumed.stage().id()));
+            }finally{jdbc.update("UPDATE clip_request SET source_json=? WHERE id=?",source,resumed.id());}
+            String manifest=JSON.readTree(source).at("/screen_context/segment/manifest_key").asText();
+            Path observation=root.resolve(manifest).getParent().resolve("ocr/observations.json");
+            byte[] verified=Files.readAllBytes(observation);Files.writeString(observation,"[]");
+            try{
+                assertEquals(original.id(),clips.create(fixture.job(),input,key).id());
+                assertEquals(resumed.id(),clips.resume(original.id(),new ClipRequestModels.ResumeRequest(3),resumeKey).id());
+                assertEquals("CLIP_SCREEN_SOURCE_INVALID",failure(()->clips.create(fixture.job(),input,UUID.randomUUID().toString())));
+                assertEquals("CLIP_SCREEN_SOURCE_INVALID",failure(()->clips.resume(original.id(),new ClipRequestModels.ResumeRequest(3),UUID.randomUUID().toString())));
+                var lease=jobs.claim(clipVisualClaimRequest(resumed,19));
+                assertEquals("CLAIMED",lease.outcome());
+                assertEquals(19,lease.requiredWorkerProtocol());
+                // The worker verifies bytes before planning and can report a terminal error using the lease.
+                jobs.fail(lease.stageId(),new FailRequest(lease.attempt(),lease.runToken(),"AGENT_SCREEN_SOURCE_INVALID",false));
+                assertEquals("FAILED",clips.get(resumed.id()).status());
+                assertEquals("AGENT_SCREEN_SOURCE_INVALID",clips.get(resumed.id()).stage().errorCode());
+                assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM model_call WHERE job_id=?",Integer.class,fixture.job()));
+            }finally{Files.write(observation,verified);}
+            var repaired=clips.resume(resumed.id(),new ClipRequestModels.ResumeRequest(3),UUID.randomUUID().toString());
+            assertEquals(19,jobs.claim(clipVisualClaimRequest(repaired,19)).requiredWorkerProtocol());
+        }finally{org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredVisualModel",previous);}
+    }
+    @Test void visualRoughCutWithoutOcrTextAndLegacyRecoveryKeepProtocol18()throws Exception{
+        var clips=app.getBean(ClipRequestService.class);
+        var input=new ClipRequestModels.CreateRequest("保留画面变化",3,null,null,ClipVisualReview.POLICY);
+        var previous=org.springframework.test.util.ReflectionTestUtils.getField(clips,"configuredVisualModel");
+        try{
+            org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredVisualModel","qwen-vl-synthetic");
+            var blank=publishScreen(fixture(),"");
+            var blankRequest=clips.create(blank.job(),input,UUID.randomUUID().toString());
+            var blankLease=jobs.claim(clipVisualClaimRequest(blankRequest,18));
+            assertEquals("CLAIMED",blankLease.outcome());
+            assertEquals(18,blankLease.requiredWorkerProtocol());
+            assertFalse(JSON.valueToTree(blankLease.config()).path("clip_request").has("screen_context"));
+            clips.cancel(blankRequest.id());
+
+            var old=fixture();
+            var original=clips.create(old.job(),input,UUID.randomUUID().toString());
+            clips.cancel(original.id());
+            publishScreen(old,"screen-only RedisTTL");
+            var resumed=clips.resume(original.id(),new ClipRequestModels.ResumeRequest(3),UUID.randomUUID().toString());
+            var lease=jobs.claim(clipVisualClaimRequest(resumed,18));
+            assertEquals("CLAIMED",lease.outcome());
+            assertEquals(18,lease.requiredWorkerProtocol());
+            assertFalse(JSON.valueToTree(lease.config()).path("clip_request").has("screen_context"));
+        }finally{org.springframework.test.util.ReflectionTestUtils.setField(clips,"configuredVisualModel",previous);}
+    }
+    private ClaimRequest clipVisualClaimRequest(ClipRequestModels.Snapshot request,int protocol){
+        String worker="clip-screen-worker-"+UUID.randomUUID(),session=UUID.randomUUID().toString();ownWorkers.add(worker);
+        app.getBean(WorkerCapacityService.class).register(new WorkerModels.Registration(worker,session,List.of(ClipVisualReview.STAGE),1,request.jobId(),List.of(protocol)));
+        return new ClaimRequest(request.stage().id(),worker,UUID.randomUUID().toString(),request.jobId(),session);
+    }
     @Test void screenProfileFreezesPublishedSourceAndFencesAllOlderWorkerVersions()throws Exception{
         var f=screenFixture();configureVisual();String before=scopedState(f.job());JsonNode source=agents.screenSource(f.job()).get("screen_source");assertEquals(before,scopedState(f.job()));assertEquals(12,source.size());assertEquals(1,source.path("frame_count").intValue());
         var session=session(f);String key="screen-submit-"+UUID.randomUUID();var turn=screenTurn(session.id(),"Redis在哪里",1,key);assertEquals(AgentScreenSearch.canonical(source),AgentScreenSearch.canonical(turn.screenSource()));assertEquals(4,turn.stage().requiredWorkerProtocol());
@@ -762,14 +868,17 @@ class AgentIntegrationTests {
         ((ObjectNode)answer.path("visual_evidence").get(0)).put("requested_ms",0).put("timestamp_ms",0).put("source_pts",0);var receipt=answer.putArray("screen_searches").addObject().put("tool_step",1).put("status","OBSERVED").putNull("error_code").put("total_match_count",1);receipt.putArray("hits").addObject().put("ocr_frame_id","ocr_000001").put("requested_ms",0).put("ocr_timestamp_ms",0).put("source_pts",0).put("source_time_base","1/1000").put("observed_text","screen-only RedisTTL").put("frame_id","f0001");
     }
     private Fixture screenFixture()throws Exception{
-        var f=fixture();var config=(ObjectNode)JSON.readTree(jdbc.queryForObject("SELECT config_json FROM analysis_job WHERE id=?",String.class,f.job()));config.put("visual_provider","ocr").put("ocr_sampling","uniform").put("ocr_max_frames",120);String configJson=io.livecut.clips.ClipRequestService.canonicalJson(config),configHash=sha(configJson.getBytes(StandardCharsets.UTF_8));jdbc.update("UPDATE analysis_job SET config_json=?,config_hash=? WHERE id=?",configJson,configHash,f.job());
+        return publishScreen(fixture(),"screen-only RedisTTL");
+    }
+    private Fixture publishScreen(Fixture f,String observedText)throws Exception{
+        var config=(ObjectNode)JSON.readTree(jdbc.queryForObject("SELECT config_json FROM analysis_job WHERE id=?",String.class,f.job()));config.put("visual_provider","ocr").put("ocr_sampling","uniform").put("ocr_max_frames",120);String configJson=ClipRequestService.canonicalJson(config),configHash=sha(configJson.getBytes(StandardCharsets.UTF_8));jdbc.update("UPDATE analysis_job SET config_json=?,config_hash=? WHERE id=?",configJson,configHash,f.job());
         var sourceStages=jdbc.queryForList("SELECT * FROM job_stage WHERE job_id=? AND owner_type='ANALYSIS'",f.job());ObjectNode analysis=null;
         for(var stage:sourceStages)if(stage.get("stage_type").equals("TIMELINE")){var m=JSON.readTree(Files.readAllBytes(root.resolve(String.valueOf(stage.get("manifest_key")))));analysis=(ObjectNode)JSON.readTree(Files.readAllBytes(root.resolve(m.path("artifacts").get(0).path("key").asText())));}
         String segmentPrefix=sourceStages.stream().filter(row->row.get("stage_type").equals("SEGMENT")).findFirst().orElseThrow().get("manifest_key").toString().replace("manifest.json","");
         analysis.putArray("frames").addObject().put("frame_id","ocr_000001").put("timestamp_ms",0).put("object_key",segmentPrefix+"ocr/frames/ocr_000001.jpg");
         var image=new java.awt.image.BufferedImage(120,90,java.awt.image.BufferedImage.TYPE_INT_RGB);var bytes=new java.io.ByteArrayOutputStream();assertTrue(javax.imageio.ImageIO.write(image,"JPEG",bytes));byte[] jpeg=bytes.toByteArray();
         var frames=JSON.createArrayNode();frames.addObject().put("frame_id","ocr_000001").put("requested_timestamp_ms",0).put("timestamp_ms",0).put("source_pts",0).put("source_time_base","1/1000").put("object_key","frames/ocr_000001.jpg").put("sha256",sha(jpeg));
-        var observations=JSON.createArrayNode();observations.addObject().put("frame_id","ocr_000001").put("timestamp_ms",0).put("object_key","frames/ocr_000001.jpg").putNull("presented_category").put("observed_text","screen-only RedisTTL").put("visibility","clear");
+        var observations=JSON.createArrayNode();observations.addObject().put("frame_id","ocr_000001").put("timestamp_ms",0).put("object_key","frames/ocr_000001.jpg").putNull("presented_category").put("observed_text",observedText).put("visibility",observedText.isBlank()?"not_visible":"clear");
         var state=JSON.createObjectNode().put("coverage_truncated",false);state.putObject("input").put("source_sha256",f.hash()).put("duration_ms",4000).put("interval_ms",45000).put("max_frames",120).put("model_id","synthetic-ocr").put("sampling_policy","uniform");state.set("frames",frames);state.set("observations",observations);
         var provenance=JSON.createObjectNode().put("schema_version",1).put("cache_key","b".repeat(64)).put("binding_sha256","b".repeat(64)).put("bundle_manifest_sha256","c".repeat(64)).put("cache_hit",false).put("frame_count",1).put("coverage_truncated",false).put("sampling_policy","uniform").put("observer_id","synthetic-ocr");
         for(var stage:sourceStages){String type=String.valueOf(stage.get("stage_type"));jdbc.update("UPDATE job_stage SET input_hash=? WHERE id=?",sha((f.hash()+"\n"+configHash+"\n"+type+"\n0").getBytes(StandardCharsets.UTF_8)),stage.get("id"));if(!Set.of("SEGMENT","TIMELINE").contains(type))continue;

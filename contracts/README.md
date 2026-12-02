@@ -64,11 +64,13 @@
 
 整片粗剪显式创建时携带 `output_policy: "whole_video_rough_cut_v1"`，需要至少 2 次文本预算。该模式在请求快照回显，参与幂等判定和 Worker 协议 10 的阶段身份，私有 claim 携带与转写原句边界核对过的 `topic_hints`。方案使用 `rough-cut-clips-v1`，唯一目标为 `montage`，输出一条。两个整片粗剪版本允许 `constraints.max_duration_ms`，初始自动区间的毫秒总和须小于等于上限。 [整片粗剪](../docs/37-按需求检索与剪辑方案.md#整片粗剪)
 
-按需视觉核对显式使用 `output_policy: "whole_video_visual_rough_cut_v1"`，最少三次模型额度。私有 claim 在同一组 `topic_hints` 之外冻结 `visual_model_id`。新建 `VISUAL_ROUGH_CUT` 阶段使用 Worker 协议 17，已存在的协议 11、14、15 和 16 任务沿用原行为。该阶段同时占用文本和 FFmpeg 容量。一个请求最多预留一次 `clip-vision-<sha256>` 操作，和其他文本调用共用预算。自动方案使用 `rough-cut-visual-v1`，并填入 `provenance.visual_review`。
+按需视觉核对显式使用 `output_policy: "whole_video_visual_rough_cut_v1"`，最少三次模型额度。私有 claim 在同一组 `topic_hints` 之外冻结 `visual_model_id`。新请求通常使用 Worker 协议 18，已有的协议 11、14 至 18 请求和它们的继续执行沿用各自冻结的协议。该阶段同时占用文本和 FFmpeg 容量。一个请求最多预留一次 `clip-vision-<sha256>` 操作，和其他文本调用共用预算。自动方案使用 `rough-cut-visual-v1`，并填入 `provenance.visual_review`。
 
-协议 15 至 17 对照两个候选时还填入 `provenance.visual_comparison`。首选和备选对应同一个问题，各有独立、互不重叠并按原句对齐的源区间。两组有证据时，各有两帧，并依次使用 `f0001` 至 `f0004`。两组均不可用时没有帧。`visual_review` 必须与 `selected` 指向的观察结果相同。
+新请求的同一分析任务已有通过验证且含文字的 OCR 时，`VISUAL_ROUGH_CUT` 使用协议 19。只有这个版本的私有 `clip_request` 包含 `screen_context`，复用 [画面文字定位契约](./agent-answer-evidence-screen.schema.json#%24defs/screenContext)的 `$defs.screenContext`。阶段输入摘要绑定完整描述和来源。领取验证冻结描述，Worker 在规划前校验源文件。协议 19 的继续执行只接受原描述。未发现文字时使用协议 18，损坏的发布产物会返回 `CLIP_SCREEN_SOURCE_INVALID` 或使 Worker 在模型调用前报告任务失败。公开方案和 Kafka 唤醒消息延用原结构。
 
-协议 16 起，`visual_review.candidate` 可用于核验已保留的讲解，成片沿用原先核定的保留区间。协议 17 的单组核验窗口可落在同一条超过 15 秒的冻结原句内部。有截图时，初稿必须完整保留核验窗口所在的一个片段。剪点仍按原句边界校验。Java 核对各组最长 15 秒的源区间、帧的有理数源时间及其 JPEG 文件。只有存在同阶段成功的视觉调用记录才能发布截图。截图从 `GET /api/clip-requests/{id}/visual-frames/{frameId}` 获取，后续人工修订保留自动稿的原始核对证据。
+协议 15 至 19 对照两个候选时还填入 `provenance.visual_comparison`。首选和备选对应同一个问题，各有独立、互不重叠并按原句对齐的源区间。两组有证据时，各有两帧，并依次使用 `f0001` 至 `f0004`。两组均不可用时没有帧。`visual_review` 必须与 `selected` 指向的观察结果相同。
+
+协议 16 起，`visual_review.candidate` 可用于核验已保留的讲解，成片沿用原先核定的保留区间。协议 17 至 19 的单组核验窗口可落在同一条超过 15 秒的冻结原句内部。有截图时，初稿必须完整保留核验窗口所在的一个片段。剪点仍按原句边界校验。Java 核对各组最长 15 秒的源区间、帧的有理数源时间及其 JPEG 文件。只有存在同阶段成功的视觉调用记录才能发布截图。截图从 `GET /api/clip-requests/{id}/visual-frames/{frameId}` 获取，后续人工修订保留自动稿的原始核对证据。
 
 新纯文本问答可显式提交 `qa_policy=coverage_v1`，绑定 Worker 协议 6 和 `video-agent-coverage-v1`。公开结果保持 1.0 正文/引用/工具轨迹形状，内部覆盖检查不加入公共矩阵；旧没有策略的提交仍使用 `video-agent-v1`。Java/Python/前端按冻结 owner 策略核对 prompt，不能只凭结果自报版本放行；新旧请求指纹和缓存隔离。
 

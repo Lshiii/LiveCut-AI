@@ -21,6 +21,7 @@ public final class ClipVisualReview {
     public static final int EVIDENCE_PROTOCOL=16;
     public static final int LONG_CUE_PROTOCOL=17;
     public static final int FOCUS_PROTOCOL=18;
+    public static final int SCREEN_PROTOCOL=19;
     public static final String OPERATION_PREFIX="clip-vision-";
     static final String STAGE_PROTOCOL="frozen_visual_protocol";
     static final String PROMPT="rough-cut-visual-v1", FIELD="visual_review", COMPARISON_FIELD="visual_comparison";
@@ -38,7 +39,7 @@ public final class ClipVisualReview {
     }
 
     private static boolean supportsCueInterior(int protocol) {
-        return protocol==LONG_CUE_PROTOCOL || protocol==FOCUS_PROTOCOL;
+        return protocol==LONG_CUE_PROTOCOL || protocol==FOCUS_PROTOCOL || protocol==SCREEN_PROTOCOL;
     }
 
     static boolean supportsRetainedPart(JsonNode automatic,JsonNode output) {

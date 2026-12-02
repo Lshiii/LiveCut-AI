@@ -11,7 +11,7 @@ from typing import Callable
 
 import httpx
 
-from .agent_frames import FrameStore, actual_position, validate_frame, visual_arguments
+from .agent_frames import FrameStore, actual_position, integer, validate_frame, visual_arguments
 from .agent_visual import endpoint
 from .media import MediaError, _run_process
 from .model_budget import ModelBudgetError
@@ -34,6 +34,9 @@ VISUAL_STATUSES = frozenset({"SUPPORTED", "MISMATCH", "INSUFFICIENT"})
 MAX_CANDIDATE_MS = 15_000
 MAX_QUESTION = 300
 MAX_SUMMARY = 400
+_SCREEN_LOCATOR_FIELDS = {"ocr_frame_id", "requested_ms", "source_pts", "source_time_base", "observed_text"}
+_SCREEN_PACK_MIN_MS = 1000
+_SCREEN_PACK_UNAVAILABLE = "画面文字定位未能取得两张与原片对齐的截图，保留现有候选供人工核对。"
 _SCOUT_WIDTH, _SCOUT_HEIGHT = 64, 36
 _SCOUT_BYTES = _SCOUT_WIDTH * _SCOUT_HEIGHT * 3
 _SCOUT_MAX_FRAMES = 30
@@ -184,6 +187,47 @@ def _scout_transition(source, start, end, *, ffmpeg_path, guard) -> dict | None:
             "sample_positions_ms": [str(positions[index]) for index in selected]}
 
 
+def _screen_pack(candidate):
+    if "screen_locator" not in candidate:
+        return None
+    locator = candidate["screen_locator"]
+    start, end = candidate["start_ms"], candidate["end_ms"]
+    if (not isinstance(locator, dict) or set(locator) != _SCREEN_LOCATOR_FIELDS or end - start < _SCREEN_PACK_MIN_MS
+            or not isinstance(locator["ocr_frame_id"], str) or not re.fullmatch(r"ocr_(?!000000)[0-9]{6}", locator["ocr_frame_id"])
+            or not integer(locator["requested_ms"], start, end - 1) or not integer(locator["source_pts"])
+            or not isinstance(locator["source_time_base"], str) or not re.fullmatch(r"[1-9][0-9]{0,9}/[1-9][0-9]{0,9}", locator["source_time_base"])
+            or not bounded_text(locator["observed_text"], 4000) or len(locator["observed_text"]) > 2000):
+        raise ValueError("Invalid OCR frame locator")
+    requested = locator["requested_ms"]
+    position = locator["source_pts"] * Fraction(locator["source_time_base"])
+    actual_ms = position * 1000
+    if not requested <= actual_ms <= requested + 1000 or not start <= actual_ms < end:
+        raise ValueError("OCR frame is outside the verified source interval")
+    # Use the farther side of the candidate, leaving room for a late decoded frame.
+    choices = [start] if start < requested else []
+    late = max(end - min(1000, (end - start) // 4), int(actual_ms) + 1)
+    if late < end:
+        choices.append(late)
+    if not choices:
+        raise ValueError("OCR locator has no distinct in-window companion request")
+    companion = max(choices, key=lambda stamp: abs(stamp - actual_ms))
+    identity = {key: locator[key] for key in _SCREEN_LOCATOR_FIELDS - {"observed_text"}}
+    identity["observed_text_sha256"] = hashlib.sha256(locator["observed_text"].encode("utf-8")).hexdigest()
+    return identity, sorted((requested, companion)), {requested: position}
+
+
+def _inspect_pack(store, times, duration_ms, screen=None):
+    arguments = visual_arguments("inspect_frames", {"timestamps_ms": times}, duration_ms)
+    if screen is None:
+        return store.inspect("inspect_frames", arguments)
+    return store.inspect("inspect_frames", arguments, expected_positions=screen[2], allow_partial_expected_positions=True)
+
+
+def _input_digest(value, screen_identity=None):
+    bound = value if screen_identity is None else {"input": value, "screen_locator": screen_identity}
+    return hashlib.sha256(_json(bound).encode()).hexdigest()
+
+
 def build_visual_tool(*, source, output_dir, source_hash: str, duration_ms: int, client: httpx.Client,
                       model: str, api_key: str, base_url: str, guard=lambda: None, ffmpeg_path="ffmpeg",
                       ffprobe_path="ffprobe", media_info=None, scout: Callable[[int, int], dict | None] | None = None) -> VisualTool:
@@ -202,11 +246,16 @@ def build_visual_tool(*, source, output_dir, source_hash: str, duration_ms: int,
                 or not isinstance(candidate.get("utterances"), list) or not bounded_text(question, MAX_QUESTION)):
             raise SegmentationError("INVALID_VISUAL_REQUEST", "Rough-cut visual request is outside its verified candidate")
         start, end = candidate["start_ms"], candidate["end_ms"]
+        try:
+            screen = _screen_pack(candidate)
+        except ValueError:
+            return {"status": "UNAVAILABLE", "summary": _SCREEN_PACK_UNAVAILABLE, "frames": []}
+        screen_identity = screen[0] if screen is not None else None
         interval = {"start_ms": start, "end_ms": end}
         payload = {"user_instruction": brief, "goal": goal, "question": question, "candidate": interval,
                    "utterances": candidate["utterances"]}
-        binding = hashlib.sha256(_json({"source_hash": source_hash, "duration_ms": duration_ms, "endpoint": target,
-                                       "model": model, "system": _SYSTEM, "payload": payload}).encode()).hexdigest()
+        binding = _input_digest({"source_hash": source_hash, "duration_ms": duration_ms, "endpoint": target,
+                                 "model": model, "system": _SYSTEM, "payload": payload}, screen_identity)
 
         with _discovery_directory_lock(work):
             checkpoint_path = work / "state.json"
@@ -215,6 +264,11 @@ def build_visual_tool(*, source, output_dir, source_hash: str, duration_ms: int,
                 checkpoint = (json.loads(checkpoint_path.read_text(encoding="utf-8")) if resumed
                               else {"config_hash": binding, "calls": [], "payload_sha256": None})
                 _validate_checkpoint(checkpoint, binding, start, end)
+                if screen is not None and resumed and (
+                    "sample_positions_ms" in checkpoint or checkpoint.get("timestamps_ms") != screen[1]
+                    and ("timestamps_ms" in checkpoint or "unavailable" not in checkpoint)
+                ):
+                    raise ValueError("OCR sampling positions changed")
             except (ValueError, OSError) as exc:
                 raise SegmentationError("INVALID_VISUAL_CACHE", "Visual request checkpoint does not match") from exc
 
@@ -229,25 +283,29 @@ def build_visual_tool(*, source, output_dir, source_hash: str, duration_ms: int,
             margin = min(1000, (end - start) // 4)
             if not margin:
                 return unavailable("候选太短，无法取得两张独立画面。")
-            timestamps = checkpoint.get("timestamps_ms", [start + margin, end - margin])
+            timestamps = checkpoint.get("timestamps_ms", screen[1] if screen is not None else [start + margin, end - margin])
             try:
                 store = FrameStore(Path(source), root, source_hash, duration_ms, ffmpeg_path=ffmpeg_path,
                                    ffprobe_path=ffprobe_path, media_info=media_info, guard=guard)
                 if not resumed:
                     # Old checkpoints keep their original endpoint input on replay.
-                    sampled = (scout(start, end) if scout is not None
-                               else _scout_transition(source, start, end, ffmpeg_path=ffmpeg_path, guard=guard))
+                    sampled = None if screen is not None else (
+                        scout(start, end) if scout is not None
+                        else _scout_transition(source, start, end, ffmpeg_path=ffmpeg_path, guard=guard))
                     checkpoint.update(sampled or {"timestamps_ms": timestamps})
                     timestamps = checkpoint["timestamps_ms"]
                     guard()
                     _save(checkpoint_path, checkpoint)
-                args = visual_arguments("inspect_frames", {"timestamps_ms": timestamps}, duration_ms)
-                expected = ({stamp: Fraction(position) / 1000 for stamp, position in
-                             zip(timestamps, checkpoint["sample_positions_ms"], strict=True)}
-                            if "sample_positions_ms" in checkpoint else None)
                 try:
                     # Exact scout PTS makes a wider-pack mismatch fail before FrameStore publication.
-                    frames = store.inspect("inspect_frames", args, expected_positions=expected)
+                    if screen is not None:
+                        frames = _inspect_pack(store, timestamps, duration_ms, screen)
+                    else:
+                        args = visual_arguments("inspect_frames", {"timestamps_ms": timestamps}, duration_ms)
+                        expected = ({stamp: Fraction(position) / 1000 for stamp, position in
+                                     zip(timestamps, checkpoint["sample_positions_ms"], strict=True)}
+                                    if "sample_positions_ms" in checkpoint else None)
+                        frames = store.inspect("inspect_frames", args, expected_positions=expected)
                 except VisionError:
                     if (len(timestamps) != 4 or "fallback_timestamps_ms" not in checkpoint
                             or checkpoint["payload_sha256"] is not None or checkpoint["calls"]):
@@ -260,7 +318,7 @@ def build_visual_tool(*, source, output_dir, source_hash: str, duration_ms: int,
                     args = visual_arguments("inspect_frames", {"timestamps_ms": timestamps}, duration_ms)
                     frames = store.inspect("inspect_frames", args)
             except VisionError:
-                return unavailable("候选区间未能取到可验证的画面。")
+                return unavailable(_SCREEN_PACK_UNAVAILABLE if screen is not None else "候选区间未能取到可验证的画面。")
             except SegmentationError as exc:
                 if exc.code != "UNSUPPORTED_TIMELINE":
                     raise
@@ -271,7 +329,7 @@ def build_visual_tool(*, source, output_dir, source_hash: str, duration_ms: int,
             messages = [{"role": "system", "content": _SYSTEM}, {"role": "user", "content": [
                 {"type": "text", "text": _json(payload)}, *store.images(frames),
             ]}]
-            payload_hash = hashlib.sha256(_json(messages).encode()).hexdigest()
+            payload_hash = _input_digest(messages, screen_identity)
             if checkpoint["payload_sha256"] is not None and checkpoint["payload_sha256"] != payload_hash:
                 raise SegmentationError("INVALID_VISUAL_CACHE", "Visual input frames changed after the request was frozen")
             checkpoint["payload_sha256"] = payload_hash
@@ -310,7 +368,7 @@ def _comparison_pack(sampled, start, end):
     return times
 
 
-def _validate_comparison_checkpoint(state, binding, candidates):
+def _validate_comparison_checkpoint(state, binding, candidates, screens):
     if (not isinstance(state, dict) or set(state) - {"unavailable", "packs"}
             != {"config_hash", "calls", "payload_sha256"}):
         raise ValueError
@@ -322,8 +380,9 @@ def _validate_comparison_checkpoint(state, binding, candidates):
         return
     if not isinstance(state["packs"], list) or len(state["packs"]) != 2:
         raise ValueError
-    for times, candidate in zip(state["packs"], candidates, strict=True):
-        if _comparison_pack({"timestamps_ms": times}, candidate["start_ms"], candidate["end_ms"]) != times:
+    for times, candidate, screen in zip(state["packs"], candidates, screens, strict=True):
+        if (_comparison_pack({"timestamps_ms": times}, candidate["start_ms"], candidate["end_ms"]) != times
+                or screen is not None and times != screen[1]):
             raise ValueError
 
 
@@ -347,19 +406,26 @@ def build_visual_comparison_tool(*, source, output_dir, source_hash: str, durati
                        or not isinstance(candidate.get("utterances"), list) for candidate in candidates)
                 or max(primary["start_ms"], alternate["start_ms"]) < min(primary["end_ms"], alternate["end_ms"])):
             raise SegmentationError("INVALID_VISUAL_REQUEST", "Comparison requires two disjoint verified candidates of the same goal")
+        try:
+            screens = tuple(_screen_pack(candidate) for candidate in candidates)
+        except ValueError:
+            return tuple({"status": "UNAVAILABLE", "summary": _SCREEN_PACK_UNAVAILABLE, "frames": []} for _ in candidates)
+        screen_identity = [screen[0] if screen is not None else None for screen in screens] if any(screens) else None
         intervals = [{key: candidate[key] for key in ("start_ms", "end_ms")} for candidate in candidates]
         payload = {"user_instruction": brief, "goal": goal, "question": question,
                    **{label: {"candidate": interval, "utterances": candidate["utterances"]}
                       for label, interval, candidate in zip(("primary", "alternate"), intervals, candidates, strict=True)}}
-        binding = hashlib.sha256(_json({"source_hash": source_hash, "duration_ms": duration_ms, "endpoint": target,
-                                       "model": model, "system": _COMPARISON_SYSTEM, "payload": payload}).encode()).hexdigest()
+        binding = _input_digest({"source_hash": source_hash, "duration_ms": duration_ms, "endpoint": target,
+                                 "model": model, "system": _COMPARISON_SYSTEM, "payload": payload}, screen_identity)
         with _discovery_directory_lock(work):
             path = work / "state.json"
             try:
                 resumed = path.exists()
                 state = (json.loads(path.read_text(encoding="utf-8")) if resumed
                          else {"config_hash": binding, "calls": [], "payload_sha256": None})
-                _validate_comparison_checkpoint(state, binding, candidates)
+                _validate_comparison_checkpoint(state, binding, candidates, screens)
+                if resumed and any(screens) and "packs" not in state and "unavailable" not in state:
+                    raise ValueError("OCR sampling positions are missing")
             except (ValueError, OSError) as exc:
                 raise SegmentationError("INVALID_VISUAL_CACHE", "Comparison checkpoint does not match") from exc
 
@@ -378,7 +444,10 @@ def build_visual_comparison_tool(*, source, output_dir, source_hash: str, durati
                                    ffprobe_path=ffprobe_path, media_info=media_info, guard=guard)
                 if not resumed:
                     packs = []
-                    for candidate in candidates:
+                    for candidate, screen in zip(candidates, screens, strict=True):
+                        if screen is not None:
+                            packs.append(screen[1])
+                            continue
                         start, end = candidate["start_ms"], candidate["end_ms"]
                         sampled = (scout(start, end) if scout is not None
                                    else _scout_transition(source, start, end, ffmpeg_path=ffmpeg_path, guard=guard))
@@ -386,15 +455,15 @@ def build_visual_comparison_tool(*, source, output_dir, source_hash: str, durati
                     state["packs"] = packs
                     guard()
                     _save(path, state)
-                groups = [store.inspect("inspect_frames", visual_arguments("inspect_frames", {"timestamps_ms": times}, duration_ms))
-                          for times in state["packs"]]
+                groups = [_inspect_pack(store, times, duration_ms, screen)
+                          for times, screen in zip(state["packs"], screens, strict=True)]
                 for index, (interval, frames) in enumerate(zip(intervals, groups, strict=True)):
                     observation = {"status": "INSUFFICIENT", "question": question, "summary": "采样",
                                    "candidate": interval, "frames": frames}
                     if not valid_observation(observation, duration_ms, first_frame_number=1 + 2 * index):
                         raise VisionError("INVALID_VISUAL_FRAME", "Comparison frames escaped their candidate")
             except (VisionError, ValueError):
-                return unavailable("两个候选未能同时取得各两张独立、对齐的画面，保留文字候选。")
+                return unavailable(_SCREEN_PACK_UNAVAILABLE if any(screens) else "两个候选未能同时取得各两张独立、对齐的画面，保留文字候选。")
             except SegmentationError as exc:
                 if exc.code != "UNSUPPORTED_TIMELINE":
                     raise
@@ -403,7 +472,7 @@ def build_visual_comparison_tool(*, source, output_dir, source_hash: str, durati
             for label, frames in zip(("primary", "alternate"), groups, strict=True):
                 content.extend([{"type": "text", "text": "CANDIDATE " + label}, *store.images(frames)])
             messages = [{"role": "system", "content": _COMPARISON_SYSTEM}, {"role": "user", "content": content}]
-            payload_hash = hashlib.sha256(_json(messages).encode()).hexdigest()
+            payload_hash = _input_digest(messages, screen_identity)
             if state["payload_sha256"] is not None and state["payload_sha256"] != payload_hash:
                 raise SegmentationError("INVALID_VISUAL_CACHE", "Comparison images changed after the request was frozen")
             state["payload_sha256"] = payload_hash

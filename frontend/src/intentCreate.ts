@@ -76,7 +76,7 @@ export function intentCreateResponseMatches(value: IntentSnapshot, payload: Inte
 /** Existing frozen snapshots may fail ANSWER_SOURCE_INVALID after creation: keep that UNKNOWN receipt. */
 export function intentCreateRejectedBeforeInsert(code: unknown): boolean {
   return typeof code === 'string' && ['INVALID_CLIP_REQUEST', 'INVALID_ANSWER_SOURCE', 'ANSWER_SOURCE_UNAVAILABLE',
-    'CLIP_REVIEW_UNAVAILABLE', 'CLIP_VISUAL_ROUGH_CUT_UNAVAILABLE'].includes(code)
+    'CLIP_REVIEW_UNAVAILABLE', 'CLIP_VISUAL_ROUGH_CUT_UNAVAILABLE', 'CLIP_SCREEN_SOURCE_INVALID'].includes(code)
 }
 /** Call after all asynchronous preparation, immediately before reserving/writing a key. */
 export function prepareIntentCreateReceipt(readCurrent: () => string | null, original: IntentCreateReceipt | null,

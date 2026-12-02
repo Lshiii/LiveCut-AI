@@ -404,6 +404,7 @@ function message(value: unknown) {
     CLIP_REVIEW_WORKER_OFFLINE: '没有支持双模型复核的剪辑执行器在线。要求已保留，启动新版执行器后可重试。',
     CLIP_ROUGH_CUT_UNAVAILABLE: '当前后端未提供整片粗剪。要求已保留，更新后端后可重试。',
     CLIP_VISUAL_ROUGH_CUT_UNAVAILABLE: '当前服务未启用整片粗剪的画面核验。要求已保留，可检查配置或取消画面核验后再提交。',
+    CLIP_SCREEN_SOURCE_INVALID: '已有的画面文字来源核验失败。要求已保留，可改用转写，或检查该分析的 OCR 产物后再提交。',
   }
   return messages[code] ?? `剪辑操作未完成：${code}`
 }
@@ -1316,6 +1317,7 @@ onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose()
                 <p :id="`intent-visual-rough-cut-help-${jobId}`">要求涉及画面里的颜色、动作或界面状态时，推荐按需看图。</p>
                 <template v-if="visualRoughCut">
                   <p>Agent 先用转写和章节定位，需要画面证据时才在本地取帧。最多 1 次视觉请求，核验最多 2 个各不超过 15 秒的原片区间，合计发送最多 4 张截图。总模型额度至少为 3 次。</p>
+                  <p>如果原分析已有「本地 OCR」结果，Agent 也可以用课件标题、界面文字或代码标识定位候选。</p>
                   <p v-if="visualReadinessCopy[visualReadiness]" role="status">{{ visualReadinessCopy[visualReadiness] }}</p>
                   <label class="intent-review-toggle intent-visual-range-toggle">
                     <input type="checkbox" :checked="visualRange !== null" :disabled="typedVisualRange && !visualRange"
@@ -1408,7 +1410,8 @@ onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose()
                   : '候选生成后会自动出现在这里。你也可以稍后从历史请求打开。' }}</p>
                 <div class="intent-search-meta"><span>{{ snapshot.output_policy === WHOLE_VIDEO_VISUAL_ROUGH_CUT ? '模型请求已预留' : '文本请求已预留' }} <b>{{ snapshot.budget.text_calls_reserved }} / {{ snapshot.budget.max_text_calls }}</b></span><span v-if="snapshot.output_policy">整片粗剪</span><span v-if="snapshot.output_policy === WHOLE_VIDEO_VISUAL_ROUGH_CUT">按需核验画面</span><span v-if="snapshot.review_mode">双模型复核</span><span v-if="snapshot.resumed_from_request_id">继续自 #{{ snapshot.resumed_from_request_id.slice(0, 8) }}</span></div>
                 <TextRequestProgress v-if="!waitingForStatus" :progress="snapshot.stage.text_progress" :terminal="['FAILED', 'CANCELLED'].includes(snapshot.status)" />
-                <FailureDiagnostic v-if="snapshot.status !== 'CANCELLED'" :error-code="snapshot.stage.error_code" :attempt="snapshot.stage.attempt" />
+                <p v-if="snapshot.status === 'FAILED' && ['AGENT_SCREEN_SOURCE_INVALID', 'CLIP_SCREEN_SOURCE_INVALID'].includes(snapshot.stage.error_code ?? '')" class="intent-validation" role="status">已有画面文字文件缺失或来源不一致。可检查 OCR 产物，也可以用「仅用转写」新建粗剪。</p>
+                <FailureDiagnostic v-else-if="snapshot.status !== 'CANCELLED'" :error-code="snapshot.stage.error_code" :attempt="snapshot.stage.attempt" />
                 <div v-if="['QUEUED', 'RUNNING'].includes(snapshot.status)" class="intent-search-actions">
                   <button class="secondary" :disabled="!canCancel" @click="cancelRequest">{{ action === 'cancel' ? '正在取消…' : '取消本次查找' }}</button>
                 </div>

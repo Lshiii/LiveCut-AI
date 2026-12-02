@@ -31,19 +31,23 @@ def configured(monkeypatch):
     (VISUAL_ROUGH_CUT_STAGE, 16, 3, True),
     (VISUAL_ROUGH_CUT_STAGE, 17, 3, True),
     (VISUAL_ROUGH_CUT_STAGE, 18, 3, True),
+    (VISUAL_ROUGH_CUT_STAGE, 19, 3, True),
     ("SEGMENT", 11, 3, False),
     ("SEGMENT", 14, 3, False),
     ("SEGMENT", 15, 3, False),
     ("SEGMENT", 16, 3, False),
     ("SEGMENT", 17, 3, False),
     ("SEGMENT", 18, 3, False),
+    ("SEGMENT", 19, 3, False),
     (VISUAL_ROUGH_CUT_STAGE, 10, 3, False),
     (VISUAL_ROUGH_CUT_STAGE, 11, 2, False),
     (VISUAL_ROUGH_CUT_STAGE, 14, 2, False),
     (VISUAL_ROUGH_CUT_STAGE, 18, 2, False),
+    (VISUAL_ROUGH_CUT_STAGE, 19, 2, False),
 ])
 def test_visual_policy_is_bound_to_stage_protocol_and_minimum_budget(stage, protocol, budget, valid):
-    wire = claim(stage_type=stage, required_worker_protocol=protocol, config={"clip_request": CLIP | {"max_text_calls": budget}})
+    clip = CLIP | {"max_text_calls": budget} | ({"screen_context": {}} if protocol == 19 else {})
+    wire = claim(stage_type=stage, required_worker_protocol=protocol, config={"clip_request": clip})
     if valid:
         assert Lease.parse(wire).stage_type == VISUAL_ROUGH_CUT_STAGE
     else:
@@ -228,7 +232,8 @@ def test_executor_shares_only_guided_scouts_with_visual_tool(tmp_path, configure
 
 
 def _context(tmp_path, protocol=11):
-    lease = Lease.parse(claim(stage_type=VISUAL_ROUGH_CUT_STAGE, required_worker_protocol=protocol, config={"clip_request": CLIP}))
+    clip = CLIP | ({"screen_context": {}} if protocol == 19 else {})
+    lease = Lease.parse(claim(stage_type=VISUAL_ROUGH_CUT_STAGE, required_worker_protocol=protocol, config={"clip_request": clip}))
     return StageContext(lease, tmp_path, tmp_path / "attempt", LeaseGuard(lease, threading.Event()))
 
 
@@ -237,7 +242,7 @@ def _pictures(count=2):
     return {"model": MODEL, "messages": [{"role": "user", "content": content}]}
 
 
-@pytest.mark.parametrize("protocol,count", [(11, 2), (14, 4), (15, 4), (16, 4), (17, 4), (18, 4)])
+@pytest.mark.parametrize("protocol,count", [(11, 2), (14, 4), (15, 4), (16, 4), (17, 4), (18, 4), (19, 4)])
 def test_image_role_freezes_endpoint_model_count_and_operation_identity(tmp_path, configured, protocol, count):
     events = []
     ledger = BudgetClient(events)

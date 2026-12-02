@@ -52,6 +52,10 @@ public class ClipRequestController {
     public java.util.Map<String,Object> visualRoughCutFocusCapability(){
         return java.util.Map.of("visual_rough_cut_focus_supported",requests.visualRoughCutConfigured(),"worker_protocol",ClipVisualReview.FOCUS_PROTOCOL);
     }
+    @GetMapping("/api/clip-capabilities/visual-rough-cut-screen")
+    public java.util.Map<String,Object> visualRoughCutScreenCapability(){
+        return java.util.Map.of("visual_rough_cut_screen_supported",requests.visualRoughCutConfigured(),"worker_protocol",ClipVisualReview.SCREEN_PROTOCOL);
+    }
 
     @GetMapping("/api/clip-requests/{id}/visual-frames/{frameId}")
     public ResponseEntity<byte[]> visualFrame(@PathVariable String id,@PathVariable String frameId){

@@ -94,6 +94,17 @@ class StageWakeupOutboxIntegrationTests {
         assertDoesNotThrow(() -> java.time.Instant.parse(payload.path("occurred_at").asText()));
     }
 
+    @Test void visualScreenWakeupOnlyPublishesStageIdentityAndProtocol() {
+        tx.executeWithoutResult(status -> {
+            jdbc.update("UPDATE job_stage SET status='READY',owner_type='CLIP_REQUEST',owner_id=?,stage_type='VISUAL_ROUGH_CUT',required_worker_protocol=19 WHERE id=?", UUID.randomUUID().toString(), stage);
+            wakeups.ready(stage);
+        });
+        var payload = JsonMapper.builder().build().readTree(jdbc.queryForObject("SELECT payload_json FROM stage_wakeup_outbox WHERE stage_id=?", String.class, stage));
+        assertEquals("VISUAL_ROUGH_CUT", payload.path("stage_type").asText());
+        assertEquals(19, payload.path("required_worker_protocol").asInt());
+        assertEquals(java.util.Set.of("schema_version","event_id","event_type","stage_id","job_id","stage_type","required_worker_protocol","reason","occurred_at"),payload.propertyNames());
+    }
+
     @Test void expiredLeaseReclaimsSamePayloadAndRejectsOldAcknowledgement() {
         String event = enqueue();
         var first = outbox.claim();
