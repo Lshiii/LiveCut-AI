@@ -11,7 +11,8 @@ on:
       - 'infra/compose.demo.yml'
       - 'infra/compose.workbench.yml'
       - 'infra/.env.workbench.example'
-      - 'infra/docker-demo.Dockerfile'
+      - 'infra/docker-demo.Dockerfile*'
+      - 'infra/maven-container-settings.xml'
       - 'infra/demo-launch.revision'
       - 'pyproject.toml'
       - 'uv.lock'
@@ -23,6 +24,7 @@ on:
       - 'scripts/tests/start-workbench-tests.py'
       - 'scripts/tests/compose-workbench-smoke.py'
       - 'scripts/tests/local-text-model-smoke.py'
+      - '.github/scripts/install-ffmpeg.sh'
       - '.github/workflows/browser-demo.yml'
   pull_request:
     paths:

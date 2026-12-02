@@ -2,15 +2,31 @@ name: Python checks
 
 on:
   push:
-    paths-ignore:
-      - 'README.md'
-      - 'README.en.md'
-      - 'docs/**'
+    paths:
+      - 'worker-python/**'
+      - 'contracts/**'
+      - 'fixtures/**'
+      - 'backend-java/src/main/resources/agent-replay/**'
+      - 'scripts/**/*.py'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - '.python-version'
+      - '.gitattributes'
+      - '.github/scripts/install-ffmpeg.sh'
+      - '.github/workflows/python.yml'
   pull_request:
-    paths-ignore:
-      - 'README.md'
-      - 'README.en.md'
-      - 'docs/**'
+    paths:
+      - 'worker-python/**'
+      - 'contracts/**'
+      - 'fixtures/**'
+      - 'backend-java/src/main/resources/agent-replay/**'
+      - 'scripts/**/*.py'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - '.python-version'
+      - '.gitattributes'
+      - '.github/scripts/install-ffmpeg.sh'
+      - '.github/workflows/python.yml'
   workflow_dispatch:
     inputs:
       local_model:
