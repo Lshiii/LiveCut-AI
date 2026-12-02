@@ -131,6 +131,8 @@ npm.cmd --prefix frontend run dev
 4. In **核对方案** (review plan), open **依据原句** (source sentences) and check the suggested intervals against the video. Select an **已找到证据** (evidence found) candidate. Click **保存方案** (save plan), **确认所选目标** (confirm selected clips), then **生成独立 MP4** (render MP4).
 5. In **成片与字幕** (exports and captions), wait for the export to finish. Use **预览成片** (preview export) to check the result, then **下载 MP4** (download MP4).
 
+In **素材工作区** (source workspace) or **任务详情** (task details), dragging the source timeline moves the cursor and time display immediately. Release it to seek the video, or type a precise timestamp such as `1:29:35.800` under the player and press Enter.
+
 The initial analysis defaults to a limit of 24 text requests. Automatic transcription allows one ASR submission by default, and existing subtitles use zero. Finding clips reuses the transcript and has its own text request limit. Retries and format repairs count toward the limits, and providers can charge for usage.
 
 If transcription needs configuration, the preflight offers **使用已有字幕** (use existing subtitles). After choosing a matching file, check that the text model is configured for the analysis.

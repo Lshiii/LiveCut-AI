@@ -4,6 +4,10 @@ import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import io.livecut.jobs.JobException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -15,13 +19,18 @@ import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.MultipartException;
 import org.springframework.web.multipart.support.MissingServletRequestPartException;
+import org.springframework.web.servlet.HandlerMapping;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
+import org.springframework.web.util.DisconnectedClientHelper;
 
 @RestControllerAdvice
 public class ApiErrorHandler {
+    private static final Logger LOG = LoggerFactory.getLogger(ApiErrorHandler.class);
+
     public record ApiError(@JsonProperty("error_code") String errorCode, String message, boolean retryable,
                            @JsonProperty("request_id") String requestId) {}
 
@@ -41,8 +50,9 @@ public class ApiErrorHandler {
     }
 
     @ExceptionHandler(VideoApiException.class)
-    ResponseEntity<ApiError> video(VideoApiException failure) {
+    ResponseEntity<ApiError> video(VideoApiException failure, HttpServletRequest request) {
         ResponseEntity.BodyBuilder response = ResponseEntity.status(failure.getStatus());
+        if (sourceContent(request)) response.contentType(MediaType.APPLICATION_JSON);
         if (failure.getResourceLength() != null) {
             response.header(HttpHeaders.CONTENT_RANGE, "bytes */" + failure.getResourceLength());
         }
@@ -75,8 +85,27 @@ public class ApiErrorHandler {
     }
 
     @ExceptionHandler(Exception.class)
-    ResponseEntity<ApiError> unexpected() {
-        return error(ResponseEntity.internalServerError(), "INTERNAL_ERROR", "The request could not be completed", false);
+    ResponseEntity<ApiError> unexpected(Exception failure, HttpServletRequest request, HttpServletResponse response) throws Exception {
+        boolean source = sourceContent(request);
+        if (response.isCommitted() && "GET".equals(request.getMethod()) && source) {
+            // A video response already on the wire cannot carry a second, JSON body.
+            if (DisconnectedClientHelper.isClientDisconnectedException(failure)) {
+                LOG.debug("Video client disconnected after HTTP {}", response.getStatus());
+                return null;
+            }
+            LOG.warn("Video content write failed after HTTP {} ({}): {}", response.getStatus(),
+                    response.getHeader(HttpHeaders.CONTENT_RANGE), failure.getClass().getName());
+            // Let the container terminate a genuinely failed stream.
+            throw failure;
+        }
+        ResponseEntity.BodyBuilder errorResponse = ResponseEntity.internalServerError();
+        if (source) errorResponse.contentType(MediaType.APPLICATION_JSON);
+        return error(errorResponse, "INTERNAL_ERROR", "The request could not be completed", false);
+    }
+
+    private static boolean sourceContent(HttpServletRequest request) {
+        return request.getAttribute(HandlerMapping.BEST_MATCHING_HANDLER_ATTRIBUTE) instanceof HandlerMethod handler
+                && VideoController.class.isAssignableFrom(handler.getBeanType()) && "content".equals(handler.getMethod().getName());
     }
 
     private ResponseEntity<ApiError> error(ResponseEntity.BodyBuilder response, String code, String message, boolean retryable) {

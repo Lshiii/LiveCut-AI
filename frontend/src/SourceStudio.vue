@@ -7,6 +7,7 @@ import FrameStrip from './FrameStrip.vue'
 const props = defineProps<{ video?: Pick<VideoAsset, 'id' | 'content_url' | 'original_filename'>; active: boolean; compose?: boolean; setupFirst?: boolean; playheads?: Map<string, number> }>()
 const emit = defineEmits<{ cover: [url: string, image: string] }>()
 const player = ref<HTMLVideoElement | null>(null)
+const sourceRange = ref<HTMLInputElement | null>(null)
 const duration = ref(0), at = ref(0), width = ref(0), height = ref(0), playing = ref(false), muted = ref(false)
 function sourceDuration(id: string, url: string) {
   return props.video?.id === id && props.video.content_url === url ? duration.value : 0
@@ -14,16 +15,29 @@ function sourceDuration(id: string, url: string) {
 defineExpose({ sourceDuration })
 const rate = ref(1), volume = ref(1), error = ref(''), fullscreen = ref(false)
 const clockDraft = ref<string | null>(null), clockError = ref('')
+const rangeDraft = ref<number | null>(null)
+const displayAt = computed(() => rangeDraft.value ?? at.value)
+const videoKey = computed(() => JSON.stringify([props.video?.id, props.video?.content_url]))
+interface RangeDrag { pointerId: number; input: HTMLInputElement; video: HTMLVideoElement; sourceKey: string }
+let rangeDrag: RangeDrag | null = null
+let rangeRelease: number | undefined
+let playGeneration = 0
+let playOwner: HTMLVideoElement | null = null
+let pendingPlay = false
 const parts = computed(() => duration.value ? [{ start_ms: 0, end_ms: duration.value }] : [])
 const ticks = computed(() => [0, .25, .5, .75, 1].map(fraction => topicTime(Math.round(duration.value * fraction)).split('.')[0]))
-const percent = computed(() => duration.value ? 100 * at.value / duration.value : 0)
+const percent = computed(() => duration.value ? 100 * displayAt.value / duration.value : 0)
 function clear() { at.value = duration.value = width.value = height.value = 0; playing.value = muted.value = fullscreen.value = false; rate.value = volume.value = 1; error.value = '' }
+function currentVideo(video: HTMLVideoElement): boolean {
+  return video === player.value && !!props.video && video.getAttribute('src') === props.video.content_url
+}
+function activeVideo(video: HTMLVideoElement) { return currentVideo(video) && props.active && !document.hidden }
 function metadata(event: Event) {
   const video = event.currentTarget as HTMLVideoElement
-  if (video !== player.value || !Number.isFinite(video.duration)) return
+  if (!currentVideo(video) || !Number.isFinite(video.duration)) return
   duration.value = Math.floor(video.duration * 1000); width.value = video.videoWidth; height.value = video.videoHeight
   if (props.active) restorePosition(video)
-  sync()
+  sync(event)
 }
 function restorePosition(video: HTMLVideoElement) {
   const saved = props.video && props.playheads?.get(props.video.content_url)
@@ -33,21 +47,67 @@ function restorePosition(video: HTMLVideoElement) {
 function rememberPosition(ms: number) {
   if (props.active && props.video && duration.value) props.playheads?.set(props.video.content_url, ms)
 }
-function sync() {
+function sync(event?: Event) {
   const video = player.value
-  if (!video) return
+  if (!video || !currentVideo(video) || (event && event.currentTarget !== video)) return
   at.value = Math.min(duration.value, Math.round(video.currentTime * 1000))
   rememberPosition(at.value)
   playing.value = !video.paused && !video.ended; muted.value = video.muted; rate.value = video.playbackRate
   volume.value = video.volume
 }
+function pauseSource() {
+  playGeneration++
+  playOwner = null
+  pendingPlay = false
+  player.value?.pause()
+}
 function seek(ms: number) {
   const video = player.value
-  if (video && props.active && duration.value && Number.isFinite(ms)) {
-    video.pause()
+  if (video && activeVideo(video) && duration.value && Number.isFinite(ms)) {
+    cancelRangeDrag()
+    pauseSource()
     const target = Math.max(0, Math.min(ms, duration.value))
-    try { video.currentTime = target / 1000; at.value = target; rememberPosition(target) } catch { error.value = '暂时无法定位原片，请等待媒体加载。' }
+    try {
+      if (video.currentTime !== target / 1000) video.currentTime = target / 1000
+      at.value = target; rememberPosition(target)
+    } catch { error.value = '暂时无法定位原片，请等待媒体加载。' }
   }
+}
+function beginRangeDrag(event: PointerEvent) {
+  const video = player.value, input = sourceRange.value
+  if (!video || !input || event.currentTarget !== input || !activeVideo(video) || event.button !== 0 || !event.isPrimary || rangeDrag) return
+  rangeDrag = { pointerId: event.pointerId, input, video, sourceKey: videoKey.value }
+}
+function currentRangeDrag(drag: RangeDrag) {
+  return rangeDrag === drag && drag.input === sourceRange.value && drag.sourceKey === videoKey.value && activeVideo(drag.video)
+}
+function changeRange(event: Event) {
+  const input = event.currentTarget as HTMLInputElement, ms = input.valueAsNumber
+  if (input !== sourceRange.value || !Number.isFinite(ms)) return
+  if (!rangeDrag) { seek(ms); return }
+  if (!currentRangeDrag(rangeDrag)) { cancelRangeDrag(); return }
+  if (rangeDraft.value === null) pauseSource()
+  rangeDraft.value = Math.max(0, Math.min(ms, duration.value))
+}
+function releaseRangeDrag(event: PointerEvent) {
+  const drag = rangeDrag
+  if (!drag || drag.pointerId !== event.pointerId || rangeRelease !== undefined) return
+  // Let the native control finish dispatching any final input from this release.
+  rangeRelease = window.setTimeout(() => {
+    if (rangeDrag !== drag) return
+    const target = currentRangeDrag(drag) ? rangeDraft.value : null
+    cancelRangeDrag()
+    if (target !== null) seek(target)
+  }, 0)
+}
+function cancelRangePointer(event: PointerEvent) {
+  if (rangeDrag?.pointerId === event.pointerId && (event.type !== 'lostpointercapture' || rangeRelease === undefined)) cancelRangeDrag()
+}
+function cancelRangeDrag() {
+  if (rangeRelease !== undefined) window.clearTimeout(rangeRelease)
+  rangeRelease = undefined
+  rangeDrag = null
+  rangeDraft.value = null
 }
 function jumpTime(event: KeyboardEvent) {
   if (event.isComposing || clockDraft.value === null) return
@@ -58,14 +118,36 @@ function jumpTime(event: KeyboardEvent) {
 function clearClock() { clockDraft.value = null; clockError.value = '' }
 async function togglePlay() {
   const video = player.value
-  if (!video || !props.active || !duration.value) return
-  if (!video.paused) { video.pause(); return }
-  try { await video.play(); if (video !== player.value || !props.active || document.hidden) video.pause() }
-  catch { if (video === player.value && props.active) error.value = '暂时无法播放原片，请重试。' }
+  if (!video || !activeVideo(video) || !duration.value) return
+  cancelRangeDrag()
+  if (!video.paused || pendingPlay) { pauseSource(); return }
+  const generation = ++playGeneration
+  playOwner = video
+  pendingPlay = true
+  try {
+    await video.play()
+    if (!activeVideo(video) || (generation !== playGeneration && playOwner !== video)) video.pause()
+  } catch (cause) {
+    if (generation === playGeneration) {
+      playOwner = null
+      if (activeVideo(video) && !(cause instanceof DOMException && cause.name === 'AbortError')) error.value = '暂时无法播放原片，请重试。'
+    }
+  } finally {
+    if (generation === playGeneration) pendingPlay = false
+  }
 }
-function onPlay() {
-  if (!props.active || document.hidden) player.value?.pause()
-  else { error.value = ''; sync() }
+function onPlay(event: Event) {
+  const video = event.currentTarget as HTMLVideoElement
+  if (!activeVideo(video)) video.pause()
+  else if (!video.paused) { error.value = ''; sync(event) }
+}
+function onMediaError(event: Event) {
+  const video = event.currentTarget as HTMLVideoElement
+  if (currentVideo(video) && video.error && video.error.code !== 1) {
+    cancelRangeDrag()
+    pauseSource()
+    error.value = '无法载入原片，请检查文件或连接。'
+  }
 }
 function setRate(event: Event) { if (player.value) player.value.playbackRate = Number((event.target as HTMLSelectElement).value) }
 function toggleMute() {
@@ -85,14 +167,21 @@ async function expand() {
   try { await video?.requestFullscreen() } catch { error.value = '当前浏览器暂不支持全屏播放。' }
 }
 function onFullscreen() { fullscreen.value = !!player.value && document.fullscreenElement === player.value }
-function onVisibility() { if (document.hidden) player.value?.pause() }
-watch(() => props.video?.id, () => { clear(); clearClock() }, { flush: 'sync' })
+function onVisibility() { if (document.hidden) { cancelRangeDrag(); pauseSource() } }
+watch(videoKey, () => { cancelRangeDrag(); pauseSource(); clear(); clearClock() }, { flush: 'sync' })
 watch(() => props.active, active => {
-  if (!active) { player.value?.pause(); clearClock() }
-  else if (player.value && duration.value) restorePosition(player.value)
+  if (!active) { cancelRangeDrag(); pauseSource(); clearClock() }
+  else if (player.value && currentVideo(player.value) && duration.value) restorePosition(player.value)
 }, { flush: 'sync' })
-onMounted(() => { document.addEventListener('visibilitychange', onVisibility); document.addEventListener('fullscreenchange', onFullscreen) })
-onBeforeUnmount(() => { player.value?.pause(); document.removeEventListener('visibilitychange', onVisibility); document.removeEventListener('fullscreenchange', onFullscreen) })
+onMounted(() => {
+  document.addEventListener('visibilitychange', onVisibility); document.addEventListener('fullscreenchange', onFullscreen)
+  window.addEventListener('pointerup', releaseRangeDrag, true); window.addEventListener('pointercancel', cancelRangePointer, true)
+})
+onBeforeUnmount(() => {
+  cancelRangeDrag(); pauseSource()
+  document.removeEventListener('visibilitychange', onVisibility); document.removeEventListener('fullscreenchange', onFullscreen)
+  window.removeEventListener('pointerup', releaseRangeDrag, true); window.removeEventListener('pointercancel', cancelRangePointer, true)
+})
 </script>
 
 <template>
@@ -101,15 +190,15 @@ onBeforeUnmount(() => { player.value?.pause(); document.removeEventListener('vis
       <header><h2><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>素材监看</h2>
         <span v-if="width && height" class="readout">{{ width }} × {{ height }}</span></header>
       <div class="screen">
-        <video v-if="video" :key="video.id" ref="player" :src="video.content_url" :controls="fullscreen" playsinline :preload="active ? 'metadata' : 'none'"
+        <video v-if="video" :key="videoKey" ref="player" :src="video.content_url" :controls="fullscreen" playsinline :preload="active ? 'metadata' : 'none'"
           aria-label="素材监看播放器" @click="!fullscreen && togglePlay()" @loadedmetadata="metadata" @timeupdate="sync" @seeked="sync"
-          @play="onPlay" @pause="sync" @ended="sync" @volumechange="sync" @ratechange="sync" @error="error = '无法载入原片，请检查文件或连接。'" />
+          @play="onPlay" @pause="sync" @ended="sync" @volumechange="sync" @ratechange="sync" @error="onMediaError" />
         <div v-else class="no-source"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M5 17V7h10m18 0h10v10M5 31v10h10m18 0h10V31M19 16l13 8-13 8z"/></svg><p>导入视频后即可预览</p></div>
         <p v-if="error" class="monitor-error" role="status">{{ error }}</p>
       </div>
       <div class="transport" v-if="video">
         <input class="jump-time" aria-label="跳到原片时间" title="输入分:秒，按回车跳转" inputmode="text" :disabled="!duration"
-          :value="clockDraft ?? topicTime(at)" :aria-invalid="!!clockError" @focus="clockDraft = topicTime(at); ($event.target as HTMLInputElement).select()"
+          :value="clockDraft ?? topicTime(displayAt)" :aria-invalid="!!clockError" @focus="clockDraft = topicTime(displayAt); ($event.target as HTMLInputElement).select()"
           @input="clockDraft = ($event.target as HTMLInputElement).value; clockError = ''" @keydown.enter.prevent="jumpTime" @keydown.esc.stop="($event.target as HTMLInputElement).blur()" @blur="clearClock">
         <span class="duration">/ {{ topicTime(duration) }}</span>
         <div class="transport-keys">
@@ -136,7 +225,8 @@ onBeforeUnmount(() => { player.value?.pause(); document.removeEventListener('vis
           <FrameStrip v-if="active" :url="video.content_url" :source-aspect="height ? width / height : 0" :parts="parts" :from-ms="0" :to-ms="duration" @cover="(url, img) => emit('cover', url, img)" />
           <div class="clip-name">{{ video.original_filename }}</div>
           <span class="playhead" aria-hidden="true"></span>
-          <input type="range" min="0" :max="duration" step="1" :value="at" aria-label="原片播放位置" :aria-valuetext="topicTime(at)" @input="seek(($event.target as HTMLInputElement).valueAsNumber)">
+          <input ref="sourceRange" type="range" min="0" :max="duration" step="1" :value="displayAt" aria-label="原片播放位置" :aria-valuetext="topicTime(displayAt)"
+            @pointerdown="beginRangeDrag" @lostpointercapture="cancelRangePointer" @input="changeRange">
         </div>
       </template>
       <p v-else class="empty-track">{{ video ? '等待读取原片时长…' : '尚未载入素材' }}</p>

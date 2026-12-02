@@ -167,7 +167,7 @@ class VideoApiIntegrationTests {
                 suffix.headers().firstValue("content-range").orElseThrow());
 
         var beyond = send("GET", contentPath, "bytes=999-1000");
-        assertEquals(416, beyond.statusCode());
+        assertError(beyond, 416, "RANGE_NOT_SATISFIABLE");
         assertEquals("bytes */" + bytes.length, beyond.headers().firstValue("content-range").orElseThrow());
     }
 
