@@ -259,6 +259,10 @@ def _rough_cut_topics(topic_hints: list[dict] | None, items: list[dict]) -> list
 
 def _goals(raw: dict, *, overview_ids: frozenset[str] | None = None, allow_screen_queries: bool = False) -> dict:
     value = _object(raw)
+    # Some JSON-mode replies echo their response-format marker inside the body.
+    # v19 can ignore this exact decoration without changing the recorded response.
+    if allow_screen_queries and set(value) == {"type", "goals", "constraints"} and value["type"] == "json_object":
+        value.pop("type")
     if set(value) != {"goals", "constraints"} or not isinstance(value["goals"], list) or not 1 <= len(value["goals"]) <= 6:
         raise _InvalidOutput("GOAL_STRUCTURE")
     seen, goals = set(), []

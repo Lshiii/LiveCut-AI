@@ -5,7 +5,7 @@ import json
 
 import httpx
 import pytest
-from livecut.intent import VISUAL_ROUGH_CUT_POLICY, build_clip_plan
+from livecut.intent import VISUAL_ROUGH_CUT_POLICY, _goals, build_clip_plan
 from livecut.intent_visual_windows import append_screen_candidates, screen_queries
 from livecut.rough_cut_visual import build_visual_tool
 from livecut.segmentation import SegmentationError
@@ -25,6 +25,18 @@ def screen_row(number, requested, pts, body):
 
 def index_for(*rows):
     return {"rows": list(rows), "index_hash": "b" * 64, "screen_source": {"text_frame_count": len(rows)}}
+
+
+def test_v19_accepts_only_the_exact_observed_json_mode_marker():
+    goal = {"goal_id": "label", "description": "Clip the label", "queries": ["example"]}
+    accepted = {"goals": [goal], "constraints": {"exclude": [], "keep_explanation_complete": False}}
+    decorated = accepted | {"type": "json_object"}
+    assert _goals(raw(decorated), allow_screen_queries=True) == accepted
+    with pytest.raises(SegmentationError, match="GOAL_STRUCTURE"):
+        _goals(raw(decorated))
+    for other in ({"type": "arbitrary"}, {"type": "json_object", "unexpected": "x"}):
+        with pytest.raises(SegmentationError, match="GOAL_STRUCTURE"):
+            _goals(raw(accepted | other), allow_screen_queries=True)
 
 
 def test_ocr_uses_exact_time_window_and_source_cue_bounds():
@@ -65,8 +77,11 @@ def test_unspoken_screen_label_can_make_candidate_without_adding_provider_round(
             goal = {"goal_id": "chart", "description": "保留 META_MODE 的画面", "queries": ["color chart"]}
             if version == 8:
                 goal["screen_queries"] = ["META_MODE"]
-            return httpx.Response(200, json=raw({"goals": [goal], "constraints": {
-                "exclude": [], "keep_explanation_complete": False, "max_duration_ms": 10_000}}))
+            demand = {"goals": [goal], "constraints": {
+                "exclude": [], "keep_explanation_complete": False, "max_duration_ms": 10_000}}
+            if version == 8 and decision == "skip":
+                demand["type"] = "json_object"
+            return httpx.Response(200, json=raw(demand))
         assert all(line["start_ms"] < 35_000 for line in payload["retrieval"]["chart"]["utterances"])
         options = [candidate for candidate in payload["visual_candidates"] if "screen_sample" in candidate]
         draft = output("chart", [], [], status="NOT_FOUND", reason="原句未提到画面标记。")
