@@ -117,8 +117,10 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid 
 .preview-evidence-link:hover:not(:disabled) span { text-decoration: underline; }
 .preview-evidence-link span { display: block; font-size: 12px; }
 .preview-evidence time, .preview-lines time { font: 11px/1.45 var(--preview-mono); }
-.preview-add-evidence, .preview-included { font-size: 12px; }
-.preview-included { display: inline-block; padding-block: 6px; font-weight: 650; color: var(--preview-green); }
+.preview-add-evidence, .preview-evidence-next { font-size: 12px; }
+.preview-evidence-next { display: flex; flex-wrap: wrap; align-items: center; column-gap: 10px; color: var(--preview-muted); }
+.preview-included { font-weight: 650; color: var(--preview-green); }
+.preview-evidence-export { display: inline-flex; align-items: center; min-height: 36px; text-decoration: underline; text-underline-offset: 2px; }
 .preview-transcript { grid-area: transcript; }
 .preview-lines { list-style: none; margin: 0; padding: 5px 12px 10px; }
 .preview-line { display: flex; align-items: center; justify-content: space-between; gap: 5px; border-bottom: 1px solid var(--preview-line); }

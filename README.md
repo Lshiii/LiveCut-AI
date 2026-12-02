@@ -8,7 +8,7 @@
 
 在一条 **2 小时 3 分钟**的 CS50 课程中，转写检索没能在指定时段给出候选。程序沿原句时间补出短段，Agent 用两次文本请求和**一次视觉请求**，根据两张截图核对网页由红变蓝。人工确认后导出 **6.250 秒**样片。 [核对两张原片截图](https://lshiii.github.io/LiveCut-AI/start.html#focused-vision) · [免密钥复现取帧和导出](docs/87-按需视觉粗剪公开复现.md#local-verification) · [双候选画面对照](https://lshiii.github.io/LiveCut-AI/start.html#visual-comparison)
 
-**先试一遍**。点击 **13.500 秒**的引用回看原片，保留漏掉的条件，成片就会从 **9 秒**变为 **14 秒**。点 **生成 MP4** 下载自己的剪辑结果。[进入在线试剪](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short)
+**先试一遍**。打开「核对候选依据」，点 **00:13.500** 回看原片，再点「保留这条原句」。成片会从 **9 秒**变为 **14 秒**。从候选卡点「前往导出」，再点「生成 MP4」。 [进入在线试剪](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short)
 
 **试试字幕里找不到的字。** 搜索样片画面的 `Version gate`，回到 **00:17.500** 核对，再只保留这一段，生成 **5 秒** MP4。示例使用样片上预先提取的 OCR 文字，搜索和导出都在浏览器内完成。[打开画面文字搜索](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&mode=screen)
 

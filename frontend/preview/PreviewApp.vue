@@ -36,6 +36,7 @@ const manualShare = ref(false)
 const shareField = ref<HTMLInputElement | null>(null)
 const shareButton = ref<HTMLButtonElement | null>(null)
 const evidenceArea = ref<HTMLElement | null>(null)
+const evidenceExportLink = ref<HTMLAnchorElement | null>(null)
 const screenArea = ref<HTMLElement | null>(null)
 const exportArea = ref<HTMLElement | null>(null)
 type ScreenHits = ReturnType<typeof searchDemoScreenText>
@@ -186,6 +187,11 @@ function changeLine(id: DemoLineId, enabled: boolean) {
   selectLines(next)
   const number = demoLines.findIndex(line => line.id === id) + 1
   feedback.value = { type: 'lineChanged', number, enabled }
+}
+async function keepEvidence() {
+  changeLine(evidenceLine.value.id, true)
+  await nextTick()
+  evidenceExportLink.value?.focus()
 }
 function findScreenText() {
   const query = screenQuery.value.trim()
@@ -384,8 +390,13 @@ onBeforeUnmount(() => {
             <button class="preview-evidence-link" type="button" :disabled="!ready" @click="locateEvidence">
               <time>{{ topicTime(evidenceLine.start_ms) }}</time><span>{{ evidenceLine.text[locale] }}</span>
             </button>
-            <button v-if="!kept.has(evidenceLine.id)" type="button" class="preview-button preview-add-evidence" @click="changeLine(evidenceLine.id, true)">{{ t.keepEvidence }}</button>
-            <span v-else class="preview-included">{{ t.evidenceKept }}</span>
+            <button v-if="!kept.has(evidenceLine.id)" type="button" class="preview-button preview-add-evidence" @click="keepEvidence">{{ t.keepEvidence }}</button>
+            <div v-else class="preview-evidence-next">
+              <span class="preview-included">{{ t.evidenceKept }}</span>
+              <span id="preview-evidence-duration">{{ t.cutDuration(timeLabel(total)) }}</span>
+              <a ref="evidenceExportLink" class="preview-link preview-evidence-export" href="#preview-export"
+                aria-describedby="preview-evidence-duration" @click="focusSection($event, exportArea)">{{ t.goToExport }}</a>
+            </div>
           </div>
         </section>
 

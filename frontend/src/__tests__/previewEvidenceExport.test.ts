@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict'
+import test, { type TestContext } from 'node:test'
+import { defineComponent, h, ref } from 'vue'
+import * as editTimeline from '../editTimeline.ts'
+import { SequencePreview } from '../sequencePreview.ts'
+import { topicTime } from '../topics.ts'
+import * as demoFixture from '../../preview/demoFixture.ts'
+import { searchDemoScreenText } from '../../preview/demoScreenText.ts'
+import { previewCopy } from '../../preview/previewCopy.ts'
+import { usePreviewLocation } from '../../preview/previewLocation.ts'
+import { allHostNodes, compileHostComponent, flushHost, hostNode, hostRenderer, hostText, type HostNode } from './support/vueHost.ts'
+
+function mountPreview(t: TestContext, locale: 'en' | 'zh-CN') {
+  const root = hostNode('root')
+  const initialUrl = `https://demo.test/?lang=${locale}&case=short`
+  let href = initialUrl
+  const globals = {
+    location: { get href() { return href } },
+    history: {
+      replaceState(_state: unknown, _title: string, url: string) { href = url },
+      pushState(_state: unknown, _title: string, url: string) { href = url },
+    },
+    window: new EventTarget(),
+    document: { documentElement: {}, title: '' },
+  }
+  const beforeGlobals = new Map(Object.keys(globals).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]))
+  for (const [name, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, name, { value, configurable: true })
+  }
+  t.after(() => {
+    try { hostRenderer.render(null, root) }
+    finally {
+      for (const [name, before] of beforeGlobals) {
+        if (before) Object.defineProperty(globalThis, name, before)
+        else Reflect.deleteProperty(globalThis, name)
+      }
+    }
+  })
+  const scrubber = defineComponent({ props: ['parts'], setup: props => () =>
+    h('div', { 'data-parts': JSON.stringify(props.parts) }) })
+  const startEncoding = t.mock.fn()
+  const downloadTimeline = t.mock.fn()
+  const component = compileHostComponent(new URL('../../preview/PreviewApp.vue', import.meta.url), {
+    '../src/CutScrubber.vue': { default: scrubber, __esModule: true },
+    '../src/editTimeline': editTimeline, '../src/sequencePreview': { SequencePreview }, '../src/topics': { topicTime },
+    './demoFixture': demoFixture, './demoScreenText': { searchDemoScreenText }, './previewCopy': { previewCopy },
+    './previewLocation': { usePreviewLocation }, './preview.css': {},
+    './demoHandoff': { loadVerifiedDemoVideo: t.mock.fn(), prepareDemoHandoff: downloadTimeline },
+    './useMp4Export': { downloadBlob: t.mock.fn(), useMp4Export: () => ({
+      supported: true, progress: ref(null), loadingSource: ref(false), stopping: ref(false), feedback: ref(null),
+      start: startEncoding, cancel: () => {},
+    }) },
+  })
+  hostRenderer.render(h(component), root)
+
+  function find(findNode: (node: HostNode) => boolean, parent = root) {
+    return allHostNodes(parent).find(findNode)
+  }
+  function node(findNode: (node: HostNode) => boolean, parent = root) {
+    const match = find(findNode, parent)
+    assert.ok(match, 'Expected control in the rendered preview')
+    return match
+  }
+  return { find, node, initialUrl, location: () => href, startEncoding, downloadTimeline }
+}
+
+const labels = [
+  { locale: 'en', keep: 'Keep this sentence', duration: 'Cut duration 00:14', export: 'Go to export', reset: 'Reset demo' },
+  { locale: 'zh-CN', keep: '保留这条原句', duration: '成片时长 00:14', export: '前往导出', reset: '重置演示' },
+] as const
+
+for (const words of labels) {
+  test(`${words.locale} sample leads from the missing prerequisite to a 14-second cut and explicit export navigation`, async t => {
+    const ui = mountPreview(t, words.locale)
+    const evidence = () => ui.node(node => node.props.id === 'preview-evidence')
+    const continuation = () => ui.find(node => node.type === 'a' && node.props.href === '#preview-export', evidence())
+    const keep = () => ui.find(node => node.type === 'button' && hostText(node).trim() === words.keep, evidence())
+    const parts = () => JSON.parse(ui.node(node => typeof node.props['data-parts'] === 'string').props['data-parts'])
+
+    assert.deepEqual(parts(), [{ start_ms: 4500, end_ms: 13_500 }])
+    assert.equal(continuation(), undefined)
+
+    const video = ui.node(node => node.type === 'video')
+    Object.assign(video, { videoHeight: 180, videoWidth: 320 })
+    video.props.onLoadedmetadata({ currentTarget: video })
+    await flushHost()
+    ui.node(node => node.type === 'button' && hostText(node).includes('00:13.500'), evidence()).props.onClick()
+    assert.equal(video.currentTime, 13.5)
+    assert.equal(continuation(), undefined, 'Seeking should not select the evidence')
+
+    const addEvidence = keep()
+    assert.ok(addEvidence)
+    addEvidence.props.onClick()
+    await flushHost()
+    assert.deepEqual(parts(), [{ start_ms: 4500, end_ms: 18_500 }])
+    const link = continuation()
+    assert.ok(link)
+    assert.equal(hostText(link).trim(), words.export)
+    const duration = ui.node(node => node.props.id === link.props['aria-describedby'], evidence())
+    assert.equal(hostText(duration).trim(), words.duration)
+
+    const destination = ui.node(node => node.props.id === 'preview-export')
+    const focus = t.mock.method(destination, 'focus')
+    const scroll = t.mock.method(destination, 'scrollIntoView')
+    const preventDefault = t.mock.fn()
+    link.props.onClick({ button: 0, preventDefault })
+    assert.equal(preventDefault.mock.callCount(), 1)
+    assert.deepEqual(focus.mock.calls[0]?.arguments, [{ preventScroll: true }])
+    assert.deepEqual(scroll.mock.calls[0]?.arguments, [{ block: 'start' }])
+    assert.equal(ui.startEncoding.mock.callCount(), 0)
+    assert.equal(ui.downloadTimeline.mock.callCount(), 0)
+
+    ui.node(node => node.type === 'button' && hostText(node).trim() === words.reset).props.onClick()
+    await flushHost()
+    assert.deepEqual(parts(), [{ start_ms: 4500, end_ms: 13_500 }])
+    assert.equal(continuation(), undefined)
+    assert.ok(keep())
+    assert.equal(ui.location(), ui.initialUrl)
+  })
+}
