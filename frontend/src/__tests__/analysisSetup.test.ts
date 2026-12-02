@@ -192,17 +192,23 @@ test('late action handlers recheck freshness, selected mode and parent permissio
 test('configuration and Worker setup guidance remains accessible as real documentation links', t => {
   const ui = mount(t, { state: state(missing), useOcr: true })
   const links = ui.nodes().filter(node => node.type === 'a')
-  for (const [label, anchor] of [['查看模型配置', '#本地启动'], ['查看 Worker 启动方法', '#开发模式与计算-worker'], ['查看 Docker OCR 设置', '#docker-local-ocr']]) {
+  for (const [label, anchor, suffix] of [
+    ['查看文本模型配置', '#本地配置', '/blob/main/docs/38-文本请求自动恢复.md'],
+    ['查看语音转写配置', '#本地启动', ''],
+    ['查看 Worker 启动方法', '#开发模式与计算-worker', ''],
+    ['查看 Docker OCR 设置', '#docker-local-ocr', ''],
+  ]) {
     const link = links.find(node => hostText(node).trim() === label)
     assert.ok(link, `Missing documentation link: ${label}`)
     const href = new URL(link.props.href)
     assert.equal(href.protocol, 'https:')
     assert.equal(href.hostname, 'github.com')
-    assert.equal(href.pathname, '/Lshiii/LiveCut-AI')
+    assert.equal(decodeURIComponent(href.pathname), '/Lshiii/LiveCut-AI' + suffix)
     assert.equal(decodeURIComponent(href.hash), anchor)
     if (link.props.target === '_blank') assert.match(link.props.rel, /noopener/)
   }
   assert.match(ui.text(), /Docker/)
+  assert.match(ui.text(), /LIVECUT_TEXT_API_STYLE=openai/)
   assert.match(ui.text(), /\.env\.workbench/)
   assert.match(ui.text(), /原生运行/)
   assert.equal(ui.sections()[0]!.props['aria-live'], 'polite')

@@ -33,6 +33,7 @@ const needsOcrSetup = computed(() => nextSteps.value.ocr || nextSteps.value.ocrW
 const canChooseSubtitle = computed(() => !props.compact && props.canUseSubtitles && nextSteps.value.asr)
 const canTurnOffOcr = computed(() => !props.compact && props.canSkipOcr && needsOcrSetup.value)
 const configGuide = 'https://github.com/Lshiii/LiveCut-AI#本地启动'
+const textGuide = 'https://github.com/Lshiii/LiveCut-AI/blob/main/docs/38-文本请求自动恢复.md#本地配置'
 const workerGuide = 'https://github.com/Lshiii/LiveCut-AI#开发模式与计算-worker'
 const dockerOcrGuide = 'https://github.com/Lshiii/LiveCut-AI#docker-local-ocr'
 const compactHint = computed(() => {
@@ -52,7 +53,8 @@ function turnOffOcr() { if (canTurnOffOcr.value) emit('skip-ocr') }
     <template v-if="compact">
       <p>{{ compactHint }}</p>
       <a v-if="nextSteps.worker" :href="workerGuide" target="_blank" rel="noopener noreferrer">查看 Worker 启动方法</a>
-      <a v-else-if="nextSteps.model" :href="configGuide" target="_blank" rel="noopener noreferrer">查看模型配置</a>
+      <a v-else-if="nextSteps.text" :href="textGuide" target="_blank" rel="noopener noreferrer">查看文本模型配置</a>
+      <a v-else-if="nextSteps.asr" :href="configGuide" target="_blank" rel="noopener noreferrer">查看语音转写配置</a>
       <a v-else :href="dockerOcrGuide" target="_blank" rel="noopener noreferrer">查看 Docker OCR 设置</a>
     </template>
     <p v-else-if="state.status === 'loading'">正在读取执行服务状态…</p>
@@ -69,7 +71,7 @@ function turnOffOcr() { if (canTurnOffOcr.value) emit('skip-ocr') }
           <button v-if="canTurnOffOcr" type="button" class="secondary" @click="turnOffOcr">仅使用转写</button>
         </div>
         <p v-if="nextSteps.worker">请启动能处理所需阶段的 Worker。</p>
-        <p v-if="nextSteps.text">默认文本模型使用 <code>DASHSCOPE_API_KEY</code>。独立文本服务请选择 <code>LIVECUT_TEXT_MODEL</code>，并配置 <code>LIVECUT_TEXT_API_KEY</code> 和 <code>LIVECUT_TEXT_BASE_URL</code>。</p>
+        <p v-if="nextSteps.text">默认文本模型使用 <code>DASHSCOPE_API_KEY</code>。连接 OpenAI 兼容文本服务时，设置 <code>LIVECUT_TEXT_API_STYLE=openai</code>，再填 <code>LIVECUT_TEXT_BASE_URL</code>、<code>LIVECUT_TEXT_MODEL</code> 和 <code>LIVECUT_TEXT_API_KEY</code>。</p>
         <p v-if="nextSteps.asr">自动语音转写需要 <span v-if="nextSteps.text">DashScope 凭证</span><code v-else>DASHSCOPE_API_KEY</code>。有匹配的 SRT 或 WebVTT 时，可以使用已有字幕。分析仍需要文本模型。</p>
         <template v-if="needsOcrSetup">
           <p>画面文字分析需要同一个 Worker 安装本地 OCR 依赖并配置文本模型。</p>
@@ -77,7 +79,8 @@ function turnOffOcr() { if (canTurnOffOcr.value) emit('skip-ocr') }
         </template>
         <p v-if="nextSteps.model">Docker 请修改 <code>.env.workbench</code> 或 <code>--env-file</code> 指定的文件，再重新运行启动命令。原生运行请修改 Worker 的环境配置后重启。</p>
         <div class="readiness-links">
-          <a v-if="nextSteps.model" :href="configGuide" target="_blank" rel="noopener noreferrer">查看模型配置</a>
+          <a v-if="nextSteps.text" :href="textGuide" target="_blank" rel="noopener noreferrer">查看文本模型配置</a>
+          <a v-if="nextSteps.asr" :href="configGuide" target="_blank" rel="noopener noreferrer">查看语音转写配置</a>
           <a v-if="needsOcrSetup" :href="dockerOcrGuide" target="_blank" rel="noopener noreferrer">查看 Docker OCR 设置</a>
           <a v-if="nextSteps.worker || needsOcrSetup" :href="workerGuide" target="_blank" rel="noopener noreferrer">查看 Worker 启动方法</a>
         </div>
