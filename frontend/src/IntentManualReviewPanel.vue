@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api, ApiError } from './api'
-import { parseIntentSnapshot, type IntentOutput, type IntentSnapshot } from './intentClips'
-import { IntentManualReviewError, manualReviewCanonical, manualReviewEligible, manualReviewInput, manualReviewReceiptMatchesOwner,
+import { parseIntentSnapshot, type IntentSnapshot } from './intentClips'
+import { IntentManualReviewError, manualReviewCanonical, manualReviewEligible, manualReviewInput, manualReviewReceiptMatchesOwner, manualReviewVisualWindow,
   assertStoredManualReviewReceipt, inspectManualReviewRevisionConflict, manualReviewSelectedIds, parseIntentManualReviewReceipt, persistManualReviewReceipt, recoverManualReviewReceipt, removeManualReviewReceipt, restoreManualReviewReceipt,
   sameManualReviewReceipt, validManualReviewNote, verifyIntentManualReviewReceipt, verifyIntentManualReviewSnapshot,
   type IntentManualReview, type IntentManualReviewReceipt } from './intentManualReview'
 import { topicTime } from './topics'
-import { SequencePreview } from './sequencePreview'
+import { SequencePreview, type SequencePreviewPart } from './sequencePreview'
 
 const props = defineProps<{ snapshot: IntentSnapshot; videoUrl: string; active: boolean; blocked: boolean }>()
 const emit = defineEmits<{ snapshot: [value: IntentSnapshot]; saved: [value: string] }>()
@@ -17,12 +17,14 @@ const conflictHead = ref<IntentSnapshot | null>(null)
 const initial = ref(''), base = ref(''), panel = ref<HTMLElement | null>(null), video = ref<HTMLVideoElement | null>(null)
 let alive = true, generation = 0, opener: HTMLElement | null = null, acceptedProof: IntentManualReview | null = null
 let previewGeneration = 0, previewTimer: number | undefined
-interface PreviewIntent { token: number; signature: string; url: string; part: IntentOutput['parts'][number]; player: HTMLVideoElement }
+interface PreviewIntent { token: number; signature: string; url: string; part: SequencePreviewPart; player: HTMLVideoElement }
 let preparedPreview: PreviewIntent | null = null
 const sequence = new SequencePreview(() => {})
 const storageKey = `livecut-intent-manual-review-${props.snapshot.job_id}-${props.snapshot.id}`
 const receiptStore = { read: () => localStorage.getItem(storageKey), write: (value: string) => localStorage.setItem(storageKey, value), remove: () => localStorage.removeItem(storageKey) }
-const candidates = computed(() => props.snapshot.plan?.outputs.filter(manualReviewEligible) ?? [])
+const candidates = computed(() => props.snapshot.plan?.outputs.filter(output => manualReviewEligible(output, props.snapshot)).map(output => ({
+  output, visualWindow: output.evidence_utterance_ids.length ? null : manualReviewVisualWindow(output, props.snapshot),
+})) ?? [])
 const signature = () => manualReviewCanonical({ revision: props.snapshot.revision, hash: props.snapshot.plan_hash, plan: props.snapshot.plan, source: props.snapshot.source })
 const inputSignature = () => JSON.stringify({ chosen: chosen.value, notes: notes.value, accepted: accepted.value })
 const dirty = computed(() => opened.value && initial.value !== inputSignature())
@@ -88,7 +90,7 @@ function close(discard = false) {
   void nextTick(() => { if (props.active && opener?.isConnected) opener.focus() })
 }
 function toggle(id: string, checked: boolean) { chosen.value = checked ? [...chosen.value, id] : chosen.value.filter(value => value !== id) }
-function preview(part: IntentOutput['parts'][number]) {
+function preview(part: SequencePreviewPart) {
   if (!props.active || !opened.value || busy.value || !video.value) return
   stopPreview()
   const intent: PreviewIntent = { token: previewGeneration, signature: signature(), url: props.videoUrl, part: { ...part }, player: video.value }
@@ -262,13 +264,14 @@ onBeforeUnmount(() => { alive = false; generation++; stopPreview(); window.remov
         <div v-if="receipt && conflictHead" class="manual-warning"><p>已只读核对原 ID 仍不存在，且服务端版本已推进。解除前会再次核对来源、新版和原记录，并只清除本页这份回执。</p><button class="secondary" :disabled="busy || !active" @click="resolveConflict">解除原操作阻塞并采用新版</button></div>
         <video ref="video" :src="videoUrl" controls preload="metadata" playsinline @play="guardPreview" @loadedmetadata="previewMetadata" @timeupdate="sequence.timeUpdate($event.currentTarget as HTMLVideoElement)" @playing="sequence.timeUpdate($event.currentTarget as HTMLVideoElement)" @seeking="sequence.seeking($event.currentTarget as HTMLVideoElement)" @seeked="sequence.seeked($event.currentTarget as HTMLVideoElement)" @pause="sequence.pause($event.currentTarget as HTMLVideoElement)" @ended="sequence.ended($event.currentTarget as HTMLVideoElement)" @ratechange="sequence.rateChange($event.currentTarget as HTMLVideoElement)" @error="stopPreview()"></video>
         <p class="help">点击下方区间回看对应原视频，核对每段的完整解释与混合话术。预览不创建导出任务。</p>
-        <article v-for="output in candidates" :key="output.output_id" class="manual-candidate">
+        <article v-for="{ output, visualWindow } in candidates" :key="output.output_id" class="manual-candidate">
           <label class="manual-choice"><input type="checkbox" :checked="chosen.includes(output.output_id)" :disabled="busy || !!receipt || stale" @change="toggle(output.output_id, ($event.target as HTMLInputElement).checked)">人工选用：{{ output.title }}</label>
           <p>AI 分类：需进一步核对</p><p>{{ output.reason }}</p>
+          <div v-if="visualWindow" class="manual-source"><p>此候选由初稿截图支持。请结合截图回看标注区间，并检查整段需要保留的内容。</p><button class="text-button" :disabled="busy || !active" @click="preview(visualWindow)">回看画面核验区间 {{ topicTime(visualWindow.start_ms) }} → {{ topicTime(visualWindow.end_ms) }}</button></div>
           <div v-for="(part, index) in output.parts" :key="index" class="manual-source"><button class="text-button" :disabled="busy || !active" @click="preview(part)">回看第 {{ index + 1 }} 段 {{ topicTime(part.start_ms) }} → {{ topicTime(part.end_ms) }}</button><p>起句：{{ sourceText(part.start_utterance_id) }}</p><p>止句：{{ sourceText(part.end_utterance_id) }}</p></div>
           <template v-if="chosen.includes(output.output_id)"><label>核对说明（必填，{{ (notes[output.output_id] ?? '').length }} / 1000）<textarea v-model="notes[output.output_id]" maxlength="1000" rows="3" :disabled="busy || !!receipt || stale" placeholder="说明已核对哪些内容、为何接受当前片段及可能混入的话术"></textarea></label><label class="manual-choice"><input v-model="accepted[output.output_id]" type="checkbox" :disabled="busy || !!receipt || stale">我已人工核对并接受当前整句边界，包括句内可能混合的内容。</label></template>
         </article>
-        <p v-if="!candidates.length" class="help">当前没有可人工选用的待复核候选。未找到或缺少原句证据的目标不能选用。</p>
+        <p v-if="!candidates.length" class="help">当前没有可人工选用的待复核候选。候选须保留有据可查的片段，依据可以是原句或完整保留的画面核验区间。</p>
         <details><summary>恢复待核对回执</summary><p>只恢复待核对标识和输入，不恢复确认或导出权限。</p><input type="file" accept="application/json,.json" :disabled="busy || blocked" aria-label="导入人工核对回执" @change="importReceipt"></details>
       </div>
       <footer><p>已选 {{ chosen.length }} 个待复核目标。{{ chosen.length ? '保存会创建新版本；已有 FOUND 选择保持不变。' : '保存将明确清空人工选用集合，也会创建新版本。' }}</p><div><button class="text-button" :disabled="busy" @click="close(true)">放弃本页核对输入并关闭</button><button class="primary" :disabled="busy || !!receipt || !!storageError || stale || invalid || blocked || !active" @click="run()">{{ busy ? '正在核对…' : chosen.length ? '保存整批人工选用' : '清空人工选用' }}</button></div></footer>

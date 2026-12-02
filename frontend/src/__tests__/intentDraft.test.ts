@@ -4,6 +4,7 @@ import { reactive } from 'vue'
 import { intentPayload, WHOLE_VIDEO_ROUGH_CUT, WHOLE_VIDEO_VISUAL_ROUGH_CUT, type IntentSnapshot } from '../intentClips.ts'
 import { intentCreatePayload, intentCreateReceipt, intentCreateResponseMatches, parseIntentCreatePayload, prepareIntentCreateReceipt } from '../intentCreate.ts'
 import { assessIntentDraft, captureIntentDraft, parseIntentDraft, restoreIntentDraft } from '../intentDraft.ts'
+import { visualRangeInstruction } from '../intentVisualRange.ts'
 
 const JOB = '11111111-1111-4111-8111-111111111111', REQUEST = '22222222-2222-4222-8222-222222222222'
 function server(): IntentSnapshot {
@@ -115,6 +116,31 @@ test('visual rough-cut consent is persisted in a lost receipt and cannot replay 
   assert.equal(restoreIntentDraft(backup, JOB, current).ok, true)
   assert.equal(restoreIntentDraft(backup, JOB, server()).ok, false)
   assert.doesNotMatch(JSON.stringify(backup), /visual_review|frames/)
+})
+
+test('structured visual time drafts preserve unfinished raw inputs without altering a frozen receipt', () => {
+  const brief = '保留展示缓存流程图的讲解。'
+  const unfinished = { start: '89:', end: '' }
+  const raw = captureIntentDraft(JOB, brief, 6, null, null, null, undefined, WHOLE_VIDEO_VISUAL_ROUGH_CUT, unfinished)
+  const restored = restoreIntentDraft(raw, JOB, null)
+  assert.ok(restored.ok)
+  assert.deepEqual(restored.draft.visual_range, unfinished)
+  assert.equal(restored.draft.instruction, brief)
+  assert.ok(parseIntentDraft({ ...restored.draft, output_policy: WHOLE_VIDEO_ROUGH_CUT }, JOB), 'opting out of vision may suspend those inputs')
+  assert.equal(parseIntentDraft({ ...restored.draft, output_policy: undefined }, JOB), null)
+  assert.equal(parseIntentDraft({ ...restored.draft, visual_range: { ...unfinished, end: 'x'.repeat(17) } }, JOB), null)
+  assert.equal(parseIntentDraft({ ...restored.draft, visual_range: { ...unfinished, extra: true } }, JOB), null)
+
+  const complete = { start: '89:35', end: '01:29:55.500' }
+  const merged = visualRangeInstruction(brief, complete, 7411625)
+  const payload = intentCreatePayload(merged.instruction, 3, null, undefined, WHOLE_VIDEO_VISUAL_ROUGH_CUT)
+  const receipt = intentCreateReceipt(null, payload, () => '55555555-5555-4555-8555-555555555555')
+  const frozen = parseIntentDraft(captureIntentDraft(JOB, payload.instruction, 3, null, null, receipt, undefined, WHOLE_VIDEO_VISUAL_ROUGH_CUT, complete), JOB)!
+  assert.equal(frozen.visual_range, undefined)
+  assert.equal(frozen.instruction, `${brief}\n画面核验范围：01:29:35.000 到 01:29:55.500`)
+  assert.equal(frozen.create_receipt?.input, receipt.input)
+  assert.equal(frozen.create_receipt?.key, receipt.key)
+  assert.equal(parseIntentDraft({ ...frozen, visual_range: complete }, JOB), null)
 })
 
 test('empty title, incomplete IDs and negative-one pending times survive local restoration untouched', () => {

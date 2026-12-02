@@ -1,5 +1,5 @@
 import { sha256 } from 'hash-wasm'
-import type { IntentOutput, IntentPlan, IntentSnapshot } from './intentClips.ts'
+import { WHOLE_VIDEO_VISUAL_ROUGH_CUT, type IntentOutput, type IntentSnapshot } from './intentClips.ts'
 
 export interface IntentManualReviewOutput {
   output_id: string; goal_id: string; output_hash: string; note: string; accept_sentence_boundaries: true
@@ -25,6 +25,7 @@ export class IntentManualReviewError extends Error {
 }
 type Row = Record<string, unknown>
 type Owner = Pick<IntentSnapshot, 'id' | 'job_id' | 'video_id' | 'source'>
+type PlanHead = Pick<IntentSnapshot, 'plan' | 'output_policy'>
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
 const HASH = /^[a-f0-9]{64}$/, ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/
 const row = (raw: unknown): raw is Row => raw !== null && typeof raw === 'object' && !Array.isArray(raw)
@@ -54,11 +55,19 @@ export function manualReviewCanonical(raw: unknown): string {
     : row(value) ? Object.fromEntries(Object.keys(value).sort().map(key => [key, sorted(value[key])])) : value
   return JSON.stringify(sorted(raw))
 }
-export function manualReviewEligible(output: IntentOutput): boolean {
-  return output.status === 'NEEDS_REVIEW' && output.enabled === false && output.parts.length > 0 && output.evidence_utterance_ids.length > 0
+/** Only a parsed, original observation wholly covered by one retained span can replace speech evidence. */
+export function manualReviewVisualWindow(output: IntentOutput, snapshot: PlanHead) {
+  const visual = snapshot.plan?.provenance.visual_review
+  if (snapshot.output_policy !== WHOLE_VIDEO_VISUAL_ROUGH_CUT || visual?.status !== 'SUPPORTED' || !visual.frames.length) return null
+  const candidate = visual.candidate
+  return output.parts.some(part => part.start_ms <= candidate.start_ms && candidate.end_ms <= part.end_ms) ? candidate : null
+}
+export function manualReviewEligible(output: IntentOutput, snapshot: PlanHead): boolean {
+  return output.status === 'NEEDS_REVIEW' && output.enabled === false && output.parts.length > 0
+    && (output.evidence_utterance_ids.length > 0 || !!manualReviewVisualWindow(output, snapshot))
 }
 /** Structure and frozen ownership are synchronous; hashes are checked before granting any UI permission. */
-export function parseIntentManualReview(raw: unknown, owner: Owner, current?: { revision: number; plan_hash: string | null; plan: IntentPlan | null }): IntentManualReview {
+export function parseIntentManualReview(raw: unknown, owner: Owner, current?: Pick<IntentSnapshot, 'revision' | 'plan_hash' | 'plan' | 'output_policy'>): IntentManualReview {
   if (!exact(raw, ['schema_version', 'id', 'request_id', 'job_id', 'video_id', 'source_hash', 'transcript_hash', 'duration_ms', 'automatic_plan_hash',
     'base_revision', 'base_plan_hash', 'revision', 'plan_hash', 'outputs', 'created_at', 'review_hash'])
     || raw.schema_version !== '1.0' || !uuid(raw.id) || !uuid(raw.request_id) || !uuid(raw.job_id) || !uuid(raw.video_id) || raw.request_id !== owner.id || raw.job_id !== owner.job_id || raw.video_id !== owner.video_id
@@ -75,7 +84,7 @@ export function parseIntentManualReview(raw: unknown, owner: Owner, current?: { 
     if (current) {
       const index = current.plan?.outputs.findIndex(value => value.output_id === output.output_id) ?? -1
       const target = current.plan?.outputs[index]
-      if (index <= previous || !target || target.goal_id !== output.goal_id || !manualReviewEligible(target)) invalid()
+      if (index <= previous || !target || target.goal_id !== output.goal_id || !manualReviewEligible(target, current)) invalid()
       previous = index
     }
   }
@@ -143,7 +152,7 @@ export function manualReviewInput(snapshot: IntentSnapshot, items: IntentManualR
   let previous = -1
   for (const item of body.outputs) {
     const index = snapshot.plan.outputs.findIndex(output => output.output_id === item.output_id)
-    if (index < 0 || index <= previous || !manualReviewEligible(snapshot.plan.outputs[index]!)) invalid('INVALID_CLIP_MANUAL_REVIEW')
+    if (index < 0 || index <= previous || !manualReviewEligible(snapshot.plan.outputs[index]!, snapshot)) invalid('INVALID_CLIP_MANUAL_REVIEW')
     previous = index
   }
   return body

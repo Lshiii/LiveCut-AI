@@ -3,6 +3,7 @@ import { INDEPENDENT_REVIEW, WHOLE_VIDEO_VISUAL_ROUGH_CUT, intentPayload, isInte
   type IntentPart, type IntentReviewMode, type IntentSnapshot } from './intentClips.ts'
 import { answerClipBinding, parseAnswerClipBinding, sameAnswerClipBinding, type AnswerClipBinding, type AnswerClipSelection } from './answerClip.ts'
 import { parseIntentCreateReceipt, parseIntentCreatePayload, type IntentCreateReceipt } from './intentCreate.ts'
+import { visualRangeInputLimit, type VisualRangeInput } from './intentVisualRange.ts'
 
 export interface IntentDraftOutput {
   output_id: string
@@ -34,6 +35,7 @@ export interface IntentDraft {
   create_receipt?: IntentCreateReceipt | null
   review_mode?: IntentReviewMode
   output_policy?: IntentOutputPolicy
+  visual_range?: VisualRangeInput
 }
 export type IntentDraftRestore = { ok: true; draft: IntentDraft; outputs: IntentOutput[] | null } | { ok: false; reason: string }
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
@@ -63,10 +65,11 @@ function ids(value: unknown, max: number): value is string[] {
 export function captureIntentDraft(jobId: string, instruction: string, maxCalls: number | string,
   plan: { snapshot: IntentSnapshot; outputs: IntentOutput[]; baseRevision: number | null; basePlanHash: string | null; needsCheck: boolean } | null,
   sourceAnswer?: AnswerClipBinding | null, createReceipt?: IntentCreateReceipt | null, reviewMode?: IntentReviewMode,
-  outputPolicy?: IntentOutputPolicy): unknown {
+  outputPolicy?: IntentOutputPolicy, visualRange?: VisualRangeInput | null): unknown {
   return { schema_version: 'intent-draft-v1', job_id: jobId, instruction, max_calls: maxCalls,
     ...(reviewMode ? { review_mode: reviewMode } : {}),
     ...(outputPolicy ? { output_policy: outputPolicy } : {}),
+    ...(visualRange && !createReceipt ? { visual_range: { ...visualRange } } : {}),
     ...(sourceAnswer ? { source_answer: answerClipBinding(sourceAnswer) } : {}), ...(createReceipt ? { create_receipt: { ...createReceipt, ...(createReceipt.source_answer ? { source_answer: answerClipBinding(createReceipt.source_answer) } : {}) } } : {}),
     plan: plan ? { request_id: plan.snapshot.id, video_id: plan.snapshot.video_id,
       source: { video_sha256: plan.snapshot.source.video_sha256, transcript_hash: plan.snapshot.source.transcript_hash, duration_ms: plan.snapshot.source.duration_ms },
@@ -79,12 +82,16 @@ export function captureIntentDraft(jobId: string, instruction: string, maxCalls:
 }
 
 export function parseIntentDraft(raw: unknown, jobId: string): IntentDraft | null {
-  if (!uuid.test(jobId) || !optional(raw, ['schema_version', 'job_id', 'instruction', 'max_calls', 'plan'], ['source_answer', 'create_receipt', 'review_mode', 'output_policy'])
+  if (!uuid.test(jobId) || !optional(raw, ['schema_version', 'job_id', 'instruction', 'max_calls', 'plan'], ['source_answer', 'create_receipt', 'review_mode', 'output_policy', 'visual_range'])
     || raw.schema_version !== 'intent-draft-v1' || raw.job_id !== jobId || !text(raw.instruction, 2000) || !budget(raw.max_calls)
     || (raw.review_mode !== undefined && raw.review_mode !== INDEPENDENT_REVIEW)
     || (raw.output_policy !== undefined && (!isIntentOutputPolicy(raw.output_policy) || raw.review_mode))) return null
   const sourceAnswer = savedBinding(raw.source_answer), receipt = raw.create_receipt === undefined || raw.create_receipt === null ? null : parseIntentCreateReceipt(raw.create_receipt)
   if (sourceAnswer === undefined || sourceAnswer && (sourceAnswer.job_id !== jobId || raw.review_mode || raw.output_policy) || raw.create_receipt != null && !receipt) return null
+  const visualRange = raw.visual_range
+  if (visualRange !== undefined && (!raw.output_policy || receipt || !exact(visualRange, ['start', 'end'])
+    || typeof visualRange.start !== 'string' || visualRange.start.length > visualRangeInputLimit
+    || typeof visualRange.end !== 'string' || visualRange.end.length > visualRangeInputLimit)) return null
   if (receipt) {
     const payload = parseIntentCreatePayload(JSON.parse(receipt.input))!
     if (payload.instruction !== raw.instruction.trim() || payload.max_text_calls !== raw.max_calls || payload.review_mode !== raw.review_mode
@@ -93,6 +100,7 @@ export function parseIntentDraft(raw: unknown, jobId: string): IntentDraft | nul
       || sourceAnswer && (payload.source_answer!.turn_id !== sourceAnswer.turn_id || JSON.stringify(payload.source_answer!.utterance_ids) !== JSON.stringify(sourceAnswer.utterance_ids))) return null
   }
   const extras = { ...(sourceAnswer ? { source_answer: sourceAnswer } : {}), ...(receipt ? { create_receipt: receipt } : {}),
+    ...(visualRange ? { visual_range: { start: visualRange.start as string, end: visualRange.end as string } } : {}),
     ...(raw.review_mode === INDEPENDENT_REVIEW ? { review_mode: INDEPENDENT_REVIEW as IntentReviewMode } : {}),
     ...(isIntentOutputPolicy(raw.output_policy) ? { output_policy: raw.output_policy } : {}) }
   if (raw.plan === null) return { schema_version: 'intent-draft-v1', job_id: jobId, instruction: raw.instruction, max_calls: raw.max_calls, plan: null, ...extras }
@@ -198,6 +206,7 @@ export function assessIntentDraft(raw: unknown, jobId: string, server: IntentSna
   const checkHint = (draft.plan?.needs_check ? ' 前次保存结果仍需核对。' : '')
     + (draft.review_mode ? ' 已选双模型复核。' : '') + (draft.output_policy === WHOLE_VIDEO_VISUAL_ROUGH_CUT
       ? ' 已选整片粗剪和按需核验画面。' : draft.output_policy ? ' 已选整片粗剪。' : '')
+    + (draft.visual_range ? ' 含原片画面时段输入。' : '')
   const description = preview + ' · ' + (draft.plan ? `${draft.plan.outputs.length} 个目标${draft.instruction.trim() ? '，另含未提交要求' : ''}；恢复不会自动保存或确认。`
     : '恢复到剪辑要求输入框，不创建查找请求。') + checkHint
   if (draft.source_answer || draft.plan?.source_answer) return { title, description: description + ' 锚定来源将在恢复时重新读取原回答核对；未知提交保留原标识。', compatible: true }

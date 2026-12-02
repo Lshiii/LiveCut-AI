@@ -8,6 +8,10 @@ const props = defineProps<{ video?: Pick<VideoAsset, 'id' | 'content_url' | 'ori
 const emit = defineEmits<{ cover: [url: string, image: string] }>()
 const player = ref<HTMLVideoElement | null>(null)
 const duration = ref(0), at = ref(0), width = ref(0), height = ref(0), playing = ref(false), muted = ref(false)
+function sourceDuration(id: string, url: string) {
+  return props.video?.id === id && props.video.content_url === url ? duration.value : 0
+}
+defineExpose({ sourceDuration })
 const rate = ref(1), volume = ref(1), error = ref(''), fullscreen = ref(false)
 const clockDraft = ref<string | null>(null), clockError = ref('')
 const parts = computed(() => duration.value ? [{ start_ms: 0, end_ms: duration.value }] : [])

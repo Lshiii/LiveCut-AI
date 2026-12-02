@@ -32,7 +32,7 @@ function fixture() {
   const context: Record<string, any> = {
     computed, nextTick, intentPayload, ...receipts, canPrefillClipInstruction, answerClipBinding,
     props: { active: true, jobId: '11111111-1111-4111-8111-111111111111', videoId: '33333333-3333-4333-8333-333333333333', videoHash: 'a'.repeat(64) }, stopped: false,
-    instruction: ref(''), maxCalls: ref(6), wholeVideoRoughCut: ref(false), visualRoughCut: ref(false), independentReview: ref(false),
+    instruction: ref(''), maxCalls: ref(6), wholeVideoRoughCut: ref(false), visualRoughCut: ref(false), visualRange: ref(null), independentReview: ref(false),
     answerSelection: ref(null), pendingCreate: ref(null), action: ref(''), manualReviewEditor: ref(null), captionEditor: ref(null),
     fineCutTarget: ref(null), rangePickerTarget: ref(null), rangePickerEditor: ref(null), saveNeedsCheck: ref(false),
     snapshot: ref(null), outputs: ref([]), baseline: ref(JSON.stringify({ outputs: [] })), draftRevision: ref(null), error: ref(''), notice: ref(''),
@@ -42,10 +42,11 @@ function fixture() {
     instructionInput: ref({ focus: () => { focusCalls++ } }),
   }
   let stored: string | null = null, view = 'review', focusCalls = 0
+  context.submittedInstruction = computed(() => ({ instruction: context.instruction.value, issue: null }))
   const code = ts.transpileModule(`${declarations}\n${methods}\nreturn { openComposer, openRoughCutComposer, openReview, prefillInstruction, prefillAnswerClip, dirty, hasUnsubmittedInput };`,
     { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
   const entry = new Function(...Object.keys(context), code)(...Object.values(context))
-  const content = () => JSON.stringify(Object.fromEntries(['instruction', 'maxCalls', 'wholeVideoRoughCut', 'visualRoughCut', 'independentReview',
+  const content = () => JSON.stringify(Object.fromEntries(['instruction', 'maxCalls', 'wholeVideoRoughCut', 'visualRoughCut', 'visualRange', 'independentReview',
     'answerSelection', 'pendingCreate', 'snapshot', 'outputs', 'baseline', 'draftRevision'].map(key => [key, context[key].value])))
   return { ...entry, context, content, view: () => view, focusCalls: () => focusCalls,
     setStored: (value: string) => { stored = value }, stored: () => stored }

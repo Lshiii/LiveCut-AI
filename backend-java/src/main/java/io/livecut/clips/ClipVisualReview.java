@@ -20,6 +20,7 @@ public final class ClipVisualReview {
     public static final int COMPARISON_PROTOCOL=15;
     public static final int EVIDENCE_PROTOCOL=16;
     public static final int LONG_CUE_PROTOCOL=17;
+    public static final int FOCUS_PROTOCOL=18;
     public static final String OPERATION_PREFIX="clip-vision-";
     static final String STAGE_PROTOCOL="frozen_visual_protocol";
     static final String PROMPT="rough-cut-visual-v1", FIELD="visual_review", COMPARISON_FIELD="visual_comparison";
@@ -33,7 +34,19 @@ public final class ClipVisualReview {
     }
 
     static boolean supportsComparison(int protocol) {
-        return protocol==COMPARISON_PROTOCOL || protocol==EVIDENCE_PROTOCOL || protocol==LONG_CUE_PROTOCOL;
+        return protocol==COMPARISON_PROTOCOL || protocol==EVIDENCE_PROTOCOL || supportsCueInterior(protocol);
+    }
+
+    private static boolean supportsCueInterior(int protocol) {
+        return protocol==LONG_CUE_PROTOCOL || protocol==FOCUS_PROTOCOL;
+    }
+
+    static boolean supportsRetainedPart(JsonNode automatic,JsonNode output) {
+        JsonNode review=automatic.path("provenance").path(FIELD);
+        if(!"SUPPORTED".equals(review.path("status").asText())||review.path("frames").isEmpty())return false;
+        JsonNode candidate=review.path("candidate");
+        long start=number(candidate,"start_ms"),end=number(candidate,"end_ms");
+        return output.path("parts").valueStream().anyMatch(part->number(part,"start_ms")<=start&&end<=number(part,"end_ms"));
     }
 
     static void validate(JsonNode plan,Map<String,Object> owner,JsonNode utterances,long duration,boolean initial) {
@@ -45,7 +58,7 @@ public final class ClipVisualReview {
         if(!ClipIndependentReview.validModel((String)owner.get("visual_model_id")))
             throw bad("The visual rough-cut model is unavailable");
         if(comparison.isMissingNode()){
-            boolean longCue=owner.get(STAGE_PROTOCOL) instanceof Number protocol&&protocol.intValue()==LONG_CUE_PROTOCOL;
+            boolean longCue=owner.get(STAGE_PROTOCOL) instanceof Number protocol&&supportsCueInterior(protocol.intValue());
             boolean interior=validateObservation(review,utterances,duration,false,longCue);
             validateFramesInCandidates(frames(plan),duration,review);
             if(interior&&initial&&!review.path("frames").isEmpty()){

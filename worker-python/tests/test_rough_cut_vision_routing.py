@@ -30,14 +30,17 @@ def configured(monkeypatch):
     (VISUAL_ROUGH_CUT_STAGE, 15, 3, True),
     (VISUAL_ROUGH_CUT_STAGE, 16, 3, True),
     (VISUAL_ROUGH_CUT_STAGE, 17, 3, True),
+    (VISUAL_ROUGH_CUT_STAGE, 18, 3, True),
     ("SEGMENT", 11, 3, False),
     ("SEGMENT", 14, 3, False),
     ("SEGMENT", 15, 3, False),
     ("SEGMENT", 16, 3, False),
     ("SEGMENT", 17, 3, False),
+    ("SEGMENT", 18, 3, False),
     (VISUAL_ROUGH_CUT_STAGE, 10, 3, False),
     (VISUAL_ROUGH_CUT_STAGE, 11, 2, False),
     (VISUAL_ROUGH_CUT_STAGE, 14, 2, False),
+    (VISUAL_ROUGH_CUT_STAGE, 18, 2, False),
 ])
 def test_visual_policy_is_bound_to_stage_protocol_and_minimum_budget(stage, protocol, budget, valid):
     wire = claim(stage_type=stage, required_worker_protocol=protocol, config={"clip_request": CLIP | {"max_text_calls": budget}})
@@ -48,20 +51,22 @@ def test_visual_policy_is_bound_to_stage_protocol_and_minimum_budget(stage, prot
             Lease.parse(wire)
 
 
-@pytest.mark.parametrize("server_ready,guidance_ready,comparison_ready,evidence_ready,long_cue_ready,versions", [
-    (False, True, True, True, True, (1, 2)),
-    (True, None, None, None, None, (1, 2, 11)),
-    (True, False, None, None, None, (1, 2, 11)),
-    (True, True, None, None, None, (1, 2, 11, 14)),
-    (True, True, False, None, None, (1, 2, 11, 14)),
-    (True, True, True, None, None, (1, 2, 11, 14, 15)),
-    (True, True, True, False, None, (1, 2, 11, 14, 15)),
-    (True, True, True, True, None, (1, 2, 11, 14, 15, 16)),
-    (True, True, True, True, False, (1, 2, 11, 14, 15, 16)),
-    (True, True, True, True, True, (1, 2, 11, 14, 15, 16, 17)),
+@pytest.mark.parametrize("server_ready,guidance_ready,comparison_ready,evidence_ready,long_cue_ready,focus_ready,versions", [
+    (False, True, True, True, True, True, (1, 2)),
+    (True, None, None, None, None, None, (1, 2, 11)),
+    (True, False, None, None, None, None, (1, 2, 11)),
+    (True, True, None, None, None, None, (1, 2, 11, 14)),
+    (True, True, False, None, None, None, (1, 2, 11, 14)),
+    (True, True, True, None, None, None, (1, 2, 11, 14, 15)),
+    (True, True, True, False, None, None, (1, 2, 11, 14, 15)),
+    (True, True, True, True, None, None, (1, 2, 11, 14, 15, 16)),
+    (True, True, True, True, False, True, (1, 2, 11, 14, 15, 16)),
+    (True, True, True, True, True, None, (1, 2, 11, 14, 15, 16, 17)),
+    (True, True, True, True, True, False, (1, 2, 11, 14, 15, 16, 17)),
+    (True, True, True, True, True, True, (1, 2, 11, 14, 15, 16, 17, 18)),
 ])
 def test_visual_protocols_are_negotiated_in_order(configured, server_ready, guidance_ready, comparison_ready,
-                                                  evidence_ready, long_cue_ready, versions):
+                                                  evidence_ready, long_cue_ready, focus_ready, versions):
     probes = []
 
     def route(request):
@@ -87,13 +92,18 @@ def test_visual_protocols_are_negotiated_in_order(configured, server_ready, guid
             probes.append("long-cue")
             if long_cue_ready is not None:
                 return httpx.Response(200, json={"visual_rough_cut_long_cue_supported": long_cue_ready, "worker_protocol": 17})
+        if path.endswith("visual-rough-cut-focus"):
+            probes.append("focus")
+            if focus_ready is not None:
+                return httpx.Response(200, json={"visual_rough_cut_focus_supported": focus_ready, "worker_protocol": 18})
         return httpx.Response(404)
     api = WorkerClient("http://localhost", "test-key", transport=httpx.MockTransport(route))
     try:
         assert api.worker_protocol_versions() == versions
         assert probes == (["legacy"] + ["guidance"] * server_ready + ["comparison"] * bool(server_ready and guidance_ready)
                           + ["evidence"] * bool(server_ready and guidance_ready and comparison_ready)
-                          + ["long-cue"] * bool(server_ready and guidance_ready and comparison_ready and evidence_ready))
+                          + ["long-cue"] * bool(server_ready and guidance_ready and comparison_ready and evidence_ready)
+                          + ["focus"] * bool(server_ready and guidance_ready and comparison_ready and evidence_ready and long_cue_ready))
     finally:
         api.close()
 
@@ -115,28 +125,32 @@ def test_unconfigured_worker_does_not_probe_visual_capabilities(monkeypatch):
         api.close()
 
 
-def test_visual_guidance_rejects_a_legacy_protocol_on_new_endpoint():
+@pytest.mark.parametrize("method,field,wrong_protocol", [
+    ("visual_rough_cut_guidance_supported", "visual_rough_cut_guidance_supported", 11),
+    ("visual_rough_cut_focus_supported", "visual_rough_cut_focus_supported", 17),
+])
+def test_visual_capability_rejects_a_legacy_protocol_on_new_endpoint(method, field, wrong_protocol):
     api = WorkerClient("http://localhost", "test-key", transport=httpx.MockTransport(lambda _: httpx.Response(
-        200, json={"visual_rough_cut_guidance_supported": True, "worker_protocol": 11})))
+        200, json={field: True, "worker_protocol": wrong_protocol})))
     try:
         with pytest.raises(WorkerClientError, match="INVALID_WORKER_PROTOCOL_CAPABILITY"):
-            api.visual_rough_cut_guidance_supported()
+            getattr(api, method)()
     finally:
         api.close()
 
 
 def test_visual_guidance_registration_keeps_srt_protocols_sorted(tmp_path, configured):
     client = PresenceClient(idle=True)
-    client.worker_protocol_versions = lambda: (1, 2, 11, 14, 15, 16, 17)
+    client.worker_protocol_versions = lambda: (1, 2, 11, 14, 15, 16, 17, 18)
     client.srt_transcript_supported = lambda: True
     client.silent_srt_transcript_supported = lambda: True
     worker(tmp_path, client, []).run_once()
     _, _, stages, options = client.registrations[0]
     assert VISUAL_ROUGH_CUT_STAGE in stages
-    assert options["supported_protocol_versions"] == [1, 2, 11, 12, 13, 14, 15, 16, 17]
+    assert options["supported_protocol_versions"] == [1, 2, 11, 12, 13, 14, 15, 16, 17, 18]
 
 
-@pytest.mark.parametrize("protocol", [11, 14, 15, 16, 17])
+@pytest.mark.parametrize("protocol", [11, 14, 15, 16, 17, 18])
 def test_executor_shares_only_guided_scouts_with_visual_tool(tmp_path, configured, monkeypatch, protocol):
     source = tmp_path / "videos" / "video.mp4"
     source.parent.mkdir()
@@ -223,7 +237,7 @@ def _pictures(count=2):
     return {"model": MODEL, "messages": [{"role": "user", "content": content}]}
 
 
-@pytest.mark.parametrize("protocol,count", [(11, 2), (14, 4), (15, 4), (16, 4), (17, 4)])
+@pytest.mark.parametrize("protocol,count", [(11, 2), (14, 4), (15, 4), (16, 4), (17, 4), (18, 4)])
 def test_image_role_freezes_endpoint_model_count_and_operation_identity(tmp_path, configured, protocol, count):
     events = []
     ledger = BudgetClient(events)

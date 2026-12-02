@@ -78,7 +78,7 @@
 .intent-counter { margin-inline-start: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .intent-limit { color: var(--workspace-accent, #a94424); }
 .intent-compose > label, .intent-title-label, .intent-boundaries label { display: flex; flex-direction: column; min-width: 0; gap: 6px; color: var(--workspace-muted, #675f56); font-size: 13px; line-height: 1.6; }
-.intent-panel textarea, .intent-panel input:not([type=checkbox]) { box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; padding: 8px 12px; border: 1px solid var(--workspace-border, #e4e0d8); border-radius: 8px; background: var(--workspace-surface, #fff); color: var(--workspace-text, #292621); font: inherit; font-size: 14px; }
+.intent-panel textarea, .intent-panel input:not([type=checkbox], [type=radio]) { box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; padding: 8px 12px; border: 1px solid var(--workspace-border, #e4e0d8); border-radius: 8px; background: var(--workspace-surface, #fff); color: var(--workspace-text, #292621); font: inherit; font-size: 14px; }
 .intent-panel textarea { resize: vertical; min-height: 120px; line-height: 1.8; }
 .intent-panel input[type=checkbox] { flex: none; width: 16px; height: 16px; margin: 3px 0 0; accent-color: var(--workspace-accent, #a94424); }
 .intent-create-row { justify-content: space-between; align-items: start; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--workspace-border, #e4e0d8); color: var(--workspace-muted, #675f56); font-size: 13px; }
@@ -91,7 +91,18 @@
 .intent-create-row > span { flex: 1 1 180px; line-height: 1.7; }
 .intent-compose-actions { margin-top: 8px; text-align: right; }
 .intent-rough-cut-option { margin-bottom: 14px; padding: 9px 10px; border: 1px solid var(--workspace-control-border); border-radius: 8px; }
-.intent-visual-option { margin-block-start: 9px; padding-inline-start: 24px; }
+.intent-visual-option { min-width: 0; margin: 12px 0 0; padding: 8px 0 0; border: 0; }
+.intent-visual-option legend { padding: 0; color: var(--workspace-muted); font-size: 12px; }
+.intent-visual-modes { display: flex; flex-wrap: wrap; gap: 6px; }
+.intent-visual-modes label { align-items: center; padding: 7px 9px; border: 1px solid var(--workspace-control-border); border-radius: 6px; }
+.intent-visual-modes label:has(:checked) { border-color: var(--workspace-accent); background: var(--workspace-canvas); }
+.intent-visual-modes input { margin: 0; accent-color: var(--workspace-accent); }
+.intent-visual-option p { margin: 6px 0 0; color: var(--workspace-muted); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.intent-visual-option .intent-validation { color: var(--studio-warning); }
+.intent-visual-range-toggle { margin-top: 10px; }
+.intent-visual-range-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: 8px; margin-top: 8px; }
+.intent-visual-range-fields label { display: grid; gap: 4px; min-width: 0; color: var(--workspace-muted); font-size: 12px; }
+.intent-visual-range-fields input { box-sizing: border-box; width: 100%; padding: 7px 8px; font-family: var(--workspace-mono); }
 .intent-review-option { padding: 10px 0 0; }
 .intent-review-toggle { display: flex; gap: 9px; align-items: flex-start; cursor: pointer; }
 .intent-review-toggle strong { display: block; font-weight: 600; }

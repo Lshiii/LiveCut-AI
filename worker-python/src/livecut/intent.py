@@ -25,7 +25,7 @@ from .clip_independent_review import (
     validate_review,
 )
 from .intent_retrieval import Embedder, build_index, retrieve, terms
-from .intent_visual_windows import append_long_cue_windows
+from .intent_visual_windows import append_focus_candidates, append_long_cue_windows
 from .model_budget import ModelBudgetError
 from .montage_candidates import component_candidates
 from .segmentation import (
@@ -158,6 +158,9 @@ visual_check 还可以指定 purpose。完整讲解、回答或故事里的画�
 _ROUGH_VISUAL_LONG_CUE_SUFFIX = """
 带 verification_only 的候选是同一条较长原句内的抽样窗口。读取整条原句来决定 outputs，再从同一目标最终保留的 part 内选窗。
 这种窗口只用于 VERIFY_EXISTING，不能作为成片剪点、compare_candidate_id 或 alternate_candidate_ids。若给出 visual_source_window，优先核验范围内与问题最相关的窗口。"""
+_ROUGH_VISUAL_FOCUS_SUFFIX = """
+from_user_time_range=true 表示字幕检索没有定位到这个目标的可选短段，程序只按用户指定的时段提供补充候选。
+这些候选及其原句编号仅用于定位画面，不能当作已见画面或加入 outputs 的原句证据。需要选入实际演示时，使用 SELECT_INTERVAL 提交具体画面问题，先保留可校验的文字草稿。若条件只靠画面判断、输出暂未定位，可把该目标标为 NOT_FOUND 后请求核验。"""
 _VISUAL_SPEECH_CUES = re.compile(
     r"\b(?:see|watch|notice|look(?:s|ing)?|show(?:s|ing)?|appear(?:s|ed|ing)?|turn(?:s|ed|ing)?|"
     r"click(?:s|ed|ing)?|drag(?:s|ged|ging)?|mov(?:e|es|ed|ing)|resiz(?:e|es|ed|ing))\b"
@@ -894,10 +897,16 @@ def _review_rough_cut_visual(tool, request, selected, original, goals, items, in
         text_evidence = current if current["parts"] else next(row for row in original if row["goal_id"] == gid)
         inside = {row["utterance_id"] for row in candidate["utterances"]}
         evidence = [uid for uid in text_evidence["evidence_utterance_ids"] if uid in inside]
-        complete = text_evidence["status"] == "FOUND" and len(evidence) == len(text_evidence["evidence_utterance_ids"])
+        complete = (not candidate.get("from_user_time_range") and text_evidence["status"] == "FOUND"
+                    and len(evidence) == len(text_evidence["evidence_utterance_ids"]))
+        if candidate.get("from_user_time_range"):
+            reason = "指定时段内的截图支持所需画面，请人工核对剪点、口播和排除项。"
+        elif complete:
+            reason = "采样时刻支持所核对的画面，请复核原句及片段衔接。"
+        else:
+            reason = "采样时刻支持所核对的画面，仍需核对该区间是否保留完整解释。"
         replacement = {**current, "title": text_evidence["title"], "status": "FOUND" if complete else "NEEDS_REVIEW",
-                       "reason": ("采样时刻支持所核对的画面，请复核原句及片段衔接。" if complete else
-                                  "采样时刻支持所核对的画面，仍需核对该区间是否保留完整解释。"),
+                       "reason": reason,
                        "parts": [{key: candidate[key] for key in ("start_utterance_id", "end_utterance_id", "start_ms", "end_ms")}],
                        "evidence_utterance_ids": evidence}
         updated = [replacement if row is current else row for row in selected]
@@ -1111,13 +1120,14 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
     visual = output_policy == VISUAL_ROUGH_CUT_POLICY
     rough = visual or output_policy == ROUGH_CUT_POLICY
     montage = output_policy == "single_montage_v1" or rough
-    guided = visual_guidance_version in (3, 4, 5, 6)
-    comparison_enabled = visual_guidance_version in (4, 5, 6)
-    evidence_enabled = visual_guidance_version in (5, 6)
-    long_cue_windows = visual_guidance_version == 6
+    guided = visual_guidance_version in (3, 4, 5, 6, 7)
+    comparison_enabled = visual_guidance_version in (4, 5, 6, 7)
+    evidence_enabled = visual_guidance_version in (5, 6, 7)
+    long_cue_windows = visual_guidance_version in (6, 7)
+    focus_candidates = visual_guidance_version == 7
     if ((topic_hints is not None and not rough) or (rough and component_candidates_enabled)
             or visual_tool is not None and (not visual or not callable(visual_tool)) or visual and max_calls < 3
-            or type(visual_guidance_version) is not int or visual_guidance_version not in (2, 3, 4, 5, 6)
+            or type(visual_guidance_version) is not int or visual_guidance_version not in (2, 3, 4, 5, 6, 7)
             or guided and not visual
             or visual_scout is not None and (not guided or not callable(visual_scout))
             or (not callable(visual_comparison_tool) if comparison_enabled else visual_comparison_tool is not None)):
@@ -1311,6 +1321,11 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
             if long_cue_windows:
                 visual_candidates = append_long_cue_windows(visual_candidates, demand["goals"], retrieval,
                                                            visual_source_window=visual_window)
+            if focus_candidates:
+                visual_candidates = append_focus_candidates(visual_candidates, demand["goals"], items, visual_window,
+                                                            duration_ms, explicit_cap)
+                if any(candidate.get("from_user_time_range") for candidate in visual_candidates.values()):
+                    plan_system += _ROUGH_VISUAL_FOCUS_SUFFIX
             requested_check = None
             comparison_candidate = None
             visual_purpose = None

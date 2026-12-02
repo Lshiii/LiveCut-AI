@@ -8,6 +8,7 @@ import java.time.format.DateTimeFormatterBuilder;
 import java.time.temporal.ChronoUnit;
 import java.sql.Timestamp;
 import java.util.*;
+import java.util.function.Consumer;
 import io.livecut.agent.CaptionProofreadValidator;
 import io.livecut.jobs.ArtifactVerifier;
 import io.livecut.jobs.JobException;
@@ -54,22 +55,28 @@ public final class ClipManualReview {
         }catch(JobException failure){throw invalid();}catch(IllegalArgumentException|NoSuchElementException failure){throw invalid();}
     }
 
-    public JsonNode build(Map<String,Object> owner,JsonNode plan,JsonNode automatic,JsonNode input,String id,long revision,String created){
+    public JsonNode build(Map<String,Object> owner,JsonNode plan,JsonNode automatic,JsonNode input,String id,long revision,String created,Consumer<JsonNode> verifyVisual){
         List<JsonNode> decisions=new ArrayList<>();Map<String,Integer> order=new HashMap<>();Map<String,JsonNode> outputs=new HashMap<>();
         for(JsonNode output:plan.path("outputs")){String uid=output.path("output_id").asText();order.put(uid,order.size());outputs.put(uid,output);}
-        int previous=-1;
+        int previous=-1;boolean requiresVisual=false;
         for(JsonNode selected:input.path("outputs")){
             String uid=selected.path("output_id").asText();JsonNode output=outputs.get(uid);
-            if(output==null||order.get(uid)<=previous||!output.path("status").asText().equals("NEEDS_REVIEW")||output.path("enabled").asBoolean()||output.path("parts").isEmpty()||output.path("evidence_utterance_ids").isEmpty())throw notAllowed();previous=order.get(uid);
+            if(output==null||order.get(uid)<=previous||!output.path("status").asText().equals("NEEDS_REVIEW")||output.path("enabled").asBoolean()||output.path("parts").isEmpty())throw notAllowed();
+            if(output.path("evidence_utterance_ids").isEmpty()){
+                if(!ClipVisualReview.POLICY.equals(owner.get("output_policy"))||!ClipVisualReview.supportsRetainedPart(automatic,output))throw notAllowed();
+                requiresVisual=true;
+            }
+            previous=order.get(uid);
             decisions.add(JSON.valueToTree(Map.of("output_id",uid,"goal_id",output.path("goal_id").asText(),"output_hash",digest(output),"note",selected.path("note").asText(),"accept_sentence_boundaries",true)));
         }
+        if(requiresVisual)verifyVisual.accept(automatic);
         Map<String,Object> value=new TreeMap<>();value.put("schema_version","1.0");value.put("id",id);value.put("request_id",owner.get("id"));
         for(String field:List.of("job_id","video_id","source_hash","transcript_hash","duration_ms"))value.put(field,owner.get(field));
         value.put("automatic_plan_hash",digest(automatic));value.put("base_revision",number(input,"base_revision"));value.put("base_plan_hash",input.path("plan_hash").asText());value.put("revision",revision);value.put("plan_hash",digest(plan));value.put("outputs",decisions);value.put("created_at",created);
         ObjectNode review=(ObjectNode)JSON.valueToTree(value);review.put("review_hash",digest(review));return JSON.readTree(ClipRequestService.canonicalJson(review));
     }
 
-    public JsonNode stored(Map<String,Object> owner,Map<String,Object> revision,JsonNode plan,JsonNode automatic){
+    public JsonNode stored(Map<String,Object> owner,Map<String,Object> revision,JsonNode plan,JsonNode automatic,Consumer<JsonNode> verifyVisual){
         var rows=jdbc.queryForList("SELECT * FROM clip_plan_manual_review WHERE request_id=? AND revision=?",owner.get("id"),revision.get("revision"));
         if(revision.get("manual_review_id")==null&&revision.get("manual_review_hash")==null){if(!rows.isEmpty())throw invalid();return null;}
         if(rows.size()!=1)throw invalid();var row=rows.getFirst();
@@ -84,12 +91,12 @@ public final class ClipManualReview {
             if(bases.size()!=1||next!=Math.addExact(base,1)||next!=((Number)row.get("revision")).longValue()||base!=((Number)row.get("base_revision")).longValue()||!key.equals(row.get("id"))||!review.path("request_id").asText().equals(owner.get("id"))||!digest(plan).equals(row.get("plan_hash"))||!review.path("base_plan_hash").asText().equals(row.get("base_plan_hash")))throw invalid();
             var original=bases.getFirst();if(!digest(JSON.readTree(String.valueOf(original.get("plan_json")))).equals(original.get("plan_hash"))||!Objects.equals(original.get("plan_hash"),row.get("plan_hash"))||!fingerprint(String.valueOf(owner.get("id")),request).equals(row.get("request_hash")))throw invalid();
             String created=text(review,"created_at",40);Instant time=Instant.parse(created);if(!CREATED.format(time).equals(created)||!time.equals(instant(row.get("created_at"))))throw invalid();
-            JsonNode expected=build(owner,plan,automatic,request,key,next,created);
+            JsonNode expected=build(owner,plan,automatic,request,key,next,created,verifyVisual);
             if(!ClipRequestService.canonicalJson(expected).equals(ClipRequestService.canonicalJson(review))||!review.path("review_hash").asText().equals(row.get("review_hash")))throw invalid();
             verifySource(owner);return review;
         }catch(RuntimeException failure){throw invalid();}
     }
     private static Instant instant(Object value){return value instanceof Timestamp t?t.toInstant():((java.time.LocalDateTime)value).toInstant(ZoneOffset.UTC);}
     public static JobException invalid(){return new JobException(HttpStatus.CONFLICT,"CLIP_MANUAL_REVIEW_INVALID","Immutable manual review provenance failed verification");}
-    private static JobException notAllowed(){return new JobException(HttpStatus.CONFLICT,"CLIP_MANUAL_REVIEW_NOT_ALLOWED","Select source-ordered NEEDS_REVIEW outputs with nonempty parts and evidence");}
+    private static JobException notAllowed(){return new JobException(HttpStatus.CONFLICT,"CLIP_MANUAL_REVIEW_NOT_ALLOWED","Select source-ordered NEEDS_REVIEW outputs with retained parts and speech or verified visual evidence");}
 }

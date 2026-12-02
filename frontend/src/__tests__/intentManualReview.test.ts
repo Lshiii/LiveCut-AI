@@ -1,12 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { reactive } from 'vue'
-import { intentCanConfirm, intentCanExport, intentPayload, newestIntentSnapshot, parseIntentSnapshot, type IntentSnapshot } from '../intentClips.ts'
+import { intentCanConfirm, intentCanExport, intentPayload, newestIntentSnapshot, parseIntentSnapshot, WHOLE_VIDEO_ROUGH_CUT, WHOLE_VIDEO_VISUAL_ROUGH_CUT, type IntentSnapshot } from '../intentClips.ts'
 import { cacheLegacyIntentDetails, intentHistoryFromDetail, mergeVerifiedIntentDetail } from '../intentHistory.ts'
 import { intentSaveRecovered } from '../intentSaveRecovery.ts'
 import { captureIntentDraft, parseIntentDraft, restoreIntentDraft } from '../intentDraft.ts'
 import { assertStoredManualReviewReceipt, effectiveIntentSelection, inspectManualReviewRevisionConflict, IntentManualReviewError,
-  manualReviewCanonical, manualReviewConfirmation, manualReviewFreshConfirmation, manualReviewInput, manualReviewSelectedIds,
+  manualReviewCanonical, manualReviewConfirmation, manualReviewEligible, manualReviewFreshConfirmation, manualReviewInput, manualReviewSelectedIds,
   manualReviewVerified, parseIntentManualReview, parseIntentManualReviewInput, parseIntentManualReviewReceipt, persistManualReviewReceipt,
   prepareManualReviewReceipt, recoverManualReviewReceipt, removeManualReviewReceipt, restoreManualReviewReceipt, sameManualReviewReceipt,
   validManualReviewNote, verifyIntentManualReviewReceipt, verifyIntentManualReviewSnapshot } from '../intentManualReview.ts'
@@ -19,6 +19,71 @@ function storage(raw: string | null = null) {
   return { read: () => value, write: (next: string) => { writes++; value = next }, remove: () => { removes++; value = null },
     get value() { return value }, get writes() { return writes }, get removes() { return removes } }
 }
+
+function visualReviewFixture() {
+  const { snapshot, proof, input } = manualFixture(1), plan = snapshot.plan!, target = plan.outputs[0]!
+  snapshot.output_policy = WHOLE_VIDEO_VISUAL_ROUGH_CUT
+  snapshot.stage.stage_type = 'VISUAL_ROUGH_CUT'
+  plan.goals = plan.goals.slice(0, 1)
+  plan.outputs = [target]
+  target.evidence_utterance_ids = []
+  plan.provenance.prompt_version = 'rough-cut-visual-v1'
+  plan.provenance.visual_review = { status: 'SUPPORTED', question: '背景变蓝了吗？', summary: '截图核对支持。',
+    candidate: { start_ms: 0, end_ms: 2000 }, frames: [200, 1300].map((ms, index) => ({
+      frame_id: `f000${index + 1}`, requested_ms: ms, timestamp_ms: ms, source_pts: ms, source_time_base: '1/1000',
+      sha256: 'f'.repeat(64), bytes: 100, width: 100, height: 100,
+    })) }
+  snapshot.plan_hash = hash(plan)
+  proof.plan_hash = proof.base_plan_hash = snapshot.plan_hash
+  proof.outputs[0]!.output_hash = hash(target)
+  const { review_hash: _, ...content } = proof
+  proof.review_hash = hash(content)
+  const reviewed = { ...clone(snapshot), revision: proof.revision, state_version: 5, manual_review: proof }
+  return { snapshot, reviewed, selections: input.outputs }
+}
+
+test('source-bound visual-only candidate can be selected, but gains confirmation only after the exact manual proof', async () => {
+  const { snapshot, reviewed, selections } = visualReviewFixture()
+  const initial = parseIntentSnapshot(snapshot, snapshot.job_id)
+  assert.deepEqual(initial.plan!.outputs[0]!.evidence_utterance_ids, [])
+  assert.deepEqual(manualReviewInput(initial, selections).outputs, selections)
+  assert.equal(intentCanConfirm(initial, initial.plan!.outputs, false, false), false)
+  const verified = await verifyIntentManualReviewSnapshot(parseIntentSnapshot(reviewed, reviewed.job_id))
+  assert.equal(manualReviewVerified(verified), true)
+  assert.equal(intentCanConfirm(verified, verified.plan!.outputs, false, false), true)
+  assert.equal(intentCanExport(verified, false, false), false)
+  assert.deepEqual(manualReviewSelectedIds(verified), [verified.plan!.outputs[0]!.output_id])
+  assert.equal(verified.plan!.outputs[0]!.status, 'NEEDS_REVIEW')
+  assert.equal(verified.plan!.outputs[0]!.enabled, false)
+  assert.deepEqual(verified.plan!.outputs[0]!.evidence_utterance_ids, [])
+})
+
+test('a speechless manual pick refuses a clipped or unsupported observation and unverified visual modes', () => {
+  for (const [mutate, parseable] of [
+    [(value: IntentSnapshot) => { value.output_policy = WHOLE_VIDEO_ROUGH_CUT }, false],
+    [(value: IntentSnapshot) => { value.plan!.provenance.visual_review!.status = 'MISMATCH' }, true],
+    [(value: IntentSnapshot) => {
+      value.plan!.provenance.visual_review!.status = 'UNAVAILABLE'
+      value.plan!.provenance.visual_review!.frames = []
+    }, true],
+    [(value: IntentSnapshot) => { value.plan!.provenance.visual_review!.frames = [] }, false],
+    [(value: IntentSnapshot) => {
+      value.plan!.outputs[0]!.parts = [
+        { start_utterance_id: 'u1', end_utterance_id: 'u1', start_ms: 0, end_ms: 1000 },
+        { start_utterance_id: 'u2', end_utterance_id: 'u2', start_ms: 1000, end_ms: 2000 },
+      ]
+    }, true],
+  ] as const) {
+    const { snapshot, reviewed, selections } = visualReviewFixture()
+    mutate(snapshot)
+    const candidate = parseable ? parseIntentSnapshot(snapshot, snapshot.job_id) : snapshot
+    if (!parseable) assert.throws(() => parseIntentSnapshot(snapshot, snapshot.job_id))
+    assert.equal(manualReviewEligible(candidate.plan!.outputs[0]!, candidate), false)
+    assert.throws(() => manualReviewInput(candidate, selections), rejectedCode('INVALID_CLIP_MANUAL_REVIEW'))
+    mutate(reviewed)
+    assert.throws(() => parseIntentSnapshot(reviewed, reviewed.job_id), 'existing proof cannot validate a now ineligible candidate')
+  }
+})
 
 test('a manual version remains NEEDS_REVIEW and disabled until exact plan/output/review hashes are verified', async () => {
   const { reviewed } = manualFixture(), parsed = parseIntentSnapshot(reviewed, reviewed.job_id, reviewed.id)

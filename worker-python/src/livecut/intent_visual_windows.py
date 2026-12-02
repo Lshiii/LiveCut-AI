@@ -3,7 +3,9 @@
 import json
 import math
 import re
+from bisect import bisect_left, bisect_right
 from copy import deepcopy
+from operator import itemgetter
 
 from .intent_retrieval import terms
 
@@ -12,6 +14,59 @@ _MAX_CUES_PER_GOAL = 2
 _MAX_WINDOWS_PER_CUE = 3
 _MAX_WINDOW_MS = 15_000
 _MIN_WINDOW_MS = 1000
+MAX_FOCUS_RANGE_MS = 120_000
+_MAX_FOCUS_CANDIDATES = 3
+
+
+def append_focus_candidates(candidates, goals, items, source_window, duration_ms, maximum):
+    """Offer short, disjoint original-cue ranges when retrieval couldn't locate the user focus."""
+    if source_window is None:
+        return candidates
+    start, end = source_window
+    width = min(_MAX_WINDOW_MS, maximum if maximum is not None else _MAX_WINDOW_MS)
+    if not 0 <= start < end <= duration_ms or end - start > MAX_FOCUS_RANGE_MS or width < _MIN_WINDOW_MS:
+        return candidates
+    located = {candidate["goal_id"] for candidate in candidates.values() if not candidate.get("verification_only")}
+    missing = [goal["goal_id"] for goal in goals if goal["goal_id"] not in located]
+    if not missing:
+        return candidates
+
+    start_ms, end_ms = itemgetter("start_ms"), itemgetter("end_ms")
+    first = bisect_left(items, start, key=start_ms)
+    stop = bisect_right(items, end, lo=first, key=end_ms)
+    windows = []
+    for index in range(first, stop):
+        cue_start = items[index]["start_ms"]
+        last = bisect_right(items, cue_start + width, lo=index, hi=min(stop, index + 16), key=end_ms)
+        if last == index or items[last - 1]["end_ms"] - cue_start < _MIN_WINDOW_MS:
+            continue
+        rows = items[index:last]
+        if len(json.dumps(rows, ensure_ascii=False, allow_nan=False)) <= 8000:
+            windows.append((cue_start, rows[-1]["end_ms"], rows))
+
+    # Propose positions spread across the supplied range. No frame scan or extra model request is needed.
+    picked = []
+    count = min(_MAX_FOCUS_CANDIDATES, (end - start + width - 1) // width)
+    for index in range(count):
+        center = start + (2 * index + 1) * (end - start) // (2 * count)
+
+        def proximity(window):
+            left, right, _ = window
+            return max(0, left - center, center - right), left - right, abs(left + right - 2 * center), left
+
+        eligible = [window for window in windows if all(window[1] <= left or right <= window[0]
+                                                       for left, right, _ in picked)]
+        if eligible:
+            picked.append(min(eligible, key=proximity))
+
+    result = dict(candidates)
+    for gid in missing:
+        for left, right, rows in sorted(picked, key=lambda window: window[0]):
+            identifier = f"v{len(result) + 1:03d}"
+            result[identifier] = {"candidate_id": identifier, "goal_id": gid,
+                "start_ms": left, "end_ms": right, "start_utterance_id": rows[0]["utterance_id"],
+                "end_utterance_id": rows[-1]["utterance_id"], "utterances": rows, "from_user_time_range": True}
+    return result
 
 
 def _windows(start, end, width):
