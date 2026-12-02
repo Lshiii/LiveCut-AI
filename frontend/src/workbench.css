@@ -153,7 +153,9 @@
 .analysis-transcript-mode label { display:inline-flex; align-items:center; gap:5px; min-height:26px; }
 .analysis-transcript-mode input { accent-color:var(--workspace-accent); }
 .analysis-srt-file { margin-bottom:12px; min-width:0; overflow-wrap:anywhere; }
-.analysis-srt-file input { max-width:100%; }
+.analysis-srt-actions { display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px; }
+.analysis-srt-actions button { min-height:36px; }
+.analysis-srt-status { min-width:0; color:var(--workspace-muted); font-size:13px; }
 .analysis-srt-receipt { padding:9px 10px; margin-bottom:12px; border:1px solid var(--workspace-border); border-radius:7px; }
 .analysis-srt-receipt .actions { flex-wrap:wrap; }
 .sidebar-empty .text-button { display: block; margin-top: 8px; }

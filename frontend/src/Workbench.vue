@@ -52,6 +52,7 @@ const workbenchModeRequest = new AbortController()
 const visualProvider = ref<'ocr' | 'none'>('none'), maxTextCalls = ref(24), maxOcrFrames = ref(DEFAULT_OCR_MAX_FRAMES)
 const transcriptMode = ref<'asr' | 'srt'>('asr')
 const selectedSourceVideo = computed(() => videos.value.find(video => video.id === selectedVideoId.value))
+const srtFileInput = ref<HTMLInputElement | null>(null)
 const selectedSrt = shallowRef<AnalysisSrt | null>(null), srtReceipt = shallowRef<SrtAnalysisReceipt | null>(null)
 const srtReading = ref(false), srtError = ref(''), absentSrtKey = ref('')
 const importedSubtitle = shallowRef<ImportedSubtitle | null>(null)
@@ -194,7 +195,7 @@ function useExistingSubtitles() {
   transcriptMode.value = 'srt'
   void nextTick(() => {
     if (canChangeAnalysisSetup.value && selectedVideoId.value === videoId && transcriptMode.value === 'srt')
-      document.getElementById('analysis-srt-file')?.focus()
+      document.getElementById('analysis-srt-picker')?.focus()
   })
 }
 function skipAnalysisOcr() {
@@ -313,7 +314,7 @@ function openNewAnalysis(useSrt = false) {
   activeTab.value = 'task'; newRunSettings.value = true; closeTasks()
   if (useSrt) {
     transcriptMode.value = 'srt'
-    void nextTick(() => document.getElementById('analysis-srt-file')?.focus())
+    void nextTick(() => document.getElementById('analysis-srt-picker')?.focus())
   }
 }
 function openTask(id: string) {
@@ -598,7 +599,7 @@ async function uploaded(video: VideoAsset, subtitle?: AnalysisSrt) {
       srtReadVersion++; cancelImportedSubtitleRead(); importedSubtitleFailed.value = false
       selectedSrt.value = subtitle; srtError.value = ''; transcriptMode.value = 'srt'; newRunSettings.value = true
       notice.value = '视频与配套字幕已选用。请核对设置后创建分析，ASR 调用为 0 次。'
-      void nextTick(() => document.getElementById('analysis-srt-file')?.focus())
+      void nextTick(() => document.getElementById('analysis-srt-picker')?.focus())
     } else if (subtitle) notice.value = '视频已保存。这条视频有待核对的字幕分析提交，配套字幕未替换原提交。'
     else void nextTick(() => document.getElementById('source-video')?.focus())
   } else notice.value = '视频已保存。当前审核和任务选择保持不变，可在视频来源中选择新视频。'
@@ -634,7 +635,7 @@ async function useSampleSubtitle() {
   await stageSrtFile(workbenchSampleSubtitle(sampleSubtitleText), { ...workbenchSampleSubtitleIdentity, current })
   await nextTick()
   if (current() && !document.hidden && selectedSrt.value?.sha256 === workbenchSampleSubtitleIdentity.sha256)
-    document.getElementById('analysis-srt-file')?.focus()
+    document.getElementById('analysis-srt-picker')?.focus()
 }
 async function stageSrtFile(file: File, expected?: { sha256: string; sizeBytes: number; current(): boolean }) {
   if (pending.value) return
@@ -1093,12 +1094,19 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelSampleRe
                   <p v-if="importedSubtitleFailed" class="help" role="alert">无法核对随链接导入的字幕，可以重试或选择本机字幕。</p>
                 </div>
                 <div v-if="transcriptMode === 'srt' || srtReceipt" class="analysis-srt-file">
-                  <label class="field-label" for="analysis-srt-file">选择 SRT 或 WebVTT 字幕</label>
-                  <input id="analysis-srt-file" :key="selectedVideoId" type="file" accept=".srt,.vtt,application/x-subrip,text/vtt"
-                    :disabled="!!pending" aria-describedby="analysis-srt-help" @change="selectSrtFile">
+                  <div class="analysis-srt-actions">
+                    <button id="analysis-srt-picker" type="button" class="secondary" :disabled="!!pending"
+                      aria-describedby="analysis-srt-status analysis-srt-help" @click="srtFileInput?.click()">
+                      {{ srtReceipt ? '重新选择原字幕' : selectedSrt ? '更换字幕文件' : '选择字幕文件' }}
+                    </button>
+                    <span id="analysis-srt-status" class="analysis-srt-status" role="status">
+                      <template v-if="srtReading && !importedSubtitleRead">正在读取字幕…</template>
+                      <template v-else-if="selectedSrt">已选 <strong>{{ selectedSrt.name }}</strong></template>
+                    </span>
+                  </div>
+                  <input id="analysis-srt-file" ref="srtFileInput" :key="selectedVideoId" type="file" accept=".srt,.vtt,application/x-subrip,text/vtt"
+                    :disabled="!!pending" hidden @change="selectSrtFile">
                   <p id="analysis-srt-help" class="help">选择与原片时间对应的 UTF-8 字幕，最大 1 MiB。WebVTT 会在本机转为 SRT，分析用的字幕需按时间顺序排列且互不重叠。有音轨和无音轨的 MP4 都可以使用，ASR 调用为 0 次。</p>
-                  <p v-if="srtReading && !importedSubtitleRead" class="help" role="status">正在读取字幕…</p>
-                  <p v-else-if="selectedSrt" class="help" role="status">已选 {{ selectedSrt.name }}</p>
                   <p v-if="srtError" class="help" role="alert">{{ srtError }}</p>
                 </div>
                 <details v-if="!srtReceipt" class="analysis-options"><summary id="analysis-options-toggle">分析选项 <span>{{ transcriptMode === 'srt' ? '已有字幕' : '语音转写' }}{{ visualProvider === 'ocr' ? ' + 画面文字' : '' }} · 文本上限 {{ maxTextCalls }} 次</span></summary>

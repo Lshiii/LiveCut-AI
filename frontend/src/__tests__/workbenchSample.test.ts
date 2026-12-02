@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import test, { type TestContext } from 'node:test'
 import { parse } from '@vue/compiler-sfc'
@@ -96,7 +97,7 @@ test('failed and redirected responses are refused, and cancellation before dispa
 function coordinator(t: TestContext, loader?: (url: URL, text: string, signal: AbortSignal) => Promise<readonly File[]>) {
   const script = parse(readFileSync(new URL('../Workbench.vue', import.meta.url), 'utf8')).descriptor.scriptSetup!.content
   const ast = ts.createSourceFile('Workbench.ts', script, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
-  const declarations = ['continuation', 'existingSample', 'canStageImportedSubtitle', 'canUseSampleSubtitle', 'canImportSample'].map(name =>
+  const declarations = ['continuation', 'existingSample', 'canStageImportedSubtitle', 'canUseSampleSubtitle', 'canImportSample', 'canReplaySrt'].map(name =>
     ast.statements.find(node => ts.isVariableStatement(node) && node.declarationList.declarations.some(d => d.name.getText(ast) === name))!.getText(ast))
   const methods = ['pickAsset', 'selectVideo', 'cancelSampleRead', 'importWorkbenchSample', 'uploadStarted', 'useSampleSubtitle', 'stageSrtFile', 'selectSrtFile'].map(name =>
     ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name)!.getText(ast))
@@ -107,7 +108,7 @@ function coordinator(t: TestContext, loader?: (url: URL, text: string, signal: A
     selectionVersion: 1, uploadSelectionVersion: 0, fullWorkbench: ref(true), online: ref(true), loading: ref(false),
     pending: ref(''), videos: ref([]), jobs: ref([]), selectedVideoId: ref(''), selectedJob: ref(null), activeTab: ref('task'),
     newRunSettings: ref(false), editorsDirty: ref(false), editorsPending: ref(false),
-    selectedSrt: ref(null), srtReceipt: ref(null), srtReading: ref(false), srtReadVersion: 0, srtError: ref(''),
+    selectedSrt: ref(null), srtReceipt: ref(null), absentSrtKey: ref(''), srtReading: ref(false), srtReadVersion: 0, srtError: ref(''),
     importedSubtitleFailed: ref(false), transcriptMode: ref('asr'), errorMessage: ref(''), notice: ref(''),
     sampleVideoUrl: url, sampleSubtitleText: subtitle, isWorkbenchSampleVideo, workbenchSampleSubtitle, workbenchSampleSubtitleIdentity,
     readAnalysisSrt, continuationForVideo, cancelImportedSubtitleRead: () => {}, closeTasks: () => {}, canStartUpload: () => true,
@@ -121,7 +122,7 @@ function coordinator(t: TestContext, loader?: (url: URL, text: string, signal: A
   }
   state.selectedSourceVideo = computed(() => state.videos.value.find((v: any) => v.id === state.selectedVideoId.value))
   const code = ts.transpileModule([...declarations, ...methods, cancellation,
-    'return { importWorkbenchSample, cancelSampleRead, uploadStarted, useSampleSubtitle, stageSrtFile, selectSrtFile, bump: () => { selectionVersion++ }, controller: () => sampleRead, continuation: () => continuation.value, canImport: () => canImportSample.value };'].join('\n'),
+    'return { importWorkbenchSample, cancelSampleRead, uploadStarted, useSampleSubtitle, stageSrtFile, selectSrtFile, bump: () => { selectionVersion++ }, controller: () => sampleRead, continuation: () => continuation.value, canImport: () => canImportSample.value, canReplay: () => canReplaySrt.value };'].join('\n'),
   { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
   const scope = effectScope()
   const actions = scope.run(() => new Function(...Object.keys(state), code)(...Object.values(state)))!
@@ -293,3 +294,71 @@ test('a recovery read that becomes stale cannot adopt even the correct companion
   assert.equal(ui.state.srtReading.value, false)
   assert.deepEqual(ui.writes, [])
 })
+
+test('canceling the subtitle chooser preserves the selected subtitle, existing warning and original receipt', async t => {
+  const ui = coordinator(t)
+  ui.state.selectedSrt.value = await readAnalysisSrt(workbenchSampleSubtitle(subtitle))
+  ui.state.srtReceipt.value = { key: 'original-submission', subtitle_sha256: 'b'.repeat(64) }
+  ui.state.srtError.value = '这份字幕与原提交不同。请重新选择原字幕文件。'
+  const selected = ui.state.selectedSrt.value, receipt = JSON.stringify(ui.state.srtReceipt.value)
+  for (const files of [undefined, []]) {
+    const input = { value: 'previous-native-picker-value', files }
+    await ui.actions.selectSrtFile({ currentTarget: input } as unknown as Event)
+    assert.equal(input.value, '')
+    assert.equal(ui.state.selectedSrt.value, selected)
+    assert.equal(JSON.stringify(ui.state.srtReceipt.value), receipt)
+    assert.match(ui.state.srtError.value, /原提交不同/)
+    assert.equal(ui.state.srtReading.value, false)
+  }
+  assert.deepEqual(ui.writes, [])
+})
+
+test('choosing the exact same subtitle twice clears the native value and stages it again both times', async t => {
+  const ui = coordinator(t), file = workbenchSampleSubtitle(subtitle)
+  const read = file.arrayBuffer.bind(file)
+  let reads = 0
+  Object.defineProperty(file, 'arrayBuffer', { value: () => { reads++; return read() } })
+  ui.state.transcriptMode.value = 'srt'
+  for (const expectedReads of [1, 2]) {
+    const input = { value: 'C:\\fakepath\\lesson.srt', files: [file] }
+    await ui.actions.selectSrtFile({ currentTarget: input } as unknown as Event)
+    assert.equal(input.value, '', 'Resetting the native input lets the browser dispatch change for the same file')
+    assert.equal(reads, expectedReads)
+    assert.equal(ui.state.selectedSrt.value.name, 'lesson.srt')
+    assert.equal(ui.state.selectedSrt.value.sha256, workbenchSampleSubtitleIdentity.sha256)
+    assert.equal(ui.state.srtReading.value, false)
+    assert.equal(ui.state.srtError.value, '')
+  }
+  assert.deepEqual(ui.writes, [])
+})
+
+for (const format of ['srt', 'vtt'] as const) {
+  test(`the actual ${format} chooser only enables original receipt replay for matching transmitted SRT bytes`, async t => {
+    const ui = coordinator(t)
+    const source = format === 'srt' ? subtitle : 'WEBVTT\n\n00:00.000 --> 00:01.000\nOriginal source cue.\n'
+    const sent = format === 'srt' ? subtitle : '1\n00:00:00,000 --> 00:00:01,000\nOriginal source cue.\n\n'
+    const expectedHash = createHash('sha256').update(sent).digest('hex')
+    const receipt = { key: '33333333-3333-4333-8333-333333333333', video_id: sample.id,
+      video_sha256: sample.content_hash, subtitle_sha256: expectedHash,
+      config: { analysis_mode: 'topics', visual_provider: 'none', ocr_sampling: 'uniform', max_text_calls: 1, max_asr_submissions: 0 } }
+    ui.state.srtReceipt.value = receipt; ui.state.absentSrtKey.value = receipt.key; ui.state.transcriptMode.value = 'srt'
+    const before = JSON.stringify(receipt)
+    const changed = source.replace(format === 'srt' ? 'stale' : 'Original', 'Changed')
+    const wrongInput = { value: 'changed-file', files: [new File([changed], `lesson.${format}`)] }
+    await ui.actions.selectSrtFile({ currentTarget: wrongInput } as unknown as Event)
+    assert.equal(wrongInput.value, '')
+    assert.equal(ui.actions.canReplay(), false)
+    assert.match(ui.state.srtError.value, /原提交不同/)
+    const correctInput = { value: 'correct-file', files: [new File([source], `lesson.${format}`)] }
+    await ui.actions.selectSrtFile({ currentTarget: correctInput } as unknown as Event)
+    assert.equal(correctInput.value, '')
+    assert.equal(ui.state.selectedSrt.value.name, `lesson.${format}`)
+    assert.equal(ui.state.selectedSrt.value.sha256, expectedHash)
+    assert.equal(ui.state.selectedSrt.value.text, sent)
+    assert.equal(ui.actions.canReplay(), true)
+    assert.equal(ui.state.srtError.value, '')
+    assert.equal(JSON.stringify(ui.state.srtReceipt.value), before)
+    if (format === 'vtt') assert.notEqual(expectedHash, createHash('sha256').update(source).digest('hex'))
+    assert.deepEqual(ui.writes, [])
+  })
+}
