@@ -109,6 +109,13 @@ overview 是同一原视频的范围与章节摘要，仅用于定位。章节�
 queries 只表达用户目标，用不同的简短说法或术语提高召回。章节摘要是线索，不能视为已核对原句。
 constraints 只有 keep_explanation_complete（布尔）、exclude（至多 8 条字符串），以及可省略的 max_duration_ms。只能沿用显式参数 explicit_max_duration_ms，值为 null 时不设上限。不要从章节、原视频长度或惯例推断上限。
 不要输出剪点、时长估计、最终片段或多条成片。"""
+_LOCAL_ROUGH_GOAL_EXAMPLE = """
+JSON 结构示例，仅用来展示字段，不要照抄素材内容：
+{"goals":[{"goal_id":"explain","description":"解释示例中的条件与做法","queries":["条件","做法"]}],
+"constraints":{"keep_explanation_complete":true,"exclude":[]}}
+constraints 内必须有 keep_explanation_complete 和 exclude 两个字段。keep_explanation_complete 必须是 JSON 布尔值，
+exclude 必须是字符串数组；没有明确排除项时写 []。除此之外只允许 max_duration_ms，且可以直接省略，由程序读取显式上限。
+Do not add other keys inside constraints or use strings instead of booleans."""
 _ROUGH_PLAN_SUFFIX = """
 这些目标共同构成一条整片粗剪。阅读各目标从不同时段检索到的原句，为同一条成片保留互补而非重复的片段。
 按原片顺序组织上下文，保留必要的开头、前提和收束，查不到的内容逐项目说明。不要为覆盖某一时段剪入无关内容。
@@ -1281,6 +1288,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
             plan_system = _PLAN_SYSTEM
             if rough:
                 goal_system = _ROUGH_GOAL_SYSTEM_V3 if guided else _ROUGH_GOAL_SYSTEM
+                if key is None:
+                    goal_system += _LOCAL_ROUGH_GOAL_EXAMPLE
                 plan_system += _ROUGH_PLAN_SUFFIX
                 if explicit_cap is not None:
                     plan_system += _ROUGH_DURATION_SUFFIX

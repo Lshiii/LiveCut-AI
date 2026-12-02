@@ -88,6 +88,7 @@ def run(output: Path) -> dict:
         if not hints:
             raise ValueError("Topic analysis returned no validated sections")
         topic_calls = count_model_calls(work / "topics" / "state.json", 1, TOPIC_MAX_CALLS)
+        print(f"Topic analysis validated {len(hints)} sections in {topic_calls} model requests", flush=True)
         plan = build_clip_plan(
             utterances, SOURCE_DURATION_MS, INSTRUCTION, work, **common,
             request_id="demo-rough-cut", source_hash=SOURCE_SHA256, transcript_hash=transcript_sha256,
@@ -103,7 +104,10 @@ def run(output: Path) -> dict:
         ]
         if (candidate["status"] != "FOUND" or not set(REQUIRED_CUES).issubset(retained)
                 or not 0 < duration <= MAX_CLIP_DURATION_MS):
-            raise ValueError("The candidate did not retain both schema cues within the 20-second limit")
+            raise ValueError(
+                f"Expected both schema cues in a candidate under 20 seconds, got {candidate['status']} "
+                f"with {duration} ms and retained cue IDs {retained}"
+            )
 
         clip = export_composed_clip(source, work / "schema-reuse.mp4",
                                     [{k: p[k] for k in ("start_ms", "end_ms")} for p in parts])
