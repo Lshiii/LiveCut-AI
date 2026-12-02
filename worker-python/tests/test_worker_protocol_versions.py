@@ -17,7 +17,8 @@ from test_worker_presence import PresenceClient, worker
 @pytest.mark.parametrize("new_protocols", [(), (5,), (6,), (5, 6), (7,), (5, 6, 7), (7, 8), (7, 8, 10),
                                            (10, 20), (10, 20, 21), (10, 20, 21, 22), (10, 20, 21, 22, 23),
                                            (10, 20, 21, 22, 23, 24), (10, 20, 21, 22, 23, 24, 25),
-                                           (10, 20, 21, 22, 23, 24, 25, 26)])
+                                           (10, 20, 21, 22, 23, 24, 25, 26),
+                                           (10, 20, 21, 22, 23, 24, 25, 26, 27)])
 def test_context_bootstrap_advertises_only_exact_supported_versions(new_protocols):
     paths = []
     def receive(request):
@@ -34,7 +35,8 @@ def test_context_bootstrap_advertises_only_exact_supported_versions(new_protocol
                   "/api/clip-capabilities/whole-video-rough-cut-shared": ("whole_video_rough_cut_shared_supported", 23),
                   "/api/clip-capabilities/whole-video-rough-cut-options": ("whole_video_rough_cut_options_supported", 24),
                   "/api/clip-capabilities/whole-video-rough-cut-repair": ("whole_video_rough_cut_repair_supported", 25),
-                  "/api/clip-capabilities/whole-video-rough-cut-opening": ("whole_video_rough_cut_opening_supported", 26)}
+                  "/api/clip-capabilities/whole-video-rough-cut-opening": ("whole_video_rough_cut_opening_supported", 26),
+                  "/api/clip-capabilities/whole-video-rough-cut-exclusions": ("whole_video_rough_cut_exclusions_supported", 27)}
         entry = routes.get(request.url.path)
         if entry and entry[1] in (2, *new_protocols):
             return httpx.Response(200, json={entry[0]: True, "worker_protocol": entry[1]})
@@ -49,6 +51,57 @@ def test_context_bootstrap_advertises_only_exact_supported_versions(new_protocol
     assert ("/api/clip-capabilities/whole-video-rough-cut-options" in paths) == (23 in new_protocols)
     assert ("/api/clip-capabilities/whole-video-rough-cut-repair" in paths) == (24 in new_protocols)
     assert ("/api/clip-capabilities/whole-video-rough-cut-opening" in paths) == (25 in new_protocols)
+    assert ("/api/clip-capabilities/whole-video-rough-cut-exclusions" in paths) == (26 in new_protocols)
+
+
+@pytest.mark.parametrize("status,body,accepted", [
+    (404, {}, True),
+    (200, {"whole_video_rough_cut_exclusions_supported": False, "worker_protocol": 27}, False),
+    (503, {}, False), (403, {"error_code": "NOT_FOUND"}, False),
+    (200, {"whole_video_rough_cut_exclusions_supported": True, "worker_protocol": 26}, False),
+    (200, {"whole_video_rough_cut_exclusions_supported": 1, "worker_protocol": 27}, False),
+    (200, {"whole_video_rough_cut_exclusions_supported": True, "worker_protocol": True}, False),
+    (200, {"whole_video_rough_cut_exclusions_supported": True, "worker_protocol": 27, "extra": True}, False),
+])
+def test_exclusions_capability_requires_exact_negotiated_support(status, body, accepted):
+    fields = {"speech-lookup": ("speech_lookup_supported", 2),
+              "whole-video-rough-cut": ("whole_video_rough_cut_supported", 10),
+              "whole-video-rough-cut-context": ("whole_video_rough_cut_context_supported", 20),
+              "whole-video-rough-cut-bridge": ("whole_video_rough_cut_bridge_supported", 21),
+              "whole-video-rough-cut-duration": ("whole_video_rough_cut_duration_supported", 22),
+              "whole-video-rough-cut-shared": ("whole_video_rough_cut_shared_supported", 23),
+              "whole-video-rough-cut-options": ("whole_video_rough_cut_options_supported", 24),
+              "whole-video-rough-cut-repair": ("whole_video_rough_cut_repair_supported", 25),
+              "whole-video-rough-cut-opening": ("whole_video_rough_cut_opening_supported", 26)}
+    probes = []
+
+    def receive(request):
+        name = request.url.path.rsplit("/", 1)[-1]
+        probes.append(name)
+        if name == "whole-video-rough-cut-exclusions":
+            return httpx.Response(status, json=body)
+        if name in fields:
+            field, protocol = fields[name]
+            return httpx.Response(200, json={field: True, "worker_protocol": protocol})
+        return httpx.Response(404)
+
+    with closing(WorkerClient("http://localhost", "synthetic-key", transport=httpx.MockTransport(receive))) as client:
+        if accepted:
+            assert client.worker_protocol_versions() == (1, 2, 10, 20, 21, 22, 23, 24, 25, 26)
+        else:
+            with pytest.raises(WorkerClientError):
+                client.worker_protocol_versions()
+    assert probes[-2:] == ["whole-video-rough-cut-opening", "whole-video-rough-cut-exclusions"]
+
+
+def test_exclusions_registration_cannot_omit_its_opening_predecessor(tmp_path):
+    client = ProtocolClient()
+    client.worker_protocol_versions = lambda: (1, 10, 20, 21, 22, 23, 24, 25, 27)
+    runner = worker(tmp_path, client, [])
+    with pytest.raises(WorkerClientError, match="INVALID_WORKER_PROTOCOL_CAPABILITY"):
+        with runner._registered("SEGMENT"):
+            pytest.fail("Invalid capability chain cannot register")
+    assert client.registrations == []
 
 
 @pytest.mark.parametrize("local,remote,expected", [(False, True, (1, 2)), (True, False, (1, 2)), (True, True, (1, 2, 9))])
@@ -160,6 +213,13 @@ def test_context_only_worker_sessions_negotiate_new_versions(tmp_path, stage):
                                       "topic_hints": [], "max_text_calls": 2}}, True),
     (26, "ASR", {"clip_request": {"output_policy": "whole_video_rough_cut_v1",
                                   "topic_hints": [], "max_text_calls": 2}}, False),
+    (27, "SEGMENT", {"clip_request": {"output_policy": "whole_video_rough_cut_v1",
+                                      "topic_hints": [], "max_text_calls": 2}}, True),
+    (27, "ASR", {"clip_request": {"output_policy": "whole_video_rough_cut_v1",
+                                  "topic_hints": [], "max_text_calls": 2}}, False),
+    (27, "VISUAL_ROUGH_CUT", {"clip_request": {"output_policy": "whole_video_rough_cut_v1",
+                                  "topic_hints": [], "max_text_calls": 2}}, False),
+    (27, "SEGMENT", {"clip_request": {"output_policy": "single_montage_v1"}}, False),
     (7, "SEGMENT", {"clip_request": {"output_policy": "whole_video_rough_cut_v1",
                                      "topic_hints": [], "max_text_calls": 2}}, False),
     (10, "SEGMENT", {"clip_request": {"output_policy": "whole_video_rough_cut_v1",

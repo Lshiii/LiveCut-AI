@@ -58,7 +58,7 @@ def _timed_option(option_id, option, goals, visible, items, order, maximum):
 def build_duration_repair_request(
     instruction: str, goals: list[dict], constraints: dict, timing_options: dict[str, dict],
     visible: dict[str, set[str]], items: list[dict], order: dict[str, int], maximum: int,
-    *, duration_check: dict | None = None,
+    *, duration_check: dict | None = None, blocked_utterance_ids: frozenset[str] = frozenset(),
 ) -> tuple[dict[str, dict], dict]:
     """Build a candidate-only repair. An empty option map means do not dispatch.
 
@@ -83,6 +83,8 @@ def build_duration_repair_request(
         if proposal is None:
             continue
         reviewed, original_rows = proposal
+        if blocked_utterance_ids.intersection(original_rows):
+            continue
         combined_rows = {**option_rows, **original_rows}
         candidate = {**payload, "options": [*payload["options"], reviewed],
                      "utterances": [combined_rows[uid].copy() for uid in sorted(combined_rows, key=order.__getitem__)]}
@@ -91,6 +93,20 @@ def build_duration_repair_request(
             option_rows = combined_rows
             payload = candidate
     return (eligible, payload) if eligible else ({}, {})
+
+
+def retain_duration_exclusions(rows: list[dict], excluded: list[dict], order: dict[str, int]) -> list[dict]:
+    """Carry already source-validated negative evidence through every whole-goal choice.
+
+    Copy the complete bank to each component so omitting its original owner in a
+    duration fallback cannot erase it. Ordinary montage validation still rejects
+    any retained interval that intersects this bank; no source range is trimmed.
+    """
+    result = []
+    for row in rows:
+        by_id = {entry["utterance_id"]: entry for entry in (*row["excluded"], *excluded)}
+        result.append({**row, "excluded": [by_id[uid].copy() for uid in sorted(by_id, key=order.__getitem__)]})
+    return result
 
 
 def deduplicate_shared_repair_citations(

@@ -43,6 +43,7 @@ from .rough_cut_duration_repair import (
     DURATION_REPAIR_SYSTEM,
     build_duration_repair_request,
     deduplicate_shared_repair_citations,
+    retain_duration_exclusions,
 )
 from .rough_cut_openings import ROUGH_SENTENCE_END, opening_context_combination
 from .rough_cut_options import expand_rough_cut_option
@@ -1315,7 +1316,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                     stitch_chapter_context: bool = False, extend_chapter_context: bool = False,
                     plan_duration_together: bool = False, offer_shared_duration_ranges: bool = False,
                     select_duration_option: bool = False, focus_duration_repair: bool = False,
-                    offer_opening_context: bool = False) -> dict:
+                    offer_opening_context: bool = False, preserve_duration_exclusions: bool = False) -> dict:
     items = _inputs(utterances, duration_ms)
     if (not isinstance(instruction, str) or not 1 <= len(instruction.strip()) <= 2000
             or any(not isinstance(v, str) or not _ID.fullmatch(v) for v in (request_id, job_id, video_id, model))
@@ -1346,6 +1347,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
             or type(select_duration_option) is not bool or select_duration_option and not offer_shared_duration_ranges
             or type(focus_duration_repair) is not bool or focus_duration_repair and not select_duration_option
             or type(offer_opening_context) is not bool or offer_opening_context and not focus_duration_repair
+            or type(preserve_duration_exclusions) is not bool or preserve_duration_exclusions and not offer_opening_context
             or visual_tool is not None and (not visual or not callable(visual_tool)) or visual and max_calls < 3
             or type(visual_guidance_version) is not int or visual_guidance_version not in (2, 3, 4, 5, 6, 7, 8)
             or guided and not visual
@@ -1362,6 +1364,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
     duration_option_plan = select_duration_option and shared_duration_plan
     focused_duration_repair = focus_duration_repair and duration_option_plan
     opening_context_plan = offer_opening_context and focused_duration_repair
+    preserve_exclusions_plan = preserve_duration_exclusions and opening_context_plan
     if any(value is not None for value in (review_model, review_endpoint, review_key)):
         if (rough or not isinstance(review_model, str) or not _ID.fullmatch(review_model) or review_model.casefold() == model.casefold()
                 or not isinstance(review_endpoint, str) or not isinstance(review_key, str) or not review_key.strip()
@@ -1388,6 +1391,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                 9 if opening_context_plan else 8 if focused_duration_repair else 6 if duration_option_plan
                 else 5 if shared_duration_plan
                 else 4 if joint_duration_plan else 3)
+            if preserve_exclusions_plan:
+                config["duration_exclusions_version"] = 1
     if visual:
         config["visual_guidance_version"] = visual_guidance_version
         config["visual_tool_configured"] = visual_tool is not None
@@ -1464,6 +1469,24 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                 recovery = state.get("duration_recovery") if number == 1 else None
                 if recovery is not None:
                     # Recompute only from the pinned, received response. A published fallback never opens another request.
+                    if preserve_exclusions_plan and recovery["attempt"] == 1:
+                        # The later fallback is bound to the first response's validated exclusions too.
+                        # Reconstruct those from the original received bytes rather than trusting a
+                        # mutable accepted-plan file or asking the provider again.
+                        first = next((call for call in state["calls"]
+                                      if call["window_index"] == 1 and call["attempt"] == 0), None)
+                        if first is None or first["status"] != "received" or first.get("provider_failed"):
+                            raise SegmentationError("INVALID_CHECKPOINT", "Original rough-cut response is unavailable")
+                        try:
+                            initial_raw = json.loads((directory / first["response_file"]).read_text(encoding="utf-8"))
+                        except (OSError, ValueError) as exc:
+                            raise SegmentationError("INVALID_CHECKPOINT", "Original rough-cut response is missing or corrupt") from exc
+                        try:
+                            parser(initial_raw)
+                        except _InvalidOutput:
+                            pass
+                        else:
+                            raise SegmentationError("INVALID_CHECKPOINT", "Original rough-cut response did not require recovery")
                     response_path = directory / f"window-0001-attempt-{recovery['attempt']}.json"
                     try:
                         raw = json.loads(response_path.read_text(encoding="utf-8"))
@@ -1678,9 +1701,11 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
             else:
                 timing_options = {}
                 opening_context = None
+                frozen_excluded = None
 
                 def parse_plan(raw, *, offered_options=None, source_visible=None):
                     nonlocal components, requested_check, comparison_candidate, visual_purpose, visual_rows, visual_original
+                    nonlocal frozen_excluded
                     value = _object(raw)
                     capped = explicit_cap is not None and soft_shares is not None
                     allowed = set()
@@ -1719,8 +1744,23 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                     # bounded format repair, before accepting phase 1.
                     if montage:
                         if explicit_cap is not None and soft_shares is not None:
+                            if preserve_exclusions_plan:
+                                # Only a complete, source-validated, globally non-conflicting
+                                # primary selection may contribute durable negative evidence.
+                                checked = _montage_output(rows, items, instruction)
+                                if frozen_excluded is None:
+                                    frozen_excluded = checked["excluded"]
+                                current_excluded = {entry["utterance_id"]: entry
+                                                    for entry in (*checked["excluded"], *frozen_excluded)}
+                                carried = list(current_excluded.values())
+                            else:
+                                carried = []
                             alternate = _shorter_rough_rows(value.get("shorter_outputs"), demand["goals"], rows, items, visible,
                                                            compare_union=joint_duration_plan)
+                            if preserve_exclusions_plan:
+                                rows = retain_duration_exclusions(rows, carried, order)
+                                alternate = {gid: retain_duration_exclusions([row], carried, order)[0]
+                                             for gid, row in alternate.items()}
                             compiled, rows = _bounded_rough_cut(rows, alternate, demand["goals"], items, instruction,
                                                                explicit_cap, soft_shares, allow_visual_partial=check is not None,
                                                                prefer_shorter_union=joint_duration_plan)
@@ -1800,7 +1840,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                 def prepare_duration_repair(duration_check):
                     eligible, repair_payload = build_duration_repair_request(
                         instruction, demand["goals"], demand["constraints"], timing_options, option_visible,
-                        items, order, explicit_cap, duration_check=duration_check)
+                        items, order, explicit_cap, duration_check=duration_check,
+                        blocked_utterance_ids=frozenset(entry["utterance_id"] for entry in frozen_excluded or []))
                     if not eligible:
                         return None
                     sent = {row["utterance_id"] for row in repair_payload["utterances"]}

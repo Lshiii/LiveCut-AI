@@ -17,6 +17,7 @@ final class ClipOutputPolicy {
     static final int ROUGH_CUT_OPTIONS_PROTOCOL = 24;
     static final int ROUGH_CUT_REPAIR_PROTOCOL = 25;
     static final int ROUGH_CUT_OPENING_PROTOCOL = 26;
+    static final int ROUGH_CUT_EXCLUSIONS_PROTOCOL = 27;
 
     private static final Pattern JOIN = Pattern.compile(
         "(?:剪辑?|拼接?|合并)(?:到|在|成)一起|(?:合成|拼成|拼接成|合并成|剪成)(?:一条|一个)(?:视频|短片|成片)?");
@@ -46,7 +47,7 @@ final class ClipOutputPolicy {
 
     static int requiredProtocol(String policy, AnswerClipSource.Frozen answer) {
         if (ClipVisualReview.POLICY.equals(policy)) return ClipVisualReview.FOCUS_PROTOCOL;
-        if (WHOLE_VIDEO.equals(policy)) return ROUGH_CUT_OPENING_PROTOCOL;
+        if (WHOLE_VIDEO.equals(policy)) return ROUGH_CUT_EXCLUSIONS_PROTOCOL;
         return SINGLE_MONTAGE.equals(policy) ? MONTAGE_PROTOCOL : AnswerClipSource.requiredProtocol(answer);
     }
 
@@ -55,7 +56,7 @@ final class ClipOutputPolicy {
     }
 
     static boolean transcriptContextProtocol(int protocol) {
-        return protocol == ROUGH_CUT_CONTEXT_PROTOCOL || protocol == ROUGH_CUT_BRIDGE_PROTOCOL || protocol == ROUGH_CUT_DURATION_PROTOCOL || protocol == ROUGH_CUT_SHARED_PROTOCOL || protocol == ROUGH_CUT_OPTIONS_PROTOCOL || protocol == ROUGH_CUT_REPAIR_PROTOCOL || protocol == ROUGH_CUT_OPENING_PROTOCOL;
+        return protocol == ROUGH_CUT_CONTEXT_PROTOCOL || protocol == ROUGH_CUT_BRIDGE_PROTOCOL || protocol == ROUGH_CUT_DURATION_PROTOCOL || protocol == ROUGH_CUT_SHARED_PROTOCOL || protocol == ROUGH_CUT_OPTIONS_PROTOCOL || protocol == ROUGH_CUT_REPAIR_PROTOCOL || protocol == ROUGH_CUT_OPENING_PROTOCOL || protocol == ROUGH_CUT_EXCLUSIONS_PROTOCOL;
     }
 
     private ClipOutputPolicy() {}

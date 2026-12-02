@@ -93,6 +93,15 @@ def test_union_cap_is_inclusive(case):
     assert "first" not in build_duration_repair_request(**case)[0]
 
 
+def test_blocked_original_interior_removes_the_whole_option_without_leaking_rows(case):
+    original = deepcopy(case)
+    eligible, payload = build_duration_repair_request(**case, blocked_utterance_ids=frozenset({"u0"}))
+    assert list(eligible) == ["second"]
+    assert [row["utterance_id"] for row in payload["utterances"]] == ["u1", "u2", "u3"]
+    assert case == original
+    assert build_duration_repair_request(**case, blocked_utterance_ids=frozenset({"u2"})) == ({}, {})
+
+
 def test_wrong_source_order_index_does_not_resolve_endpoint(case):
     case["order"]["u3"] = 4
     assert build_duration_repair_request(**case) == ({}, {})
