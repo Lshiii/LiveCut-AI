@@ -4,6 +4,8 @@
 
 **用一句话从长视频找片段，沿原句核对剪辑理由，再导出成片。**
 
+工作台为 **2 小时 3 分钟**的 CS50 课程重新生成章节，再按一条不含时间戳的要求，从全片找到嵌套列表选择器和 Sass 成功提示的讲解。按同一输入重放已收响应，核对选段后走完确认和导出，生成 **101.334 秒**成片。 [查看原始要求、选段和验收](docs/37-按需求检索与剪辑方案.md#whole-course-brief-run)
+
 在一条 **2 小时 3 分钟**的 CS50 课程中，转写检索没能在指定时段给出候选。程序沿原句时间补出短段，Agent 用两次文本请求和**一次视觉请求**，根据两张截图核对网页由红变蓝。人工确认后导出 **6.250 秒**样片。 [核对两张原片截图](https://lshiii.github.io/LiveCut-AI/start.html#focused-vision) · [免密钥复现取帧和导出](docs/87-按需视觉粗剪公开复现.md#local-verification) · [双候选画面对照](https://lshiii.github.io/LiveCut-AI/start.html#visual-comparison)
 
 **先试一遍**。点击 **13.500 秒**的引用回看原片，保留漏掉的条件，成片就会从 **9 秒**变为 **14 秒**。点 **生成 MP4** 下载自己的剪辑结果。[进入在线试剪](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short)
