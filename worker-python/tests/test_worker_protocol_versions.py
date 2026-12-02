@@ -14,7 +14,8 @@ from test_worker import claim
 from test_worker_presence import PresenceClient, worker
 
 
-@pytest.mark.parametrize("new_protocols", [(), (5,), (6,), (5, 6), (7,), (5, 6, 7), (7, 8), (7, 8, 10), (10, 20)])
+@pytest.mark.parametrize("new_protocols", [(), (5,), (6,), (5, 6), (7,), (5, 6, 7), (7, 8), (7, 8, 10),
+                                           (10, 20), (10, 20, 21)])
 def test_context_bootstrap_advertises_only_exact_supported_versions(new_protocols):
     paths = []
     def receive(request):
@@ -25,7 +26,8 @@ def test_context_bootstrap_advertises_only_exact_supported_versions(new_protocol
                   "/api/clip-capabilities/single-montage": ("single_montage_supported", 7),
                   "/api/clip-capabilities/paper-cut-suggestions": ("paper_cut_supported", 8),
                   "/api/clip-capabilities/whole-video-rough-cut": ("whole_video_rough_cut_supported", 10),
-                  "/api/clip-capabilities/whole-video-rough-cut-context": ("whole_video_rough_cut_context_supported", 20)}
+                  "/api/clip-capabilities/whole-video-rough-cut-context": ("whole_video_rough_cut_context_supported", 20),
+                  "/api/clip-capabilities/whole-video-rough-cut-bridge": ("whole_video_rough_cut_bridge_supported", 21)}
         entry = routes.get(request.url.path)
         if entry and entry[1] in (2, *new_protocols):
             return httpx.Response(200, json={entry[0]: True, "worker_protocol": entry[1]})
@@ -34,6 +36,7 @@ def test_context_bootstrap_advertises_only_exact_supported_versions(new_protocol
         assert client.worker_protocol_versions() == (1, 2, *new_protocols)
     assert "/api/clip-capabilities/anchor-context" in paths
     assert ("/api/clip-capabilities/whole-video-rough-cut-context" in paths) == (10 in new_protocols)
+    assert ("/api/clip-capabilities/whole-video-rough-cut-bridge" in paths) == (20 in new_protocols)
 
 
 @pytest.mark.parametrize("local,remote,expected", [(False, True, (1, 2)), (True, False, (1, 2)), (True, True, (1, 2, 9))])
@@ -120,6 +123,10 @@ def test_context_only_worker_sessions_negotiate_new_versions(tmp_path, stage):
                                       "topic_hints": [], "max_text_calls": 2}}, True),
     (20, "SEGMENT", {"clip_request": {"output_policy": "single_montage_v1"}}, False),
     (20, "ASR", {"clip_request": {"output_policy": "whole_video_rough_cut_v1",
+                                  "topic_hints": [], "max_text_calls": 2}}, False),
+    (21, "SEGMENT", {"clip_request": {"output_policy": "whole_video_rough_cut_v1",
+                                      "topic_hints": [], "max_text_calls": 2}}, True),
+    (21, "ASR", {"clip_request": {"output_policy": "whole_video_rough_cut_v1",
                                   "topic_hints": [], "max_text_calls": 2}}, False),
     (7, "SEGMENT", {"clip_request": {"output_policy": "whole_video_rough_cut_v1",
                                      "topic_hints": [], "max_text_calls": 2}}, False),

@@ -5,10 +5,11 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ClipOutputPolicyTests {
     @Test void newTranscriptRoughCutsUseContextProtocolWithoutTreatingOtherProtocolsAsLegacy() {
-        assertEquals(20, ClipOutputPolicy.requiredProtocol(ClipOutputPolicy.WHOLE_VIDEO, null));
+        assertEquals(21, ClipOutputPolicy.requiredProtocol(ClipOutputPolicy.WHOLE_VIDEO, null));
         assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(10));
         assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(20));
-        for (int protocol : new int[]{1,7,9,11,19,21})
+        assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(21));
+        for (int protocol : new int[]{1,7,9,11,19,22})
             assertFalse(ClipOutputPolicy.transcriptRoughCutProtocol(protocol));
         assertEquals(7, ClipOutputPolicy.requiredProtocol(ClipOutputPolicy.SINGLE_MONTAGE, null));
     }

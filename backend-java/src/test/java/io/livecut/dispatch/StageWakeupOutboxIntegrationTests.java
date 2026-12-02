@@ -16,6 +16,8 @@ import io.livecut.agent.AgentService;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -105,14 +107,15 @@ class StageWakeupOutboxIntegrationTests {
         assertEquals(java.util.Set.of("schema_version","event_id","event_type","stage_id","job_id","stage_type","required_worker_protocol","reason","occurred_at"),payload.propertyNames());
     }
 
-    @Test void transcriptContextWakeupPreservesProtocolTwentyWithoutPublishingModelInputs() {
+    @ParameterizedTest @ValueSource(ints={20,21})
+    void transcriptContextWakeupPreservesFrozenProtocolWithoutPublishingModelInputs(int protocol) {
         tx.executeWithoutResult(status -> {
-            jdbc.update("UPDATE job_stage SET status='READY',owner_type='CLIP_REQUEST',owner_id=?,stage_type='SEGMENT',required_worker_protocol=20 WHERE id=?",UUID.randomUUID().toString(),stage);
+            jdbc.update("UPDATE job_stage SET status='READY',owner_type='CLIP_REQUEST',owner_id=?,stage_type='SEGMENT',required_worker_protocol=? WHERE id=?",UUID.randomUUID().toString(),protocol,stage);
             wakeups.ready(stage);
         });
         var payload=JsonMapper.builder().build().readTree(jdbc.queryForObject("SELECT payload_json FROM stage_wakeup_outbox WHERE stage_id=?",String.class,stage));
         assertEquals("SEGMENT",payload.path("stage_type").asText());
-        assertEquals(20,payload.path("required_worker_protocol").asInt());
+        assertEquals(protocol,payload.path("required_worker_protocol").asInt());
         assertEquals(java.util.Set.of("schema_version","event_id","event_type","stage_id","job_id","stage_type","required_worker_protocol","reason","occurred_at"),payload.propertyNames());
     }
 

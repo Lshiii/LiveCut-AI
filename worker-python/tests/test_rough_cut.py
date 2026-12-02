@@ -68,13 +68,17 @@ def phase_payload(request):
 
 
 def test_rough_cut_context_policy_does_not_reinterpret_existing_checkpoint(tmp_path):
-    for stitch in (False, True):
-        directory = tmp_path / str(stitch)
+    policies = ((False, False), (True, False), (True, True))
+    for version, (stitch, extend) in enumerate(policies):
+        directory = tmp_path / str(version)
         result, calls = run(directory, [demand(), proposal()], again=True,
-                            **params(stitch_chapter_context=stitch, max_calls=2))
+                            **params(stitch_chapter_context=stitch, extend_chapter_context=extend, max_calls=2))
         assert len(calls) == 2 and result["outputs"][0]["status"] == "FOUND"
-        with pytest.raises(SegmentationError, match="different inputs"):
-            run(directory, [], **params(stitch_chapter_context=not stitch, max_calls=2))
+        for changed_stitch, changed_extend in policies:
+            if (stitch, extend) != (changed_stitch, changed_extend):
+                with pytest.raises(SegmentationError, match="different inputs"):
+                    run(directory, [], **params(stitch_chapter_context=changed_stitch,
+                                                extend_chapter_context=changed_extend, max_calls=2))
 
 
 def test_two_hour_rough_cut_surveys_late_hits_and_verified_sections_with_two_calls(tmp_path):

@@ -12,6 +12,10 @@ from typing import Callable
 from .segmentation import SegmentationError, _discovery_directory_lock, _json, _save
 
 INDEX_VERSION = "intent-chunks-v1-bm25-cjk-bigrams-dense-400char-mean"
+MAX_CHAPTER_BRIDGE_CHARS = 2048
+TOTAL_CHAPTER_BRIDGE_CHARS = 4096
+_SHORT_CHAPTER_GAP_CUES = 8
+_SHORT_CHAPTER_GAP_MS = 20_000
 Embedder = Callable[[list[str]], list[list[float]]]
 
 
@@ -145,7 +149,8 @@ def retrieve(index: dict, queries: list[str], items: list[dict], *, dense_embedd
              top_k: int = 4, context_before: int = 1, context_after: int = 2,
              max_visible_chars: int = 16000, montage_description: str | None = None,
              rough_cut_duration_ms: int | None = None, section_hints: tuple[dict, ...] = (),
-             chapter_follow_up: bool = False, stitch_chapter_context: bool = False) -> dict:
+             chapter_follow_up: bool = False, stitch_chapter_context: bool = False,
+             chapter_bridge_chars: int = 0) -> dict:
     """Rank each goal independently, then expose bounded whole-sentence context."""
     if (not isinstance(queries, list) or not 1 <= len(queries) <= 3
             or any(not isinstance(q, str) or not 1 <= len(q) <= 300 for q in queries)
@@ -153,7 +158,9 @@ def retrieve(index: dict, queries: list[str], items: list[dict], *, dense_embedd
             or type(context_before) is not int or not 0 <= context_before <= 5
             or type(context_after) is not int or not 0 <= context_after <= 5
             or type(max_visible_chars) is not int or max_visible_chars < 100
-            or type(stitch_chapter_context) is not bool):
+            or type(stitch_chapter_context) is not bool
+            or type(chapter_bridge_chars) is not int or not 0 <= chapter_bridge_chars <= MAX_CHAPTER_BRIDGE_CHARS
+            or chapter_bridge_chars and not stitch_chapter_context):
         raise SegmentationError("INVALID_INPUT", "Invalid retrieval bounds")
     if (rough_cut_duration_ms is not None and (type(rough_cut_duration_ms) is not int or rough_cut_duration_ms <= 0)
             or (section_hints or chapter_follow_up or stitch_chapter_context) and rough_cut_duration_ms is None):
@@ -194,7 +201,7 @@ def retrieve(index: dict, queries: list[str], items: list[dict], *, dense_embedd
     if rough_cut_duration_ms is not None:
         return _rough_cut_evidence(chunks, items, queries, ranking, fused, rough_cut_duration_ms, section_hints,
                                    top_k, context_before, context_after, max_visible_chars, chapter_follow_up,
-                                   stitch_chapter_context)
+                                   stitch_chapter_context, chapter_bridge_chars)
     if montage_description:
         # Keep a slot for the passage that introduces a term. An exact term can
         # be far more frequent in later benchmarks than in its ASR introduction.
@@ -235,12 +242,13 @@ def retrieve(index: dict, queries: list[str], items: list[dict], *, dense_embedd
             "utterances": [items[i] for i in sorted(visible)], "context_truncated": truncated}
 
 
-def _chapter_gaps(items, visible, chapter_bounds):
-    """Eligible short joins between visible portions of explicitly selected source chapters."""
+def _chapter_gaps(items, visible, chapter_bounds, *,
+                  max_cues=_SHORT_CHAPTER_GAP_CUES, max_ms=_SHORT_CHAPTER_GAP_MS):
+    """Eligible joins between visible portions of explicitly selected source chapters."""
     gaps = []
     positions = sorted(visible)
     for left, right in zip(positions, positions[1:]):
-        if not 1 <= right - left - 1 <= 8 or items[right]["start_ms"] - items[left]["end_ms"] > 20_000:
+        if not 1 <= right - left - 1 <= max_cues or items[right]["start_ms"] - items[left]["end_ms"] > max_ms:
             continue
         a = next((n for n, (first, last) in enumerate(chapter_bounds) if first <= left <= last), None)
         b = next((n for n, (first, last) in enumerate(chapter_bounds) if first <= right <= last), None)
@@ -252,7 +260,7 @@ def _chapter_gaps(items, visible, chapter_bounds):
 
 def _rough_cut_evidence(chunks, items, queries, ranking, fused, duration_ms, sections,
                         top_k, context_before, context_after, char_limit, chapter_follow_up,
-                        stitch_chapter_context):
+                        stitch_chapter_context, chapter_bridge_chars=0):
     """Survey scored hits across the whole source before filling nearby context."""
     band_count = min(12, (duration_ms + 299_999) // 300_000)
 
@@ -322,11 +330,11 @@ def _rough_cut_evidence(chunks, items, queries, ranking, fused, duration_ms, sec
     for anchor, _, _ in (*guided, *windows):
         take(anchor)
 
-    def take_whole(positions):
+    def take_whole(positions, limit=char_limit):
         nonlocal used
         missing = set(positions) - visible
         cost = sum(len(_json(items[pos])) + 2 for pos in missing) - (2 if missing and not visible else 0)
-        if used + cost <= char_limit:
+        if used + cost <= limit:
             visible.update(missing)
             used += cost
 
@@ -356,6 +364,13 @@ def _rough_cut_evidence(chunks, items, queries, ranking, fused, duration_ms, sec
                     take(after)
         if stitch_chapter_context:
             stitch()
+
+    # Use a separate allowance after the ordinary retrieval. A longer join can only add whole cues.
+    if chapter_bridge_chars:
+        bridge_limit = used + chapter_bridge_chars
+        for count, left, right in _chapter_gaps(items, visible, chapter_bounds, max_cues=12, max_ms=45_000):
+            if count > _SHORT_CHAPTER_GAP_CUES or items[right]["start_ms"] - items[left]["end_ms"] > _SHORT_CHAPTER_GAP_MS:
+                take_whole(range(left + 1, right), bridge_limit)
 
     selected = [items[pos] for pos in sorted(visible)]
     visible_bands = {band(row) for row in selected}

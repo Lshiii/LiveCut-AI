@@ -4,7 +4,7 @@
 
 **Find the part of a long video you want to keep, check the quoted evidence, and export the cut.**
 
-Given a brief with no timestamps, LiveCut generated fresh chapters for a **2-hour, 3-minute** CS50 lecture and found the nested-list selector comparison and Sass success-message example. Replaying the recorded responses with the same input, then reviewing and confirming the cut, produced a **101.334-second** MP4. [See the brief, source excerpts, and verification](docs/37-按需求检索与剪辑方案.md#whole-course-brief-run-en)
+Given a brief with no timestamps, LiveCut found the nested-list selector comparison and Sass success-message example in a **2-hour, 3-minute** CS50 lecture. It reused the official subtitles and existing chapter analysis, made **two live text-model requests**, and exported a **113.917-second** MP4 after confirmation. [See the brief, source excerpts, and verification](docs/37-按需求检索与剪辑方案.md#whole-course-bridge-run-en)
 
 In a **2-hour, 3-minute** CS50 lecture, transcript retrieval found no eligible cut in the requested window. LiveCut proposed a short interval from the source timestamps. The agent used two text requests and **one vision request** with two screenshots to verify that the webpage turned blue. Human review and confirmation produced a **6.250-second** MP4. [Inspect the two source frames](https://lshiii.github.io/LiveCut-AI/start.en.html#focused-vision) · [Verify the media without an API key](docs/87-按需视觉粗剪公开复现.md#local-verification) · [Compare two candidates](https://lshiii.github.io/LiveCut-AI/start.en.html#visual-comparison)
 

@@ -11,6 +11,7 @@ final class ClipOutputPolicy {
     static final String ROUGH_CUT_PROMPT = "rough-cut-clips-v1";
     static final int ROUGH_CUT_PROTOCOL = 10;
     static final int ROUGH_CUT_CONTEXT_PROTOCOL = 20;
+    static final int ROUGH_CUT_BRIDGE_PROTOCOL = 21;
 
     private static final Pattern JOIN = Pattern.compile(
         "(?:剪辑?|拼接?|合并)(?:到|在|成)一起|(?:合成|拼成|拼接成|合并成|剪成)(?:一条|一个)(?:视频|短片|成片)?");
@@ -40,12 +41,12 @@ final class ClipOutputPolicy {
 
     static int requiredProtocol(String policy, AnswerClipSource.Frozen answer) {
         if (ClipVisualReview.POLICY.equals(policy)) return ClipVisualReview.FOCUS_PROTOCOL;
-        if (WHOLE_VIDEO.equals(policy)) return ROUGH_CUT_CONTEXT_PROTOCOL;
+        if (WHOLE_VIDEO.equals(policy)) return ROUGH_CUT_BRIDGE_PROTOCOL;
         return SINGLE_MONTAGE.equals(policy) ? MONTAGE_PROTOCOL : AnswerClipSource.requiredProtocol(answer);
     }
 
     static boolean transcriptRoughCutProtocol(int protocol) {
-        return protocol == ROUGH_CUT_PROTOCOL || protocol == ROUGH_CUT_CONTEXT_PROTOCOL;
+        return protocol == ROUGH_CUT_PROTOCOL || protocol == ROUGH_CUT_CONTEXT_PROTOCOL || protocol == ROUGH_CUT_BRIDGE_PROTOCOL;
     }
 
     private ClipOutputPolicy() {}

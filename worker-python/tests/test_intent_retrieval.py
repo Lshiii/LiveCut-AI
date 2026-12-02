@@ -187,6 +187,39 @@ def test_chapter_stitch_never_borrows_budget_or_chapters(tmp_path):
     assert {"u19", "u20"}.isdisjoint(r["utterance_id"] for r in separated["utterances"])
 
 
+@pytest.mark.parametrize("bounds,joined", [
+    ([(0, 35)], True),
+    ([(0, 27), (28, 35)], True),
+    ([(0, 26), (28, 35)], False),
+])
+def test_long_chapter_join_adds_all_cues_without_spending_base_budget(tmp_path, bounds, joined):
+    rows = chapter_source()
+    rows[28]["text"], rows[24]["text"] = rows[24]["text"], rows[28]["text"]
+    idx = build_index(rows, source_hash="a" * 64, transcript_hash="b" * 64, cache_dir=tmp_path, max_items=1)
+    anchors = [rows[i] for i in (16, 28, 40)]
+    expected = [*rows[16:29], rows[40]]
+    base_chars = len(_json(anchors))
+    extra_chars = len(_json(expected)) - base_chars
+    options = {"top_k": 3, "context_before": 0, "context_after": 0, "max_visible_chars": base_chars,
+               "rough_cut_duration_ms": 7_200_000, "stitch_chapter_context": True,
+               "section_hints": tuple(chapter(rows, a, b, f"c{n}") for n, (a, b) in enumerate(bounds))}
+    base = retrieve(idx, ["signal"], rows, **options)
+    assert base["utterances"] == anchors
+    assert retrieve(idx, ["signal"], rows, **options, chapter_bridge_chars=extra_chars - 1) == base
+    extended = retrieve(idx, ["signal"], rows, **options, chapter_bridge_chars=extra_chars)
+    assert extended["utterances"] == (expected if joined else anchors)
+
+
+@pytest.mark.parametrize("count,span,allowed", [
+    (12, 45_000, True), (13, 45_000, False), (12, 45_001, False),
+])
+def test_long_chapter_gap_enforces_both_source_limits(count, span, allowed):
+    rows = chapter_source()
+    right = count + 2
+    rows[right]["start_ms"] = rows[1]["end_ms"] + span
+    assert bool(_chapter_gaps(rows, {1, right}, [(0, 20)], max_cues=12, max_ms=45_000)) is allowed
+
+
 def test_chapter_gap_is_not_partially_added_when_the_whole_join_misses_the_cap_by_one(tmp_path):
     rows = chapter_source()
     rows[16]["text"] = rows[24]["text"] = "plain context"

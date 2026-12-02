@@ -17,6 +17,7 @@ import httpx
 from .analysis_readiness import ANALYSIS_READINESS_KEYS, ANALYSIS_READINESS_STATES
 from .clip_rough_cut_protocol import (
     MAX_WORKER_PROTOCOL,
+    ROUGH_CUT_BRIDGE_PROTOCOL,
     ROUGH_CUT_CONTEXT_PROTOCOL,
     ROUGH_CUT_PROTOCOL,
 )
@@ -229,6 +230,9 @@ class WorkerClient:
                 "/api/clip-capabilities/whole-video-rough-cut-context",
                 "whole_video_rough_cut_context_supported", ROUGH_CUT_CONTEXT_PROTOCOL):
             versions = (*versions, ROUGH_CUT_CONTEXT_PROTOCOL)
+            if self._context_capability("/api/clip-capabilities/whole-video-rough-cut-bridge",
+                                        "whole_video_rough_cut_bridge_supported", ROUGH_CUT_BRIDGE_PROTOCOL):
+                versions = (*versions, ROUGH_CUT_BRIDGE_PROTOCOL)
         return versions
 
     def visual_rough_cut_supported(self) -> bool:

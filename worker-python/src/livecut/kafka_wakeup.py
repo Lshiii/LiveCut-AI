@@ -17,7 +17,7 @@ from datetime import datetime
 from typing import Callable
 from uuid import UUID
 
-from .clip_rough_cut_protocol import MAX_WORKER_PROTOCOL, ROUGH_CUT_CONTEXT_PROTOCOL
+from .clip_rough_cut_protocol import MAX_WORKER_PROTOCOL, ROUGH_CUT_CHAPTER_PROTOCOLS
 from .clip_vision_provider import (
     VISUAL_ROUGH_CUT_PROTOCOLS,
     VISUAL_ROUGH_CUT_STAGE,
@@ -62,7 +62,7 @@ def validate_wakeup(raw: bytes, *, key: bytes | None = None) -> dict:
                 or (value["required_worker_protocol"] in VISUAL_ROUGH_CUT_PROTOCOLS) != (value["stage_type"] == VISUAL_ROUGH_CUT_STAGE)
                 or value["required_worker_protocol"] == UPLOADED_SRT_PROTOCOL and value["stage_type"] != "ASR"
                 or value["required_worker_protocol"] == SILENT_SRT_PROTOCOL and value["stage_type"] not in {"MEDIA", "ASR"}
-                or value["required_worker_protocol"] == ROUGH_CUT_CONTEXT_PROTOCOL and value["stage_type"] != "SEGMENT"
+                or value["required_worker_protocol"] in ROUGH_CUT_CHAPTER_PROTOCOLS and value["stage_type"] != "SEGMENT"
                 or value["reason"] not in {"READY", "CAPACITY_RELEASED"}):
             raise ValueError("field")
         for field in ("event_id", "stage_id", "job_id"):

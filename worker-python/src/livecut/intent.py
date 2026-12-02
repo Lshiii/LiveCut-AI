@@ -23,7 +23,14 @@ from .clip_independent_review import (
     unchecked,
     validate_review,
 )
-from .intent_retrieval import Embedder, build_index, retrieve, terms
+from .intent_retrieval import (
+    MAX_CHAPTER_BRIDGE_CHARS,
+    TOTAL_CHAPTER_BRIDGE_CHARS,
+    Embedder,
+    build_index,
+    retrieve,
+    terms,
+)
 from .intent_visual_windows import (
     append_focus_candidates,
     append_long_cue_windows,
@@ -1185,7 +1192,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                     screen_index: dict | None = None,
                     local_prompt_profile: str | None = None,
                     declared_exclusions: tuple[str, ...] | None = None,
-                    stitch_chapter_context: bool = False) -> dict:
+                    stitch_chapter_context: bool = False, extend_chapter_context: bool = False) -> dict:
     items = _inputs(utterances, duration_ms)
     if (not isinstance(instruction, str) or not 1 <= len(instruction.strip()) <= 2000
             or any(not isinstance(v, str) or not _ID.fullmatch(v) for v in (request_id, job_id, video_id, model))
@@ -1210,6 +1217,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
     with_screen = visual_guidance_version == 8
     if ((topic_hints is not None and not rough) or (rough and component_candidates_enabled)
             or type(stitch_chapter_context) is not bool or stitch_chapter_context and output_policy != ROUGH_CUT_POLICY
+            or type(extend_chapter_context) is not bool or extend_chapter_context and not stitch_chapter_context
             or visual_tool is not None and (not visual or not callable(visual_tool)) or visual and max_calls < 3
             or type(visual_guidance_version) is not int or visual_guidance_version not in (2, 3, 4, 5, 6, 7, 8)
             or guided and not visual
@@ -1241,7 +1249,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
         config["topic_hints"] = topics
         config["overview_guidance_version"] = 2
         if stitch_chapter_context:
-            config["chapter_context_version"] = 1
+            config["chapter_context_version"] = 2 if extend_chapter_context else 1
         if explicit_cap is not None:
             config["duration_guidance_version"] = 3
     if visual:
@@ -1447,13 +1455,16 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
             _save(root / "retrieval-index.json", index)
             retrieval = {}
             evidence_limit = max(2000, 32000 // len(demand["goals"]))
+            bridge_limit = (min(MAX_CHAPTER_BRIDGE_CHARS, TOTAL_CHAPTER_BRIDGE_CHARS // len(demand["goals"]))
+                            if extend_chapter_context else 0)
             for goal in demand["goals"]:
                 options = {}
                 if rough:
                     options = {"top_k": 12, "context_before": 3, "context_after": 4,
                                "rough_cut_duration_ms": duration_ms,
                                "section_hints": tuple(topic_by_id[sid] for sid in goal.get("section_ids", [])),
-                               "chapter_follow_up": visual, "stitch_chapter_context": stitch_chapter_context}
+                               "chapter_follow_up": visual, "stitch_chapter_context": stitch_chapter_context,
+                               "chapter_bridge_chars": bridge_limit}
                 elif montage:
                     options = {"top_k": 6, "context_before": 2, "context_after": 3, "montage_description": goal["description"]}
                 retrieval[goal["goal_id"]] = retrieve(index, goal["queries"], items, dense_embedder=dense_embedder,

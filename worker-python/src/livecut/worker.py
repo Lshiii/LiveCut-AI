@@ -28,6 +28,8 @@ import httpx
 from .asr import transcribe_file
 from .clip_rough_cut_protocol import (
     MAX_WORKER_PROTOCOL,
+    ROUGH_CUT_BRIDGE_PROTOCOL,
+    ROUGH_CUT_CHAPTER_PROTOCOLS,
     ROUGH_CUT_CONTEXT_PROTOCOL,
     ROUGH_CUT_PROTOCOL,
     ROUGH_CUT_PROTOCOLS,
@@ -802,7 +804,8 @@ class StageWorker:
                             or VISUAL_ROUGH_CUT_LONG_CUE_PROTOCOL in protocols and VISUAL_ROUGH_CUT_EVIDENCE_PROTOCOL not in protocols
                             or VISUAL_ROUGH_CUT_FOCUS_PROTOCOL in protocols and VISUAL_ROUGH_CUT_LONG_CUE_PROTOCOL not in protocols
                             or VISUAL_ROUGH_CUT_SCREEN_PROTOCOL in protocols and VISUAL_ROUGH_CUT_FOCUS_PROTOCOL not in protocols
-                            or ROUGH_CUT_CONTEXT_PROTOCOL in protocols and ROUGH_CUT_PROTOCOL not in protocols)):
+                            or ROUGH_CUT_CONTEXT_PROTOCOL in protocols and ROUGH_CUT_PROTOCOL not in protocols
+                            or ROUGH_CUT_BRIDGE_PROTOCOL in protocols and ROUGH_CUT_CONTEXT_PROTOCOL not in protocols)):
                     raise WorkerClientError("INVALID_WORKER_PROTOCOL_CAPABILITY")
                 self._evidence_protocol_versions = tuple(protocols)
             self._protocol_versions = self._evidence_protocol_versions
@@ -1057,7 +1060,7 @@ class StageWorker:
                                 or (protocol in VISUAL_ROUGH_CUT_PROTOCOLS) != (row.get("stage_type") == VISUAL_ROUGH_CUT_STAGE)
                                 or protocol == UPLOADED_SRT_PROTOCOL and row.get("stage_type") != "ASR"
                                 or protocol == SILENT_SRT_PROTOCOL and row.get("stage_type") not in {"MEDIA", "ASR"}
-                                or protocol == ROUGH_CUT_CONTEXT_PROTOCOL and row.get("stage_type") != "SEGMENT"):
+                                or protocol in ROUGH_CUT_CHAPTER_PROTOCOLS and row.get("stage_type") != "SEGMENT"):
                             raise WorkerError("INVALID_WORKER_PROTOCOL")
                         if self.target_job_id is not None and row.get("job_id") != self.target_job_id:
                             raise WorkerError("CLAIM_TARGET_CHANGED")
@@ -1742,8 +1745,10 @@ class AnalysisStageExecutor:
             options["topic_hints"] = config["topic_hints"]
         if rough_cut and (profile := _local_prompt_profile(context, "intent")):
             options["local_prompt_profile"] = profile
-        if lease.required_worker_protocol == ROUGH_CUT_CONTEXT_PROTOCOL:
+        if lease.required_worker_protocol in ROUGH_CUT_CHAPTER_PROTOCOLS:
             options["stitch_chapter_context"] = True
+        if lease.required_worker_protocol == ROUGH_CUT_BRIDGE_PROTOCOL:
+            options["extend_chapter_context"] = True
         if with_vision:
             options["visual_tool"] = check_candidate
         if with_guidance:

@@ -96,8 +96,9 @@ def test_visual_rough_cut_protocol_wakeup(protocol):
     assert validate_wakeup(encoded(value), key=value["job_id"].encode()) == value
 
 
-def test_rough_cut_context_wakeup_is_segment_only():
-    value = event(stage_type="SEGMENT", required_worker_protocol=20)
+@pytest.mark.parametrize("protocol", [20, 21])
+def test_rough_cut_context_wakeup_is_segment_only(protocol):
+    value = event(stage_type="SEGMENT", required_worker_protocol=protocol)
     assert validate_wakeup(encoded(value), key=value["job_id"].encode()) == value
     with pytest.raises(KafkaWakeupError, match="INVALID_KAFKA_WAKEUP"):
         validate_wakeup(encoded({**value, "stage_type": "MEDIA"}))
