@@ -44,6 +44,48 @@ class WorkbenchDistValidatorTests {
         catch (InvocationTargetException failure) { if (failure.getCause() instanceof Exception exception) throw exception; throw failure; }
     }
     private void rejected(Path dist, Path build, Path project) { assertThrows(IllegalArgumentException.class, () -> validate(dist, build, project)); }
+    private static byte[] lessonVideo() throws Exception {
+        return Files.readAllBytes(Path.of("../frontend/preview/public/sample/lesson.mp4"));
+    }
+    private static void sample(Path dist, String key, byte[] bytes, boolean reachable) throws Exception {
+        Path file = dist.resolve(key); Files.createDirectories(file.getParent()); Files.write(file, bytes);
+        if (reachable) write(dist, "assets/index-12345678.js", Files.readString(dist.resolve("assets/index-12345678.js"))
+                + "const lesson=new URL(\"/" + key + "\",import.meta.url).href;");
+    }
+
+    @Test void acceptsOnlyTheExactReachableSyntheticLessonWithAViteHashName() throws Exception {
+        Path dist = distribution();
+        sample(dist, "assets/lesson-Abcd1234.mp4", lessonVideo(), true);
+        assertEquals(6, validate(dist, root.resolve("output"), project()));
+    }
+    @Test void rejectsChangedLessonBytesEvenWhenNameAndLengthMatch() throws Exception {
+        Path dist = distribution(); byte[] changed = lessonVideo(); changed[changed.length - 1] ^= 1;
+        sample(dist, "assets/lesson-Abcd1234.mp4", changed, true);
+        rejected(dist, root.resolve("output"), project());
+    }
+    @Test void rejectsTruncatedLessonAndAllOtherMediaNames() throws Exception {
+        for (String key : new String[]{"assets/lesson-Abcd1234.mp4", "assets/other-Abcd1234.mp4",
+                "assets/lesson.mp4", "assets/nested/lesson-Abcd1234.mp4", "sample/lesson.mp4", "assets/lesson-Abcd1234.srt"}) {
+            root = Files.createTempDirectory(root, "media-"); Path dist = distribution();
+            sample(dist, key, key.equals("assets/lesson-Abcd1234.mp4") ? new byte[]{1, 2, 3} : lessonVideo(), true);
+            rejected(dist, root.resolve("output"), project());
+        }
+    }
+    @Test void rejectsTwoCopiesOfTheExactLessonEvenWhenBothAreReachable() throws Exception {
+        Path dist = distribution();
+        sample(dist, "assets/lesson-Abcd1234.mp4", lessonVideo(), true);
+        sample(dist, "assets/lesson-Efgh5678.mp4", lessonVideo(), true);
+        rejected(dist, root.resolve("output"), project());
+    }
+    @Test void lessonMustStillBePresentAndReachableFromTheIndexResourceGraph() throws Exception {
+        Path dist = distribution(), project = project();
+        sample(dist, "assets/lesson-Abcd1234.mp4", lessonVideo(), false);
+        rejected(dist, root.resolve("output"), project);
+        write(dist, "assets/index-12345678.js", Files.readString(dist.resolve("assets/index-12345678.js"))
+                + "const lesson=new URL('/assets/lesson-Abcd1234.mp4',import.meta.url).href;");
+        Files.delete(dist.resolve("assets/lesson-Abcd1234.mp4"));
+        rejected(dist, root.resolve("output"), project);
+    }
 
     @Test void acceptsTheWorkerAndAdditionalReachableChunksFontsAndImages() throws Exception {
         Path dist = distribution(), project = project(), build = root.resolve("bundle-output");

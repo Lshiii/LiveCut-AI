@@ -6,6 +6,7 @@ RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 COPY frontend/env.d.ts frontend/index.html frontend/vite.config.ts frontend/tsconfig*.json ./
 COPY frontend/src ./src
 COPY frontend/public ./public
+COPY frontend/preview/public/sample/lesson.mp4 frontend/preview/public/sample/lesson.srt ./preview/public/sample/
 RUN npm run build
 
 FROM eclipse-temurin:21-jdk-jammy@sha256:d8f38a1b0dd10ea48bfdd161614157d29ef6154ca86371446dcd54cadcda8faf AS java-build

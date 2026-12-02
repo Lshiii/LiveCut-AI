@@ -45,7 +45,7 @@ function Get-BundleSource {
         $path = Join-Path $bundleRepo $directory
         if (Test-Path -LiteralPath $path) { foreach ($file in Get-BundleFiles $path) { $paths.Add($file.FullName) } }
     }
-    foreach ($name in @('backend-java/pom.xml', 'backend-java/mvnw', 'backend-java/mvnw.cmd', 'backend-java/.mvn/wrapper/maven-wrapper.properties', 'frontend/index.html', 'frontend/package.json', 'frontend/package-lock.json', 'frontend/vite.config.ts', 'scripts/package-workbench.ps1', 'scripts/run-workbench.ps1')) {
+    foreach ($name in @('backend-java/pom.xml', 'backend-java/mvnw', 'backend-java/mvnw.cmd', 'backend-java/.mvn/wrapper/maven-wrapper.properties', 'frontend/index.html', 'frontend/package.json', 'frontend/package-lock.json', 'frontend/vite.config.ts', 'frontend/preview/public/sample/lesson.mp4', 'frontend/preview/public/sample/lesson.srt', 'scripts/package-workbench.ps1', 'scripts/run-workbench.ps1')) {
         $path = Join-Path $bundleRepo $name; Assert-BundlePath $path
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw 'WORKBENCH_SOURCE_MISSING' }
         $paths.Add($path)
@@ -58,13 +58,19 @@ function Get-BundleSource {
     return @($rows | Sort-Object { $_.path })
 }
 function Get-BundleInventory([string]$Directory) {
-    $count = 0; $total = 0L
+    $count = 0; $total = 0L; $sampleCount = 0
     $rows = foreach ($file in Get-BundleFiles $Directory) {
         $relative = $file.FullName.Substring($Directory.Length + 1).Replace('\', '/')
-        if ($relative -cnotmatch '^(index\.html|favicon\.svg|assets/[A-Za-z0-9_./-]+)$' -or $relative -match '(^|/)\.|\.\.|\.(map|env|mp4|zip|java|ts)$') { throw 'WORKBENCH_DIST_MEMBER_REJECTED' }
+        $sample = $relative -cmatch '^assets/lesson-[A-Za-z0-9_-]{8,}\.mp4$'
+        if ($relative -cnotmatch '^(index\.html|favicon\.svg|assets/[A-Za-z0-9_./-]+)$' -or $relative -match '(^|/)\.|\.\.|\.(map|env|zip|java|ts|srt|vtt)$' -or ($relative -match '\.mp4$' -and -not $sample)) { throw 'WORKBENCH_DIST_MEMBER_REJECTED' }
         $count++; $total += $file.Length
         if ($count -gt 256 -or $file.Length -gt 16777216 -or $total -gt 67108864) { throw 'WORKBENCH_DIST_TOO_LARGE' }
-        [ordered]@{ path = $relative; bytes = $file.Length; sha256 = Get-BundleHash $file.FullName }
+        $hash = Get-BundleHash $file.FullName
+        if ($sample) {
+            $sampleCount++
+            if ($sampleCount -gt 1 -or $file.Length -ne 251028 -or $hash -cne '1ae04ea82aed61bbc344195ba2264869ef17c0113ffaeb6d393df08235e5282e') { throw 'WORKBENCH_SAMPLE_MISMATCH' }
+        }
+        [ordered]@{ path = $relative; bytes = $file.Length; sha256 = $hash }
     }
     $names = @($rows | ForEach-Object { $_.path })
     if ($names -cnotcontains 'index.html' -or $names -cnotcontains 'favicon.svg' -or -not @($names | Where-Object { $_ -cmatch '^assets/fileHash\.worker-[A-Za-z0-9_-]+\.js$' }).Count) { throw 'WORKBENCH_DIST_INCOMPLETE' }

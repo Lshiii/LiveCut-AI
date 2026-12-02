@@ -21,6 +21,8 @@ import { continuationForVideo, workbenchTasks, type TaskListScope } from './work
 import { parseSrtAnalysisReceipt, readAnalysisSrt, srtAnalysisResponseMatches, srtAnalysisStorageKey, SRT_TRANSCRIPT_SOURCE,
   supportsSrtAnalysis, type AnalysisSrt, type SrtAnalysisReceipt } from './srtAnalysis'
 import { parseImportedSubtitle, readImportedSubtitle, type ImportedSubtitle } from './importedSubtitle'
+import { isWorkbenchSampleVideo, loadWorkbenchSample, workbenchSampleSubtitle, workbenchSampleSubtitleIdentity } from './workbenchSample'
+import sampleSubtitleText from '../preview/public/sample/lesson.srt?raw'
 import './style.css'
 import './workbench.css'
 
@@ -74,6 +76,9 @@ watch([selectedVideoId, () => selectedSourceVideo.value?.content_hash], (_curren
 const recoveryBudget = ref(12)
 const pendingResumes = new Map<string, AnalysisResumeReceipt>()
 const uploadPanel = ref<{ chooseFile(): void; uploadFiles(files: readonly File[]): Promise<void> } | null>(null)
+const sampleVideoUrl = new URL('../preview/public/sample/lesson.mp4', import.meta.url)
+const sampleLoading = ref(false), sampleError = ref('')
+let sampleRead: AbortController | null = null
 const dragOver = ref(false)
 const sourceImportPanel = ref<{ open: () => void } | null>(null)
 const reviewEditor = ref<{ dirty: boolean; pending: boolean } | null>(null)
@@ -145,6 +150,11 @@ const editorsDirty = computed(() => !!reviewEditor.value?.dirty || !!intentEdito
 const editorsPending = computed(() => !!reviewEditor.value?.pending || !!intentEditor.value?.pending || !!agentEditor.value?.pending || !!transcriptEditor.value?.pending)
 const canStageImportedSubtitle = computed(() => online.value && !pending.value && !selectedJob.value && activeTab.value === 'task'
   && (!continuation.value || newRunSettings.value) && !editorsDirty.value && !editorsPending.value && !selectedSrt.value && !srtReceipt.value)
+const canUseSampleSubtitle = computed(() => fullWorkbench.value && canStageImportedSubtitle.value
+  && !srtReading.value && !sampleLoading.value && isWorkbenchSampleVideo(selectedSourceVideo.value))
+const canImportSample = computed(() => fullWorkbench.value && online.value && !loading.value && !pending.value
+  && !videos.value.length && !selectedVideoId.value && !selectedJob.value && !editorsDirty.value && !editorsPending.value
+  && !selectedSrt.value && !srtReceipt.value && !srtReading.value)
 const canResumeFromAsr = computed(() => analysisCanResume(selectedJob.value, editorsDirty.value, !!pending.value || editorsPending.value))
 const streamMode = ref<StreamMode>('idle')
 let timer: number | undefined, refreshing = false, stopped = false, selectionVersion = 0
@@ -308,6 +318,7 @@ function openTask(id: string) {
 }
 async function chooseUpload() {
   if (!fullWorkbench.value) return
+  cancelSampleRead()
   closeTasks()
   // The file input lives in main, which is inert while the task drawer is open.
   await nextTick()
@@ -317,10 +328,12 @@ function dropVideo(event: DragEvent) {
   dragOver.value = false
   const files = event.dataTransfer?.files
   if (!fullWorkbench.value || !files?.length || pending.value) return
+  cancelSampleRead()
   void uploadPanel.value?.uploadFiles(Array.from(files))
 }
 async function chooseSourceImport() {
   if (!fullWorkbench.value) return
+  cancelSampleRead()
   closeTasks()
   await nextTick()
   sourceImportPanel.value?.open()
@@ -530,7 +543,34 @@ function sourceImportBusy(value: boolean) {
   if (value) pending.value = 'source-import'
   else if (pending.value === 'source-import') pending.value = ''
 }
-function uploadStarted() { uploadSelectionVersion = selectionVersion; errorMessage.value = ''; notice.value = '' }
+function cancelSampleRead() {
+  sampleRead?.abort(); sampleRead = null; sampleLoading.value = false
+}
+watch([selectedVideoId, () => selectedJob.value?.id, fullWorkbench, online, () => videos.value.length,
+  pending, editorsDirty, editorsPending], () => { if (sampleRead) cancelSampleRead() }, { flush: 'sync' })
+async function importWorkbenchSample() {
+  if (sampleLoading.value || !canImportSample.value || !uploadPanel.value || !canStartUpload()) return
+  closeTasks()
+  const version = selectionVersion, controller = new AbortController()
+  sampleRead = controller; sampleLoading.value = true; sampleError.value = ''
+  let timedOut = false
+  const timeout = window.setTimeout(() => { timedOut = true; controller.abort() }, 15000)
+  try {
+    const files = await loadWorkbenchSample(sampleVideoUrl, sampleSubtitleText, controller.signal)
+    if (stopped || sampleRead !== controller || controller.signal.aborted || version !== selectionVersion
+      || !canImportSample.value || !uploadPanel.value || !canStartUpload()) return
+    sampleRead = null; sampleLoading.value = false; window.clearTimeout(timeout)
+    await uploadPanel.value.uploadFiles(files)
+  } catch (error) {
+    if (!stopped && sampleRead === controller && version === selectionVersion && canImportSample.value
+      && (timedOut || !controller.signal.aborted)) sampleError.value = timedOut
+        ? '读取样片超时，请重试或上传自己的视频。' : '无法读取内置样片，请重试或上传自己的视频和字幕。'
+  } finally {
+    window.clearTimeout(timeout)
+    if (sampleRead === controller) { sampleRead = null; sampleLoading.value = false }
+  }
+}
+function uploadStarted() { cancelSampleRead(); uploadSelectionVersion = selectionVersion; errorMessage.value = ''; notice.value = '' }
 async function uploaded(video: VideoAsset, subtitle?: AnalysisSrt) {
   if (stopped) return
   if (!videos.value.some(item => item.id === video.id)) videos.value.unshift(video)
@@ -568,7 +608,22 @@ function syncSrtReceipt() {
 async function selectSrtFile(event: Event) {
   const input = event.currentTarget as HTMLInputElement, file = input.files?.[0]
   input.value = ''
-  if (!file || pending.value) return
+  if (file) await stageSrtFile(file)
+}
+async function useSampleSubtitle() {
+  if (!canUseSampleSubtitle.value) return
+  const version = selectionVersion, videoId = selectedVideoId.value
+  const current = () => !stopped && version === selectionVersion && selectedVideoId.value === videoId
+    && fullWorkbench.value && activeTab.value === 'task' && !selectedJob.value && !pending.value && !srtReceipt.value
+    && !editorsDirty.value && !editorsPending.value && isWorkbenchSampleVideo(selectedSourceVideo.value)
+  transcriptMode.value = 'srt'
+  await stageSrtFile(workbenchSampleSubtitle(sampleSubtitleText), { ...workbenchSampleSubtitleIdentity, current })
+  await nextTick()
+  if (current() && !document.hidden && selectedSrt.value?.sha256 === workbenchSampleSubtitleIdentity.sha256)
+    document.getElementById('analysis-srt-file')?.focus()
+}
+async function stageSrtFile(file: File, expected?: { sha256: string; sizeBytes: number; current(): boolean }) {
+  if (pending.value) return
   const version = ++srtReadVersion
   cancelImportedSubtitleRead()
   importedSubtitleFailed.value = false
@@ -576,6 +631,9 @@ async function selectSrtFile(event: Event) {
   try {
     const value = await readAnalysisSrt(file)
     if (stopped || version !== srtReadVersion) return
+    if (expected && !expected.current()) return
+    if (expected && (file.size !== expected.sizeBytes || value.sha256 !== expected.sha256))
+      throw new Error('配套样片字幕校验失败，请选择自己的字幕文件。')
     selectedSrt.value = value
     if (srtReceipt.value && value.sha256 !== srtReceipt.value.subtitle_sha256) srtError.value = '这份字幕与原提交不同。请重新选择原字幕文件。'
   } catch (error) {
@@ -850,7 +908,7 @@ onMounted(async () => {
   if (!stopped && selectionVersion === initialVersion && id && /^[0-9a-f-]{36}$/i.test(id)) await loadDetail(id)
   if (!stopped) timer = window.setInterval(() => { if (!document.hidden) void refresh() }, 15000)
 })
-onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelImportedSubtitleRead(); window.removeEventListener('storage', videoStorageChanged); compactQuery.removeEventListener('change', updateCompactLayout); detailRecovery.cancel(); selectionVersion++; window.clearInterval(timer); taskStream.dispose() })
+onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelSampleRead(); cancelImportedSubtitleRead(); window.removeEventListener('storage', videoStorageChanged); compactQuery.removeEventListener('change', updateCompactLayout); detailRecovery.cancel(); selectionVersion++; window.clearInterval(timer); taskStream.dispose() })
 </script>
 
 <template>
@@ -1001,6 +1059,10 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelImported
                   <label><input v-model="transcriptMode" type="radio" name="analysis-transcript-mode" value="asr">自动语音转写</label>
                   <label><input v-model="transcriptMode" type="radio" name="analysis-transcript-mode" value="srt">已有字幕</label>
                 </fieldset>
+                <div v-if="canUseSampleSubtitle" class="analysis-srt-file">
+                  <p class="help">这是内置合成样片，可重新选用配套字幕，无需语音转写。分析仍需配置文本模型。</p>
+                  <button type="button" class="secondary" @click="useSampleSubtitle">使用样片字幕</button>
+                </div>
                 <div v-if="importedSubtitle && !selectedSrt && !srtReceipt" class="analysis-srt-file">
                   <button type="button" class="secondary" :disabled="!canStageImportedSubtitle || srtReading" @click="stageImportedSubtitle">使用随链接导入的字幕</button>
                   <p class="help">{{ importedSubtitle.language }} · {{ importedSubtitle.format.toUpperCase() }} · 使用后跳过语音转写。</p>
@@ -1043,7 +1105,10 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelImported
             <div class="import-stage-body">
               <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M7 15V7h10m14 0h10v8M7 33v8h10m14 0h10v-8M24 31V17m-6 6 6-6 6 6"/></svg>
               <h1>导入第一条视频</h1><p>把一个 MP4 和可选的 SRT 或 WebVTT 字幕一起拖到这里，也可粘贴视频链接。</p>
-              <div><button class="primary" :disabled="!!pending" @click="chooseUpload">上传本地视频</button><button class="secondary" :disabled="!!pending" @click="chooseSourceImport">从链接导入</button></div>
+              <div><button class="primary" :disabled="!!pending" @click="chooseUpload">上传本地视频</button><button class="secondary" :disabled="!!pending" @click="chooseSourceImport">从链接导入</button><button id="workbench-import-sample" type="button" class="secondary" :disabled="sampleLoading || !canImportSample" aria-describedby="workbench-sample-help" @click="importWorkbenchSample">{{ sampleLoading ? '正在读取样片…' : '导入样片与字幕' }}</button></div>
+              <p id="workbench-sample-help" class="help">内置 25 秒合成视频和配套字幕。导入后手动创建分析，仍需配置文本模型，无需语音转写。</p>
+              <p v-if="sampleLoading" class="help" role="status">正在读取并核对内置样片。也可改选自己的视频。</p>
+              <p v-if="sampleError" class="message error" role="alert">{{ sampleError }}</p>
             </div>
             <AnalysisReadiness class="first-analysis-readiness" :state="setupExecutorState" compact />
           </section>

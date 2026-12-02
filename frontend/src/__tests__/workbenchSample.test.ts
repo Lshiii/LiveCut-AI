@@ -1,0 +1,192 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test, { type TestContext } from 'node:test'
+import { parse } from '@vue/compiler-sfc'
+import * as ts from 'typescript'
+import { computed, effectScope, nextTick, ref, watch } from 'vue'
+import { isWorkbenchSampleVideo, loadWorkbenchSample, workbenchSampleSubtitle, workbenchSampleSubtitleIdentity } from '../workbenchSample.ts'
+import { readAnalysisSrt } from '../srtAnalysis.ts'
+
+const video = readFileSync(new URL('../../preview/public/sample/lesson.mp4', import.meta.url))
+const subtitle = readFileSync(new URL('../../preview/public/sample/lesson.srt', import.meta.url), 'utf8')
+const sample = { id: '11111111-1111-4111-8111-111111111111', size_bytes: video.length,
+  content_hash: '1ae04ea82aed61bbc344195ba2264869ef17c0113ffaeb6d393df08235e5282e' }
+const url = new URL('http://127.0.0.1/assets/lesson-fixed.mp4')
+function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done }); return { promise, resolve } }
+
+test('bundled bytes become the ordinary named MP4/SRT files only after bounded verification', async () => {
+  let calls = 0
+  const controller = new AbortController()
+  const files = await loadWorkbenchSample(url, subtitle, controller.signal, async (input, init) => {
+    calls++; assert.equal(input, url); assert.equal(init?.signal, controller.signal)
+    assert.equal(init?.credentials, 'omit'); assert.equal(init?.redirect, 'error')
+    return new Response(video)
+  })
+  assert.equal(calls, 1)
+  assert.deepEqual(files.map(file => file.name), ['lesson.mp4', 'lesson.srt'])
+  assert.equal(files[0]!.type, 'video/mp4')
+  assert.deepEqual(new Uint8Array(await files[0]!.arrayBuffer()), new Uint8Array(video))
+  assert.equal((await readAnalysisSrt(files[1]!)).sha256, workbenchSampleSubtitleIdentity.sha256)
+  assert.ok(isWorkbenchSampleVideo(sample))
+  assert.ok(!isWorkbenchSampleVideo({ ...sample, size_bytes: video.length + 1 }))
+  assert.ok(!isWorkbenchSampleVideo({ ...sample, content_hash: 'a'.repeat(64) }))
+})
+
+test('changed companion subtitles fail before fetching a video', async () => {
+  let calls = 0
+  await assert.rejects(loadWorkbenchSample(url, subtitle.replace('stale', 'STALE'), new AbortController().signal,
+    async () => { calls++; return new Response(video) }), /字幕校验/)
+  assert.equal(calls, 0)
+})
+
+for (const [name, body] of [['short', video.subarray(0, -1)], ['oversize', Buffer.concat([video, Buffer.of(0)])],
+  ['changed', Buffer.concat([Buffer.of(video[0]! ^ 1), video.subarray(1)])]] as const) {
+  test(`a ${name} sample response cannot reach the uploader`, async () => {
+    await assert.rejects(loadWorkbenchSample(url, subtitle, new AbortController().signal,
+      async () => new Response(body)), /内容不匹配/)
+  })
+}
+
+test('failed and redirected responses are refused, and cancellation before dispatch makes no request', async () => {
+  const signal = new AbortController().signal
+  await assert.rejects(loadWorkbenchSample(url, subtitle, signal, async () => new Response(null, { status: 404 })), /无法读取/)
+  const redirected = new Response(video)
+  Object.defineProperty(redirected, 'url', { value: 'https://other.invalid/lesson.mp4' })
+  await assert.rejects(loadWorkbenchSample(url, subtitle, signal, async () => redirected), /无法读取/)
+  const canceled = new AbortController(); canceled.abort()
+  await assert.rejects(loadWorkbenchSample(url, subtitle, canceled.signal, async () => { throw new Error('must not dispatch') }), { name: 'AbortError' })
+})
+
+/** Exercise the real coordinator methods without mounting unrelated workspace editors. */
+function coordinator(t: TestContext, loader?: (url: URL, text: string, signal: AbortSignal) => Promise<readonly File[]>) {
+  const script = parse(readFileSync(new URL('../Workbench.vue', import.meta.url), 'utf8')).descriptor.scriptSetup!.content
+  const ast = ts.createSourceFile('Workbench.ts', script, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
+  const declarations = ['canStageImportedSubtitle', 'canUseSampleSubtitle', 'canImportSample'].map(name =>
+    ast.statements.find(node => ts.isVariableStatement(node) && node.declarationList.declarations.some(d => d.name.getText(ast) === name))!.getText(ast))
+  const methods = ['cancelSampleRead', 'importWorkbenchSample', 'uploadStarted', 'useSampleSubtitle', 'stageSrtFile', 'selectSrtFile'].map(name =>
+    ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name)!.getText(ast))
+  const cancellation = ast.statements.find(node => ts.isExpressionStatement(node)
+    && node.getText(ast).startsWith('watch([selectedVideoId, () => selectedJob.value?.id'))!.getText(ast)
+  const handoffs: File[][] = [], writes: string[] = [], state: Record<string, any> = {
+    computed, watch, nextTick, stopped: false, sampleRead: null, sampleLoading: ref(false), sampleError: ref(''),
+    selectionVersion: 1, uploadSelectionVersion: 0, fullWorkbench: ref(true), online: ref(true), loading: ref(false),
+    pending: ref(''), videos: ref([]), selectedVideoId: ref(''), selectedJob: ref(null), activeTab: ref('task'),
+    continuation: ref(null), newRunSettings: ref(false), editorsDirty: ref(false), editorsPending: ref(false),
+    selectedSrt: ref(null), srtReceipt: ref(null), srtReading: ref(false), srtReadVersion: 0, srtError: ref(''),
+    importedSubtitleFailed: ref(false), transcriptMode: ref('asr'), errorMessage: ref(''), notice: ref(''),
+    sampleVideoUrl: url, sampleSubtitleText: subtitle, isWorkbenchSampleVideo, workbenchSampleSubtitle, workbenchSampleSubtitleIdentity,
+    readAnalysisSrt, cancelImportedSubtitleRead: () => {}, closeTasks: () => {}, canStartUpload: () => true,
+    loadWorkbenchSample: loader ?? (async () => [new File([video], 'lesson.mp4'), workbenchSampleSubtitle(subtitle)]),
+    uploadPanel: ref({ uploadFiles: async (files: readonly File[]) => { handoffs.push([...files]) } }),
+    window: { setTimeout: () => 1, clearTimeout: () => {} }, document: { hidden: false, getElementById: () => ({ focus: () => {} }) },
+    post: () => { writes.push('POST'); throw new Error('No automatic business write') },
+    createJob: () => { writes.push('createJob'); throw new Error('No automatic analysis') },
+  }
+  state.selectedSourceVideo = computed(() => state.videos.value.find((v: any) => v.id === state.selectedVideoId.value))
+  const code = ts.transpileModule([...declarations, ...methods, cancellation,
+    'return { importWorkbenchSample, cancelSampleRead, uploadStarted, useSampleSubtitle, stageSrtFile, selectSrtFile, bump: () => { selectionVersion++ }, controller: () => sampleRead };'].join('\n'),
+  { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+  const scope = effectScope()
+  const actions = scope.run(() => new Function(...Object.keys(state), code)(...Object.values(state)))!
+  t.after(() => { actions.cancelSampleRead(); scope.stop() })
+  return { state, actions, handoffs, writes }
+}
+
+test('an explicit sample click hands off the pair once without creating an analysis or issuing a POST', async t => {
+  const ui = coordinator(t)
+  assert.equal(ui.handoffs.length, 0)
+  await ui.actions.importWorkbenchSample()
+  assert.equal(ui.handoffs.length, 1)
+  assert.deepEqual(ui.handoffs[0]!.map(file => file.name), ['lesson.mp4', 'lesson.srt'])
+  assert.deepEqual(ui.writes, [])
+  assert.equal(ui.state.sampleLoading.value, false)
+})
+
+for (const change of ['scope', 'video', 'own-upload', 'dirty', 'cancel'] as const) test(`a late sample fetch cannot replace ${change}`, async t => {
+  const pending = deferred<readonly File[]>(), ui = coordinator(t, async () => pending.promise)
+  const action = ui.actions.importWorkbenchSample(), controller = ui.actions.controller()
+  assert.ok(ui.state.sampleLoading.value)
+  if (change === 'scope') ui.actions.bump()
+  else if (change === 'video') ui.state.videos.value = [sample]
+  else if (change === 'own-upload') ui.actions.uploadStarted()
+  else if (change === 'dirty') ui.state.editorsDirty.value = true
+  else ui.actions.cancelSampleRead()
+  pending.resolve([new File([video], 'lesson.mp4'), workbenchSampleSubtitle(subtitle)])
+  await action
+  assert.equal(ui.handoffs.length, 0)
+  assert.deepEqual(ui.writes, [])
+  assert.equal(ui.state.sampleLoading.value, false)
+  if (change !== 'scope') assert.ok(controller.signal.aborted)
+})
+
+test('a duplicate click is inert and cancellation permits an explicit retry', async t => {
+  const pending = deferred<readonly File[]>(); let calls = 0
+  const ui = coordinator(t, async () => { calls++; if (calls === 1) return pending.promise; return [new File([video], 'lesson.mp4'), workbenchSampleSubtitle(subtitle)] })
+  const first = ui.actions.importWorkbenchSample()
+  await ui.actions.importWorkbenchSample(); assert.equal(calls, 1)
+  ui.actions.cancelSampleRead(); pending.resolve([]); await first
+  await ui.actions.importWorkbenchSample()
+  assert.equal(calls, 2); assert.equal(ui.handoffs.length, 1)
+})
+
+test('a failed read preserves the empty workspace and permits an explicit retry', async t => {
+  let calls = 0
+  const ui = coordinator(t, async () => {
+    if (++calls === 1) throw new Error('unavailable sample')
+    return [new File([video], 'lesson.mp4'), workbenchSampleSubtitle(subtitle)]
+  })
+  await ui.actions.importWorkbenchSample()
+  assert.equal(ui.handoffs.length, 0)
+  assert.match(ui.state.sampleError.value, /重试或上传自己的视频/)
+  assert.equal(ui.state.sampleLoading.value, false)
+  await ui.actions.importWorkbenchSample()
+  assert.equal(calls, 2); assert.equal(ui.handoffs.length, 1)
+  assert.equal(ui.state.sampleError.value, '')
+  assert.deepEqual(ui.writes, [])
+})
+
+test('registered exact sample restores its companion through shared SRT staging without upload or analysis', async t => {
+  const ui = coordinator(t)
+  ui.state.videos.value = [sample]; ui.state.selectedVideoId.value = sample.id
+  await ui.actions.useSampleSubtitle()
+  assert.equal(ui.state.transcriptMode.value, 'srt')
+  assert.equal(ui.state.selectedSrt.value.sha256, workbenchSampleSubtitleIdentity.sha256)
+  assert.equal(ui.handoffs.length, 0); assert.deepEqual(ui.writes, [])
+})
+
+for (const guard of ['subtitle', 'receipt', 'dirty', 'pending', 'wrong-video'] as const) test(`subtitle recovery preserves ${guard}`, async t => {
+  const ui = coordinator(t)
+  ui.state.videos.value = [{ ...sample, ...(guard === 'wrong-video' ? { content_hash: 'a'.repeat(64) } : {}) }]
+  ui.state.selectedVideoId.value = sample.id
+  if (guard === 'subtitle') ui.state.selectedSrt.value = { sha256: 'b'.repeat(64) }
+  else if (guard === 'receipt') ui.state.srtReceipt.value = { key: 'original' }
+  else if (guard === 'dirty') ui.state.editorsDirty.value = true
+  else if (guard === 'pending') ui.state.pending.value = 'create'
+  const before = ui.state.selectedSrt.value
+  await ui.actions.useSampleSubtitle()
+  assert.equal(ui.state.selectedSrt.value, before)
+  assert.equal(ui.state.transcriptMode.value, 'asr')
+  assert.deepEqual(ui.writes, [])
+})
+
+test('sample-only expected identity rejects valid but changed SRT while ordinary manual staging stays available', async t => {
+  const ui = coordinator(t), file = workbenchSampleSubtitle(subtitle.replace('stale', 'STALE'))
+  await ui.actions.stageSrtFile(file, { ...workbenchSampleSubtitleIdentity, current: () => true })
+  assert.equal(ui.state.selectedSrt.value, null); assert.match(ui.state.srtError.value, /字幕校验失败/)
+  await ui.actions.stageSrtFile(file)
+  assert.ok(ui.state.selectedSrt.value)
+})
+
+test('a recovery read that becomes stale cannot adopt even the correct companion subtitle', async t => {
+  const ui = coordinator(t), bytes = deferred<ArrayBuffer>(), file = workbenchSampleSubtitle(subtitle)
+  Object.defineProperty(file, 'arrayBuffer', { value: () => bytes.promise })
+  let current = true
+  const action = ui.actions.stageSrtFile(file, { ...workbenchSampleSubtitleIdentity, current: () => current })
+  assert.equal(ui.state.srtReading.value, true)
+  current = false
+  bytes.resolve(new TextEncoder().encode(subtitle).buffer)
+  await action
+  assert.equal(ui.state.selectedSrt.value, null)
+  assert.equal(ui.state.srtReading.value, false)
+  assert.deepEqual(ui.writes, [])
+})

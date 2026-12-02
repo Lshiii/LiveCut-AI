@@ -6,10 +6,13 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -23,6 +26,9 @@ public final class WorkbenchDistValidator {
     private static final Pattern HASHED_JS = Pattern.compile("assets/(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8,}\\.js");
     private static final Pattern HASHED_CSS = Pattern.compile("assets/(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8,}\\.css");
     private static final Pattern HASH_WORKER = Pattern.compile("assets/(?:[A-Za-z0-9_.-]+/)*fileHash\\.worker-[A-Za-z0-9_-]{8,}\\.js");
+    private static final Pattern SAMPLE_VIDEO = Pattern.compile("assets/lesson-[A-Za-z0-9_-]{8,}\\.mp4");
+    private static final int SAMPLE_VIDEO_BYTES = 251028;
+    private static final String SAMPLE_VIDEO_SHA256 = "1ae04ea82aed61bbc344195ba2264869ef17c0113ffaeb6d393df08235e5282e";
     private static final String QUOTED = "(['\"`])([^'\"`\\r\\n]*)\\1";
     private static final String GAP = "(?:\\s|/\\*[\\s\\S]*?\\*/|//[^\\r\\n]*(?:\\r?\\n|$))*";
     private static final Pattern LITERAL = Pattern.compile(QUOTED);
@@ -73,6 +79,7 @@ public final class WorkbenchDistValidator {
 
         Map<String, byte[]> files = new HashMap<>();
         long total = 0;
+        int sampleVideos = 0;
         try (var walk = Files.walk(dist, 10)) {
             var entries = walk.iterator(); int entryCount = 0;
             while (entries.hasNext()) {
@@ -90,6 +97,9 @@ public final class WorkbenchDistValidator {
                 byte[] bytes;
                 try (var input = Files.newInputStream(path)) { bytes = input.readNBytes(MAX_FILE_BYTES + 1); }
                 if (bytes.length == 0 || bytes.length > MAX_FILE_BYTES || (total += bytes.length) > MAX_TOTAL_BYTES) throw invalid("Distribution exceeds byte bounds");
+                if (SAMPLE_VIDEO.matcher(key).matches()) {
+                    if (++sampleVideos > 1 || !verifiedSampleVideo(bytes)) throw invalid("Only one unchanged synthetic lesson MP4 may be packaged");
+                }
                 files.put(key, bytes);
             }
         }
@@ -323,6 +333,7 @@ public final class WorkbenchDistValidator {
 
     private static void validMember(String key) {
         if (key.equals("index.html") || key.equals("favicon.svg")) return;
+        if (key.length() <= 512 && SAMPLE_VIDEO.matcher(key).matches()) return;
         if (!key.startsWith("assets/") || key.length() > 512 || key.split("/").length > 9) throw invalid("Only index, favicon and the assets tree may be packaged");
         for (String part : key.split("/", -1)) {
             if (!part.matches("[A-Za-z0-9][A-Za-z0-9_.-]*") || part.equals("..") || part.contains("..")
@@ -331,6 +342,12 @@ public final class WorkbenchDistValidator {
         int dot = key.lastIndexOf('.');
         if (dot < 0 || !EXTENSIONS.contains(key.substring(dot + 1))) throw invalid("Unsupported distribution file type");
         if (key.endsWith(".js") && !HASHED_JS.matcher(key).matches() || key.endsWith(".css") && !HASHED_CSS.matcher(key).matches()) throw invalid("JavaScript and CSS must have build hash names");
+    }
+
+    private static boolean verifiedSampleVideo(byte[] bytes) {
+        if (bytes.length != SAMPLE_VIDEO_BYTES) return false;
+        try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)).equals(SAMPLE_VIDEO_SHA256); }
+        catch (NoSuchAlgorithmException unavailable) { throw new IllegalStateException("SHA-256 is required", unavailable); }
     }
 
     private static void validDirectory(String key) {

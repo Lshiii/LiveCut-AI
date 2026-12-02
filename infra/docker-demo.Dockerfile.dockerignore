@@ -10,6 +10,8 @@
 !frontend/src/**/*.vue
 !frontend/src/**/*.css
 !frontend/public/favicon.svg
+!frontend/preview/public/sample/lesson.mp4
+!frontend/preview/public/sample/lesson.srt
 frontend/src/**/__tests__/**
 !backend-java/pom.xml
 !backend-java/.mvn/wrapper/maven-wrapper.properties

@@ -57,8 +57,22 @@ try {
         'frontend/package.json', 'frontend/package-lock.json', 'frontend/vite.config.ts', 'frontend/tsconfig.json')) { Write-Fixture $name 'synthetic fixture' }
     [IO.Directory]::CreateDirectory((Join-Path $testRoot 'scripts')) | Out-Null
     foreach ($name in @('package-workbench.ps1', 'run-workbench.ps1')) { [IO.File]::Copy((Join-Path $testRepo ('scripts/' + $name)), (Join-Path $testRoot ('scripts/' + $name)), $false) }
+    foreach ($name in @('lesson.mp4', 'lesson.srt')) {
+        $relative = 'frontend/preview/public/sample/' + $name
+        $target = Join-Path $testRoot $relative
+        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
+        [IO.File]::Copy((Join-Path $testRepo $relative), $target, $false)
+    }
     $firstSource = @(Get-BundleSource)
     Assert-Case (@($firstSource | Where-Object { $_.path -ceq 'frontend/index.html' }).Count -eq 1) 'Vite HTML entry is frozen'
+    foreach ($name in @('lesson.mp4', 'lesson.srt')) {
+        Assert-Case (@($firstSource | Where-Object { $_.path -ceq ('frontend/preview/public/sample/' + $name) }).Count -eq 1) ('canonical sample source is frozen: ' + $name)
+    }
+    $srtSource = Join-Path $testRoot 'frontend/preview/public/sample/lesson.srt'
+    [IO.File]::AppendAllText($srtSource, 'changed', [Text.UTF8Encoding]::new($false))
+    $changedSubtitleSource = @(Get-BundleSource)
+    Assert-Case ((($firstSource | Where-Object { $_.path -ceq 'frontend/preview/public/sample/lesson.srt' }).sha256) -cne (($changedSubtitleSource | Where-Object { $_.path -ceq 'frontend/preview/public/sample/lesson.srt' }).sha256)) 'raw subtitle mutation changes the source fingerprint'
+    [IO.File]::Copy((Join-Path $testRepo 'frontend/preview/public/sample/lesson.srt'), $srtSource, $true)
     Write-Fixture 'frontend/index.html' 'changed build entry'
     $nextSource = @(Get-BundleSource)
     Assert-Case ((($firstSource | Where-Object { $_.path -ceq 'frontend/index.html' }).sha256) -cne (($nextSource | Where-Object { $_.path -ceq 'frontend/index.html' }).sha256)) 'HTML mutation changes source fingerprint input'
@@ -121,6 +135,30 @@ try {
         [IO.Directory]::Delete($link)
     }
     foreach ($name in @('index.html', 'favicon.svg', 'assets/index-fixture.js', 'assets/index-fixture.css', 'assets/fileHash.worker-fixture.js')) { Write-Fixture ('ui/' + $name) ('synthetic asset: ' + $name) }
+    $canonicalLesson = Join-Path $testRepo 'frontend/preview/public/sample/lesson.mp4'
+    $sampleAsset = Join-Path $testRoot 'ui/assets/lesson-Abcd1234.mp4'
+    [IO.File]::Copy($canonicalLesson, $sampleAsset, $false)
+    $inventory = @(Get-BundleInventory (Join-Path $testRoot 'ui'))
+    Assert-Case (@($inventory | Where-Object { $_.path -ceq 'assets/lesson-Abcd1234.mp4' -and $_.bytes -eq 251028 -and $_.sha256 -ceq '1ae04ea82aed61bbc344195ba2264869ef17c0113ffaeb6d393df08235e5282e' }).Count -eq 1) 'inventory permits only the pinned synthetic lesson bytes'
+    $changedLesson = [IO.File]::ReadAllBytes($sampleAsset); $changedLesson[$changedLesson.Length - 1] = $changedLesson[$changedLesson.Length - 1] -bxor 1
+    [IO.File]::WriteAllBytes($sampleAsset, $changedLesson)
+    $sampleRefused = $false
+    try { Get-BundleInventory (Join-Path $testRoot 'ui') | Out-Null } catch { $sampleRefused = $_.Exception.Message -eq 'WORKBENCH_SAMPLE_MISMATCH' }
+    Assert-Case $sampleRefused 'changed MP4 with the same name and byte count is refused'
+    [IO.File]::Copy($canonicalLesson, $sampleAsset, $true)
+    $duplicateAsset = Join-Path $testRoot 'ui/assets/lesson-Efgh5678.mp4'
+    [IO.File]::Copy($canonicalLesson, $duplicateAsset, $false)
+    $sampleRefused = $false
+    try { Get-BundleInventory (Join-Path $testRoot 'ui') | Out-Null } catch { $sampleRefused = $_.Exception.Message -eq 'WORKBENCH_SAMPLE_MISMATCH' }
+    Assert-Case $sampleRefused 'even an identical second sample copy is refused'
+    [IO.File]::Delete($duplicateAsset)
+    foreach ($name in @('assets/other-Abcd1234.mp4', 'assets/lesson.mp4', 'assets/lesson-Abcd1234.srt')) {
+        Write-Fixture ('ui/' + $name) 'untrusted media'
+        $sampleRefused = $false
+        try { Get-BundleInventory (Join-Path $testRoot 'ui') | Out-Null } catch { $sampleRefused = $_.Exception.Message -eq 'WORKBENCH_DIST_MEMBER_REJECTED' }
+        Assert-Case $sampleRefused ('other media remains refused: ' + $name)
+        [IO.File]::Delete((Join-Path $testRoot ('ui/' + $name)))
+    }
     $inventory = @(Get-BundleInventory (Join-Path $testRoot 'ui'))
     Assert-BundleJar (New-SyntheticJar 'consistent-static-fixture' 'valid' $inventory) $inventory
     Assert-Case $true 'synthetic consistent static inventory passes archive integrity only'

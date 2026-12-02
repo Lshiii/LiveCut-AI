@@ -257,9 +257,9 @@ docker compose --env-file .env.workbench -f infra/compose.workbench.yml down
 
 #### 用样片跑一次 Agent 粗剪
 
-用在线试剪的 25 秒无声合成样片生成一份新方案。完整工作台需配置文本模型，配套字幕可直接作为分析输入。 [启动和配置](#用-docker-处理自己的视频) · [下载样片 MP4](https://lshiii.github.io/LiveCut-AI/sample/lesson.mp4) · [下载配套 SRT](https://lshiii.github.io/LiveCut-AI/sample/lesson.srt)
+用在线试剪的 25 秒无声合成样片生成一份新方案。完整工作台需配置文本模型。素材库为空时可点「导入样片与字幕」，上传样片并选用配套 SRT。也可下载两份文件后一起选中或拖入工作台。 [启动和配置](#用-docker-处理自己的视频) · [下载样片 MP4](https://lshiii.github.io/LiveCut-AI/sample/lesson.mp4) · [下载配套 SRT](https://lshiii.github.io/LiveCut-AI/sample/lesson.srt)
 
-1. 在工作台一起选择或拖入样片 MP4 和 SRT。上传完成后，在「已有字幕」下核对文件名，点击「创建分析任务」并等待解析完成。语音转写调用额度为 0。
+1. 若刷新后字幕尚未选用，重新选中已导入的样片，点击「使用样片字幕」。在「已有字幕」下核对文件名后，点击「创建分析任务」并等待解析完成。配套 SRT 直接用于分析，语音转写调用额度为 0。
 2. 选择「生成一条粗剪」，粘贴下面的要求，查看「模型请求上限」后点「生成粗剪方案」。
 3. 在「核对方案」检查两条原句都被保留。**00:13.500–00:18.500** 说明结构版本一致时才能复用旧值，**00:18.500–00:25.000** 说明版本变化时应先取新值。核对后保存、确认并生成 MP4。
 

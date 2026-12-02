@@ -86,10 +86,30 @@ class WorkbenchStaticResourcesTests {
         assertTrue(count >= 5 && worker && javascript && stylesheet);
     }
     @Test void unknownApisCapabilitiesAssetsAndPathRoutesNeverBecomeIndexHtml() throws Exception {
-        for (String path : List.of("/api/__not_a_route__", "/api/agent-capabilities/__not_a_capability__", "/assets/__missing__.js", "/not-a-spa-route")) {
+        for (String path : List.of("/api/__not_a_route__", "/api/agent-capabilities/__not_a_capability__", "/assets/__missing__.js", "/assets/lesson-missing0.mp4", "/sample/lesson.srt", "/not-a-spa-route")) {
             error(mvc.perform(get(path).accept(MediaType.APPLICATION_JSON)).andReturn(), 404, "RESOURCE_NOT_FOUND");
         }
         var existing = mvc.perform(get("/api/workbench-test-probe")).andReturn(); assertEquals(200, existing.getResponse().getStatus()); assertTrue(json.readTree(existing.getResponse().getContentAsString()).path("existing_api").booleanValue());
+    }
+    @Test void packagedLessonHasExactBytesVideoMimeAndBoundedRangeResponses() throws Exception {
+        if (!packaged) { error(mvc.perform(get("/assets/lesson-Abcd1234.mp4")).andReturn(), 404, "RESOURCE_NOT_FOUND"); return; }
+        Path distribution = Path.of(System.getProperty("workbench.dist"));
+        List<Path> samples;
+        try (var files = Files.walk(distribution)) {
+            samples = files.filter(Files::isRegularFile).filter(file ->
+                    distribution.relativize(file).toString().replace('\\', '/').matches("assets/lesson-[A-Za-z0-9_-]{8,}\\.mp4")).toList();
+        }
+        assertEquals(1, samples.size()); Path sample = samples.getFirst(); byte[] bytes = Files.readAllBytes(sample);
+        assertEquals(251028, bytes.length);
+        assertEquals("1ae04ea82aed61bbc344195ba2264869ef17c0113ffaeb6d393df08235e5282e",
+                java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes)));
+        String url = "/" + distribution.relativize(sample).toString().replace('\\', '/');
+        var full = mvc.perform(get(url)).andReturn().getResponse();
+        assertEquals(200, full.getStatus()); assertArrayEquals(bytes, full.getContentAsByteArray());
+        assertTrue(full.getContentType().startsWith("video/mp4"), full.getContentType());
+        var range = mvc.perform(get(url).header("Range", "bytes=0-31")).andReturn().getResponse();
+        assertEquals(206, range.getStatus()); assertEquals("bytes 0-31/251028", range.getHeader("Content-Range"));
+        assertArrayEquals(java.util.Arrays.copyOf(bytes, 32), range.getContentAsByteArray());
     }
     @Test void missingResourcesStayJson404EvenWhenABrowserRequestsHtml() throws Exception {
         for (String path : List.of("/api/__not_a_route__", "/api/agent-capabilities/__not_a_capability__", "/assets/__missing__.js")) {
