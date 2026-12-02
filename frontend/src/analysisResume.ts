@@ -5,14 +5,22 @@ const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 function validBudget(value: number) { return Number.isSafeInteger(value) && value >= 1 && value <= 100 }
 export interface AnalysisResumeReceipt { input: string; key: string }
 
+export function matchingAnalysisReceipt(saved: unknown, input: string, keyPattern: RegExp = uuid): AnalysisResumeReceipt | null {
+  if (saved === null || typeof saved !== 'object' || Array.isArray(saved)) return null
+  const value = saved as Record<string, unknown>
+  return value.input === input && typeof value.key === 'string' && keyPattern.test(value.key) ? { input, key: value.key } : null
+}
+
+export function analysisResumeInput(sourceId: string, maxTextCalls: number): string {
+  return JSON.stringify({ source_job_id: sourceId, max_text_calls: maxTextCalls })
+}
+
 /** An unknown POST outcome must retry with the same source, budget and key. */
 export function analysisResumeReceipt(saved: unknown, sourceId: string, maxTextCalls: number, newKey: () => string): AnalysisResumeReceipt {
   if (!uuid.test(sourceId) || !validBudget(maxTextCalls)) throw new SnapshotError()
-  const input = JSON.stringify({ source_job_id: sourceId, max_text_calls: maxTextCalls })
-  if (saved !== null && typeof saved === 'object' && !Array.isArray(saved)) {
-    const value = saved as Record<string, unknown>
-    if (value.input === input && typeof value.key === 'string' && uuid.test(value.key)) return { input, key: value.key }
-  }
+  const input = analysisResumeInput(sourceId, maxTextCalls)
+  const existing = matchingAnalysisReceipt(saved, input)
+  if (existing) return existing
   const key = newKey()
   if (!uuid.test(key)) throw new SnapshotError()
   return { input, key }

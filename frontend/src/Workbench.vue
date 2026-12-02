@@ -11,12 +11,15 @@ import FailureDiagnostic from './FailureDiagnostic.vue'
 import TextRequestProgress from './TextRequestProgress.vue'
 import ExecutorStatus from './ExecutorStatus.vue'
 import AnalysisReadiness from './AnalysisReadiness.vue'
+import AnalysisStartReviewPanel from './AnalysisStartReview.vue'
 import type { ExecutorState } from './executors'
 import VideoAliasEditor from './VideoAliasEditor.vue'
 import { createVideoAliases, videoSearchName } from './videoAliases'
 import { DEFAULT_OCR_MAX_FRAMES, newAnalysisConfig, samplingLabel } from './sampling'
 import { SnapshotError, SnapshotStream, isAnalysisTerminal, parseAnalysisSnapshot, streamLabels, type StreamMode } from './snapshotStream'
-import { analysisCanResume, analysisResumeReceipt, analysisRetryExplanation, newestAnalysisSnapshot, parseResumedAnalysisSnapshot, type AnalysisResumeReceipt } from './analysisResume'
+import { analysisCanResume, analysisResumeInput, analysisResumeReceipt, analysisRetryExplanation, matchingAnalysisReceipt,
+  newestAnalysisSnapshot, parseResumedAnalysisSnapshot, type AnalysisResumeReceipt } from './analysisResume'
+import { analysisStartIssues, type AnalysisStartReview } from './analysisStart'
 import { DetailRecovery, isConnectionErrorCode } from './connectionRecovery'
 import { continuationForVideo, workbenchTasks, type TaskListScope } from './workbenchTasks'
 import { parseSrtAnalysisReceipt, readAnalysisSrt, srtAnalysisResponseMatches, srtAnalysisStorageKey, SRT_TRANSCRIPT_SOURCE,
@@ -190,6 +193,52 @@ const activeCount = computed(() => jobs.value.filter(j => ['QUEUED', 'RUNNING'].
 const reviewCount = computed(() => jobs.value.filter(j => j.status === 'REVIEW_READY').length)
 const visibleJobs = computed(() => workbenchTasks(jobs.value, taskListScope.value, query.value, filter.value, videoSearchText))
 const currentVideo = computed(() => videos.value.find(v => v.id === (selectedJob.value?.video_id || selectedVideoId.value)))
+const analysisStartReview = shallowRef<AnalysisStartReview | null>(null)
+const resumeUsesOcr = computed(() => (selectedJob.value?.config?.visual_provider ?? 'ocr') === 'ocr')
+const analysisIssues = computed(() => analysisStartIssues(setupExecutorState.value,
+  selectedJob.value ? resumeUsesOcr.value : visualProvider.value === 'ocr',
+  !!selectedJob.value || transcriptMode.value === 'srt'))
+let analysisSetupVersion = 0
+// Getters keep ordinary refreshes with the same input and issues from clearing the review.
+watch([selectedVideoId, () => currentVideo.value?.content_hash, () => selectedJob.value?.id,
+  () => selectedJob.value?.state_version, activeTab, fullWorkbench, online, transcriptMode, visualProvider,
+  maxOcrFrames, maxTextCalls, recoveryBudget, () => selectedSrt.value, srtReading, () => srtReceipt.value, editorsDirty, editorsPending,
+  () => JSON.stringify(analysisIssues.value)], () => {
+  analysisSetupVersion++
+  analysisStartReview.value = null
+}, { flush: 'sync' })
+
+function allowAnalysisStart(operation: AnalysisStartReview['operation'], input: string,
+  reviewed: AnalysisStartReview | undefined, retrying = false) {
+  if (reviewed) {
+    if (reviewed !== analysisStartReview.value || reviewed.operation !== operation || reviewed.input !== input) return false
+  } else if (!retrying && analysisIssues.value.length) {
+    analysisStartReview.value = { operation, input, issues: analysisIssues.value,
+      usesAsr: operation === 'create' && transcriptMode.value === 'asr' }
+    return false
+  }
+  analysisStartReview.value = null
+  return true
+}
+
+function confirmAnalysisStart(review: AnalysisStartReview) {
+  if (review === analysisStartReview.value) {
+    if (review.operation === 'resume') void resumeFromAsr(review)
+    else void createJob(review)
+  }
+}
+
+function dismissAnalysisStart(review: AnalysisStartReview) {
+  if (review !== analysisStartReview.value) return
+  analysisStartReview.value = null
+  const version = analysisSetupVersion
+  void nextTick(() => {
+    if (!stopped && version === analysisSetupVersion && activeTab.value === 'task' && !document.hidden) {
+      document.getElementById(review.operation === 'resume' ? 'analysis-resume-button' : 'analysis-create-button')?.focus()
+    }
+  })
+}
+
 const canChangeAnalysisSetup = computed(() => fullWorkbench.value && activeTab.value === 'task' && !!currentVideo.value && !selectedJob.value && online.value
   && !pending.value && !srtReceipt.value && !editorsDirty.value && !editorsPending.value)
 function useExistingSubtitles() {
@@ -765,8 +814,8 @@ async function acceptSrtJob(raw: unknown, video: VideoAsset, receipt: SrtAnalysi
   notice.value = '已核对字幕分析任务。使用已提交的字幕，ASR 调用为 0 次。'
   await refresh()
 }
-async function submitSrtJob(replay = false) {
-  if (!fullWorkbench.value) return
+async function submitSrtJob(replay = false, reviewed?: AnalysisStartReview) {
+  if (stopped || !fullWorkbench.value) return
   const video = selectedSourceVideo.value, subtitle = selectedSrt.value
   const original = replay ? srtReceipt.value : null
   if (!video || !subtitle || srtReading.value || pending.value || !online.value || (replay && (!original || !canReplaySrt.value))) return
@@ -778,7 +827,10 @@ async function submitSrtJob(replay = false) {
     }
     try { config = { ...newAnalysisConfig(visualProvider.value, maxTextCalls.value, maxOcrFrames.value), max_asr_submissions: 0 } }
     catch (error) { errorMessage.value = error instanceof RangeError ? error.message : '画面取样配置无效。'; return }
+    const input = JSON.stringify({ video_id: video.id, config, subtitle_sha256: subtitle.sha256 })
+    if (!allowAnalysisStart('create', input, reviewed)) return
   }
+  const setupVersion = analysisSetupVersion
   detailRecovery.cancel(); detailConnectionError.value = ''
   const version = ++selectionVersion
   pending.value = 'create'; errorMessage.value = ''; notice.value = ''
@@ -788,6 +840,10 @@ async function submitSrtJob(replay = false) {
     if (!supportsSrtAnalysis(capability)) throw new ApiError('JOB_SRT_UNAVAILABLE')
     const receipt = await withSrtReceiptLock(video, () => {
       if (!srtScopeCurrent(video, version)) return null
+      if (!original && setupVersion !== analysisSetupVersion) {
+        notice.value = '分析前检查或输入已变化，请核对后重新创建任务。'
+        return null
+      }
       const stored = getSrtReceipt(video)
       if (original ? !sameSrtReceipt(stored, original) : !!stored) throw new ApiError('JOB_SRT_RECEIPT_PENDING')
       if (original) return original
@@ -830,25 +886,29 @@ async function reconcileSrtJob(discard = false) {
     } else showError(error)
   } finally { if (version === selectionVersion) pending.value = '' }
 }
-async function createJob() {
-  if (!fullWorkbench.value || !selectedVideoId.value || pending.value) return
+async function createJob(reviewed?: AnalysisStartReview) {
+  if (stopped || !fullWorkbench.value || !online.value || activeTab.value !== 'task' || selectedJob.value
+    || !selectedVideoId.value || pending.value) return
   cancelImportedSubtitleRead()
   syncSrtReceipt()
   if (srtReceipt.value) { showError(new ApiError('JOB_SRT_RECEIPT_PENDING')); return }
-  if (transcriptMode.value === 'srt') { await submitSrtJob(); return }
+  if (transcriptMode.value === 'srt') { await submitSrtJob(false, reviewed); return }
   if (!Number.isInteger(maxTextCalls.value) || maxTextCalls.value < 1 || maxTextCalls.value > 100) { errorMessage.value = '文本请求上限须为 1～100 的整数。'; return }
   let config: ReturnType<typeof newAnalysisConfig>
   try { config = newAnalysisConfig(visualProvider.value, maxTextCalls.value, maxOcrFrames.value) }
   catch (error) { errorMessage.value = error instanceof RangeError ? error.message : '画面取样配置无效。'; return }
-  detailRecovery.cancel(); detailConnectionError.value = ''
-  const version = ++selectionVersion, videoId = selectedVideoId.value
-  pending.value = 'create'; errorMessage.value = ''; notice.value = ''
+  const videoId = selectedVideoId.value
   const payload = { video_id: videoId, config }
   const inputKey = JSON.stringify(payload)
+  let saved: unknown
+  try { saved = JSON.parse(localStorage.getItem('livecut-pending-create') ?? 'null') } catch { /* discard invalid browser state */ }
+  const existing = matchingAnalysisReceipt(saved, inputKey, /^[A-Za-z0-9_.:-]{1,128}$/)
+  if (!allowAnalysisStart('create', inputKey, reviewed, !!existing)) return
+  detailRecovery.cancel(); detailConnectionError.value = ''
+  const version = ++selectionVersion
+  pending.value = 'create'; errorMessage.value = ''; notice.value = ''
   try {
-    let saved: { input: string; key: string } | null = null
-    try { saved = JSON.parse(localStorage.getItem('livecut-pending-create') ?? 'null') } catch { /* discard invalid browser state */ }
-    const key = saved?.input === inputKey ? saved.key : crypto.randomUUID()
+    const key = existing?.key ?? crypto.randomUUID()
     localStorage.setItem('livecut-pending-create', JSON.stringify({ input: inputKey, key }))
     const raw = await post<AnalysisJob>('/api/jobs', payload, { 'Idempotency-Key': key })
     if (stopped) return
@@ -863,8 +923,8 @@ async function createJob() {
   } catch (error) { showError(error) }
   finally { pending.value = '' }
 }
-async function resumeFromAsr() {
-  if (!fullWorkbench.value) return
+async function resumeFromAsr(reviewed?: AnalysisStartReview) {
+  if (stopped || !fullWorkbench.value || !online.value || activeTab.value !== 'task') return
   const source = selectedJob.value
   if (!source || pending.value) return
   if (editorsPending.value) { errorMessage.value = '审核、剪辑方案或对话正在提交，请稍后再重新分析。'; return }
@@ -875,6 +935,9 @@ async function resumeFromAsr() {
   const storageKey = `livecut-analysis-resume-${source.id}-${budget}`
   let saved: unknown = pendingResumes.get(storageKey)
   if (!saved) { try { saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null') } catch { /* Only valid receipts are reused. */ } }
+  const input = analysisResumeInput(source.id, budget)
+  const existing = matchingAnalysisReceipt(saved, input)
+  if (!allowAnalysisStart('resume', input, reviewed, !!existing)) return
   const receipt = analysisResumeReceipt(saved, source.id, budget, () => crypto.randomUUID())
   pendingResumes.set(storageKey, receipt)
   try { localStorage.setItem(storageKey, JSON.stringify(receipt)) } catch { /* Keep the mounted-view receipt when storage is unavailable. */ }
@@ -1068,8 +1131,11 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelSampleRe
                 <div v-if="selectedJob.actions?.can_resume_from_asr" class="analysis-recovery">
                   <label class="field-label" for="recovery-text-budget">新文本请求上限</label><div class="number-field"><input id="recovery-text-budget" v-model.number="recoveryBudget" type="number" min="1" max="100" step="1" :disabled="!!pending"><span>次 / 新分析</span></div>
                   <p class="help">将复用已完成的{{ srtAnalysisJob ? '媒体准备与已有字幕' : '音频与转写' }}。使用当前文本模型重新分析，按新上限计数。ASR 调用为 0 次，原任务、审核、导出与调用记录保留。</p>
-                  <AnalysisReadiness v-if="online" :state="setupExecutorState" :use-ocr="selectedJob.config?.visual_provider === 'ocr'" reuse-asr />
-                  <button class="primary create-button" :disabled="!canResumeFromAsr || !online" @click="resumeFromAsr">{{ pending === 'resume' ? '正在创建新分析…' : '复用转写重新分析' }}</button>
+                  <AnalysisReadiness v-if="online" :state="setupExecutorState" :use-ocr="resumeUsesOcr" reuse-asr />
+                  <button id="analysis-resume-button" class="primary create-button"
+                    :disabled="!canResumeFromAsr || !online || !!analysisStartReview" @click="resumeFromAsr()">{{ pending === 'resume' ? '正在创建新分析…' : '复用转写重新分析' }}</button>
+                  <AnalysisStartReviewPanel v-if="analysisStartReview?.operation === 'resume'" :review="analysisStartReview" :busy="!!pending"
+                    @confirm="confirmAnalysisStart" @dismiss="dismissAnalysisStart" />
                 </div>
                 <p v-else-if="selectedJob.actions?.resume_from_asr_block_reason === 'PREPARATION_NOT_READY'" class="help">原任务的媒体准备或转写尚未完成，暂时无法复用转写重新分析。</p>
                 <p v-else-if="selectedJob.actions?.resume_from_asr_block_reason === 'PREPARATION_SOURCE_INVALID'" class="help">原任务的媒体准备或转写来源校验未通过，暂时无法复用，请检查源文件与已保存产物。</p>
@@ -1146,7 +1212,9 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelSampleRe
                   :use-ocr="(srtReceipt?.config.visual_provider ?? visualProvider) === 'ocr'" :reuse-asr="transcriptMode === 'srt' || !!srtReceipt"
                   :can-use-subtitles="canChangeAnalysisSetup" :can-skip-ocr="canChangeAnalysisSetup"
                   @use-subtitles="useExistingSubtitles" @skip-ocr="skipAnalysisOcr" />
-                <button class="primary create-button" :disabled="!selectedVideoId || !!pending || !online || !!srtReceipt || transcriptMode === 'srt' && (!selectedSrt || srtReading)" @click="createJob">{{ pending === 'create' ? '正在创建…' : '创建分析任务' }} <span>→</span></button>
+                <button id="analysis-create-button" class="primary create-button" :disabled="!selectedVideoId || !!pending || !online || !!srtReceipt || !!analysisStartReview || transcriptMode === 'srt' && (!selectedSrt || srtReading)" @click="createJob()">{{ pending === 'create' ? '正在创建…' : '创建分析任务' }} <span>→</span></button>
+                <AnalysisStartReviewPanel v-if="analysisStartReview?.operation === 'create'" :review="analysisStartReview" :busy="!!pending"
+                  @confirm="confirmAnalysisStart" @dismiss="dismissAnalysisStart" />
                 <p class="footnote">关闭页面后，任务仍在后台运行。</p>
                 </div>
               </template>
