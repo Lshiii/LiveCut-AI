@@ -86,7 +86,16 @@ jobs:
       - name: Generate the pinned Docker demo launcher
         run: python3 ../scripts/make-public-demo-compose.py --output preview/dist/docker-demo.compose.json
       - name: Package the full workbench for this revision
-        run: python3 ../scripts/make-public-workbench.py --revision "$GITHUB_SHA" --output preview/dist/livecut-workbench.zip
+        run: |
+          python3 ../scripts/make-public-workbench.py --revision "$GITHUB_SHA" --output preview/dist/livecut-workbench.zip
+          python3 - <<'PY'
+          import hashlib
+          from pathlib import Path
+
+          archive = Path("preview/dist/livecut-workbench.zip")
+          digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+          archive.with_suffix(".sha256").write_bytes(f"{digest}  {archive.name}\n".encode("ascii"))
+          PY
       - name: Start and export with the anonymous Docker launcher
         if: github.repository == 'Lshiii/LiveCut-AI' && github.ref == 'refs/heads/main'
         env:
@@ -379,6 +388,7 @@ jobs:
               assert all(value in proof_text for value in retrieval), (name, "Preserve the live and offline retrieval observations")
               assert f"./?lang={lang}&mode=screen" in page.links, (name, "Missing sample screen search")
               assert "./livecut-workbench.zip" in page.links, (name, "Missing complete workbench download")
+              assert "./livecut-workbench.sha256" in page.links, (name, "Missing workbench checksum download")
               assert page.first_cut_count == 1 and page.first_cut_links == [
                   ("./sample/lesson.mp4", "lesson.mp4"), ("./sample/lesson.srt", "lesson.srt")
               ], (name, "First-cut instructions need explicit same-origin MP4 and matching SRT downloads")
@@ -408,7 +418,7 @@ jobs:
 
           root = Path("preview/dist")
           worker = "local-offline-worker.js"
-          required = {"index.html", "local.html", "start.html", "start.en.html", "docker-demo.compose.json", "livecut-workbench.zip",
+          required = {"index.html", "local.html", "start.html", "start.en.html", "docker-demo.compose.json", "livecut-workbench.zip", "livecut-workbench.sha256",
                       "sitemap.xml", worker, "THIRD-PARTY-NOTICES.md", "sample/lesson.mp4", "sample/lesson.srt", "social-preview.jpg",
                       *proof_image_digests}
           for name in required:
@@ -433,6 +443,8 @@ jobs:
                                  for index, (_, start, end, text) in enumerate(cues, 1)) + "\n"
           assert (root / "sample/lesson.srt").read_bytes() == authored.encode("utf-8"), "Published SRT must match the exact five authored cues and timestamps"
           assert hashlib.sha256((root / "sample/lesson.mp4").read_bytes()).hexdigest() == fixture_value("SOURCE_SHA256"), "Published MP4 must match the authored-cue source"
+          workbench_digest = hashlib.sha256((root / "livecut-workbench.zip").read_bytes()).hexdigest()
+          assert (root / "livecut-workbench.sha256").read_bytes() == f"{workbench_digest}  livecut-workbench.zip\n".encode("ascii"), "Workbench checksum must describe exactly this archive"
           with ZipFile(root / "livecut-workbench.zip") as bundle:
               project_files = ("Start-Workbench.cmd", "scripts/start-workbench.py", "infra/.env.workbench.example")
               assert sorted(bundle.namelist()) == sorted((*project_files, "infra/compose.workbench.yml"))
@@ -665,6 +677,7 @@ jobs:
                curl --fail --silent --show-error --compressed --max-time 8 "${base}start.en.html?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/start.en.html" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}docker-demo.compose.json?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/docker-demo.compose.json" &&
                curl --fail --silent --show-error --max-time 8 "${base}livecut-workbench.zip?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/livecut-workbench.zip" &&
+               curl --fail --silent --show-error --compressed --max-time 8 "${base}livecut-workbench.sha256?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/livecut-workbench.sha256" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}sitemap.xml?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/sitemap.xml" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}local-offline-worker.js?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/local-offline-worker.js" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}social-preview.jpg?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/demo-cover.jpg" &&
@@ -674,6 +687,7 @@ jobs:
                curl --fail --silent --show-error --compressed --max-time 8 "${base}visual-proof/editor.jpg?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/editor.jpg" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}visual-proof/focused-red.jpg?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/focused-red.jpg" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}visual-proof/focused-blue.jpg?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/focused-blue.jpg" &&
+               printf '%s  livecut-workbench.zip\n' "$WORKBENCH_SHA256" | cmp --silent - "$RUNNER_TEMP/livecut-workbench.sha256" &&
                printf '%s  %s\n' "$HTML_SHA256" "$RUNNER_TEMP/demo.html" "$LOCAL_HTML_SHA256" "$RUNNER_TEMP/local.html" \
                  "$START_HTML_SHA256" "$RUNNER_TEMP/start.html" "$START_EN_HTML_SHA256" "$RUNNER_TEMP/start.en.html" \
                  "$COMPOSE_SHA256" "$RUNNER_TEMP/docker-demo.compose.json" "$WORKBENCH_SHA256" "$RUNNER_TEMP/livecut-workbench.zip" \

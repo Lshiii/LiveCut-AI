@@ -206,7 +206,9 @@ uv run --frozen --no-sync python scripts/demo-workbench.py --jar $jar
 
 安装 Python 3.11 或更新版本，以及带 Compose 的 Docker。启动本机的 Linux 容器引擎。Windows 上使用 Docker Desktop 的 Linux 容器模式。
 
-下载 ZIP 并解压到自己的目录。Windows 上双击解压目录中的 **`Start-Workbench.cmd`**，启动器会在检查通过、服务就绪后打开浏览器。启动包使用 CI 验证过的源码提交，Docker 首次启动会下载源码、镜像和依赖，在本机构建服务。已克隆仓库的开发者也可以使用下面的终端命令。 [下载完整工作台 ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip) · [验证记录](https://github.com/Lshiii/LiveCut-AI/actions/workflows/browser-demo.yml)
+下载 ZIP 并解压到自己的目录。Windows 上双击解压目录中的 **`Start-Workbench.cmd`**，启动器会在检查通过、服务就绪后打开浏览器。启动包使用 CI 验证过的源码提交，Docker 首次启动会下载源码、镜像和依赖，在本机构建服务。已克隆仓库的开发者也可以使用下面的终端命令。 [下载完整工作台 ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip) · [SHA-256 校验值](https://lshiii.github.io/LiveCut-AI/livecut-workbench.sha256) · [验证记录](https://github.com/Lshiii/LiveCut-AI/actions/workflows/browser-demo.yml)
+
+如需核对下载，在解压前用 PowerShell 进入下载目录并运行 `Get-FileHash .\livecut-workbench.zip -Algorithm SHA256`，将结果与校验文件中的摘要比较。
 
 也可以在包含 `scripts/` 和 `infra/` 的目录打开终端。按操作系统检查 Python 版本，显示 3.11 或更新版本后，运行对应的启动命令。
 

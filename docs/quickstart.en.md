@@ -8,7 +8,9 @@ You can open the workbench before adding model keys. Analysis uses a text model 
 
 Install Python 3.11 or newer and Docker with Compose. Start your local Linux container engine. In Docker Desktop on Windows, use Linux containers.
 
-Download and extract the workbench ZIP to a folder you own. On Windows, double-click **`Start-Workbench.cmd`** in the extracted folder. It opens the browser after the startup checks pass and the services are ready. Docker builds the workbench locally from the source revision verified in CI. The first build downloads source, images, and dependencies. If you already have a checkout, you can use the terminal commands below from its root. [Download workbench ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip) · [Build and verification runs](https://github.com/Lshiii/LiveCut-AI/actions/workflows/browser-demo.yml)
+Download and extract the workbench ZIP to a folder you own. On Windows, double-click **`Start-Workbench.cmd`** in the extracted folder. It opens the browser after the startup checks pass and the services are ready. Docker builds the workbench locally from the source revision verified in CI. The first build downloads source, images, and dependencies. If you already have a checkout, you can use the terminal commands below from its root. [Download workbench ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip) · [SHA-256 checksum](https://lshiii.github.io/LiveCut-AI/livecut-workbench.sha256) · [Build and verification runs](https://github.com/Lshiii/LiveCut-AI/actions/workflows/browser-demo.yml)
+
+To verify the ZIP before extracting it, compare the output of `Get-FileHash .\livecut-workbench.zip -Algorithm SHA256` in PowerShell with the checksum file. On Linux, save both files in the same directory and run `sha256sum --check livecut-workbench.sha256`.
 
 To use a terminal instead, open one in the extracted folder containing `scripts/` and `infra/`. Check your Python version. If it reports 3.11 or newer, run the startup command for your operating system.
 
