@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { LEGACY_MAX_UPLOAD_BYTES, MAX_UPLOAD_BYTES, ResumableUploader, UploadError, newestUploadSnapshot, parseUploadCapabilities,
-  parseUploadSnapshot, uploadStorageKey, validateUploadFile } from '../upload.ts'
+import { LEGACY_MAX_UPLOAD_BYTES, MAX_UPLOAD_BYTES, ResumableUploader, UploadError, formatUploadLimit, newestUploadSnapshot,
+  parseUploadCapabilities, parseUploadSnapshot, uploadErrorText, uploadStorageKey, validateUploadFile } from '../upload.ts'
 import { hashFileChunks } from '../hashFileStream.ts'
 
 const id = (value: number) => `00000000-0000-4000-8000-${String(value).padStart(12, '0')}`
@@ -101,17 +101,29 @@ test('display filename normalization matches path stripping and Java whitespace 
   assert.throws(() => validateUploadFile({ name: 'bad\u0000.mp4', size: 4 }), UploadError)
   assert.throws(() => validateUploadFile({ name: 'video.mov', size: 4 }), UploadError)
 })
-test('configured capability admits the whole exact 0–2 GiB range without lowering the hard file cap', () => {
-  assert.equal(parseUploadCapabilities({ max_video_bytes: 0 }), 0)
-  assert.equal(parseUploadCapabilities({ max_video_bytes: MAX_UPLOAD_BYTES }), MAX_UPLOAD_BYTES)
-  assert.equal(validateUploadFile({ name: 'source.mp4', size: MAX_UPLOAD_BYTES }), 'source.mp4')
+test('configured capability admits 0 through 8 GiB and preserves exact 32-bit boundaries', () => {
+  assert.equal(LEGACY_MAX_UPLOAD_BYTES, 1_073_741_824)
+  assert.equal(MAX_UPLOAD_BYTES, 8_589_934_592)
+  for (const size of [0, LEGACY_MAX_UPLOAD_BYTES, 2 ** 31 - 1, 2 ** 31, 2 ** 31 + 1, 2 ** 32 - 1, 2 ** 32, 2 ** 32 + 1, MAX_UPLOAD_BYTES]) {
+    assert.equal(parseUploadCapabilities({ max_video_bytes: size }), size)
+    if (size) assert.equal(validateUploadFile({ name: 'source.mp4', size }), 'source.mp4')
+  }
   assert.throws(() => validateUploadFile({ name: 'source.mp4', size: MAX_UPLOAD_BYTES + 1 }), UploadError)
   for (const raw of [{ max_video_bytes: -1 }, { max_video_bytes: true }, { max_video_bytes: '1024' },
     { max_video_bytes: MAX_UPLOAD_BYTES + 1 }, { max_video_bytes: 1024.5 }, { max_video_bytes: 0, extra: true }, null]) {
     assert.throws(() => parseUploadCapabilities(raw), UploadError)
   }
 })
-test('configured 2 GiB allows a file larger than the legacy maximum and checks the limit before hashing', async () => {
+test('the capability and rejection show the configured limit at full precision', () => {
+  assert.equal(formatUploadLimit(LEGACY_MAX_UPLOAD_BYTES), '1 GiB')
+  assert.equal(formatUploadLimit(2 ** 31), '2 GiB')
+  assert.equal(formatUploadLimit(2 ** 32 + 1), '4294967297 字节')
+  assert.equal(formatUploadLimit(MAX_UPLOAD_BYTES), '8 GiB')
+  assert.match(uploadErrorText(new UploadError('UPLOAD_FILE_EXCEEDS_LIMIT'), 2 ** 31), /2 GiB/)
+  assert.match(uploadErrorText(new UploadError('UPLOAD_FILE_EXCEEDS_LIMIT'), MAX_UPLOAD_BYTES), /8 GiB/)
+  assert.match(uploadErrorText(new UploadError('INVALID_UPLOAD_FILE')), /8 GiB/)
+})
+test('configured 8 GiB allows a file larger than the defaults and checks the limit before hashing', async () => {
   const order: string[] = [], source = { name: 'large.mp4', size: MAX_UPLOAD_BYTES } as File
   const uploader = new ResumableUploader(() => {}, {
     hashFile: async () => { order.push('hash'); return 'a'.repeat(64) }, hashPart: blobHash,
@@ -127,6 +139,51 @@ test('configured 2 GiB allows a file larger than the legacy maximum and checks t
   await uploader.start(source)
   assert.deepEqual(order, ['cap', 'hash', 'POST'])
   assert.equal(uploader.state.maxVideoBytes, MAX_UPLOAD_BYTES)
+})
+test('durable near-8 GiB resume streams only missing slices with offsets above both 32-bit boundaries', async () => {
+  const size = MAX_UPLOAD_BYTES - 1, chunk = 2_097_152, missing = [1023, 1024, 2048, 4095]
+  const hash = 'a'.repeat(64), partHash = 'b'.repeat(64), filename = 'long.mp4'
+  const binding = { original_filename: filename, size_bytes: size, content_hash: hash }
+  const uploadId = id(982), videoId = id(983), storage = memoryStorage()
+  storage.setItem(uploadStorageKey(binding), JSON.stringify({ key: id(984), uploadId }))
+  const partSize = (index: number) => Math.min(chunk, size - index * chunk)
+  const parts = new Set(Array.from({ length: 4096 }, (_, index) => index).filter(index => !missing.includes(index)))
+  const data = new Uint8Array(chunk), slices: [number, number][] = [], transferred: number[] = [], progress: number[] = []
+  const source = { name: filename, size,
+    arrayBuffer: () => assert.fail('Whole-file buffer is forbidden'),
+    slice(start: number, end: number) { slices.push([start, end]); return new Blob([data.subarray(0, end - start)]) },
+  } as unknown as File
+  const uploader = new ResumableUploader(state => { if (state.snapshot) progress.push(state.snapshot.received_bytes) }, {
+    storage, hashPart: async blob => { assert.ok(blob.size > 0 && blob.size <= chunk); return partHash },
+    hashFile: async (file, _signal, update) => { assert.equal(file, source); update(2 ** 32 + 1); update(size); return hash },
+    fetch: async (input, init) => {
+      const path = String(input), method = init?.method ?? 'GET'
+      if (path === '/api/uploads/capabilities') return Response.json({ max_video_bytes: 2 ** 31 })
+      if (path.startsWith(`/api/uploads/${uploadId}/parts/`)) {
+        assert.equal(method, 'PUT')
+        const index = Number(path.split('/').at(-1))
+        assert.ok(missing.includes(index) && !parts.has(index))
+        assert.equal((init?.body as Blob).size, partSize(index))
+        assert.equal(new Headers(init?.headers).get('X-Chunk-SHA256'), partHash)
+        parts.add(index); transferred.push(index)
+      } else assert.ok(path === `/api/uploads/${uploadId}` && method === 'GET' || path === `/api/uploads/${uploadId}/complete` && method === 'POST')
+      const complete = path.endsWith('/complete')
+      if (complete) assert.equal(parts.size, 4096)
+      const received = [...parts].map(index => ({ index, size_bytes: partSize(index), sha256: partHash }))
+      return Response.json({ ...binding, id: uploadId, status: complete ? 'COMPLETED' : 'UPLOADING', chunk_size: chunk, total_parts: 4096,
+        received_parts: received, received_bytes: received.reduce((total, part) => total + part.size_bytes, 0), state_version: parts.size + Number(complete),
+        expires_at: '2026-10-26T00:00:00Z', error_code: null, video_id: complete ? videoId : null,
+        video: complete ? { ...binding, id: videoId, media_validation_status: 'HEADER_CHECKED',
+          content_url: `/api/videos/${videoId}/content`, created_at: '2026-10-25T00:00:00Z' } : null })
+    },
+  })
+  assert.equal((await uploader.start(source))?.size_bytes, size)
+  assert.deepEqual(transferred, missing)
+  assert.deepEqual(slices, missing.map(index => [index * chunk, Math.min(size, (index + 1) * chunk)]))
+  assert.equal(uploader.state.resumedParts, 4096 - missing.length)
+  assert.equal(uploader.state.snapshot?.received_bytes, size)
+  assert.ok(progress.every((bytes, index) => index === 0 || bytes >= progress[index - 1]!))
+  assert.equal(storage.data.size, 0)
 })
 test('a fresh lower or zero cap rejects new files before hashing, even after a larger displayed capability', async () => {
   for (const cap of [64, 0]) {

@@ -63,7 +63,8 @@ import javax.sql.DataSource;
 class UploadApiIntegrationTests {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final int CHUNK = 16;
-    private static final long TWO_GIB = 2147483648L;
+    private static final int MAX_CHUNK_BYTES = 8 * 1024 * 1024;
+    private static final long EIGHT_GIB = 8L * 1024 * 1024 * 1024;
     private static final Faults FAULTS = new Faults();
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private final Set<String> owned = new LinkedHashSet<>();
@@ -149,39 +150,54 @@ class UploadApiIntegrationTests {
     }
 
     @Test
-    void resumableUploadAdmitsExactlyTwoGibibytesWithoutChangingLegacyStorageLimit() throws Exception {
+    void configuredResumableUploadAdmitsEightGibibytesWithoutChangingLegacyStorageLimit() throws Exception {
         String hash = hash(UUID.randomUUID().toString().getBytes(StandardCharsets.US_ASCII));
         assertEquals(1365L, capabilities());
-        error(initialize("legacy-"+UUID.randomUUID(), "large.mp4", 1073741825L, hash), 413, "VIDEO_TOO_LARGE");
+        error(initialize("legacy-" + UUID.randomUUID(), "large.mp4", 1073741825L, hash), 413, "VIDEO_TOO_LARGE");
         context.close();
-        startContext(8388608, 3L * TWO_GIB, "--livecut.uploads.max-video-bytes=" + TWO_GIB);
+        startContext(MAX_CHUNK_BYTES, 3L * EIGHT_GIB, "--livecut.uploads.max-video-bytes=" + EIGHT_GIB);
         try {
-            assertEquals(TWO_GIB, capabilities());
+            assertEquals(EIGHT_GIB, capabilities());
             assertEquals(1073741824L, context.getBean(VideoConfiguration.StorageProperties.class).maxVideoBytes());
             String key = "large-" + UUID.randomUUID();
-            var exact = initialize(key, "large.mp4", TWO_GIB, hash);
+            var exact = initialize(key, "large.mp4", EIGHT_GIB, hash);
             assertEquals(201, exact.statusCode(), text(exact));
             JsonNode upload = remember(exact);
-            assertEquals(TWO_GIB, upload.path("size_bytes").asLong());
-            assertEquals(256, upload.path("total_parts").asInt());
-            assertEquals(3L*TWO_GIB, jdbc().queryForObject(
-                    "SELECT reservation_bytes FROM upload_session WHERE id=?", Long.class, upload.path("id").asText()));
-            assertEquals(TWO_GIB, capabilities());
-            error(initialize("large-"+UUID.randomUUID(), "large.mp4", TWO_GIB + 1L, hash), 413, "VIDEO_TOO_LARGE");
+            String id = upload.path("id").asText();
+            assertEquals(EIGHT_GIB, upload.path("size_bytes").asLong());
+            assertEquals(MAX_CHUNK_BYTES, upload.path("chunk_size").asInt());
+            assertEquals(1024, upload.path("total_parts").asInt());
+            assertEquals(3L * EIGHT_GIB, jdbc().queryForObject(
+                    "SELECT reservation_bytes FROM upload_session WHERE id=?", Long.class, id));
+            assertEquals(EIGHT_GIB, capabilities());
+            error(initialize("over-limit-" + UUID.randomUUID(), "large.mp4", EIGHT_GIB + 1L, hash), 413, "VIDEO_TOO_LARGE");
+            error(initialize("over-quota-" + UUID.randomUUID(), "small.mp4", 16L, hash), 429, "UPLOAD_CAPACITY_EXCEEDED");
 
-            String videoId = jdbc().queryForObject(
-                    "SELECT video_id FROM upload_session WHERE id=?", String.class, upload.path("id").asText());
+            // Send only the last chunk to exercise an offset beyond 32 bits without a multi-gibibyte fixture.
+            byte[] lastChunk = new byte[MAX_CHUNK_BYTES];
+            var lastPart = sendPart(id, 1023, lastChunk, hash(lastChunk));
+            assertEquals(200, lastPart.statusCode(), text(lastPart));
+            assertEquals(MAX_CHUNK_BYTES, json(lastPart).path("received_bytes").asLong());
+            assertEquals(1023, json(lastPart).path("received_parts").get(0).path("index").asInt());
+            assertSizeCheck("UPDATE upload_session SET size_bytes=? WHERE id=?", id);
+
+            String videoId = jdbc().queryForObject("SELECT video_id FROM upload_session WHERE id=?", String.class, id);
             jdbc().update("INSERT INTO video_asset (id,content_hash,source_key,original_filename,size_bytes,media_validation_status) "
-                    + "VALUES (?,?,?,?,?,'HEADER_CHECKED')", videoId, hash, "videos/"+videoId+".mp4", "large.mp4", TWO_GIB);
+                    + "VALUES (?,?,?,?,?,'HEADER_CHECKED')", videoId, hash, "videos/" + videoId + ".mp4", "large.mp4", EIGHT_GIB);
             var registered = request("GET", "/api/videos/" + videoId, null, null);
             assertEquals(200, registered.statusCode(), text(registered));
-            assertEquals(TWO_GIB, json(registered).path("size_bytes").asLong());
-            var beyond = assertThrows(org.springframework.dao.DataAccessException.class, () -> jdbc().update(
-                    "UPDATE video_asset SET size_bytes=? WHERE id=?", TWO_GIB + 1L, videoId));
-            assertEquals(3819, assertInstanceOf(java.sql.SQLException.class, beyond.getMostSpecificCause()).getErrorCode());
+            assertEquals(EIGHT_GIB, json(registered).path("size_bytes").asLong());
+            assertSizeCheck("UPDATE video_asset SET size_bytes=? WHERE id=?", videoId);
+            assertEquals(200, request("DELETE", "/api/uploads/" + id, null, null).statusCode());
         } finally {
             restart();
         }
+    }
+
+    private void assertSizeCheck(String update, String id) {
+        var beyond = assertThrows(org.springframework.dao.DataAccessException.class,
+                () -> jdbc().update(update, EIGHT_GIB + 1L, id));
+        assertEquals(3819, assertInstanceOf(java.sql.SQLException.class, beyond.getMostSpecificCause()).getErrorCode());
     }
 
     @Test

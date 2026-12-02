@@ -45,7 +45,7 @@ import tools.jackson.databind.JsonNode;
 @Service
 public class UploadService {
     private static final Logger LOG = LoggerFactory.getLogger(UploadService.class);
-    private static final long MAX_RESUMABLE_VIDEO_BYTES = 2147483648L;
+    private static final long MAX_RESUMABLE_VIDEO_BYTES = 8L * 1024 * 1024 * 1024;
     private static final long RESERVATION_MULTIPLIER = 3L;
     private static final Set<String> CREATE_FIELDS = Set.of("original_filename", "size_bytes", "content_hash");
     private static final Set<String> CLEANABLE = Set.of("COMPLETED", "FAILED", "EXPIRED");

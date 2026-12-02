@@ -1,7 +1,7 @@
 import type { VideoAsset } from './api'
 
 export const LEGACY_MAX_UPLOAD_BYTES = 1_073_741_824
-export const MAX_UPLOAD_BYTES = 2_147_483_648
+export const MAX_UPLOAD_BYTES = 8_589_934_592
 const HASH = /^[a-f0-9]{64}$/
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
 const STATUSES = new Set(['UPLOADING', 'MERGING', 'COMPLETED', 'FAILED', 'EXPIRED'])
@@ -120,7 +120,7 @@ export function newestUploadSnapshot(current: UploadSnapshot | null, incoming: U
 export function uploadErrorText(error: unknown, maxVideoBytes: number | null = null) {
   const code = error instanceof UploadError ? error.code : 'UPLOAD_CLIENT_ERROR'
   const messages: Record<string, string> = {
-    INVALID_UPLOAD_FILE: '请选择非空 MP4 视频，单个文件最多 2 GiB。',
+    INVALID_UPLOAD_FILE: `请选择非空 MP4 视频。这个上传入口支持的单文件上限为 ${formatUploadLimit(MAX_UPLOAD_BYTES)}。`,
     UPLOAD_LIMIT_UNAVAILABLE: '暂时无法核对视频上传上限，请稍后重试。已保存的上传仍可核对进度。',
     UPLOAD_FILE_EXCEEDS_LIMIT: maxVideoBytes === 0 ? '当前配置不接受新的视频上传，已保存的上传仍可续传。'
       : `视频超过当前单文件上限${maxVideoBytes === null ? '' : ` ${formatUploadLimit(maxVideoBytes)}`}。`,

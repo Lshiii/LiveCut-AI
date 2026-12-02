@@ -35,6 +35,13 @@ docker compose --env-file .env.workbench -f infra/compose.workbench.yml up --bui
 
 The Docker workbench supports resumable uploads for local MP4 files up to **2 GiB** by default. After closing the page, select the same original file to resume. The Docker setup supports clip analysis, optional vision and local OCR, MP4 exports, and separate caption files. For Chinese subtitle burn-in, use the native setup below. [Open the workbench](http://127.0.0.1:18181/) · [Export your first clip](#export-your-first-clip)
 
+To accept a local MP4 up to **8 GiB**, add both values to `.env.workbench` and rerun the launcher. The server reserves three times the size of each active upload as temporary capacity. Allow disk space for this staging budget and the media already saved in Docker.
+
+```dotenv
+LIVECUT_UPLOAD_MAX_VIDEO_BYTES=8589934592
+LIVECUT_UPLOAD_MAX_RESERVED_BYTES=25769803776
+```
+
 Use `docker compose --env-file .env.workbench -f infra/compose.workbench.yml logs -f` to see startup or job logs. The following command stops the stack and keeps your videos, jobs, and exports in Docker volumes for the next start. To update the launcher, replace the ZIP contents in the same directory and keep your `.env.workbench`. If you previously ran the workbench from a checkout, copy its `.env.workbench` to the extracted folder before launch to continue using your existing database and media.
 
 ```sh
