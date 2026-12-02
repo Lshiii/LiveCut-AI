@@ -96,7 +96,8 @@ def call_telemetry(stage: str, state: Path, observations: list[dict]) -> list[di
             raise ValueError("The smoke ledger contains an unsafe validation rule")
         phase = "topic_window" if stage == "topic_analysis" else {0: "goals", 1: "plan"}.get(window, "unknown")
         result.append({"stage": stage, "phase": phase, "window_index": window, "attempt": attempt,
-                       **observed, **tokens, "validation_rule": rule})
+                       **observed, **tokens, "validation_rule": rule,
+                       "validated": rule is None and not bool(call.get("validation_error"))})
     return result
 
 
@@ -105,9 +106,15 @@ def token_totals(calls: list[dict]) -> dict:
             for name in ("prompt_tokens", "completion_tokens")}
 
 
-def run(output: Path, *, source_revision: str | None = None, experimental_rough_cut: bool = False) -> dict:
+def run(output: Path, *, source_revision: str | None = None, experimental_rough_cut: bool = False,
+        rough_cut_profile: str | None = None) -> dict:
     if source_revision is not None and not re.fullmatch(r"[0-9a-f]{40}", source_revision):
         raise ValueError("--source-revision must be a full lowercase Git commit SHA")
+    if experimental_rough_cut and rough_cut_profile is not None:
+        raise ValueError("Select either the compatibility flag or an explicit rough-cut profile")
+    profile = rough_cut_profile or ("compact-v2" if experimental_rough_cut else "legacy")
+    if profile not in {"legacy", "compact-v2", "focused-v3"}:
+        raise ValueError("Invalid rough-cut smoke profile")
     model = os.environ.get("LIVECUT_TEXT_MODEL")
     if os.environ.get("LIVECUT_TEXT_API_STYLE") != LOCAL_TEXT_STYLE or not model:
         raise ValueError("Set the explicit local-openai style, base URL and text model")
@@ -150,8 +157,9 @@ def run(output: Path, *, source_revision: str | None = None, experimental_rough_
         print(f"Topic analysis validated {len(hints)} sections in {topic_calls} model requests", flush=True)
         observed = []
         started = time.perf_counter()
-        rough_cut_options = {"local_prompt_profile": "compact-v2"} if experimental_rough_cut else {}
-        print(f"Starting rough cut ({rough_cut_options.get('local_prompt_profile', 'default')})", flush=True)
+        # Omit the option for legacy so the pinned baseline keeps its exact default behavior.
+        rough_cut_options = {} if profile == "legacy" else {"local_prompt_profile": profile}
+        print(f"Starting rough cut ({profile})", flush=True)
         with measured_client(observed) as client:
             plan = build_clip_plan(
                 utterances, SOURCE_DURATION_MS, INSTRUCTION, work, **common,
@@ -169,12 +177,29 @@ def run(output: Path, *, source_revision: str | None = None, experimental_rough_
             cue for cue, start, end, _ in CUES
             if any(part["start_ms"] <= start and end <= part["end_ms"] for part in parts)
         ]
-        if (candidate["status"] != "FOUND" or not set(REQUIRED_CUES).issubset(retained)
-                or not 0 < duration <= MAX_CLIP_DURATION_MS):
-            component_labels = [label for line in candidate["reason"].splitlines()
-                                for label in ("已定位", "待核对", "未找到") if line.startswith(label + "「")]
-            print(json.dumps({"component_labels": component_labels,
-                              "calls": topic_metrics + plan_metrics}, ensure_ascii=False), flush=True)
+        schema = None
+        if profile == "focused-v3":
+            phase_input = json.loads((work / "intent" / "phase-1-input.json").read_text(encoding="utf-8"))
+            schema = phase_input.get("response_schema")
+        schema_used = isinstance(schema, dict) and schema.get("type") == "object"
+        schema_hash = (hashlib.sha256(json.dumps(schema, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+                       if schema_used else None)
+        schema_gate = profile != "focused-v3" or schema_used
+        content_gate = (candidate["status"] == "FOUND" and set(REQUIRED_CUES).issubset(retained)
+                        and 0 < duration <= MAX_CLIP_DURATION_MS)
+        component_labels = [label for line in candidate["reason"].splitlines()
+                            for label in ("已定位", "待核对", "未找到") if line.startswith(label + "「")]
+        quality = {"passed": schema_gate and content_gate, "source_revision": source_revision,
+                   "rough_cut_prompt": profile, "plan_response_schema_used": schema_used,
+                   "plan_response_schema_sha256": schema_hash, "status": candidate["status"],
+                   "selected_duration_ms": duration, "retained_cue_ids": retained,
+                   "component_labels": component_labels, "calls": topic_metrics + plan_metrics}
+        # Retain bounded diagnostics even if this arm fails, without publishing prompts or model output.
+        (output / "quality-gate.json").write_text(json.dumps(quality, indent=2) + "\n", encoding="utf-8")
+        if not schema_gate:
+            raise ValueError("The focused-v3 fixture did not apply the plan response schema")
+        if not content_gate:
+            print(json.dumps(quality, ensure_ascii=False), flush=True)
             raise ValueError(
                 f"Expected both schema cues in a candidate under 20 seconds, got {candidate['status']} "
                 f"with {duration} ms and retained cue IDs {retained}"
@@ -199,7 +224,9 @@ def run(output: Path, *, source_revision: str | None = None, experimental_rough_
             "model_requests": {"topic_analysis": topic_calls, "rough_cut": plan_calls,
                                "total": topic_calls + plan_calls, "asr": 0, "visual": 0},
             "benchmark": {"source_revision": source_revision,
-                          "rough_cut_prompt": rough_cut_options.get("local_prompt_profile", "default"),
+                          "rough_cut_prompt": profile,
+                          "plan_response_schema_used": schema_used,
+                          "plan_response_schema_sha256": schema_hash,
                           "wall_seconds": {"topic_analysis": topic_seconds, "rough_cut": plan_seconds,
                                            "export_and_decode": export_seconds,
                                            "pipeline": round(time.perf_counter() - pipeline_started, 6)},
@@ -225,11 +252,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, required=True, help="Empty directory for the MP4 and proof JSON")
     parser.add_argument("--source-revision", help="Optional full source SHA labeling the imported implementation")
-    parser.add_argument("--experimental-rough-cut", action="store_true",
-                        help="Use the experimental compact rough-cut prompt under the same acceptance gate")
+    profiles = parser.add_mutually_exclusive_group()
+    profiles.add_argument("--experimental-rough-cut", action="store_true",
+                          help="Compatibility alias for --rough-cut-profile compact-v2")
+    profiles.add_argument("--rough-cut-profile", choices=("legacy", "compact-v2", "focused-v3"),
+                          help="Explicit local rough-cut comparison profile; default remains legacy")
     args = parser.parse_args()
     try:
-        proof = run(args.output_dir, source_revision=args.source_revision, experimental_rough_cut=args.experimental_rough_cut)
+        proof = run(args.output_dir, source_revision=args.source_revision, experimental_rough_cut=args.experimental_rough_cut,
+                    rough_cut_profile=args.rough_cut_profile)
     except SegmentationError as error:
         details = {key: error.diagnostic[key] for key in ("window_index", "window_count", "format_repair")
                    if key in error.diagnostic}

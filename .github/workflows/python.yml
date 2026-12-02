@@ -73,7 +73,7 @@ jobs:
       LIVECUT_TEXT_BASE_URL: http://127.0.0.1:18727/v1
       LIVECUT_TEXT_MODEL: livecut-qwen3-4b
       COMPARE_LOCAL_MODEL: ${{ inputs.compare_local_model }}
-      BASELINE_LOCAL_MODEL_SHA: 730d2cb5e881af10e0b7b1800732ef76e015ad82
+      BASELINE_LOCAL_MODEL_SHA: 48941d6a1cc6e0289482d0e1d91b07367fca5323
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -105,6 +105,7 @@ jobs:
           llama="$(find "$assets/runtime" -type f -name llama-server -print -quit)"
           test -x "$llama"
           run_model() (
+            set -euo pipefail
             label="$1"
             worker_source="$2"
             revision="$3"
@@ -132,10 +133,23 @@ jobs:
               --source-revision "$revision" --output-dir "$assets/result/$label" "$@"
           )
           if [ "$COMPARE_LOCAL_MODEL" = true ]; then
-            run_model current "$GITHUB_WORKSPACE/worker-python/src" "$GITHUB_SHA" --experimental-rough-cut
             git fetch --no-tags --depth=1 origin "$BASELINE_LOCAL_MODEL_SHA"
             git worktree add --detach "$assets/baseline" "$BASELINE_LOCAL_MODEL_SHA"
-            run_model baseline "$assets/baseline/worker-python/src" "$BASELINE_LOCAL_MODEL_SHA"
+            # Keep each independent subshell's strict gate, while still attempting both arms.
+            # Do not put run_model in an if/OR list: Bash would disable its inner errexit.
+            set +e
+            run_model current "$GITHUB_WORKSPACE/worker-python/src" "$GITHUB_SHA" --rough-cut-profile focused-v3
+            current_status=$?
+            run_model baseline "$assets/baseline/worker-python/src" "$BASELINE_LOCAL_MODEL_SHA" --rough-cut-profile legacy
+            baseline_status=$?
+            set -e
+            mkdir -p "$assets/result"
+            printf '{"current_exit_code":%s,"baseline_exit_code":%s}\n' \
+              "$current_status" "$baseline_status" >"$assets/result/comparison-exit-codes.json"
+            if [ "$current_status" -ne 0 ] || [ "$baseline_status" -ne 0 ]; then
+              echo "::error::Local model comparison failed: current=$current_status baseline=$baseline_status"
+              exit 1
+            fi
           else
             run_model current "$GITHUB_WORKSPACE/worker-python/src" "$GITHUB_SHA"
           fi

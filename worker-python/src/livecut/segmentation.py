@@ -741,9 +741,12 @@ def _provider_request_body(endpoint: str, model: str, messages: list[dict]) -> d
 def _request(
     client: httpx.Client, *, endpoint: str, key: str | None, model: str, messages: list[dict],
     directory: Path, state: dict, window_index: int, attempt: int, max_calls: int,
+    local_response_schema: dict | None = None,
 ) -> dict:
     if key is None and client.trust_env:
         raise SegmentationError("INVALID_INPUT", "Local text requires a client without environment routing")
+    if local_response_schema is not None and key is not None:
+        raise SegmentationError("INVALID_INPUT", "Response schema requires an explicit local text service")
     existing = [
         call for call in state["calls"]
         if call["window_index"] == window_index and call["attempt"] == attempt
@@ -776,6 +779,9 @@ def _request(
         _save(directory / "state.json", state)
     openai = urlsplit(endpoint).path.endswith("/chat/completions")
     request = _provider_request_body(endpoint, model, messages)
+    if local_response_schema is not None:
+        request["response_format"] = {"type": "json_schema", "json_schema": {
+            "name": "livecut_rough_cut", "strict": True, "schema": local_response_schema}}
     try:
         if key is None:
             # Build directly so client defaults (including auth and cookies) cannot supply credentials.

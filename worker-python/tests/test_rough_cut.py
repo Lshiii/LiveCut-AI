@@ -167,6 +167,39 @@ def test_local_rough_cut_keeps_long_source_checks_and_replays_legacy_prompt(tmp_
     with pytest.raises(SegmentationError, match="different inputs"):
         call(old_path, [], local_prompt_profile="compact-v1")
 
+    focused_path = tmp_path / "focused"
+    focused, focused_calls = call(focused_path, [demand(), proposal()], local_prompt_profile="focused-v3")
+    assert focused == old and focused_calls[0] == legacy_calls[0]
+    assert focused_calls[1]["messages"] == legacy_calls[1]["messages"]
+    response_format = focused_calls[1]["response_format"]
+    assert response_format["type"] == "json_schema" and response_format["json_schema"]["strict"] is True
+    schema = response_format["json_schema"]["schema"]
+    assert schema["required"] == ["outputs"]
+    rows = schema["properties"]["outputs"]
+    assert rows["minItems"] == rows["maxItems"] == 2
+    assert rows["items"]["properties"]["excluded"]["maxItems"] == 0
+    assert "evidence_utterance_ids" in rows["items"]["required"]
+    assert schema["properties"]["shorter_outputs"]["items"]["properties"]["parts"]["maxItems"] == 1
+    focused_phase = json.loads((focused_path / "intent" / "phase-1-input.json").read_text(encoding="utf-8"))
+    assert focused_phase["response_schema"] == schema
+    assert call(focused_path, []) == (focused, [])
+
+    bad_evidence = proposal()
+    bad_evidence["outputs"][0]["evidence_utterance_ids"] = ["u99"]
+    repaired, repair_calls = call(tmp_path / "focused-repair", [demand(), bad_evidence, proposal()],
+                                  local_prompt_profile="focused-v3")
+    assert repaired == focused
+    assert repair_calls[2]["response_format"] == response_format
+    assert json.loads(repair_calls[2]["messages"][-1]["content"])["validation_rule"] == "EVIDENCE_REFERENCE"
+
+    explicit_demand = demand()
+    explicit_demand["constraints"]["exclude"] = ["促销口播"]
+    for profile in ("legacy", "focused-v3"):
+        result, calls = call(tmp_path / f"explicit-exclusion-{profile}", [explicit_demand, proposal()],
+                             local_prompt_profile=profile, instruction=INSTRUCTION + "不要保留促销口播。")
+        assert calls[1]["response_format"] == {"type": "json_object"}
+        assert result["constraints"]["exclude"] == ["促销口播"]
+
 
 def test_overlength_first_cut_is_repaired_before_publication(tmp_path):
     brief = "交代仓库发货，再说明玉米油到手价，不超过45秒。"

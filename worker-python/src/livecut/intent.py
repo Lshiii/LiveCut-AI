@@ -361,6 +361,30 @@ def _part_ids(part: dict, order: dict[str, int], items: list[dict], *, timed: bo
     return [u["utterance_id"] for u in items[a:b + 1]]
 
 
+def _local_rough_response_schema(goals: list[dict], *, capped: bool) -> dict:
+    """Constrain generation shape, leaving source and duration checks to the usual plan parser."""
+    def object_schema(properties):
+        return {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}
+
+    string = {"type": "string"}
+    part = object_schema({"start_utterance_id": string, "end_utterance_id": string})
+    row = object_schema({
+        "goal_id": {"enum": [goal["goal_id"] for goal in goals]},
+        "title": {"type": "string", "minLength": 1, "maxLength": 120},
+        "status": {"enum": ["FOUND", "NOT_FOUND", "NEEDS_REVIEW"]},
+        "reason": {"type": "string", "minLength": 1, "maxLength": 1000},
+        "parts": {"type": "array", "items": part, "maxItems": 12},
+        "excluded": {"type": "array", "items": {"type": "object"}, "maxItems": 0},
+        "evidence_utterance_ids": {"type": "array", "items": string, "maxItems": 200},
+    })
+    rows = {"type": "array", "items": row, "minItems": len(goals), "maxItems": len(goals)}
+    schema = object_schema({"outputs": rows})
+    if capped:
+        alt = {**row, "properties": {**row["properties"], "parts": {**row["properties"]["parts"], "maxItems": 1}}}
+        schema["properties"]["shorter_outputs"] = {**rows, "items": alt}
+    return schema
+
+
 def _rows(value: object, goals: list[dict], items: list[dict], *, timed: bool,
           visible: dict[str, set[str]] | None = None, allow_enabled: bool = False,
           normalize_source_order: bool = False) -> list[dict]:
@@ -1226,7 +1250,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
         config["review"] = {"mode": REVIEW_MODE, "model": review_model, "endpoint": review_endpoint}
     legacy_fingerprint = hashlib.sha256(_json(config).encode()).hexdigest()
     local_rough = rough and not visual and endpoint.startswith("http://")
-    profiles = ("legacy", "compact-v1", "compact-v2")
+    profiles = ("legacy", "compact-v1", "compact-v2", "focused-v3")
     if local_prompt_profile is not None and (not local_rough or local_prompt_profile not in profiles):
         raise SegmentationError("INVALID_INPUT", "Invalid local rough-cut prompt profile")
     profile = local_prompt_profile or "legacy"
@@ -1254,16 +1278,19 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                 raise
             raise SegmentationError("INVALID_CHECKPOINT", "Clip checkpoint cannot be read") from exc
         _save(state_path, state)
-        compact = profile != "legacy"
+        compact = profile in ("compact-v1", "compact-v2")
         key = _text_api_key(api_key, endpoint)
         if key == "":
             raise SegmentationError("MISSING_API_KEY", "set LIVECUT_TEXT_API_KEY or pass api_key")
         active = client or _new_text_client(timeout_seconds, key)
         owned = client is None
         try:
-            def phase(number: int, system: str, payload: dict, parser):
+            def phase(number: int, system: str, payload: dict, parser, *, local_response_schema: dict | None = None):
                 messages = [{"role": "system", "content": system}, {"role": "user", "content": _json(payload)}]
-                _save(directory / f"phase-{number}-input.json", {"system": system, "payload": payload})
+                phase_input = {"system": system, "payload": payload}
+                if local_response_schema is not None:
+                    phase_input["response_schema"] = local_response_schema
+                _save(directory / f"phase-{number}-input.json", phase_input)
 
                 def accept(parsed):
                     _save(directory / f"phase-{number}-accepted.json", parsed)
@@ -1298,7 +1325,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                     try:
                         raw = _request(active, endpoint=endpoint, key=key, model=model, messages=messages,
                                        directory=directory, state=state, window_index=number, attempt=attempt,
-                                       max_calls=max_calls - int(review_model is not None or visual))
+                                       max_calls=max_calls - int(review_model is not None or visual),
+                                       local_response_schema=local_response_schema)
                     except (SegmentationError, ModelBudgetError, WorkerClientError, TextRecoveryError) as exc:
                         if attempt and fallback is not None and exc.code in {"BUDGET_EXHAUSTED", "MODEL_BUDGET_EXHAUSTED"}:
                             return recover(fallback[1], fallback[2])
@@ -1384,6 +1412,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                 return parsed
 
             demand = phase(0, goal_system, goal_payload, parse_rough_goals if rough else _goals)
+            plan_schema = (_local_rough_response_schema(demand["goals"], capped=explicit_cap is not None)
+                           if profile == "focused-v3" and not demand["constraints"]["exclude"] else None)
             if key is None and rough and not demand["constraints"]["exclude"]:
                 plan_system += ("\nconstraints.exclude 为空，意味着没有指定需明确记录的排除项。"
                                 "每个 outputs 和 shorter_outputs 条目均使用 \"excluded\":[]。"
@@ -1508,7 +1538,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                         evidence = visible_retrieval[gid]
                         evidence["time_windows"] = _rough_cut_time_windows(evidence["utterances"], order, goal, topic_by_id,
                                                                           share, explicit_cap)
-                outputs = phase(1, plan_system, payload, parse_plan)
+                outputs = phase(1, plan_system, payload, parse_plan, local_response_schema=plan_schema)
                 if requested_check is not None and visual_rows is not None:
                     candidate = requested_check[0]
                     fitted = next(row for row in visual_rows if row["goal_id"] == candidate["goal_id"])
