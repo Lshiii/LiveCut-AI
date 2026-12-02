@@ -1,4 +1,4 @@
-"""Compare explicit ASR reference labels against initial clip proposals offline."""
+"""Evaluate initial clip proposals against explicit ASR reference labels offline."""
 from __future__ import annotations
 
 import argparse
@@ -50,6 +50,12 @@ def _ids(value: object, known: set[str], *, required: bool = False) -> bool:
     )
 
 
+def _required_cue_sets(group: dict) -> list[list[str]]:
+    if "acceptable_utterance_ids" in group:
+        return [[uid] for uid in group["acceptable_utterance_ids"]]
+    return group["acceptable_utterance_sets"]
+
+
 def _validate_reference(reference: dict, rows: list[dict], *, fixture: bool) -> dict:
     _require(
         set(reference) == {"schema_version", "data_kind", "source", "instruction", "provenance", "goals"}
@@ -99,12 +105,22 @@ def _validate_reference(reference: dict, rows: list[dict], *, fixture: bool) -> 
         seen = set()
         for group in goal["required"]:
             _require(
-                isinstance(group, dict) and set(group) == {"id", "acceptable_utterance_ids"}
-                and _is_id(group["id"]) and group["id"] not in seen
-                and _ids(group["acceptable_utterance_ids"], known, required=True)
-                and not forbidden.intersection(group["acceptable_utterance_ids"]),
+                isinstance(group, dict) and set(group) in
+                ({"id", "acceptable_utterance_ids"}, {"id", "acceptable_utterance_sets"})
+                and _is_id(group["id"]) and group["id"] not in seen,
                 "INVALID_CLIP_EVALUATION_REQUIREMENT",
             )
+            if "acceptable_utterance_ids" in group:
+                _require(_ids(group["acceptable_utterance_ids"], known, required=True),
+                         "INVALID_CLIP_EVALUATION_REQUIREMENT")
+            else:
+                alternatives = group["acceptable_utterance_sets"]
+                _require(isinstance(alternatives, list) and 1 <= len(alternatives) <= 8
+                         and all(_ids(choice, known, required=True) for choice in alternatives)
+                         and len({frozenset(choice) for choice in alternatives}) == len(alternatives),
+                         "INVALID_CLIP_EVALUATION_REQUIREMENT")
+            _require(all(forbidden.isdisjoint(choice) for choice in _required_cue_sets(group)),
+                     "INVALID_CLIP_EVALUATION_REQUIREMENT")
             seen.add(group["id"])
     return source
 
@@ -172,11 +188,14 @@ def _proposal(snapshot, source, instruction, rows, *, reviewed):
 def _matches(labels, kept, evidence) -> dict | None:
     if labels is None:
         return None
-    requirements = [
-        {"id": group["id"], "retained": sorted(kept.intersection(group["acceptable_utterance_ids"])),
-         "cited": sorted(evidence.intersection(group["acceptable_utterance_ids"]))}
-        for group in labels["required"]
-    ]
+    requirements = []
+    for group in labels["required"]:
+        candidates = [set(choice) for choice in _required_cue_sets(group)]
+        requirements.append({
+            "id": group["id"],
+            "retained": sorted({uid for choice in candidates if choice <= kept for uid in choice}),
+            "cited": sorted({uid for choice in candidates if choice <= evidence for uid in choice}),
+        })
     excluded = labels["excluded_utterance_ids"]
     excluded_hits = [uid for uid in excluded if uid in kept]
     has_labels = bool(requirements or excluded)
@@ -232,8 +251,7 @@ def _summarize(snapshot, plan, annotations, rows) -> dict:
     }
 
 
-def compare_clip_reviews(reference, rows, transcript_hash, single, reviewed, *, fixture, video_hash=None):
-    """Validate and compare same-source plans without opening database or model connections."""
+def _validated_source(reference, rows, transcript_hash, *, fixture, video_hash):
     _require(isinstance(rows, list) and all(isinstance(row, dict) and _is_id(row.get("utterance_id"))
              for row in rows), "INVALID_CLIP_EVALUATION_TRANSCRIPT")
     source = _validate_reference(reference, rows, fixture=fixture)
@@ -243,9 +261,31 @@ def compare_clip_reviews(reference, rows, transcript_hash, single, reviewed, *, 
         "CLIP_EVALUATION_VIDEO_HASH_MISMATCH",
     )
     try:
-        rows = _inputs(rows, source["duration_ms"])
+        return source, _inputs(rows, source["duration_ms"])
     except SegmentationError:
         raise ClipEvaluationError("INVALID_CLIP_EVALUATION_TRANSCRIPT") from None
+
+
+def evaluate_clip_request(reference, rows, transcript_hash, snapshot, *, fixture, video_hash=None):
+    """Score an original single-model proposal without requiring a second planning run."""
+    source, rows = _validated_source(reference, rows, transcript_hash, fixture=fixture, video_hash=video_hash)
+    plan = _proposal(snapshot, source, reference["instruction"], rows, reviewed=False)
+    goals = reference["goals"]
+    _require(goals.keys() <= {goal["goal_id"] for goal in plan["goals"]}, "CLIP_EVALUATION_UNKNOWN_GOAL")
+    return {
+        "schema_version": "1.0", "data_kind": "clip_plan_evaluation",
+        "run_kind": "controlled_fixture" if fixture else "local_snapshot_evaluation",
+        "video_bytes_verified": video_hash is not None, "source": source,
+        "reference_provenance": reference["provenance"], "transcript_utterance_count": len(rows),
+        "planning_provenance": {key: plan["provenance"][key] for key in COMPARABLE_PROVENANCE},
+        "max_duration_ms": plan["constraints"].get("max_duration_ms"),
+        "single_model": _summarize(snapshot, plan, goals, rows),
+    }
+
+
+def compare_clip_reviews(reference, rows, transcript_hash, single, reviewed, *, fixture, video_hash=None):
+    """Validate and compare same-source plans without opening database or model connections."""
+    source, rows = _validated_source(reference, rows, transcript_hash, fixture=fixture, video_hash=video_hash)
     instruction = reference["instruction"]
     old_plan = _proposal(single, source, instruction, rows, reviewed=False)
     new_plan = _proposal(reviewed, source, instruction, rows, reviewed=True)
@@ -290,7 +330,7 @@ def main(argv=None) -> int:
     parser.add_argument("--reference", required=True, type=Path)
     parser.add_argument("--transcript", required=True, type=Path)
     parser.add_argument("--single", required=True, type=Path)
-    parser.add_argument("--reviewed", required=True, type=Path)
+    parser.add_argument("--reviewed", type=Path, help="Optional independently reviewed snapshot to compare")
     parser.add_argument("--video", type=Path)
     parser.add_argument("--fixture", action="store_true", help="Declare controlled snapshots or synthetic labels")
     parser.add_argument("--output", type=Path, help="New JSON file. Defaults to stdout.")
@@ -299,12 +339,16 @@ def main(argv=None) -> int:
         reference, reference_hash = _document(args.reference)
         rows, transcript_hash = _document(args.transcript, allow_list=True)
         single, single_hash = _document(args.single)
-        reviewed, reviewed_hash = _document(args.reviewed)
         video_hash = _video_hash(args.video) if args.video else None
-        report = compare_clip_reviews(reference, rows, transcript_hash, single, reviewed,
-                                      fixture=args.fixture, video_hash=video_hash)
-        report["input_file_sha256"] = {"reference": reference_hash, "transcript": transcript_hash,
-                                       "single": single_hash, "reviewed": reviewed_hash}
+        fingerprints = {"reference": reference_hash, "transcript": transcript_hash, "single": single_hash}
+        if args.reviewed is None:
+            report = evaluate_clip_request(reference, rows, transcript_hash, single,
+                                           fixture=args.fixture, video_hash=video_hash)
+        else:
+            reviewed, fingerprints["reviewed"] = _document(args.reviewed)
+            report = compare_clip_reviews(reference, rows, transcript_hash, single, reviewed,
+                                          fixture=args.fixture, video_hash=video_hash)
+        report["input_file_sha256"] = fingerprints
         rendered = json.dumps(report, indent=2, ensure_ascii=False) + "\n"
         if args.output:
             with args.output.open("x", encoding="utf-8", newline="\n") as out:

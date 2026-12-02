@@ -8,6 +8,7 @@ from livecut.clip_review_evaluation import (
     ClipEvaluationError,
     _plan_hash,
     compare_clip_reviews,
+    evaluate_clip_request,
     main,
 )
 
@@ -41,6 +42,47 @@ def test_status_gate_is_distinct_from_clip_content():
         "text_calls_reserved": 1, "needs_review": 1, "gaps_in_found": -1,
         "missing_required_groups": 0, "excluded_utterances_in_clip": 0,
     }
+
+
+def test_single_snapshot_reports_the_same_source_bound_gaps_as_the_comparison():
+    reference, rows, digest, single, reviewed = _fixtures()
+    report = evaluate_clip_request(reference, rows, digest, single, fixture=True)
+    paired = compare_clip_reviews(reference, rows, digest, single, reviewed, fixture=True)
+    assert report["data_kind"] == "clip_plan_evaluation"
+    assert report["single_model"] == paired["single_model"]
+    assert report["max_duration_ms"] is None
+    single["revision"] = 1
+    with pytest.raises(ClipEvaluationError, match="INVALID_CLIP_EVALUATION_SNAPSHOT"):
+        evaluate_clip_request(reference, rows, digest, single, fixture=True)
+
+
+def test_cli_scores_a_single_plan_without_a_reviewed_snapshot(capsys):
+    arguments = ["--reference", str(FIXTURES / "reference.json"),
+                 "--transcript", str(FIXTURES / "transcript.json"),
+                 "--single", str(FIXTURES / "single.json"), "--fixture"]
+    assert main(arguments) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert set(report["input_file_sha256"]) == {"reference", "transcript", "single"}
+    assert report["single_model"]["annotation_counts"]["missing_required_groups"] == 1
+
+
+def test_all_cues_in_any_source_alternative_are_required():
+    reference, rows, digest, single, _ = _fixtures()
+    group = {"id": "eligibility", "acceptable_utterance_sets": [["u0", "u2"], ["u1", "u2"]]}
+    reference["goals"]["price"]["required"] = [group]
+    report = evaluate_clip_request(reference, rows, digest, single, fixture=True)
+    assert report["single_model"]["goals"]["price"]["annotation_match"]["missing_required_group_ids"] == ["eligibility"]
+
+    part = single["plan"]["outputs"][0]["parts"][0]
+    part.update(start_utterance_id="u1", start_ms=3000, end_utterance_id="u2", end_ms=9000)
+    single["plan_hash"] = _plan_hash(single["plan"])
+    report = evaluate_clip_request(reference, rows, digest, single, fixture=True)
+    match = report["single_model"]["goals"]["price"]["annotation_match"]
+    assert match["requirements"] == [{"id": "eligibility", "retained": ["u1", "u2"], "cited": []}]
+
+    group["acceptable_utterance_sets"].append(["u2", "u1"])
+    with pytest.raises(ClipEvaluationError, match="INVALID_CLIP_EVALUATION_REQUIREMENT"):
+        evaluate_clip_request(reference, rows, digest, single, fixture=True)
 
 
 def test_unannotated_goals_and_empty_reference_are_not_perfect_scores():
