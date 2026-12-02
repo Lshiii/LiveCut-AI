@@ -1,14 +1,23 @@
-import type { VideoAsset } from './api.ts'
+import type { AnalysisJob, VideoAsset } from './api.ts'
 import { readUploadSubtitle } from './pairedUpload.ts'
+import { SRT_TRANSCRIPT_SOURCE } from './srtAnalysis.ts'
 
 const videoBytes = 251028
 const videoHash = '1ae04ea82aed61bbc344195ba2264869ef17c0113ffaeb6d393df08235e5282e'
 const subtitleBytes = 426
 const subtitleHash = '7fd43e6373d04fbe8aac586cc94e111c27cd1be4b11605fbcbdc8212bfbaa0c2'
 export const workbenchSampleSubtitleIdentity = Object.freeze({ sha256: subtitleHash, sizeBytes: subtitleBytes })
+export const workbenchSampleRoughCutBrief = 'Make one clip under 20 seconds explaining when a stale cache value is safe to reuse and what to do if its schema version changed. Keep the complete explanation.'
 
 export function isWorkbenchSampleVideo(video: Pick<VideoAsset, 'content_hash' | 'size_bytes'> | undefined): boolean {
   return video?.content_hash === videoHash && video.size_bytes === videoBytes
+}
+
+export function isWorkbenchSampleAnalysis(video: Pick<VideoAsset, 'id' | 'content_hash' | 'size_bytes'> | undefined,
+  job: Pick<AnalysisJob, 'video_id' | 'status' | 'config'> | null | undefined): boolean {
+  return !!video && isWorkbenchSampleVideo(video) && job?.video_id === video.id && job.status === 'REVIEW_READY'
+    && job.config?.analysis_mode === 'topics' && job.config.transcript_source === SRT_TRANSCRIPT_SOURCE
+    && job.config.subtitle_sha256 === subtitleHash
 }
 
 export function workbenchSampleSubtitle(text: string): File {

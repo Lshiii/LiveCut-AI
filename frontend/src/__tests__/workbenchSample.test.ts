@@ -4,8 +4,9 @@ import test, { type TestContext } from 'node:test'
 import { parse } from '@vue/compiler-sfc'
 import * as ts from 'typescript'
 import { computed, effectScope, nextTick, ref, watch } from 'vue'
-import { isWorkbenchSampleVideo, loadWorkbenchSample, workbenchSampleSubtitle, workbenchSampleSubtitleIdentity } from '../workbenchSample.ts'
-import { readAnalysisSrt } from '../srtAnalysis.ts'
+import { isWorkbenchSampleAnalysis, isWorkbenchSampleVideo, loadWorkbenchSample, workbenchSampleRoughCutBrief,
+  workbenchSampleSubtitle, workbenchSampleSubtitleIdentity } from '../workbenchSample.ts'
+import { readAnalysisSrt, SRT_TRANSCRIPT_SOURCE } from '../srtAnalysis.ts'
 
 const video = readFileSync(new URL('../../preview/public/sample/lesson.mp4', import.meta.url))
 const subtitle = readFileSync(new URL('../../preview/public/sample/lesson.srt', import.meta.url), 'utf8')
@@ -13,6 +14,39 @@ const sample = { id: '11111111-1111-4111-8111-111111111111', size_bytes: video.l
   content_hash: '1ae04ea82aed61bbc344195ba2264869ef17c0113ffaeb6d393df08235e5282e' }
 const url = new URL('http://127.0.0.1/assets/lesson-fixed.mp4')
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done }); return { promise, resolve } }
+
+const sampleAnalysis = () => ({ video_id: sample.id, status: 'REVIEW_READY', config: {
+  analysis_mode: 'topics', transcript_source: SRT_TRANSCRIPT_SOURCE, subtitle_sha256: workbenchSampleSubtitleIdentity.sha256,
+} })
+
+test('the explicit sample brief belongs only to the exact completed MP4 and companion subtitle analysis', () => {
+  assert.equal(isWorkbenchSampleAnalysis(sample, sampleAnalysis()), true)
+  const renamed = { ...sample, original_filename: '我的课堂样片.mp4' }
+  assert.equal(isWorkbenchSampleAnalysis(renamed, sampleAnalysis()), true, 'The filename is not source identity')
+  assert.equal(workbenchSampleRoughCutBrief,
+    'Make one clip under 20 seconds explaining when a stale cache value is safe to reuse and what to do if its schema version changed. Keep the complete explanation.')
+})
+
+test('an unknown or changed sample source, analysis, or subtitle never offers the preset', () => {
+  assert.equal(isWorkbenchSampleAnalysis(undefined, sampleAnalysis()), false)
+  assert.equal(isWorkbenchSampleAnalysis(sample, undefined), false)
+  assert.equal(isWorkbenchSampleAnalysis(sample, null), false)
+  for (const candidate of [{ ...sample, content_hash: 'a'.repeat(64) }, { ...sample, size_bytes: video.length - 1 },
+    { ...sample, id: '22222222-2222-4222-8222-222222222222' }]) {
+    assert.equal(isWorkbenchSampleAnalysis(candidate, sampleAnalysis()), false)
+  }
+  for (const status of ['QUEUED', 'RUNNING', 'FAILED', 'CANCELED', 'SUCCEEDED', 'REVIEW_READY ']) {
+    assert.equal(isWorkbenchSampleAnalysis(sample, { ...sampleAnalysis(), status }), false, status)
+  }
+  assert.equal(isWorkbenchSampleAnalysis(sample, { ...sampleAnalysis(), config: undefined }), false)
+  for (const [key, value] of [
+    ['analysis_mode', undefined], ['analysis_mode', 'products'], ['transcript_source', undefined],
+    ['transcript_source', 'asr'], ['subtitle_sha256', undefined], ['subtitle_sha256', 'b'.repeat(64)],
+  ] as const) {
+    const job = sampleAnalysis()
+    assert.equal(isWorkbenchSampleAnalysis(sample, { ...job, config: { ...job.config, [key]: value } }), false, key)
+  }
+})
 
 test('bundled bytes become the ordinary named MP4/SRT files only after bounded verification', async () => {
   let calls = 0

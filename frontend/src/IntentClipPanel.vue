@@ -35,13 +35,14 @@ import { validateTranscriptRange } from './transcriptRange'
 import { intentSaveRecovered } from './intentSaveRecovery'
 import { IntentRefreshScheduler, intentHistoryHasActiveWork, type IntentRefreshLease } from './intentRefreshScheduler'
 import { IntentHistoryError, IntentHistoryPager, cacheLegacyIntentDetails, mergeVerifiedIntentDetail, readIntentHistory, type IntentHistoryNavigation } from './intentHistory'
+import { workbenchSampleRoughCutBrief } from './workbenchSample'
 import { intentCanCancel, intentCanConfirm, intentCanExport, intentCanResume, intentDeliveryOrder, intentOutputValidation, intentPayload, intentResumeReceipt,
   INDEPENDENT_REVIEW, MIN_INDEPENDENT_REVIEW_CALLS, supportsIndependentReview,
   WHOLE_VIDEO_ROUGH_CUT, WHOLE_VIDEO_VISUAL_ROUGH_CUT, supportsWholeVideoRoughCut, supportsVisualRoughCut, roughCutMinCalls,
   IntentReadScope, IntentResponseError, newestIntentSnapshot, parseIntentSnapshot, refreshIntentEvidence,
   parseResumedIntentSnapshot, type IntentOutput, type IntentOutputPolicy, type IntentResumeReceipt, type IntentSnapshot, type IntentUtterance } from './intentClips'
 
-const props = withDefaults(defineProps<{ jobId: string; videoUrl: string; videoId?: string; videoHash?: string; videoName?: string; playheads?: Map<string, number>; active?: boolean; allowAiRequests?: boolean }>(), { allowAiRequests: true })
+const props = withDefaults(defineProps<{ jobId: string; videoUrl: string; videoId?: string; videoHash?: string; videoName?: string; playheads?: Map<string, number>; active?: boolean; allowAiRequests?: boolean; sampleRoughCut?: boolean }>(), { allowAiRequests: true })
 const emit = defineEmits<{ selectRange: [] }>()
 const aiRequestsAllowed = computed(() => props.allowAiRequests !== false)
 const instruction = ref(''), maxCalls = ref<number | string>(6)
@@ -274,15 +275,18 @@ const rangePickerApplyHandler = computed(() => {
 const names: Record<string, string> = { QUEUED: '等待执行', RUNNING: '正在查找', PLAN_READY: '候选已生成', FAILED: '执行失败', CANCELLED: '已取消',
   FOUND: '已找到证据', NOT_FOUND: '未找到', NEEDS_REVIEW: '需进一步核对', READY: '等待领取', BLOCKED: '等待前序',
   RETRY_WAIT: '等待重试', SUCCEEDED: '已完成', PARTIAL_FAILED: '部分失败', SKIPPED: '已跳过' }
-defineExpose({ dirty: computed(() => dirty.value || !!captionEditor.value?.dirty), pending: computed(() => pending.value || !!captionEditor.value?.pending), prefillInstruction, prefillAnswerClip, openComposer, openRoughCutComposer, openReview })
+defineExpose({ dirty: computed(() => dirty.value || !!captionEditor.value?.dirty), pending: computed(() => pending.value || !!captionEditor.value?.pending), prefillInstruction, prefillAnswerClip, openComposer, openRoughCutComposer, openSampleRoughCutComposer, openReview })
 function openComposer(): boolean { return openNewComposer(false) }
 function openRoughCutComposer(): boolean { return openNewComposer(true) }
+function openSampleRoughCutComposer(): boolean {
+  return props.sampleRoughCut === true && openNewComposer(true, workbenchSampleRoughCutBrief)
+}
 function openReview(): boolean {
   if (!snapshot.value || props.active === false) return false
   setView('review', false)
   return true
 }
-function openNewComposer(roughCut: boolean): boolean {
+function openNewComposer(roughCut: boolean, presetInstruction = ''): boolean {
   if (!aiRequestsAllowed.value) return false
   if (stopped || props.active === false || !canChangeRequest()) return false
   if (instruction.value.length || maxCalls.value !== 6) {
@@ -295,12 +299,22 @@ function openNewComposer(roughCut: boolean): boolean {
   }
   wholeVideoRoughCut.value = roughCut
   visualRoughCut.value = false
+  instruction.value = presetInstruction
   error.value = ''
-  notice.value = roughCut ? '已选择整片粗剪。填写要求后点击“生成粗剪方案”；需要核对颜色或画面动作时可选 Agent 按需看图。'
+  notice.value = presetInstruction ? '已填入样片要求。可以修改，核对后点击“生成粗剪方案”。'
+    : roughCut ? '已选择整片粗剪。填写要求后点击“生成粗剪方案”；需要核对颜色或画面动作时可选 Agent 按需看图。'
     : '已选择按需求找片段。填写要求后点击“查找片段”。'
   closeHistory(false)
   setView('compose')
-  void nextTick(() => { if (mediaActive('compose')) instructionInput.value?.focus() })
+  void nextTick(() => {
+    const input = instructionInput.value
+    if (!input || !mediaActive('compose')) return
+    input.focus()
+    if (presetInstruction && instruction.value === presetInstruction) {
+      input.setSelectionRange(0, 0)
+      input.scrollTop = 0
+    }
+  })
   return true
 }
 function prefillInstruction(value: string): boolean {
@@ -1346,6 +1360,8 @@ onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose()
                   : '例如：把向量召回和重排的讲解剪成一条视频，保留两者的区别，跳过开场。'"
               @keydown="submitShortcut"></textarea>
             <div class="intent-compose-tools">
+              <button v-if="sampleRoughCut && !instruction.length && !inputAnswerBinding && !pendingCreate" type="button" class="secondary"
+                :disabled="pending || manualReviewProtected" @click="openSampleRoughCutComposer">用样片要求试跑</button>
               <div v-if="!instruction.length && !inputAnswerBinding && !pendingCreate && !wholeVideoRoughCut" class="intent-templates">
                 <span>从模板开始</span><button class="secondary" :disabled="pending || manualReviewProtected" @click="useInstructionTemplate(true)">拼成一条</button>
                 <button class="secondary" :disabled="pending || manualReviewProtected" @click="useInstructionTemplate(false)">分别成片</button>

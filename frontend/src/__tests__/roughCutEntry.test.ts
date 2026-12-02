@@ -8,6 +8,7 @@ import * as receipts from '../intentCreate.ts'
 import { answerClipBinding } from '../answerClip.ts'
 import { canPrefillClipInstruction } from '../videoAgent.ts'
 import { intentPayload } from '../intentClips.ts'
+import { workbenchSampleRoughCutBrief } from '../workbenchSample.ts'
 import { allHostNodes, compileHostComponent, flushHost, hostNode, hostRenderer, hostText } from './support/vueHost.ts'
 
 const source = readFileSync(new URL('../IntentClipPanel.vue', import.meta.url), 'utf8')
@@ -20,7 +21,7 @@ const declarations = names.map(name => {
   assert.ok(declaration, name)
   return `const ${declaration.getText(ast)};`
 }).join('\n')
-const methods = ['canChangeRequest', 'readCreateReceipt', 'openComposer', 'openRoughCutComposer', 'openReview', 'openNewComposer',
+const methods = ['canChangeRequest', 'readCreateReceipt', 'openComposer', 'openRoughCutComposer', 'openSampleRoughCutComposer', 'openReview', 'openNewComposer',
   'prefillInstruction', 'prefillAnswerClip', 'bindingMatchesCurrent'].map(name => {
   const fn = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name)
   assert.ok(fn, name)
@@ -29,8 +30,11 @@ const methods = ['canChangeRequest', 'readCreateReceipt', 'openComposer', 'openR
 
 /** Execute the production entry methods and computed guards, without mounting unrelated export editors. */
 function fixture() {
+  const operations: string[] = []
+  const forbidden = (kind: string) => (..._args: unknown[]) => { operations.push(kind); assert.fail('Prefill must not dispatch any API request') }
   const context: Record<string, any> = {
-    computed, nextTick, intentPayload, ...receipts, canPrefillClipInstruction, answerClipBinding,
+    computed, nextTick, intentPayload, ...receipts, canPrefillClipInstruction, answerClipBinding, workbenchSampleRoughCutBrief,
+    post: forbidden('POST'), api: forbidden('API'), fetch: forbidden('FETCH'),
     props: { active: true, jobId: '11111111-1111-4111-8111-111111111111', videoId: '33333333-3333-4333-8333-333333333333', videoHash: 'a'.repeat(64) }, stopped: false,
     instruction: ref(''), maxCalls: ref(6), wholeVideoRoughCut: ref(false), visualRoughCut: ref(false), visualRange: ref(null), independentReview: ref(false),
     answerSelection: ref(null), pendingCreate: ref(null), action: ref(''), manualReviewEditor: ref(null), captionEditor: ref(null),
@@ -39,16 +43,16 @@ function fixture() {
     localStorage: { getItem: () => stored },
     intentView: ref('review'), focusVersion: 0, closeRangePicker: () => {},
     setView: (value: string) => { view = value; context.intentView.value = value }, closeHistory: () => {}, mediaActive: () => context.props.active,
-    instructionInput: ref({ focus: () => { focusCalls++ } }),
+    instructionInput: ref({ focus: () => { focusCalls++ }, setSelectionRange: () => {}, scrollTop: 0 }),
   }
   let stored: string | null = null, view = 'review', focusCalls = 0
   context.submittedInstruction = computed(() => ({ instruction: context.instruction.value, issue: null }))
-  const code = ts.transpileModule(`${declarations}\n${methods}\nreturn { openComposer, openRoughCutComposer, openReview, prefillInstruction, prefillAnswerClip, dirty, hasUnsubmittedInput };`,
+  const code = ts.transpileModule(`${declarations}\n${methods}\nreturn { openComposer, openRoughCutComposer, openSampleRoughCutComposer, openReview, prefillInstruction, prefillAnswerClip, dirty, hasUnsubmittedInput };`,
     { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
   const entry = new Function(...Object.keys(context), code)(...Object.values(context))
   const content = () => JSON.stringify(Object.fromEntries(['instruction', 'maxCalls', 'wholeVideoRoughCut', 'visualRoughCut', 'visualRange', 'independentReview',
     'answerSelection', 'pendingCreate', 'snapshot', 'outputs', 'baseline', 'draftRevision'].map(key => [key, context[key].value])))
-  return { ...entry, context, content, view: () => view, focusCalls: () => focusCalls,
+  return { ...entry, context, content, operations, view: () => view, focusCalls: () => focusCalls,
     setStored: (value: string) => { stored = value }, stored: () => stored }
 }
 
@@ -86,6 +90,61 @@ test('a blank explicit rough-cut entry only presets policy and focus; ordinary e
   assert.equal(ui.openComposer(), true)
   assert.equal(ui.context.wholeVideoRoughCut.value, false)
   assert.equal(ui.context.visualRoughCut.value, false)
+})
+
+test('only an eligible analysis offers the explicit sample action, leaving normal routes unchanged', async t => {
+  const component = compileHostComponent(new URL('../EditStartPanel.vue', import.meta.url), {})
+  const root = hostNode('root'), emitted: string[] = []
+  const render = (sampleRoughCut: boolean, disabled = false) => hostRenderer.render(h(component, {
+    disabled, sampleRoughCut, onSampleRoughCut: () => emitted.push('sample'),
+  }), root)
+  const button = () => allHostNodes(root).find(node => node.type === 'button' && hostText(node) === '用样片要求试跑')
+  t.after(() => hostRenderer.render(null, root))
+  render(false); assert.equal(button(), undefined)
+  render(true); await flushHost()
+  assert.ok(button()); assert.equal(button()!.props.disabled, false)
+  button()!.props.onClick(); assert.deepEqual(emitted, ['sample'])
+  assert.equal(allHostNodes(root).filter(node => node.type === 'button' && node.props.class?.includes('edit-path')).length, 3)
+  render(true, true); await flushHost(); assert.equal(button()!.props.disabled, true)
+  render(false); await flushHost(); assert.equal(button(), undefined)
+})
+
+test('an explicit sample entry fills the exact ordinary text rough-cut draft without dispatch or budget changes', async () => {
+  const ui = fixture()
+  ui.context.props.sampleRoughCut = true
+  ui.context.snapshot.value = { revision: 2, plan: { outputs: [] } }
+  const saved = JSON.stringify(ui.context.snapshot.value), baseline = ui.context.baseline.value
+  assert.equal(ui.openSampleRoughCutComposer(), true)
+  await nextTick()
+  assert.equal(ui.context.instruction.value, workbenchSampleRoughCutBrief)
+  assert.equal(ui.context.wholeVideoRoughCut.value, true)
+  assert.equal(ui.context.visualRoughCut.value, false)
+  assert.equal(ui.context.maxCalls.value, 6)
+  assert.equal(ui.context.independentReview.value, false)
+  assert.equal(ui.context.answerSelection.value, null)
+  assert.equal(ui.context.pendingCreate.value, null)
+  assert.equal(JSON.stringify(ui.context.snapshot.value), saved)
+  assert.equal(ui.context.baseline.value, baseline)
+  assert.equal(ui.view(), 'compose'); assert.equal(ui.focusCalls(), 1)
+  assert.equal(ui.dirty.value, true, 'The prefilled requirement now needs explicit submission or discard')
+  assert.deepEqual(ui.operations, [])
+  const pendingDraft = ui.content()
+  assert.equal(ui.openSampleRoughCutComposer(), false, 'A duplicate preset click cannot replace its unsent draft')
+  assert.equal(ui.content(), pendingDraft)
+})
+
+test('sample prefill fails closed when its source prop disappears or the editor is inactive', () => {
+  for (const state of ['absent', 'revoked', 'inactive', 'demo'] as const) {
+    const ui = fixture()
+    if (state !== 'absent') ui.context.props.sampleRoughCut = true
+    if (state === 'revoked') ui.context.props.sampleRoughCut = false
+    if (state === 'inactive') ui.context.props.active = false
+    if (state === 'demo') ui.context.props.allowAiRequests = false
+    const before = ui.content()
+    assert.equal(ui.openSampleRoughCutComposer(), false, state)
+    assert.equal(ui.content(), before, state)
+    assert.deepEqual(ui.operations, [])
+  }
 })
 
 test('demo restriction blocks composer and agent handoff while preserving review access', () => {
@@ -144,28 +203,34 @@ const protectedStates: Record<string, (context: Record<string, any>) => void> = 
   'range selection': c => { c.rangePickerTarget.value = {} },
 }
 for (const [name, prepare] of Object.entries(protectedStates)) {
-  test(`both explicit entry modes preserve ${name} and explain why`, () => {
-    for (const method of ['openComposer', 'openRoughCutComposer']) {
+  test(`all explicit entry modes preserve ${name} and explain why`, () => {
+    for (const method of ['openComposer', 'openRoughCutComposer', 'openSampleRoughCutComposer']) {
       const ui = fixture(); prepare(ui.context)
+      ui.context.props.sampleRoughCut = true
       const before = ui.content()
       assert.equal(ui[method](), false)
       assert.equal(ui.content(), before)
       assert.equal(ui.view(), 'review')
       assert.ok(ui.context.error.value, 'Protection is visible instead of silently ignoring the click')
+      assert.deepEqual(ui.operations, [])
     }
   })
 }
 
 test('a cross-tab unknown receipt is not replaced by a new policy or request identity', () => {
-  const ui = fixture()
-  const receipt = JSON.stringify({ key: '22222222-2222-4222-8222-222222222222',
-    input: JSON.stringify({ instruction: '原页面的要求', max_text_calls: 6 }) })
-  ui.setStored(receipt)
-  assert.equal(ui.openRoughCutComposer(), false)
-  assert.equal(ui.context.wholeVideoRoughCut.value, false)
-  assert.equal(ui.context.pendingCreate.value, null, 'A different page receipt must not replace this page input')
-  assert.equal(ui.stored(), receipt)
-  assert.match(ui.context.error.value, /原提交.*核对/)
+  for (const method of ['openRoughCutComposer', 'openSampleRoughCutComposer']) {
+    const ui = fixture()
+    ui.context.props.sampleRoughCut = true
+    const receipt = JSON.stringify({ key: '22222222-2222-4222-8222-222222222222',
+      input: JSON.stringify({ instruction: '原页面的要求', max_text_calls: 6 }) })
+    ui.setStored(receipt)
+    assert.equal(ui[method](), false)
+    assert.equal(ui.context.wholeVideoRoughCut.value, false)
+    assert.equal(ui.context.pendingCreate.value, null, 'A different page receipt must not replace this page input')
+    assert.equal(ui.stored(), receipt)
+    assert.match(ui.context.error.value, /原提交.*核对/)
+    assert.deepEqual(ui.operations, [])
+  }
 })
 
 test('a saved clean plan remains intact and inactive stale entry performs no operation', () => {
@@ -216,4 +281,44 @@ test('Workbench routes distinct lazy entries through its existing source and nav
   assert.match(workbench, /@rough-cut="setTab\('clips', 'rough-cut'\)"/)
   assert.match(workbench, /@describe="setTab\('clips', 'compose'\)"/)
   assert.match(workbench, /if \(!current\(\) \|\| entry.request !== requestedTab\) return\s+if \(entry.mode === 'rough-cut'\) intentEditor.value\?\.openRoughCutComposer\(\)/)
+})
+
+test('a delayed sample entry revalidates source, navigation and visibility before any prefill or request', async () => {
+  const script = parse(readFileSync(new URL('../Workbench.vue', import.meta.url), 'utf8')).descriptor.scriptSetup!.content
+  const ast = ts.createSourceFile('Workbench.ts', script, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TS)
+  const method = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'openVisibleEditor')
+  assert.ok(method)
+  const code = ts.transpileModule(`${method.getText(ast)}
+    return { run: openVisibleEditor, changeSelection() { selectionVersion++ }, newerRequest() { requestedTab++ }, stop() { stopped = true } };`,
+    { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+  function deferred() { let resolve!: (value: boolean) => void; const promise = new Promise<boolean>(done => { resolve = done }); return { promise, resolve } }
+  for (const phase of ['load', 'mount'] as const) {
+    for (const change of ['none', 'job', 'selection', 'request', 'tab', 'eligibility', 'hidden', 'stopped', 'load-failed'] as const) {
+      const loaded = deferred(), mounted = deferred(), operations: string[] = []
+      const context: Record<string, any> = {
+        activeEditor: ref('clips'), selectedJob: ref({ id: 'job-1' }), selectionVersion: 1, stopped: false,
+        openedEditors: ref({}), editorEntry: { id: 'job-1', request: 4, selection: 1, mode: 'sample-rough-cut' }, requestedTab: 4,
+        loadEditor: () => loaded.promise, nextTick: () => mounted.promise,
+        sampleRoughCutAvailable: ref(true), document: { hidden: false },
+        intentEditor: ref({ openSampleRoughCutComposer: () => operations.push('prefill') }),
+        post: () => assert.fail('No POST on prefill'), api: () => assert.fail('No API call on prefill'),
+        fetch: () => assert.fail('No fetch on prefill'),
+      }
+      const action = new Function(...Object.keys(context), code)(...Object.values(context))
+      const pending = action.run()
+      if (phase === 'mount') { loaded.resolve(true); await Promise.resolve() }
+      if (change === 'job') context.selectedJob.value = { id: 'job-2' }
+      else if (change === 'selection') action.changeSelection()
+      else if (change === 'request') action.newerRequest()
+      else if (change === 'tab') context.activeEditor.value = 'task'
+      else if (change === 'eligibility') context.sampleRoughCutAvailable.value = false
+      else if (change === 'hidden') context.document.hidden = true
+      else if (change === 'stopped') action.stop()
+      if (phase === 'load') loaded.resolve(change !== 'load-failed')
+      mounted.resolve(true)
+      await pending
+      // Once loading already succeeded, a later synthetic load failure is irrelevant.
+      assert.deepEqual(operations, change === 'none' || phase === 'mount' && change === 'load-failed' ? ['prefill'] : [], `${phase}: ${change}`)
+    }
+  }
 })

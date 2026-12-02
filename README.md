@@ -296,12 +296,12 @@ uv run --frozen --no-sync python -m livecut check-text
 用在线试剪的 25 秒无声合成样片生成一份新方案。先启动完整工作台并配置文本模型。素材库为空时可点「导入样片与字幕」，上传样片并选用配套 SRT。也可下载两份文件后一起选中或拖入工作台。 [启动工作台](#用-docker-处理自己的视频) · [配置及检查文本模型](#test-text-model) · [下载样片 MP4](https://lshiii.github.io/LiveCut-AI/sample/lesson.mp4) · [下载配套 SRT](https://lshiii.github.io/LiveCut-AI/sample/lesson.srt)
 
 1. 若刷新后字幕尚未选用，重新选中已导入的样片，点击「使用样片字幕」。在「已有字幕」下核对文件名后，点击「创建分析任务」并等待解析完成。配套 SRT 直接用于分析，语音转写调用额度为 0。
-2. 选择「生成一条粗剪」，粘贴下面的要求，查看「模型请求上限」后点「生成粗剪方案」。
+2. 样片与配套字幕分析完成后，在「开始剪辑」点「用样片要求试跑」，打开已填好要求的整片粗剪表单。可修改要求，也可选择「生成一条粗剪」并手动粘贴下方文字。核对模型请求上限后，点击「生成粗剪方案」。
 3. 在「核对方案」检查两条原句都被保留。**00:13.500–00:18.500** 说明结构版本一致时才能复用旧值，**00:18.500–00:25.000** 说明版本变化时应先取新值。核对后保存、确认并生成 MP4。
 
 > Make one clip under 20 seconds explaining when a stale cache value is safe to reuse and what to do if its schema version changed. Keep the complete explanation.
 
-用 DeepSeek Flash 在浏览器走完上述流程，两次粗剪文本请求生成了保留两句的方案。确认后下载的 MP4 时长为 **11.500 秒**。选段和耗时会随模型和运行环境变化。 [浏览器实测](docs/37-按需求检索与剪辑方案.md#first-cut-duration-run) · [本地 Qwen3-4B 实测](docs/38-文本请求自动恢复.md)
+此前用同一份样片和配套字幕在浏览器实测，DeepSeek Flash 用两次粗剪文本请求生成了保留两句的方案。确认后下载的 MP4 时长为 **11.500 秒**。选段和耗时会随模型和运行环境变化。 [浏览器实测](docs/37-按需求检索与剪辑方案.md#first-cut-duration-run) · [本地 Qwen3-4B 实测](docs/38-文本请求自动恢复.md)
 
 ### Windows 桌面快捷方式
 

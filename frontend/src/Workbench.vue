@@ -21,7 +21,7 @@ import { continuationForVideo, workbenchTasks, type TaskListScope } from './work
 import { parseSrtAnalysisReceipt, readAnalysisSrt, srtAnalysisResponseMatches, srtAnalysisStorageKey, SRT_TRANSCRIPT_SOURCE,
   supportsSrtAnalysis, type AnalysisSrt, type SrtAnalysisReceipt } from './srtAnalysis'
 import { parseImportedSubtitle, readImportedSubtitle, type ImportedSubtitle } from './importedSubtitle'
-import { isWorkbenchSampleVideo, loadWorkbenchSample, workbenchSampleSubtitle, workbenchSampleSubtitleIdentity } from './workbenchSample'
+import { isWorkbenchSampleAnalysis, isWorkbenchSampleVideo, loadWorkbenchSample, workbenchSampleSubtitle, workbenchSampleSubtitleIdentity } from './workbenchSample'
 import sampleSubtitleText from '../preview/public/sample/lesson.srt?raw'
 import './style.css'
 import './workbench.css'
@@ -82,11 +82,11 @@ let sampleRead: AbortController | null = null
 const dragOver = ref(false)
 const sourceImportPanel = ref<{ open: () => void } | null>(null)
 const reviewEditor = ref<{ dirty: boolean; pending: boolean } | null>(null)
-const intentEditor = ref<{ dirty: boolean; pending: boolean; openComposer(): boolean; openRoughCutComposer(): boolean; openReview(): boolean; prefillInstruction(value: string): boolean; prefillAnswerClip(value: AnswerClipSelection): boolean } | null>(null)
+const intentEditor = ref<{ dirty: boolean; pending: boolean; openComposer(): boolean; openRoughCutComposer(): boolean; openSampleRoughCutComposer(): boolean; openReview(): boolean; prefillInstruction(value: string): boolean; prefillAnswerClip(value: AnswerClipSelection): boolean } | null>(null)
 const agentEditor = ref<{ dirty: boolean; pending: boolean } | null>(null)
 const transcriptEditor = ref<{ dirty: boolean; pending: boolean; openRangeSelection(): void } | null>(null)
 type WorkbenchTab = 'agent' | 'transcript' | 'topics' | 'clips' | 'task'
-type EditorEntry = 'compose' | 'rough-cut' | 'range' | 'review'
+type EditorEntry = 'compose' | 'rough-cut' | 'sample-rough-cut' | 'range' | 'review'
 const activeTab = ref<WorkbenchTab>('task'), mobileTasksOpen = ref(false)
 // Keep the library and ingest controls available before any editing code loads.
 const editorLoaders = {
@@ -216,13 +216,14 @@ const topicResultsAvailable = computed(() => resultsAvailable.value && topicMode
 const toolSource = computed(() => selectedJob.value ?? continuation.value)
 const toolsAvailable = computed(() => !!currentVideo.value && toolSource.value?.status === 'REVIEW_READY')
 const topicToolsAvailable = computed(() => toolsAvailable.value && toolSource.value?.config?.analysis_mode === 'topics')
+const sampleRoughCutAvailable = computed(() => fullWorkbench.value && isWorkbenchSampleAnalysis(currentVideo.value, toolSource.value))
 const activeEditor = computed<EditorPane | null>(() => {
   if (!resultsAvailable.value || activeTab.value === 'task') return null
   if (activeTab.value === 'topics') return topicMode.value ? 'topics' : 'products'
   return topicMode.value ? activeTab.value : null
 })
 let requestedTab = 0, openingTool = false
-let editorEntry: { id: string; request: number; mode: EditorEntry } | null = null
+let editorEntry: { id: string; request: number; selection: number; mode: EditorEntry } | null = null
 watch(() => selectedJob.value?.id, (id, previous) => {
   if (id === previous) return
   openedEditors.value = {}
@@ -248,18 +249,20 @@ function editorOpened(pane: EditorPane) {
   return resultsAvailable.value && openedEditors.value[pane] === selectedJob.value?.id
 }
 async function openVisibleEditor() {
-  const pane = activeEditor.value, id = selectedJob.value?.id
+  const pane = activeEditor.value, id = selectedJob.value?.id, selection = selectionVersion
   if (!pane || !id) return
-  const current = () => !stopped && activeEditor.value === pane && selectedJob.value?.id === id
+  const current = () => !stopped && activeEditor.value === pane && selectedJob.value?.id === id && selectionVersion === selection
   if (!await loadEditor(pane) || !current()) return
   openedEditors.value[pane] = id
   const entry = editorEntry
-  if (!entry || entry.id !== id || entry.request !== requestedTab) return
+  if (!entry || entry.id !== id || entry.request !== requestedTab || entry.selection !== selection) return
   editorEntry = null
   await nextTick()
   if (!current() || entry.request !== requestedTab) return
   if (entry.mode === 'rough-cut') intentEditor.value?.openRoughCutComposer()
-  else if (entry.mode === 'compose') intentEditor.value?.openComposer()
+  else if (entry.mode === 'sample-rough-cut') {
+    if (sampleRoughCutAvailable.value && !document.hidden) intentEditor.value?.openSampleRoughCutComposer()
+  } else if (entry.mode === 'compose') intentEditor.value?.openComposer()
   else if (entry.mode === 'review') intentEditor.value?.openReview()
   else transcriptEditor.value?.openRangeSelection()
 }
@@ -269,6 +272,7 @@ function reloadWorkbench() {
 }
 async function setTab(tab: WorkbenchTab, entry?: EditorEntry) {
   if (!fullWorkbench.value && (tab === 'agent' || entry === 'compose' || entry === 'rough-cut')) return
+  if (entry === 'sample-rough-cut' && !sampleRoughCutAvailable.value) return
   const request = ++requestedTab
   editorEntry = null
   if (tab === 'task' && openingTool) { selectionVersion++; openingTool = false }
@@ -285,7 +289,7 @@ async function setTab(tab: WorkbenchTab, entry?: EditorEntry) {
   openingTool = false
   if ((tab === 'agent' || tab === 'transcript' || tab === 'clips') && !topicResultsAvailable.value) return
   if (tab === 'topics' && !resultsAvailable.value) return
-  if (entry && selectedJob.value) editorEntry = { id: selectedJob.value.id, request, mode: entry }
+  if (entry && selectedJob.value) editorEntry = { id: selectedJob.value.id, request, selection: selectionVersion, mode: entry }
   activeTab.value = tab
   if (entry) await openVisibleEditor()
 }
@@ -993,11 +997,11 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelSampleRe
           <component :is="editorComponents.products" v-else-if="selectedJob && currentVideo && !topicMode && editorOpened('products')" :key="`products-${selectedJob.id}`" ref="reviewEditor" :active="activeTab === 'topics'" :job-id="selectedJob.id" :video-url="currentVideo.content_url" />
         </div>
         <div id="workbench-pane-clips" v-show="activeTab === 'clips'" class="workbench-pane intent-workspace-pane" role="tabpanel" aria-labelledby="workbench-tab-clips">
-          <component :is="editorComponents.clips" v-if="selectedJob && currentVideo && topicMode && editorOpened('clips')" :key="`intent-${selectedJob.id}`" ref="intentEditor" :video-name="currentVideo.original_filename" :playheads="sourcePlayheads" @select-range="setTab('transcript', 'range')" :active="activeTab === 'clips'" :job-id="selectedJob.id" :video-url="currentVideo.content_url" :video-id="currentVideo.id" :video-hash="currentVideo.content_hash" :allow-ai-requests="fullWorkbench" />
+          <component :is="editorComponents.clips" v-if="selectedJob && currentVideo && topicMode && editorOpened('clips')" :key="`intent-${selectedJob.id}`" ref="intentEditor" :video-name="currentVideo.original_filename" :playheads="sourcePlayheads" @select-range="setTab('transcript', 'range')" :active="activeTab === 'clips'" :job-id="selectedJob.id" :video-url="currentVideo.content_url" :video-id="currentVideo.id" :video-hash="currentVideo.content_hash" :allow-ai-requests="fullWorkbench" :sample-rough-cut="sampleRoughCutAvailable" />
         </div>
         <div id="workbench-pane-task" v-show="activeTab === 'task'" class="workbench-pane task-pane" role="tabpanel" aria-labelledby="workbench-tab-task"><SourceStudio v-if="currentVideo || selectedJob || videos.length" :video="currentVideo" :active="activeTab === 'task'" :setup-first="!selectedJob" :playheads="sourcePlayheads" @cover="rememberCover">
           <template v-if="fullWorkbench && topicToolsAvailable && !newRunSettings" #start>
-            <EditStartPanel :disabled="!!pending" @rough-cut="setTab('clips', 'rough-cut')" @describe="setTab('clips', 'compose')" @range="setTab('transcript', 'range')" @resume="setTab('clips')" />
+            <EditStartPanel :disabled="!!pending" :sample-rough-cut="sampleRoughCutAvailable" @sample-rough-cut="setTab('clips', 'sample-rough-cut')" @rough-cut="setTab('clips', 'rough-cut')" @describe="setTab('clips', 'compose')" @range="setTab('transcript', 'range')" @resume="setTab('clips')" />
           </template>
           <section class="panel setup-panel">
             <div v-if="selectedJob || videos.length" class="panel-heading"><h2>{{ selectedJob ? '任务详情' : '素材属性' }}</h2><span v-if="selectedJob" class="subtle-number">{{ streamLabels[streamMode] }} · #{{ selectedJob.id.slice(0, 8) }}</span></div>
