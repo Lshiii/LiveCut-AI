@@ -4,7 +4,6 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import os
 import re
 import unicodedata
 from bisect import bisect_right
@@ -34,12 +33,12 @@ from .intent_visual_windows import (
 from .model_budget import ModelBudgetError
 from .montage_candidates import component_candidates
 from .segmentation import (
-    DEFAULT_BASE_URL,
     SegmentationError,
+    _configured_text_endpoint,
     _discovery_directory_lock,
-    _endpoint,
     _inputs,
     _json,
+    _new_text_client,
     _request,
     _response_choices,
     _save,
@@ -1139,7 +1138,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
             or any(not _ID.fullmatch(u[field]) for u in items for field in ("utterance_id", "source_chunk_id"))):
         raise SegmentationError("INVALID_INPUT", "Invalid clip instruction, source identity or request bounds")
     instruction = instruction.strip()
-    endpoint = _endpoint(base_url or os.environ.get("LIVECUT_TEXT_BASE_URL") or DEFAULT_BASE_URL)
+    endpoint = _configured_text_endpoint(base_url)
     if output_policy not in (None, "single_montage_v1", ROUGH_CUT_POLICY, VISUAL_ROUGH_CUT_POLICY):
         raise SegmentationError("INVALID_INPUT", "Unsupported clip output policy")
     visual = output_policy == VISUAL_ROUGH_CUT_POLICY
@@ -1207,9 +1206,9 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
             raise SegmentationError("INVALID_CHECKPOINT", "Clip checkpoint cannot be read") from exc
         _save(state_path, state)
         key = _text_api_key(api_key, endpoint)
-        if not key:
+        if key == "":
             raise SegmentationError("MISSING_API_KEY", "set LIVECUT_TEXT_API_KEY or pass api_key")
-        active = client or httpx.Client(timeout=timeout_seconds, follow_redirects=False)
+        active = client or _new_text_client(timeout_seconds, key)
         owned = client is None
         try:
             def phase(number: int, system: str, payload: dict, parser):

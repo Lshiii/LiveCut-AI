@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import os
 from pathlib import Path
 from typing import Callable
 
@@ -14,12 +13,12 @@ import httpx
 from .intent import _object
 from .intent_retrieval import Embedder, build_index, retrieve
 from .segmentation import (
-    DEFAULT_BASE_URL,
     SegmentationError,
+    _configured_text_endpoint,
     _discovery_directory_lock,
-    _endpoint,
     _inputs,
     _json,
+    _new_text_client,
     _request,
     _save,
     _text_api_key,
@@ -663,7 +662,7 @@ def build_caption_proofread(
     by_id = {u["utterance_id"]: u for u in items}
     order = {uid: i for i, uid in enumerate(by_id)}
     initial = [by_id[uid] for uid in caption_context["context_utterance_ids"]]
-    endpoint = _endpoint(base_url or os.environ.get("LIVECUT_TEXT_BASE_URL") or DEFAULT_BASE_URL)
+    endpoint = _configured_text_endpoint(base_url)
     identity = {
         "session_id": session_id,
         "turn_id": turn_id,
@@ -721,9 +720,9 @@ def build_caption_proofread(
         budgets_path = directory / "request-budgets.json"
         budgets = _request_budgets(budgets_path, fingerprint, state, max_calls, max_tool_steps)
         key = _text_api_key(api_key, endpoint)
-        if not key:
+        if key == "":
             raise SegmentationError("MISSING_API_KEY", "Set LIVECUT_TEXT_API_KEY")
-        active = client or httpx.Client(timeout=timeout_seconds, follow_redirects=False)
+        active = client or _new_text_client(timeout_seconds, key)
         observations, trace, visible = [], [], set(caption_context["context_utterance_ids"])
         index, mode, remaining_context = None, "none", 36000
         try:

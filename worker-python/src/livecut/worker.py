@@ -1464,7 +1464,7 @@ class AnalysisStageExecutor:
 
         text_transport = self.transport_factory(context, "text")
         with httpx.Client(transport=text_transport, timeout=min(300, context.guard.remaining_seconds()),
-                          event_hooks={"request": [bound_timeout]}, follow_redirects=False) as client:
+                          event_hooks={"request": [bound_timeout]}, follow_redirects=False, trust_env=False) as client:
             from .text_resilience import ResilientTextTransport
 
             client.livecut_resumable_text = isinstance(text_transport, ResilientTextTransport)
@@ -1532,7 +1532,7 @@ class AnalysisStageExecutor:
         if self.transport_factory is None:
             raise WorkerError("DURABLE_BUDGET_REQUIRED")
         with httpx.Client(transport=self.transport_factory(context, "text"),
-                          timeout=min(90, context.guard.remaining_seconds()), follow_redirects=False) as client:
+                          timeout=min(90, context.guard.remaining_seconds()), follow_redirects=False, trust_env=False) as client:
             result = generate_proposal(config["paper_context"], config["turn_id"], lease.config["text_model"],
                                        client, _native_path(directory / "paper"), context.guard.check)
         context.guard.check()
@@ -1716,7 +1716,7 @@ class AnalysisStageExecutor:
         text_transport = self.transport_factory(context, "text")
         with httpx.Client(transport=text_transport,
                           timeout=min(300, context.guard.remaining_seconds()),
-                          event_hooks={"request": [bound_timeout]}, follow_redirects=False) as client:
+                          event_hooks={"request": [bound_timeout]}, follow_redirects=False, trust_env=False) as client:
             from .text_resilience import ResilientTextTransport
 
             client.livecut_resumable_text = isinstance(text_transport, ResilientTextTransport)
@@ -1905,7 +1905,7 @@ class AnalysisStageExecutor:
             with httpx.Client(transport=text_transport,
                               timeout=min(300 if topics else 120, context.guard.remaining_seconds()),
                               event_hooks={"request": [bound_topic_timeout]} if topics else None,
-                              follow_redirects=False) as client:
+                              follow_redirects=False, trust_env=False) as client:
                 from .text_resilience import ResilientTextTransport
 
                 client.livecut_resumable_text = isinstance(text_transport, ResilientTextTransport)

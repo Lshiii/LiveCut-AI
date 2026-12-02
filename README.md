@@ -343,7 +343,7 @@ npm.cmd --prefix frontend run dev
 
 「分析前检查」会按当前模式给出配置步骤。没有语音转写配置时，可以点「使用已有字幕」。启用 OCR 后，可检查执行器的画面文字与文本模型配置，也可切回「仅使用转写」。修改模型配置后重启 Worker。凭证权限和服务可达性由实际任务验证。 [状态说明](docs/36-执行器感知与资源调度.md#分析前检查)
 
-如果使用其他 OpenAI-compatible 文本服务，在本地 `.env.java` 配置 `LIVECUT_TEXT_API_STYLE`、`LIVECUT_TEXT_BASE_URL`、`LIVECUT_TEXT_API_KEY`、`LIVECUT_TEXT_MODEL`；ASR 仍需自己的 DashScope 凭证。详见[文本服务与备用平台配置](docs/38-文本请求自动恢复.md)。
+可以配置其他 OpenAI-compatible 云文本服务，也可以用原生 Worker 连接本机模型。已有同源字幕时，原生本机模型可以完成文本分析和粗剪，无需云模型密钥。 [文本服务与备用平台配置](docs/38-文本请求自动恢复.md) · [本机模型设置](docs/38-文本请求自动恢复.md#在本机运行文本模型)
 
 **需要从链接导入视频时**，等 Java API 就绪后另开一个 PowerShell 终端，在仓库根目录执行。
 

@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import os
 from pathlib import Path
 from typing import Callable
 from uuid import UUID
@@ -16,12 +15,12 @@ from jsonschema import FormatChecker
 from .contracts import _StrictValidator
 from .intent import _checkpoint, _InvalidOutput, _object, _rows, validate_clip_plan
 from .segmentation import (
-    DEFAULT_BASE_URL,
     SegmentationError,
+    _configured_text_endpoint,
     _discovery_directory_lock,
-    _endpoint,
     _inputs,
     _json,
+    _new_text_client,
     _request,
     _save,
     _text_api_key,
@@ -337,7 +336,7 @@ def build_anchor_clip_plan(
     )
     prompt_version = _prompt_version(answer_source)
     system = _CONTEXT_SYSTEM if prompt_version == CONTEXT_PROMPT_VERSION else _SYSTEM
-    endpoint = _endpoint(base_url or os.environ.get("LIVECUT_TEXT_BASE_URL") or DEFAULT_BASE_URL)
+    endpoint = _configured_text_endpoint(base_url)
     config = {
         **identity,
         "prompt_version": prompt_version,
@@ -400,9 +399,9 @@ def build_anchor_clip_plan(
         ]
         _save(directory / "phase-0-input.json", {"system": system, "payload": payload})
         key = _text_api_key(api_key, endpoint)
-        if not key:
+        if key == "":
             raise SegmentationError("MISSING_API_KEY", "Set LIVECUT_TEXT_API_KEY")
-        active = client or httpx.Client(timeout=timeout_seconds, follow_redirects=False)
+        active = client or _new_text_client(timeout_seconds, key)
         try:
             for attempt in (0, 1):
                 guard()

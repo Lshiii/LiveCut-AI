@@ -110,7 +110,7 @@ Run each block in a separate PowerShell terminal opened at the repository root. 
 .\scripts\java.ps1 -Task Run
 ```
 
-In terminal 2, enter your DashScope API key at the prompt and start the worker.
+In terminal 2, enter your DashScope API key if you use the default cloud service or automatic transcription. Then start the worker. For a local text model with supplied subtitles, skip the key prompt and use the local settings below.
 
 ```powershell
 $env:DASHSCOPE_API_KEY = [Net.NetworkCredential]::new('', (Read-Host 'DashScope API key' -AsSecureString)).Password
@@ -121,6 +121,18 @@ In terminal 3, start the frontend. Keep all three terminals running while you ed
 
 ```powershell
 npm.cmd --prefix frontend run dev
+```
+
+### Use a local text model with existing subtitles
+
+Start a native OpenAI-compatible model server that supports JSON output, bound to `127.0.0.1`. For example, with llama.cpp and a compatible GGUF, launch `llama-server --model path/to/model.gguf --alias livecut-qwen3-4b --host 127.0.0.1 --port 11434 --ctx-size 16384`. [llama.cpp server setup](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)
+
+Set these values in `.env.java`, restart Java and the native worker, then upload an MP4 and choose **已有字幕** (existing subtitles). Enter the same model alias in the server and the settings. Use the transcript-based rough-cut mode. This route requires no cloud model key and keeps text inference on the worker's loopback interface. The standard request limits and validation still apply.
+
+```dotenv
+LIVECUT_TEXT_API_STYLE=local-openai
+LIVECUT_TEXT_BASE_URL=http://127.0.0.1:11434/v1
+LIVECUT_TEXT_MODEL=livecut-qwen3-4b
 ```
 
 ## Export your first clip

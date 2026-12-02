@@ -8,6 +8,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import httpx
 import pytest
 from livecut.model_budget import BudgetTransport
+from livecut.segmentation import (
+    LOCAL_TEXT_REQUEST,
+    SegmentationError,
+    _provider_request_body,
+    _request,
+)
 from livecut.text_resilience import (
     DeadlineHTTPTransport,
     ResilientTextTransport,
@@ -57,7 +63,7 @@ def setup(tmp_path, handler, *, ledger=None, policy=None, context=None, progress
     budget = BudgetTransport(ledger, context, inner=httpx.MockTransport(handler))
     outer = ResilientTextTransport(budget, context,
         policy=policy or TextRetryPolicy(backoff_seconds=0), progress=progress, **kwargs)
-    return httpx.Client(transport=outer), ledger, context
+    return httpx.Client(transport=outer, trust_env=False), ledger, context
 
 
 @pytest.mark.parametrize("first", [408, 429, 500, 502, 503, 504])
@@ -194,6 +200,53 @@ def test_auth_error_switches_immediately_with_fresh_credentials(tmp_path, monkey
     assert json.loads(hits[1].content)["model"] == "backup-model"
     assert any(p["state"] == "SWITCHING_PROVIDER" for p in progress)
     assert not any("key" in json.dumps(p) or "https://" in json.dumps(p) for p in progress)
+
+
+@pytest.mark.parametrize("port", [80, 11434])
+def test_local_retry_and_replay_freeze_only_the_explicit_loopback_profile(tmp_path, monkeypatch, port):
+    backup(monkeypatch)
+    monkeypatch.setenv("LIVECUT_TEXT_API_STYLE", "local-openai")
+    endpoint = f"http://127.0.0.1:{port}/v1/chat/completions"
+    hits, progress = [], []
+    expected = {"choices": []}
+
+    def provider(request):
+        hits.append(request)
+        return httpx.Response(503 if len(hits) < 3 else 200, json=expected)
+
+    client, ledger, context = setup(tmp_path, provider, context=backup_context(tmp_path), progress=progress.append)
+    with client:
+        assert _request(client, endpoint=endpoint, key=None, model=BODY["model"], messages=BODY["messages"],
+                        directory=tmp_path, state={"calls": []}, window_index=0, attempt=0, max_calls=1) == expected
+    resumed, _, _ = setup(tmp_path, provider, context=context, ledger=ledger)
+    with resumed:
+        replay = httpx.Request("POST", endpoint, json=_provider_request_body(endpoint, BODY["model"], BODY["messages"]),
+                               headers={"Authorization": "never-sent"}, extensions={LOCAL_TEXT_REQUEST: endpoint})
+        assert resumed.send(replay).json() == expected
+    assert len(hits) == len(ledger.calls) == 3
+    assert all(request.url == httpx.URL(endpoint) and "Authorization" not in request.headers for request in hits)
+    assert all(call["model_id"] == BODY["model"] and call["kind"] == "TEXT" for call in ledger.calls.values())
+    assert not any(item["state"] == "SWITCHING_PROVIDER" for item in progress)
+    policy, = list(tmp_path.glob("jobs/*/stages/*/text-retry-policies/*.json"))
+    assert json.loads(policy.read_text(encoding="utf-8"))["policy"]["profiles"] == [
+        {"name": "primary", "endpoint": endpoint, "api_style": "local-openai", "model": BODY["model"], "key_env": None}]
+
+
+def test_local_auth_failure_never_dispatches_the_configured_cloud_backup(tmp_path, monkeypatch):
+    backup(monkeypatch, missing_key=True)
+    monkeypatch.setenv("LIVECUT_TEXT_API_STYLE", "local-openai")
+    endpoint = "http://127.0.0.1:11434/v1/chat/completions"
+    hits = []
+
+    def provider(request):
+        hits.append(request.url)
+        return httpx.Response(401, json={"error": {"code": "invalid_api_key"}})
+
+    client, ledger, _ = setup(tmp_path, provider, context=backup_context(tmp_path))
+    with client, pytest.raises(SegmentationError, match="HTTP 401"):
+        _request(client, endpoint=endpoint, key=None, model=BODY["model"], messages=BODY["messages"],
+                 directory=tmp_path, state={"calls": []}, window_index=0, attempt=0, max_calls=1)
+    assert hits == [httpx.URL(endpoint)] and len(ledger.calls) == 1
 
 
 def test_dashscope_backup_reencodes_messages_without_leaking_primary_headers(tmp_path, monkeypatch):

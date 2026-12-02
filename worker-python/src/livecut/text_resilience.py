@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 import httpcore
 import httpx
 
+from .segmentation import LOCAL_TEXT_REQUEST, LOCAL_TEXT_STYLE, _local_text_endpoint
 from .text_circuit import (
     LOOKUP_FOUND,
     ROUTED_IDENTITY,
@@ -309,8 +310,10 @@ class ResilientTextTransport(httpx.BaseTransport):
         self.inner, self.context = inner, context
         self.policy = policy or TextRetryPolicy.from_env()
         self.progress, self.sleep, self.monotonic = progress, sleep, monotonic
-        self.fallbacks = [] if getattr(context.lease, "stage_type", None) in {"AGENT_VISUAL", "AGENT_VISUAL_FOCUS", "AGENT_EVIDENCE"} else _fallbacks(context)
-        if getattr(context.lease, "stage_type", None) in {"AGENT_VISUAL", "AGENT_VISUAL_FOCUS", "AGENT_EVIDENCE"} and context.lease.config.get("text_fallback_models", []) != []:
+        visual_agent = getattr(context.lease, "stage_type", None) in {"AGENT_VISUAL", "AGENT_VISUAL_FOCUS", "AGENT_EVIDENCE"}
+        local_text = os.environ.get("LIVECUT_TEXT_API_STYLE") == LOCAL_TEXT_STYLE
+        self.fallbacks = [] if visual_agent or local_text else _fallbacks(context)
+        if visual_agent and context.lease.config.get("text_fallback_models", []) != []:
             raise TextRecoveryError("INVALID_VISUAL_FALLBACK_CONFIGURATION")
         self.circuit = TextCircuit(context, circuit_policy)
         self.trace = {"schema_version": 1, "job_id": context.lease.job_id,
@@ -345,11 +348,14 @@ class ResilientTextTransport(httpx.BaseTransport):
                                for k in ("name", "endpoint", "api_style", "model"))
                         or not _SAFE_NAME.fullmatch(profile["name"])
                         or not _MODEL.fullmatch(profile["model"])
-                        or profile["api_style"] not in {"openai", "dashscope"}):
+                        or profile["api_style"] not in {"openai", "dashscope", LOCAL_TEXT_STYLE}):
                     raise ValueError
                 endpoint = urlsplit(profile["endpoint"])
                 if (endpoint.scheme not in {"https", "http"} or not endpoint.hostname
                         or endpoint.username or endpoint.password or endpoint.query or endpoint.fragment):
+                    raise ValueError
+                if profile["api_style"] == LOCAL_TEXT_STYLE and (
+                        len(profiles) != 1 or _local_text_endpoint(profile["endpoint"]) != profile["endpoint"]):
                     raise ValueError
                 if (index == 0 and (profile["name"] != "primary" or profile["key_env"] is not None)
                         or index > 0 and (not isinstance(profile["key_env"], str)
@@ -470,6 +476,16 @@ class ResilientTextTransport(httpx.BaseTransport):
 
     def handle_request(self, request):
         from .model_budget import ModelBudgetError
+        local_endpoint = request.extensions.get(LOCAL_TEXT_REQUEST)
+        local = local_endpoint is not None
+        if local:
+            try:
+                # HTTPX omits the wire's default port in its canonical URL.
+                if (request.method != "POST" or _local_text_endpoint(local_endpoint) != local_endpoint
+                        or request.url != httpx.URL(local_endpoint)):
+                    raise ValueError
+            except (ValueError, TypeError):
+                raise ModelBudgetError("INVALID_PROVIDER_REQUEST") from None
         if request.method != "POST" or not request.url.path.endswith(("/chat/completions", "/services/aigc/text-generation/generation")):
             return self.inner.handle_request(request)
         self.context.guard.check()
@@ -481,18 +497,20 @@ class ResilientTextTransport(httpx.BaseTransport):
                 raise ValueError
         except (ValueError, KeyError, TypeError):
             raise ModelBudgetError("INVALID_PROVIDER_REQUEST") from None
-        primary = _Profile("primary", str(request.url), "openai" if request.url.path.endswith("/chat/completions") else "dashscope", model)
+        style = LOCAL_TEXT_STYLE if local else "openai" if request.url.path.endswith("/chat/completions") else "dashscope"
+        primary = _Profile("primary", local_endpoint if local else str(request.url), style, model)
         clip_request = self.context.lease.config.get("clip_request")
         reviewer = (clip_request.get("review_model_id") if isinstance(clip_request, dict)
                     and clip_request.get("review_mode") == "independent_v1" else None)
         # The reviewer must use its own route, and normal recovery cannot promote it to planner.
         profiles = [primary]
-        if not isinstance(reviewer, str):
-            profiles.extend(self.fallbacks)
-        elif model.casefold() != reviewer.casefold():
-            profiles.extend(profile for profile in self.fallbacks if profile.model.casefold() != reviewer.casefold())
-        credentials = ["Bearer " + os.environ[p.key_env] if p.key_env
-                       else request.headers.get("Authorization", "") for p in profiles]
+        if not local:
+            if not isinstance(reviewer, str):
+                profiles.extend(self.fallbacks)
+            elif model.casefold() != reviewer.casefold():
+                profiles.extend(profile for profile in self.fallbacks if profile.model.casefold() != reviewer.casefold())
+        credentials = [""] if local else ["Bearer " + os.environ[p.key_env] if p.key_env
+                                          else request.headers.get("Authorization", "") for p in profiles]
         health_keys = [profile_key(p, credential) for p, credential in zip(profiles, credentials)]
         logical_hash = _digest({"endpoint": str(request.url), "body": primary_body})
         self._logical_hash = logical_hash

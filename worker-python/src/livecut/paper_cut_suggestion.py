@@ -1,12 +1,10 @@
 """Only propose sentence removals from the visible, frozen paper edit."""
 
-import os
 
 from .intent import _object
 from .segmentation import (
-    DEFAULT_BASE_URL,
     SegmentationError,
-    _endpoint,
+    _configured_text_endpoint,
     _json,
     _request,
     _text_api_key,
@@ -66,9 +64,9 @@ def generate_proposal(context, turn_id, model, client, directory, guard):
     rows = context["rows"]
     if not isinstance(rows, list) or not 1 <= len(rows) <= 128:
         raise SegmentationError("INVALID_PAPER_CUT_INPUT", "No bounded candidate rows")
-    endpoint = _endpoint(os.environ.get("LIVECUT_TEXT_BASE_URL") or DEFAULT_BASE_URL)
+    endpoint = _configured_text_endpoint()
     key = _text_api_key(None, endpoint)
-    if not key:
+    if key == "":
         raise SegmentationError("MISSING_API_KEY", "Set LIVECUT_TEXT_API_KEY")
     payload = {"instruction": context["instruction"], "target_ms": context.get("target_ms"), "rows": rows}
     messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": _json(payload)}]

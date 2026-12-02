@@ -133,6 +133,8 @@ Start from the downloadable ZIP with Python and Docker Compose. The English quic
 
 Analysis uses a configured text model and can start from cloud transcription or matching UTF-8 SRT or WebVTT subtitles. Local silent screen recordings can also use the subtitle workflow. Their MP4 and OTIO exports have a picture track only. Vision and local OCR can be enabled in the Docker workbench. Public single-video link import supports YouTube, Bilibili, and Douyin. When a YouTube import yields one eligible public creator-supplied subtitle track, you can select it to skip speech transcription. [Use existing subtitles](docs/quickstart.en.md#use-existing-subtitles) · [Enable Docker OCR](docs/quickstart.en.md#docker-local-ocr) · [Link import details](docs/81-视频链接导入.md)
 
+With existing subtitles, a native worker can also run analysis and transcript-based rough cuts against a loopback model server without a cloud API key. [Use a local text model](docs/quickstart.en.md#use-a-local-text-model-with-existing-subtitles)
+
 ## Implementation and verification
 
 - **Reviewable evidence.** A clip retains source intervals and transcript citations. The [offline clip evaluation](docs/85-剪辑候选离线对照评测.md) checks required sentences, excluded passages, and review gaps under the same source and planning setup.

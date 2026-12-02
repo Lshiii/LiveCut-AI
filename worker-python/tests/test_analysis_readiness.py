@@ -37,6 +37,18 @@ def test_local_hints_follow_actual_provider_configuration(monkeypatch):
     assert local_analysis_readiness() == {"asr": "INVALID", "text": "INVALID", "ocr": "CONFIGURED"}
 
 
+def test_local_openai_readiness_requires_the_exact_url_but_no_provider_key(monkeypatch):
+    monkeypatch.setenv("LIVECUT_TEXT_API_STYLE", "local-openai")
+    monkeypatch.delenv("LIVECUT_TEXT_BASE_URL", raising=False)
+    monkeypatch.delenv("LIVECUT_TEXT_API_KEY", raising=False)
+    monkeypatch.setenv("DASHSCOPE_BASE_URL", "http://127.0.0.1:11434/v1")
+    assert local_analysis_readiness()["text"] == "INVALID"
+    monkeypatch.setenv("LIVECUT_TEXT_BASE_URL", "http://127.0.0.1:80/v1")
+    assert local_analysis_readiness()["text"] == "CONFIGURED"
+    monkeypatch.setenv("LIVECUT_TEXT_BASE_URL", "http://localhost:11434/v1")
+    assert local_analysis_readiness()["text"] == "INVALID"
+
+
 @pytest.mark.parametrize(("status", "body", "advertised"), [
     (200, {"analysis_readiness_supported": True}, True),
     (200, {"analysis_readiness_supported": 1}, False),

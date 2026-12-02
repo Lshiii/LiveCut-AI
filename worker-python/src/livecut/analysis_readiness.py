@@ -25,15 +25,16 @@ def _asr_state() -> str:
 
 
 def _text_state() -> str:
-    from .segmentation import DEFAULT_BASE_URL, _endpoint, _text_api_key
+    from .segmentation import _configured_text_endpoint, _text_api_key
     from .text_resilience import TextRecoveryError, TextRetryPolicy
 
     try:
-        endpoint = _endpoint(os.environ.get("LIVECUT_TEXT_BASE_URL") or DEFAULT_BASE_URL)
+        endpoint = _configured_text_endpoint()
         TextRetryPolicy.from_env()
     except (TextRecoveryError, ValueError):
         return "INVALID"
-    return _key_state(_text_api_key(None, endpoint))
+    key = _text_api_key(None, endpoint)
+    return "CONFIGURED" if key is None else _key_state(key)
 
 
 def _ocr_state() -> str:

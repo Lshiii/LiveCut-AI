@@ -3,16 +3,23 @@ name: Python checks
 on:
   push:
   pull_request:
+  workflow_dispatch:
+    inputs:
+      local_model:
+        description: Run the real local-model smoke with the synthetic lesson
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: python-${{ github.workflow }}-${{ github.ref }}
+  group: python-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && 'manual' || 'auto' }}
   cancel-in-progress: true
 
 jobs:
   test:
+    if: github.event_name != 'workflow_dispatch' || !inputs.local_model
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -51,3 +58,67 @@ jobs:
           if skipped:
               raise SystemExit(f'CI requires every test to run; found {len(skipped)} skipped tests')
           PY
+
+  local-model:
+    if: github.event_name == 'workflow_dispatch' && inputs.local_model
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      UV_PYTHON_DOWNLOADS: never
+      LIVECUT_TEXT_API_STYLE: local-openai
+      LIVECUT_TEXT_BASE_URL: http://127.0.0.1:18727/v1
+      LIVECUT_TEXT_MODEL: livecut-qwen3-4b
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.11'
+      - uses: astral-sh/setup-uv@v10.3.2
+        with:
+          version: '0.13.5'
+      - run: uv sync --locked --no-dev --python 3.11
+      - run: bash .github/scripts/install-ffmpeg.sh
+      - name: Verify the pinned llama.cpp runtime and quantized Qwen weights
+        run: |
+          assets="$RUNNER_TEMP/local-model"
+          mkdir -p "$assets/runtime"
+          curl --fail --silent --show-error --location --retry 3 --retry-max-time 480 \
+            https://github.com/ggml-org/llama.cpp/releases/download/b12774/llama-b12774-bin-ubuntu-x64.tar.gz \
+            --output "$assets/llama.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 --retry-max-time 480 \
+            https://huggingface.co/bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF/resolve/ae44f08e1392f39c0e474af10c3ff8355c8b6688/Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf \
+            --output "$assets/model.gguf"
+          printf '%s  %s\n' ab5837cca2317cfb7ecb5f85b550934e7355cd9df74cdde6e106581457034dbb "$assets/llama.tar.gz" \
+            2fde00ce69dd4899c70d020845e2638353015bba0fdf161b3eb965f2bca4464e "$assets/model.gguf" | sha256sum --check
+          tar -xzf "$assets/llama.tar.gz" -C "$assets/runtime"
+      - name: Run key-free topic analysis, rough cut, and MP4 export
+        run: |
+          assets="$RUNNER_TEMP/local-model"
+          llama="$(find "$assets/runtime" -type f -name llama-server -print -quit)"
+          test -x "$llama"
+          LD_LIBRARY_PATH="$(dirname "$llama")" "$llama" --model "$assets/model.gguf" \
+            --alias "$LIVECUT_TEXT_MODEL" --host 127.0.0.1 --port 18727 --threads 4 --ctx-size 8192 \
+            --parallel 1 --n-gpu-layers 0 >"$assets/server.log" 2>&1 &
+          server=$!
+          finish() {
+            result=$?
+            kill "$server" 2>/dev/null || true
+            wait "$server" 2>/dev/null || true
+            if [ "$result" -ne 0 ]; then tail -n 50 "$assets/server.log"; fi
+          }
+          trap finish EXIT
+          for attempt in {1..60}; do
+            if curl --noproxy '*' --fail --silent http://127.0.0.1:18727/health >/dev/null; then break; fi
+            kill -0 "$server"
+            sleep 1
+          done
+          curl --noproxy '*' --fail --silent http://127.0.0.1:18727/health >/dev/null
+          uv run --frozen --no-sync python scripts/tests/local-text-model-smoke.py --output-dir "$assets/result"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: local-text-model-result
+          path: ${{ runner.temp }}/local-model/result/
+          if-no-files-found: error
+          retention-days: 5

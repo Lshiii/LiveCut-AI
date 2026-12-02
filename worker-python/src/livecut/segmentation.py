@@ -38,6 +38,9 @@ MAX_KNOWN_ALIASES = 8
 VISUAL_ALIGNMENT_VERSION = "window-time-and-utterance-gap-v1"
 VISUAL_MAX_GAP_MS = 5000
 DEFAULT_BASE_URL = "https://dashscope.aliyuncs.com/api/v1"
+LOCAL_TEXT_STYLE = "local-openai"
+LOCAL_TEXT_REQUEST = "livecut_local_text"
+_LOCAL_TEXT_URL = re.compile(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/v1(?:/chat/completions)?/?\Z")
 _KINDS = {"product_talk", "non_product", "mixed", "uncertain"}
 _STATUSES = {"identified", "unknown", "ambiguous", "not_applicable"}
 _TIME_ALIGNMENT_PROMPT = (
@@ -672,30 +675,55 @@ def _response_choices(raw: dict) -> list:
     return raw["output"]["choices"] if "output" in raw else raw["choices"]
 
 
-def _text_api_key(explicit: str | None, endpoint: str) -> str:
+def _local_text_endpoint(base_url: str | None) -> str:
+    match = _LOCAL_TEXT_URL.fullmatch(base_url or "")
+    if match is None or int(match[1]) > 65535:
+        raise SegmentationError("INVALID_INPUT", "Local text requires an explicit http://127.0.0.1:<port>/v1 URL")
+    return f"http://127.0.0.1:{match[1]}/v1/chat/completions"
+
+
+def _text_api_key(explicit: str | None, endpoint: str) -> str | None:
+    if endpoint.startswith("http://"):
+        _local_text_endpoint(endpoint)
+        return None
     # OpenAI-compatible services must never receive an ASR/DashScope secret as
     # an implicit fallback. Native DashScope keeps its existing configuration.
     return (explicit or os.environ.get("LIVECUT_TEXT_API_KEY")
             or (os.environ.get("DASHSCOPE_API_KEY", "") if not endpoint.endswith("/chat/completions") else ""))
 
 
-def _endpoint(base_url: str, *, style: str | None = None) -> str:
+def _endpoint(base_url: str | None, *, style: str | None = None) -> str:
+    if style is None:
+        style = os.environ.get("LIVECUT_TEXT_API_STYLE", "dashscope")
+    if style == LOCAL_TEXT_STYLE:
+        return _local_text_endpoint(base_url)
     parsed = urlsplit(base_url)
     if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
         raise SegmentationError("INVALID_INPUT", "base_url must be an HTTPS URL without credentials")
     if parsed.query or parsed.fragment:
         raise SegmentationError("INVALID_INPUT", "base_url must not contain query or fragment")
     path = base_url.rstrip("/")
-    if style is None:
-        style = os.environ.get("LIVECUT_TEXT_API_STYLE", "dashscope")
     if style not in {"dashscope", "openai"}:
-        raise SegmentationError("INVALID_INPUT", "LIVECUT_TEXT_API_STYLE must be dashscope or openai")
+        raise SegmentationError("INVALID_INPUT", "LIVECUT_TEXT_API_STYLE must be dashscope, openai or local-openai")
     if style == "openai":
         return path if path.endswith("/chat/completions") else path + "/chat/completions"
     suffix = "/services/aigc/text-generation/generation"
     if path.endswith(suffix):
         return path
     return path + ("" if path.endswith("/api/v1") else "/api/v1") + suffix
+
+
+def _configured_text_endpoint(base_url: str | None = None, *, legacy_default: str = DEFAULT_BASE_URL) -> str:
+    configured = base_url or os.environ.get("LIVECUT_TEXT_BASE_URL")
+    if os.environ.get("LIVECUT_TEXT_API_STYLE") == LOCAL_TEXT_STYLE:
+        return _endpoint(configured, style=LOCAL_TEXT_STYLE)
+    return _endpoint(configured or legacy_default)
+
+
+def _new_text_client(timeout_seconds: float, key: str | None) -> httpx.Client:
+    if key is None:
+        return httpx.Client(timeout=timeout_seconds, follow_redirects=False, trust_env=False)
+    return httpx.Client(timeout=timeout_seconds, follow_redirects=False)
 
 
 def _provider_request_body(endpoint: str, model: str, messages: list[dict]) -> dict:
@@ -711,9 +739,11 @@ def _provider_request_body(endpoint: str, model: str, messages: list[dict]) -> d
 
 
 def _request(
-    client: httpx.Client, *, endpoint: str, key: str, model: str, messages: list[dict],
+    client: httpx.Client, *, endpoint: str, key: str | None, model: str, messages: list[dict],
     directory: Path, state: dict, window_index: int, attempt: int, max_calls: int,
 ) -> dict:
+    if key is None and client.trust_env:
+        raise SegmentationError("INVALID_INPUT", "Local text requires a client without environment routing")
     existing = [
         call for call in state["calls"]
         if call["window_index"] == window_index and call["attempt"] == attempt
@@ -747,10 +777,14 @@ def _request(
     openai = urlsplit(endpoint).path.endswith("/chat/completions")
     request = _provider_request_body(endpoint, model, messages)
     try:
-        response = client.post(
-            endpoint, headers={"Authorization": f"Bearer {key}"}, json=request,
-            follow_redirects=False,
-        )
+        if key is None:
+            # Build directly so client defaults (including auth and cookies) cannot supply credentials.
+            local_endpoint = _local_text_endpoint(endpoint)
+            local = httpx.Request("POST", local_endpoint, json=request, extensions={LOCAL_TEXT_REQUEST: local_endpoint})
+            response = client.send(local, auth=None, follow_redirects=False)
+        else:
+            response = client.post(endpoint, headers={"Authorization": f"Bearer {key}"}, json=request,
+                                   follow_redirects=False)
         # Never print request headers, API keys, temporary URLs, or provider text.
         call["http_status"] = response.status_code
         try:
@@ -993,8 +1027,7 @@ def discover_products(
                                 diagnostic={"reason_code": "WINDOW_LIMIT_EXCEEDED"})
     if len(windows) * (2 if two_pass else 1) > max_calls:
         raise SegmentationError("BUDGET_EXHAUSTED", "window count exceeds configured request budget")
-    endpoint = _endpoint(base_url or os.environ.get("LIVECUT_TEXT_BASE_URL")
-                         or os.environ.get("DASHSCOPE_BASE_URL", DEFAULT_BASE_URL))
+    endpoint = _configured_text_endpoint(base_url, legacy_default=os.environ.get("DASHSCOPE_BASE_URL", DEFAULT_BASE_URL))
     config = {
         "duration_ms": duration_ms, "utterances": items, "endpoint": endpoint, "model": model,
         "window_ms": window_ms, "context_ms": context_ms, "merge_gap_ms": merge_gap_ms,
@@ -1027,12 +1060,12 @@ def discover_products(
         state = {"config_hash": fingerprint, "calls": [], "completed_windows": []}
         _save(state_path, state)
     key = _text_api_key(api_key, endpoint)
-    if windows and not key:
+    if windows and key == "":
         raise SegmentationError("MISSING_API_KEY", "set LIVECUT_TEXT_API_KEY or pass api_key")
     products: list[dict] = []
     segments: list[dict] = []
     owned_client = client is None
-    active_client = client or httpx.Client(timeout=timeout_seconds, follow_redirects=False)
+    active_client = client or _new_text_client(timeout_seconds, key)
     try:
         for index, window in enumerate(windows):
             known_snapshot = _known_product_snapshot(products)

@@ -8,11 +8,8 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import os
 import re
 from pathlib import Path
-
-import httpx
 
 from .agent_offers import (
     OFFER_SYSTEM,
@@ -24,12 +21,12 @@ from .agent_offers import (
 from .intent import _object
 from .intent_retrieval import build_index, retrieve
 from .segmentation import (
-    DEFAULT_BASE_URL,
     SegmentationError,
+    _configured_text_endpoint,
     _discovery_directory_lock,
-    _endpoint,
     _inputs,
     _json,
+    _new_text_client,
     _request,
     _save,
     _text_api_key,
@@ -266,7 +263,7 @@ def build_coverage_answer(utterances, topics, duration_ms, question, output_dir,
             raise SegmentationError("INVALID_AGENT_INPUT", "Coverage topics changed source")
         safe_topics.append({k: topic[k][:800] for k in ("segment_id", "title", "summary", "start_utterance_id", "end_utterance_id")})
     parts = question_parts(question)
-    endpoint = _endpoint(base_url or os.environ.get("LIVECUT_TEXT_BASE_URL") or DEFAULT_BASE_URL)
+    endpoint = _configured_text_endpoint(base_url)
     config = {"prompt_version": COVERAGE_PROMPT_VERSION, "qa_policy": POLICY,
         "system_sha256": hashlib.sha256(SYSTEM.encode()).hexdigest(), "question_parts": parts,
         "context_policy": CONTEXT_POLICY, "utterances": items, "topics": safe_topics,
@@ -298,9 +295,9 @@ def build_coverage_answer(utterances, topics, duration_ms, question, output_dir,
         plans = _plans(plan_path, fingerprint, state, max_tool_steps)
         _save(state_path, state)
         key = _text_api_key(api_key, endpoint)
-        if not key:
+        if key == "":
             raise SegmentationError("MISSING_API_KEY", "Set LIVECUT_TEXT_API_KEY")
-        active = client or httpx.Client(timeout=timeout_seconds, follow_redirects=False)
+        active = client or _new_text_client(timeout_seconds, key)
         observations, trace, visible, unique_tools = [], [], set(), set()
         index, mode, remaining_context = None, "none", CONTEXT_POLICY["max_total_chars"]
         try:

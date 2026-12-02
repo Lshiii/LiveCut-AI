@@ -1,11 +1,19 @@
-"""Synthetic provider compatibility tests; no network or real credentials."""
+"""Synthetic provider compatibility tests; only loopback sockets, no real credentials."""
 import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 import pytest
 from livecut.intent import build_clip_plan
 from livecut.model_budget import ModelBudgetError
-from livecut.segmentation import SegmentationError, _endpoint, _request, discover_products
+from livecut.segmentation import (
+    SegmentationError,
+    _configured_text_endpoint,
+    _endpoint,
+    _request,
+    discover_products,
+)
 from livecut.topics import discover_topics
 from test_intent import arguments, demand, plan
 from test_model_budget import setup_transport
@@ -43,6 +51,105 @@ def test_native_dashscope_is_still_default_and_invalid_style_fails(monkeypatch):
     monkeypatch.setenv("LIVECUT_TEXT_API_STYLE", "guess")
     with pytest.raises(SegmentationError, match="LIVECUT_TEXT_API_STYLE"):
         _endpoint("https://provider.example")
+
+
+@pytest.mark.parametrize("base", [
+    None, "http://localhost:11434/v1", "http://127.0.0.2:11434/v1", "http://127.1:11434/v1",
+    "http://[::1]:11434/v1", "https://127.0.0.1:11434/v1", "http://127.0.0.1/v1",
+    "http://127.0.0.1:0/v1", "http://127.0.0.1:65536/v1", "http://127.0.0.1:abc/v1",
+    "http://127.0.0.1:11434", "http://127.0.0.1:11434/v1/custom/chat/completions",
+    "http://127.0.0.1:11434/v1?token=value", "http://127.0.0.1:11434/v1#",
+    "http://user@127.0.0.1:11434/v1", "http://127.0.0.1:11434@external.invalid/v1",
+    " http://127.0.0.1:11434/v1", "http://127.0.0.1:11434/v1\n",
+])
+def test_local_openai_requires_literal_loopback_port_and_v1_path(monkeypatch, base):
+    monkeypatch.setenv("LIVECUT_TEXT_API_STYLE", "local-openai")
+    monkeypatch.delenv("LIVECUT_TEXT_BASE_URL", raising=False)
+    with pytest.raises(SegmentationError, match="Local text requires an explicit"):
+        _configured_text_endpoint(base, legacy_default="http://127.0.0.1:11434/v1")
+
+
+@pytest.mark.parametrize("suffix", ["/v1", "/v1/", "/v1/chat/completions", "/v1/chat/completions/"])
+def test_only_local_style_accepts_the_loopback_http_endpoint(monkeypatch, suffix):
+    base = "http://127.0.0.1:11434" + suffix
+    monkeypatch.setenv("LIVECUT_TEXT_BASE_URL", base)
+    for cloud_style in ("openai", "dashscope"):
+        monkeypatch.setenv("LIVECUT_TEXT_API_STYLE", cloud_style)
+        with pytest.raises(SegmentationError, match="HTTPS"):
+            _configured_text_endpoint()
+    monkeypatch.setenv("LIVECUT_TEXT_API_STYLE", "local-openai")
+    assert _configured_text_endpoint() == "http://127.0.0.1:11434/v1/chat/completions"
+
+
+def test_local_topic_request_ignores_environment_proxy_and_credentials(tmp_path, monkeypatch):
+    hits = []
+
+    class Provider(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            hits.append((self.path, dict(self.headers), body))
+            if len(hits) == 1:
+                response = json.dumps(completion({"topics": [topic("u0")]})).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+            else:
+                response = b"{}"
+                self.send_response(307)
+                self.send_header("Location", "/redirect-must-not-follow")
+            self.send_header("Content-Length", str(len(response)))
+            self.end_headers()
+            self.wfile.write(response)
+
+    monkeypatch.setenv("LIVECUT_TEXT_API_STYLE", "local-openai")
+    monkeypatch.setenv("LIVECUT_TEXT_API_KEY", "unused-cloud-key")
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "unused-asr-key")
+    for variable in ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.setenv(variable, "http://127.0.0.1:1")
+    for variable in ("NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(variable, raising=False)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Provider) as server:
+        monkeypatch.setenv("LIVECUT_TEXT_BASE_URL", f"http://127.0.0.1:{server.server_port}/v1")
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .02})
+        thread.start()
+        settings = {"model": "local-test-model", "job_id": "j", "video_id": "v", "api_key": "ignored-explicit-key"}
+        try:
+            result = discover_topics(utterances(), 4000, tmp_path / "success", **settings)
+            assert result["segments"]
+            with pytest.raises(SegmentationError, match="HTTP 307"):
+                discover_topics(utterances(), 4000, tmp_path / "redirect", **settings)
+        finally:
+            server.shutdown()
+            thread.join(timeout=1)
+
+    assert [path for path, _, _ in hits] == ["/v1/chat/completions"] * 2
+    for _, headers, request in hits:
+        assert {"authorization", "proxy-authorization", "cookie"}.isdisjoint(key.lower() for key in headers)
+        assert request["model"] == "local-test-model" and "messages" in request and request["stream"] is False
+        assert request["response_format"] == {"type": "json_object"}
+
+
+def test_local_wire_strips_default_client_auth_and_rejects_environment_routing(tmp_path):
+    hits = []
+
+    def provider(request):
+        hits.append(request)
+        return httpx.Response(200, json={"choices": []})
+
+    options = {"endpoint": "http://127.0.0.1:11434/v1/chat/completions", "key": None,
+               "model": "local-model", "messages": [{"role": "user", "content": "json"}],
+               "directory": tmp_path, "state": {"calls": []}, "window_index": 0, "attempt": 0, "max_calls": 1}
+    with httpx.Client(transport=httpx.MockTransport(provider)) as client:
+        with pytest.raises(SegmentationError, match="without environment routing"):
+            _request(client, **options)
+    assert not hits and not options["state"]["calls"]
+    with httpx.Client(transport=httpx.MockTransport(provider), trust_env=False, auth=("synthetic", "never-sent"),
+                      cookies={"cookie": "never-sent"}, headers={"Proxy-Authorization": "never-sent"}) as client:
+        assert _request(client, **options) == {"choices": []}
+    assert len(hits) == 1 and {"authorization", "proxy-authorization", "cookie"}.isdisjoint(hits[0].headers)
 
 
 @pytest.mark.parametrize("host,thinking", [("api.deepseek.com", True), ("provider.example", False),

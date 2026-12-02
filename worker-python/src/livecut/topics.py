@@ -2,20 +2,19 @@
 import hashlib
 import json
 import math
-import os
 import re
 from pathlib import Path
 
 import httpx
 
 from .segmentation import (
-    DEFAULT_BASE_URL,
     SegmentationError,
+    _configured_text_endpoint,
     _discovery_directory_lock,
-    _endpoint,
     _failure_context,
     _inputs,
     _json,
+    _new_text_client,
     _request,
     _response_choices,
     _save,
@@ -201,7 +200,7 @@ def discover_topics(utterances: list[dict], duration_ms: int, output_dir: str | 
         raise SegmentationError("INVALID_INPUT", "Invalid topic identity or request timeout")
     if len(windows) > 40 or len(windows) > max_calls:
         raise SegmentationError("BUDGET_EXHAUSTED", "Topic windows exceed configured request budget")
-    endpoint = _endpoint(base_url or os.environ.get("LIVECUT_TEXT_BASE_URL") or DEFAULT_BASE_URL)
+    endpoint = _configured_text_endpoint(base_url)
     config = {"prompt_version": PROMPT_VERSION, "utterances": items, "observations": observations,
               "duration_ms": duration_ms, "window_ms": window_ms, "context_ms": context_ms,
               "model": model, "asr_model_id": asr_model_id, "endpoint": endpoint,
@@ -219,9 +218,9 @@ def discover_topics(utterances: list[dict], duration_ms: int, output_dir: str | 
         _check_checkpoint(state, fingerprint, len(windows))
         _save(state_path, state)
         key = _text_api_key(api_key, endpoint)
-        if windows and not key:
+        if windows and key == "":
             raise SegmentationError("MISSING_API_KEY", "set LIVECUT_TEXT_API_KEY or pass api_key")
-        active = client or httpx.Client(timeout=timeout_seconds, follow_redirects=False)
+        active = client or _new_text_client(timeout_seconds, key)
         owned = client is None
         chapters = []
         by_id = {item["utterance_id"]: item for item in items}
