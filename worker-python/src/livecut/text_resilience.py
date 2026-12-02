@@ -13,7 +13,7 @@ import os
 import re
 import time
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable
 from urllib.parse import urlsplit
 
@@ -37,6 +37,8 @@ from .text_circuit import (
 _ACTIVE_DEADLINE: ContextVar[tuple[float, Callable] | None] = ContextVar("text_deadline", default=None)
 _ATTEMPT_TIMEOUT_ENV = "LIVECUT_TEXT_ATTEMPT_TIMEOUT_SECONDS"
 _TOTAL_TIMEOUT_ENV = "LIVECUT_TEXT_TOTAL_TIMEOUT_SECONDS"
+_LOCAL_ATTEMPT_TIMEOUT = 300
+_LOCAL_TOTAL_TIMEOUT = 600
 _TRANSIENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout,
               httpx.WriteTimeout, httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError)
 _SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
@@ -226,8 +228,8 @@ class TextRetryPolicy:
     def from_env(cls, *, local_defaults: bool = False):
         try:
             return cls(int(os.environ.get("LIVECUT_TEXT_MAX_ATTEMPTS", "3")),
-                float(os.environ.get(_ATTEMPT_TIMEOUT_ENV, "300" if local_defaults else "90")),
-                float(os.environ.get(_TOTAL_TIMEOUT_ENV, "600" if local_defaults else "240")),
+                float(os.environ.get(_ATTEMPT_TIMEOUT_ENV, _LOCAL_ATTEMPT_TIMEOUT if local_defaults else 90)),
+                float(os.environ.get(_TOTAL_TIMEOUT_ENV, _LOCAL_TOTAL_TIMEOUT if local_defaults else 240)),
                 float(os.environ.get("LIVECUT_TEXT_RETRY_BACKOFF_SECONDS", "1")))
         except ValueError:
             raise TextRecoveryError("INVALID_TEXT_RETRY_CONFIGURATION") from None
@@ -310,7 +312,13 @@ class ResilientTextTransport(httpx.BaseTransport):
     def __init__(self, inner, context, *, policy=None, progress=None, sleep=time.sleep,
                  monotonic=time.monotonic, circuit_policy=None):
         self.inner, self.context = inner, context
-        self.policy = policy
+        self.policy = policy or TextRetryPolicy.from_env()
+        # An explicit timeout keeps the prior defaults for any omitted companion value.
+        if policy is None and _ATTEMPT_TIMEOUT_ENV not in os.environ and _TOTAL_TIMEOUT_ENV not in os.environ:
+            self._local_policy = replace(self.policy, attempt_timeout_seconds=_LOCAL_ATTEMPT_TIMEOUT,
+                                         total_timeout_seconds=_LOCAL_TOTAL_TIMEOUT)
+        else:
+            self._local_policy = self.policy
         self.progress, self.sleep, self.monotonic = progress, sleep, monotonic
         visual_agent = getattr(context.lease, "stage_type", None) in {"AGENT_VISUAL", "AGENT_VISUAL_FOCUS", "AGENT_EVIDENCE"}
         local_text = os.environ.get("LIVECUT_TEXT_API_STYLE") == LOCAL_TEXT_STYLE
@@ -517,17 +525,14 @@ class ResilientTextTransport(httpx.BaseTransport):
         health_keys = [profile_key(p, credential) for p, credential in zip(profiles, credentials)]
         logical_hash = _digest({"endpoint": str(request.url), "body": primary_body})
         self._logical_hash = logical_hash
-        # An explicit timeout keeps the prior defaults for any omitted companion value.
-        local_defaults = (local and self.policy is None
-                          and _ATTEMPT_TIMEOUT_ENV not in os.environ and _TOTAL_TIMEOUT_ENV not in os.environ)
-        configured = self.policy or TextRetryPolicy.from_env(local_defaults=local_defaults)
+        configured = self._local_policy if local else self.policy
         policy = {"version": 1, "max_attempts": configured.max_attempts,
                   "attempt_timeout_seconds": float(configured.attempt_timeout_seconds),
                   "total_timeout_seconds": float(configured.total_timeout_seconds),
                   "backoff_seconds": float(configured.backoff_seconds),
                   "profiles": [p.public() for p in profiles]}
         policy, prior_elapsed = self._freeze(logical_hash, policy, health_keys, request,
-                                             accept_old_local_defaults=local_defaults)
+                                             accept_old_local_defaults=configured is not self.policy)
         policy_hash = _digest(policy)
         self._max_attempts = policy["max_attempts"]
         attempt_timeout = policy["attempt_timeout_seconds"]
