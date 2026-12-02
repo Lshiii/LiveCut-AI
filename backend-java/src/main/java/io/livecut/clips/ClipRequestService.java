@@ -224,7 +224,7 @@ public class ClipRequestService {
         return protocols.getFirst();
     }
 
-    /** Execution revisions have distinct identities; protocol 10 and 20 through 24 hashes remain byte-for-byte unchanged. */
+    /** Execution revisions have distinct identities; protocol 10 and 20 through 25 hashes remain byte-for-byte unchanged. */
     private static void verifyTranscriptContext(Map<String,Object> owner,StageRow stage,JsonNode frozen){
         if(!ClipOutputPolicy.transcriptContextProtocol(stage.requiredWorkerProtocol()))return;
         String expected=stageInputHash((String)owner.get("request_hash"),(String)owner.get("source_hash"),

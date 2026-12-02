@@ -19,7 +19,7 @@ import static io.livecut.jobs.WorkerModels.*;
 /** Instance liveness and conservative stage capacity; not a provider-side concurrency guarantee. */
 @Service
 public class WorkerCapacityService {
-    static final int MAX_WORKER_PROTOCOL = 25;
+    static final int MAX_WORKER_PROTOCOL = 26;
     static final List<String> TYPES = List.of("MEDIA", "ASR", "SEGMENT", "TIMELINE", "EXPORT_CLIP", "CAPTION_PROOFREAD","ANCHOR_CLIP","AGENT_VISUAL","AGENT_VISUAL_FOCUS","AGENT_EVIDENCE","VISUAL_ROUGH_CUT");
     private static final ObjectMapper JSON = new ObjectMapper();
     private final JdbcTemplate jdbc;

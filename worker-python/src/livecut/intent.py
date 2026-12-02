@@ -44,6 +44,7 @@ from .rough_cut_duration_repair import (
     build_duration_repair_request,
     deduplicate_shared_repair_citations,
 )
+from .rough_cut_openings import ROUGH_SENTENCE_END, opening_context_combination
 from .rough_cut_options import expand_rough_cut_option
 from .rough_cut_shared_ranges import shared_anchor_combinations
 from .segmentation import (
@@ -189,7 +190,10 @@ _DURATION_OPTION_SELECTION = """
 采用组合时，把其 combination_id 复制到回复顶层。outputs 逐一列出全部目标与实际可引用的原句，每项保留 goal_id、title、status、reason、excluded、evidence_utterance_ids，省略 parts 和顶层 shorter_outputs。
 只有该组合分给每项目标的原句能解释全部要求、没有带入排除内容时才可采用。各项目标的 status 写 FOUND，至少引用一句对应区间内的直接证据。同一句可为多个目标提供直接证据。
 所有组合都不合适时，省略 combination_id，按原格式填写 outputs 的 parts 和可用的 shorter_outputs。自己写区间时也要保证整条成片在硬上限内，缺少关键信息时逐项标记 NEEDS_REVIEW。"""
-_ROUGH_SENTENCE_END = re.compile(r'''[.!?。！？](?:['"”’)\]]+)?\s*$''')
+_OPENING_CONTEXT_SELECTION = """
+先听懂新片段的第一句话。若带入的起句从半句话开始，或出现尚未说明的对象和示例，核对已读到的前一句或开场原句，选到能独立听懂的位置。
+duration_budget.opening_context_option_id 指向一组含较早原句的备选。逐项查看完整起句、适用条件、做法、结论和排除内容，再决定是否采用。不合适时使用其他组合或自己选择可见区间。
+后面已进入下一个示例或只预告下一段演示时，优先在当前讲解收束处结束。所有取舍仍以用户的原始要求和时长上限为准。"""
 _ROUGH_VISUAL_SUFFIX = """
 先给出基于原句的 outputs 草稿。如果用户的选段要求需要看实物、屏幕、代码或演示画面才能判断，另可提交一个 visual_check。
 visual_check 仅能是 null（跳过），或 {"goal_id":"已有目标ID","candidate_id":"该目标的已列候选ID","question":"核对这两张采样图应该看什么"}。
@@ -734,7 +738,7 @@ def _rough_cut_coverage_ranges(goal, evidence, items, order, share, maximum):
         if any(row["utterance_id"] not in visible for row in rows):
             continue
         matches = [tokens.intersection(terms(row["text"])) for row in rows]
-        endings = [bool(_ROUGH_SENTENCE_END.search(row["text"])) for row in rows]
+        endings = [bool(ROUGH_SENTENCE_END.search(row["text"])) for row in rows]
         for first, row in enumerate(rows):
             covered = set()
             opens_sentence = first == 0 or endings[first - 1]
@@ -1310,7 +1314,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                     declared_exclusions: tuple[str, ...] | None = None,
                     stitch_chapter_context: bool = False, extend_chapter_context: bool = False,
                     plan_duration_together: bool = False, offer_shared_duration_ranges: bool = False,
-                    select_duration_option: bool = False, focus_duration_repair: bool = False) -> dict:
+                    select_duration_option: bool = False, focus_duration_repair: bool = False,
+                    offer_opening_context: bool = False) -> dict:
     items = _inputs(utterances, duration_ms)
     if (not isinstance(instruction, str) or not 1 <= len(instruction.strip()) <= 2000
             or any(not isinstance(v, str) or not _ID.fullmatch(v) for v in (request_id, job_id, video_id, model))
@@ -1340,6 +1345,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
             or type(offer_shared_duration_ranges) is not bool or offer_shared_duration_ranges and not plan_duration_together
             or type(select_duration_option) is not bool or select_duration_option and not offer_shared_duration_ranges
             or type(focus_duration_repair) is not bool or focus_duration_repair and not select_duration_option
+            or type(offer_opening_context) is not bool or offer_opening_context and not focus_duration_repair
             or visual_tool is not None and (not visual or not callable(visual_tool)) or visual and max_calls < 3
             or type(visual_guidance_version) is not int or visual_guidance_version not in (2, 3, 4, 5, 6, 7, 8)
             or guided and not visual
@@ -1355,6 +1361,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
     shared_duration_plan = offer_shared_duration_ranges and joint_duration_plan
     duration_option_plan = select_duration_option and shared_duration_plan
     focused_duration_repair = focus_duration_repair and duration_option_plan
+    opening_context_plan = offer_opening_context and focused_duration_repair
     if any(value is not None for value in (review_model, review_endpoint, review_key)):
         if (rough or not isinstance(review_model, str) or not _ID.fullmatch(review_model) or review_model.casefold() == model.casefold()
                 or not isinstance(review_endpoint, str) or not isinstance(review_key, str) or not review_key.strip()
@@ -1378,7 +1385,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
             config["chapter_context_version"] = 2 if extend_chapter_context else 1
         if explicit_cap is not None:
             config["duration_guidance_version"] = (
-                8 if focused_duration_repair else 6 if duration_option_plan else 5 if shared_duration_plan
+                9 if opening_context_plan else 8 if focused_duration_repair else 6 if duration_option_plan
+                else 5 if shared_duration_plan
                 else 4 if joint_duration_plan else 3)
     if visual:
         config["visual_guidance_version"] = visual_guidance_version
@@ -1669,6 +1677,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                             {"title": goal["description"][:120], "parts": []} for goal in demand["goals"]])
             else:
                 timing_options = {}
+                opening_context = None
 
                 def parse_plan(raw, *, offered_options=None, source_visible=None):
                     nonlocal components, requested_check, comparison_candidate, visual_purpose, visual_rows, visual_original
@@ -1757,15 +1766,36 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                                 if candidate not in hints:
                                     hints.append(candidate)
                             ordinary = hints[:3]
+                        if opening_context_plan and ordinary:
+                            seed = ordinary[0]
+                            if shared and seed == shared[0] and coverage:
+                                # A shared cue can be brief. Keep its option and look for context in the wider range.
+                                seed = max(seed, coverage[0], key=lambda candidate: candidate["duration_ms"])
+                            opening_context = opening_context_combination(
+                                *compact_options, seed,
+                                union_duration=lambda spans: _rough_cut_union_duration(items, spans))
+                            if opening_context is not None:
+                                by_source_ranges = {}
+                                for candidate in (opening_context, *ordinary):
+                                    source_ranges = tuple(_merge_intervals(
+                                        (order[part["start_utterance_id"]], order[part["end_utterance_id"]])
+                                        for part in candidate["ranges"]))
+                                    by_source_ranges.setdefault(source_ranges, candidate)
+                                ordinary = list(by_source_ranges.values())[:3]
                         if duration_option_plan:
                             for candidate in ordinary:
                                 digest = hashlib.sha256(_json([fingerprint, candidate]).encode()).hexdigest()
-                                timing_options[f"cut-{digest[:12]}"] = candidate
+                                option_id = f"cut-{digest[:12]}"
+                                timing_options[option_id] = candidate
+                                if candidate is opening_context:
+                                    payload["duration_budget"]["opening_context_option_id"] = option_id
                         payload["duration_budget"]["compact_combinations"] = (
                             [{"combination_id": option_id, **candidate} for option_id, candidate in timing_options.items()]
                             if timing_options else ordinary)
                 if timing_options:
                     plan_system += _DURATION_OPTION_SELECTION
+                if opening_context is not None:
+                    plan_system += _OPENING_CONTEXT_SELECTION
 
                 def prepare_duration_repair(duration_check):
                     eligible, repair_payload = build_duration_repair_request(

@@ -20,6 +20,7 @@ from .clip_rough_cut_protocol import (
     ROUGH_CUT_BRIDGE_PROTOCOL,
     ROUGH_CUT_CONTEXT_PROTOCOL,
     ROUGH_CUT_DURATION_PROTOCOL,
+    ROUGH_CUT_OPENING_PROTOCOL,
     ROUGH_CUT_OPTIONS_PROTOCOL,
     ROUGH_CUT_PROTOCOL,
     ROUGH_CUT_REPAIR_PROTOCOL,
@@ -249,6 +250,9 @@ class WorkerClient:
                             if self._context_capability("/api/clip-capabilities/whole-video-rough-cut-repair",
                                                         "whole_video_rough_cut_repair_supported", ROUGH_CUT_REPAIR_PROTOCOL):
                                 versions = (*versions, ROUGH_CUT_REPAIR_PROTOCOL)
+                                if self._context_capability("/api/clip-capabilities/whole-video-rough-cut-opening",
+                                                            "whole_video_rough_cut_opening_supported", ROUGH_CUT_OPENING_PROTOCOL):
+                                    versions = (*versions, ROUGH_CUT_OPENING_PROTOCOL)
         return versions
 
     def visual_rough_cut_supported(self) -> bool:

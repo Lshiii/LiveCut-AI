@@ -33,11 +33,13 @@ from .clip_rough_cut_protocol import (
     ROUGH_CUT_CONTEXT_PROTOCOL,
     ROUGH_CUT_DURATION_PROTOCOL,
     ROUGH_CUT_DURATION_PROTOCOLS,
+    ROUGH_CUT_OPENING_PROTOCOL,
     ROUGH_CUT_OPTIONS_PROTOCOL,
     ROUGH_CUT_OPTIONS_PROTOCOLS,
     ROUGH_CUT_PROTOCOL,
     ROUGH_CUT_PROTOCOLS,
     ROUGH_CUT_REPAIR_PROTOCOL,
+    ROUGH_CUT_REPAIR_PROTOCOLS,
     ROUGH_CUT_SHARED_PROTOCOL,
     ROUGH_CUT_SHARED_PROTOCOLS,
 )
@@ -816,7 +818,8 @@ class StageWorker:
                             or ROUGH_CUT_DURATION_PROTOCOL in protocols and ROUGH_CUT_BRIDGE_PROTOCOL not in protocols
                             or ROUGH_CUT_SHARED_PROTOCOL in protocols and ROUGH_CUT_DURATION_PROTOCOL not in protocols
                             or ROUGH_CUT_OPTIONS_PROTOCOL in protocols and ROUGH_CUT_SHARED_PROTOCOL not in protocols
-                            or ROUGH_CUT_REPAIR_PROTOCOL in protocols and ROUGH_CUT_OPTIONS_PROTOCOL not in protocols)):
+                            or ROUGH_CUT_REPAIR_PROTOCOL in protocols and ROUGH_CUT_OPTIONS_PROTOCOL not in protocols
+                            or ROUGH_CUT_OPENING_PROTOCOL in protocols and ROUGH_CUT_REPAIR_PROTOCOL not in protocols)):
                     raise WorkerClientError("INVALID_WORKER_PROTOCOL_CAPABILITY")
                 self._evidence_protocol_versions = tuple(protocols)
             self._protocol_versions = self._evidence_protocol_versions
@@ -1766,8 +1769,10 @@ class AnalysisStageExecutor:
             options["offer_shared_duration_ranges"] = True
         if lease.required_worker_protocol in ROUGH_CUT_OPTIONS_PROTOCOLS:
             options["select_duration_option"] = True
-        if lease.required_worker_protocol == ROUGH_CUT_REPAIR_PROTOCOL:
+        if lease.required_worker_protocol in ROUGH_CUT_REPAIR_PROTOCOLS:
             options["focus_duration_repair"] = True
+        if lease.required_worker_protocol == ROUGH_CUT_OPENING_PROTOCOL:
+            options["offer_opening_context"] = True
         if with_vision:
             options["visual_tool"] = check_candidate
         if with_guidance:

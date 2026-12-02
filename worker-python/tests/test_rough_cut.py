@@ -72,7 +72,7 @@ def phase_payload(request):
 
 def test_rough_cut_context_policy_does_not_reinterpret_existing_checkpoint(tmp_path):
     flags = ("stitch_chapter_context", "extend_chapter_context", "plan_duration_together",
-             "offer_shared_duration_ranges", "select_duration_option", "focus_duration_repair")
+             "offer_shared_duration_ranges", "select_duration_option", "focus_duration_repair", "offer_opening_context")
     for version in range(len(flags) + 1):
         options = {name: i < version for i, name in enumerate(flags)}
         directory = tmp_path / str(version)
@@ -340,6 +340,49 @@ def test_option_response_schema_keeps_manual_range_format_available():
     assert schema["properties"]["shorter_outputs"] == legacy["properties"]["shorter_outputs"]
     assert schema["properties"]["combination_id"] == {"enum": ["cut-0123456789ab", None]}
     assert schema["required"] == ["outputs"]
+
+
+def test_opening_context_adds_one_source_bound_option_without_an_extra_planning_request(tmp_path, monkeypatch):
+    original = {"duration_ms": 40_000, "ranges": [
+        {"goal_id": "price", "start_utterance_id": "u685", "end_utterance_id": "u686"},
+        {"goal_id": "shipping", "start_utterance_id": "u360", "end_utterance_id": "u361"},
+    ]}
+    contextual = copy.deepcopy(original)
+    contextual["ranges"][0]["start_utterance_id"] = "u684"
+    contextual["duration_ms"] = 50_000
+    monkeypatch.setattr("livecut.intent._compact_rough_cut_combinations", lambda *args, **kwargs: [original])
+    monkeypatch.setattr("livecut.intent.shared_anchor_combinations", lambda *args, **kwargs: [])
+    monkeypatch.setattr("livecut.intent.opening_context_combination", lambda *args, **kwargs: contextual)
+    calls = []
+
+    def provider(request):
+        body = json.loads(request.content)
+        calls.append(body)
+        if len(calls) == 1:
+            return httpx.Response(200, json=raw(demand()))
+        assert len(calls) == 2
+        duration = phase_payload(body)["duration_budget"]
+        primary, previous = duration["compact_combinations"]
+        assert primary["combination_id"] == duration["opening_context_option_id"]
+        assert [entry["duration_ms"] for entry in (primary, previous)] == [50_000, 40_000]
+        assert "核对已读到的前一句" in _request_messages(body)
+        rows = proposal()["outputs"]
+        for row in rows:
+            del row["parts"]
+        return httpx.Response(200, json=raw({"combination_id": primary["combination_id"], "outputs": rows}))
+
+    with httpx.Client(transport=httpx.MockTransport(provider)) as client:
+        options = arguments(tmp_path, client=client, **params(
+            max_calls=2, stitch_chapter_context=True, extend_chapter_context=True, plan_duration_together=True,
+            offer_shared_duration_ranges=True, select_duration_option=True, focus_duration_repair=True,
+            offer_opening_context=True))
+        result = build_clip_plan(**options)
+        assert build_clip_plan(**options) == result
+    assert len(calls) == 2
+    output, = result["outputs"]
+    assert output["status"] == "FOUND"
+    assert output["parts"][1]["start_utterance_id"] == "u684"
+    validate_clip_plan(result, options["utterances"])
 
 
 def test_local_rough_cut_keeps_long_source_checks_and_replays_legacy_prompt(tmp_path, monkeypatch):
