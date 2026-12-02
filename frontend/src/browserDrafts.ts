@@ -1,4 +1,4 @@
-export type DraftKind = 'caption' | 'intent'
+export type DraftKind = 'caption' | 'intent' | 'rough-cut-brief'
 export interface DraftAssessment { title: string; description: string; compatible: boolean; reason?: string }
 export interface DraftEntry { schema_version: 1; kind: DraftKind; document_id: string; writer_id: string; entry_id: string; updated_at: number; data: unknown }
 export interface DraftStorage { readonly length: number; key(index: number): string | null; getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void }
@@ -10,7 +10,7 @@ export const MAX_DRAFT_BYTES = 4 * 1024 * 1024
 export const MAX_DRAFT_DOWNLOAD_BYTES = 16 * 1024 * 1024
 const plain = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
 function namespace(kind: DraftKind, documentId: string) {
-  if (!['caption', 'intent'].includes(kind) || !documentPattern.test(documentId)) throw Error('INVALID_DRAFT_ID')
+  if (!['caption', 'intent', 'rough-cut-brief'].includes(kind) || !documentPattern.test(documentId)) throw Error('INVALID_DRAFT_ID')
   return `${DRAFT_PREFIX}${kind}:${documentId.toLowerCase()}:`
 }
 export function browserDraftKey(kind: DraftKind, documentId: string, writerId: string, entryId: string) {

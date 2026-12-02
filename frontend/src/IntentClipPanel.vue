@@ -36,6 +36,7 @@ import { intentSaveRecovered } from './intentSaveRecovery'
 import { IntentRefreshScheduler, intentHistoryHasActiveWork, type IntentRefreshLease } from './intentRefreshScheduler'
 import { IntentHistoryError, IntentHistoryPager, cacheLegacyIntentDetails, mergeVerifiedIntentDetail, readIntentHistory, type IntentHistoryNavigation } from './intentHistory'
 import { workbenchSampleRoughCutBrief } from './workbenchSample'
+import { WAITING_ROUGH_CUT_LIMIT } from './waitingRoughCutBrief'
 import { intentCanCancel, intentCanConfirm, intentCanExport, intentCanResume, intentDeliveryOrder, intentOutputValidation, intentPayload, intentResumeReceipt,
   INDEPENDENT_REVIEW, MIN_INDEPENDENT_REVIEW_CALLS, supportsIndependentReview,
   WHOLE_VIDEO_ROUGH_CUT, WHOLE_VIDEO_VISUAL_ROUGH_CUT, supportsWholeVideoRoughCut, supportsVisualRoughCut, roughCutMinCalls,
@@ -285,11 +286,16 @@ const rangePickerApplyHandler = computed(() => {
 const names: Record<string, string> = { QUEUED: '等待执行', RUNNING: '正在查找', PLAN_READY: '候选已生成', FAILED: '执行失败', CANCELLED: '已取消',
   FOUND: '已找到证据', NOT_FOUND: '未找到', NEEDS_REVIEW: '需进一步核对', READY: '等待领取', BLOCKED: '等待前序',
   RETRY_WAIT: '等待重试', SUCCEEDED: '已完成', PARTIAL_FAILED: '部分失败', SKIPPED: '已跳过' }
-defineExpose({ dirty: computed(() => dirty.value || !!captionEditor.value?.dirty), pending: computed(() => pending.value || !!captionEditor.value?.pending), prefillInstruction, prefillAnswerClip, openComposer, openRoughCutComposer, openSampleRoughCutComposer, openReview })
+defineExpose({ dirty: computed(() => dirty.value || !!captionEditor.value?.dirty), pending: computed(() => pending.value || !!captionEditor.value?.pending), prefillInstruction, prefillAnswerClip, openComposer, openRoughCutComposer, openSampleRoughCutComposer, openPreparedRoughCutComposer, openReview })
 function openComposer(): boolean { return openNewComposer(false) }
 function openRoughCutComposer(): boolean { return openNewComposer(true) }
 function openSampleRoughCutComposer(): boolean {
   return props.sampleRoughCut === true && openNewComposer(true, workbenchSampleRoughCutBrief)
+}
+function openPreparedRoughCutComposer(value: string): boolean {
+  if (!value.trim() || value.length > WAITING_ROUGH_CUT_LIMIT || !openNewComposer(true, value)) return false
+  notice.value = '已带入暂存的粗剪要求。可以继续修改，核对后点击“生成粗剪方案”。'
+  return true
 }
 function openReview(): boolean {
   if (!snapshot.value || props.active === false) return false

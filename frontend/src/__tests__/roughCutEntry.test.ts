@@ -9,6 +9,7 @@ import { answerClipBinding } from '../answerClip.ts'
 import { canPrefillClipInstruction } from '../videoAgent.ts'
 import { intentPayload } from '../intentClips.ts'
 import { workbenchSampleRoughCutBrief } from '../workbenchSample.ts'
+import { WAITING_ROUGH_CUT_LIMIT } from '../waitingRoughCutBrief.ts'
 import { allHostNodes, compileHostComponent, flushHost, hostNode, hostRenderer, hostText } from './support/vueHost.ts'
 
 const source = readFileSync(new URL('../IntentClipPanel.vue', import.meta.url), 'utf8')
@@ -21,7 +22,7 @@ const declarations = names.map(name => {
   assert.ok(declaration, name)
   return `const ${declaration.getText(ast)};`
 }).join('\n')
-const methods = ['canChangeRequest', 'readCreateReceipt', 'openComposer', 'openRoughCutComposer', 'openSampleRoughCutComposer', 'openReview', 'openNewComposer',
+const methods = ['canChangeRequest', 'readCreateReceipt', 'openComposer', 'openRoughCutComposer', 'openSampleRoughCutComposer', 'openPreparedRoughCutComposer', 'openReview', 'openNewComposer',
   'prefillInstruction', 'prefillAnswerClip', 'bindingMatchesCurrent'].map(name => {
   const fn = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name)
   assert.ok(fn, name)
@@ -33,7 +34,7 @@ function fixture() {
   const operations: string[] = []
   const forbidden = (kind: string) => (..._args: unknown[]) => { operations.push(kind); assert.fail('Prefill must not dispatch any API request') }
   const context: Record<string, any> = {
-    computed, nextTick, intentPayload, ...receipts, canPrefillClipInstruction, answerClipBinding, workbenchSampleRoughCutBrief,
+    computed, nextTick, intentPayload, ...receipts, canPrefillClipInstruction, answerClipBinding, workbenchSampleRoughCutBrief, WAITING_ROUGH_CUT_LIMIT,
     post: forbidden('POST'), api: forbidden('API'), fetch: forbidden('FETCH'),
     props: { active: true, jobId: '11111111-1111-4111-8111-111111111111', videoId: '33333333-3333-4333-8333-333333333333', videoHash: 'a'.repeat(64) }, stopped: false,
     instruction: ref(''), maxCalls: ref(6), wholeVideoRoughCut: ref(false), visualRoughCut: ref(false), visualRange: ref(null), independentReview: ref(false),
@@ -47,7 +48,7 @@ function fixture() {
   }
   let stored: string | null = null, view = 'review', focusCalls = 0
   context.submittedInstruction = computed(() => ({ instruction: context.instruction.value, issue: null }))
-  const code = ts.transpileModule(`${declarations}\n${methods}\nreturn { openComposer, openRoughCutComposer, openSampleRoughCutComposer, openReview, prefillInstruction, prefillAnswerClip, dirty, hasUnsubmittedInput };`,
+  const code = ts.transpileModule(`${declarations}\n${methods}\nreturn { openComposer, openRoughCutComposer, openSampleRoughCutComposer, openPreparedRoughCutComposer, openReview, prefillInstruction, prefillAnswerClip, dirty, hasUnsubmittedInput };`,
     { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
   const entry = new Function(...Object.keys(context), code)(...Object.values(context))
   const content = () => JSON.stringify(Object.fromEntries(['instruction', 'maxCalls', 'wholeVideoRoughCut', 'visualRoughCut', 'visualRange', 'independentReview',
@@ -131,6 +132,51 @@ test('an explicit sample entry fills the exact ordinary text rough-cut draft wit
   const pendingDraft = ui.content()
   assert.equal(ui.openSampleRoughCutComposer(), false, 'A duplicate preset click cannot replace its unsent draft')
   assert.equal(ui.content(), pendingDraft)
+})
+
+test('a prepared waiting brief enters whole-video mode with its own notice and no automatic request', async () => {
+  const ui = fixture(), instruction = '  保留问题的前提。\n再保留完整解决过程。  '
+  ui.context.snapshot.value = { revision: 2, plan: { outputs: [] } }
+  const saved = JSON.stringify(ui.context.snapshot.value), baseline = ui.context.baseline.value
+  assert.equal(ui.openPreparedRoughCutComposer(instruction), true)
+  await nextTick()
+  assert.equal(ui.context.instruction.value, instruction, 'The handoff preserves the exact saved user text')
+  assert.equal(ui.context.wholeVideoRoughCut.value, true)
+  assert.equal(ui.context.visualRoughCut.value, false)
+  assert.equal(ui.context.independentReview.value, false)
+  assert.equal(ui.context.maxCalls.value, 6)
+  assert.equal(ui.context.answerSelection.value, null)
+  assert.equal(ui.context.pendingCreate.value, null)
+  assert.equal(JSON.stringify(ui.context.snapshot.value), saved)
+  assert.equal(ui.context.baseline.value, baseline)
+  assert.equal(ui.view(), 'compose'); assert.equal(ui.focusCalls(), 1)
+  assert.equal(ui.dirty.value, true)
+  assert.match(ui.context.notice.value, /暂存的粗剪要求/)
+  assert.doesNotMatch(ui.context.notice.value, /样片/)
+  assert.deepEqual(ui.operations, [])
+})
+
+test('a prepared handoff refuses invalid text, dirty input and UNKNOWN receipts without replacing their bodies', () => {
+  const storedReceipt = JSON.stringify({ key: '22222222-2222-4222-8222-222222222222',
+    input: JSON.stringify({ instruction: '另一页面的原始要求', max_text_calls: 6 }) })
+  const cases = [
+    { name: 'empty', instruction: '', prepare: (_c: Record<string, any>) => {} },
+    { name: 'whitespace', instruction: ' \n ', prepare: (_c: Record<string, any>) => {} },
+    { name: 'overlong', instruction: 'x'.repeat(WAITING_ROUGH_CUT_LIMIT + 1), prepare: (_c: Record<string, any>) => {} },
+    { name: 'dirty', instruction: '暂存的新要求', prepare: (c: Record<string, any>) => { c.instruction.value = '本页原始要求' } },
+    { name: 'unknown', instruction: '暂存的新要求', prepare: (c: Record<string, any>) => { c.pendingCreate.value = { key: 'original', input: 'exact original body' } } },
+    { name: 'cross-tab unknown', instruction: '暂存的新要求', prepare: (_c: Record<string, any>) => {} },
+  ]
+  for (const entry of cases) {
+    const ui = fixture(); entry.prepare(ui.context)
+    if (entry.name === 'cross-tab unknown') ui.setStored(storedReceipt)
+    const before = ui.content()
+    assert.equal(ui.openPreparedRoughCutComposer(entry.instruction), false, entry.name)
+    assert.equal(ui.content(), before, entry.name)
+    assert.equal(ui.view(), 'review', entry.name)
+    if (entry.name === 'cross-tab unknown') assert.equal(ui.stored(), storedReceipt)
+    assert.deepEqual(ui.operations, [], entry.name)
+  }
 })
 
 test('sample prefill fails closed when its source prop disappears or the editor is inactive', () => {

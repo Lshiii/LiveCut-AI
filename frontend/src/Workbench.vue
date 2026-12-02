@@ -6,6 +6,7 @@ import UploadPanel from './UploadPanel.vue'
 import SourceImportPanel from './SourceImportPanel.vue'
 import SourceStudio from './SourceStudio.vue'
 import EditStartPanel from './EditStartPanel.vue'
+import WaitingRoughCutBriefPanel from './WaitingRoughCutBrief.vue'
 import FailureDiagnostic from './FailureDiagnostic.vue'
 import TextRequestProgress from './TextRequestProgress.vue'
 import ExecutorStatus from './ExecutorStatus.vue'
@@ -22,6 +23,8 @@ import { parseSrtAnalysisReceipt, readAnalysisSrt, srtAnalysisResponseMatches, s
   supportsSrtAnalysis, type AnalysisSrt, type SrtAnalysisReceipt } from './srtAnalysis'
 import { parseImportedSubtitle, readImportedSubtitle, type ImportedSubtitle } from './importedSubtitle'
 import { isWorkbenchSampleAnalysis, isWorkbenchSampleVideo, loadWorkbenchSample, workbenchSampleSubtitle, workbenchSampleSubtitleIdentity } from './workbenchSample'
+import { BrowserDraftStore } from './browserDrafts'
+import { latestWaitingRoughCutBrief, waitingRoughCutSource, waitingRoughCutText, type WaitingRoughCutBrief } from './waitingRoughCutBrief'
 import sampleSubtitleText from '../preview/public/sample/lesson.srt?raw'
 import './style.css'
 import './workbench.css'
@@ -83,11 +86,11 @@ let sampleRead: AbortController | null = null
 const dragOver = ref(false)
 const sourceImportPanel = ref<{ open: () => void } | null>(null)
 const reviewEditor = ref<{ dirty: boolean; pending: boolean } | null>(null)
-const intentEditor = ref<{ dirty: boolean; pending: boolean; openComposer(): boolean; openRoughCutComposer(): boolean; openSampleRoughCutComposer(): boolean; openReview(): boolean; prefillInstruction(value: string): boolean; prefillAnswerClip(value: AnswerClipSelection): boolean } | null>(null)
+const intentEditor = ref<{ dirty: boolean; pending: boolean; openComposer(): boolean; openRoughCutComposer(): boolean; openSampleRoughCutComposer(): boolean; openPreparedRoughCutComposer(value: string): boolean; openReview(): boolean; prefillInstruction(value: string): boolean; prefillAnswerClip(value: AnswerClipSelection): boolean } | null>(null)
 const agentEditor = ref<{ dirty: boolean; pending: boolean } | null>(null)
 const transcriptEditor = ref<{ dirty: boolean; pending: boolean; openRangeSelection(): void } | null>(null)
 type WorkbenchTab = 'agent' | 'transcript' | 'topics' | 'clips' | 'task'
-type EditorEntry = 'compose' | 'rough-cut' | 'sample-rough-cut' | 'range' | 'review'
+type EditorEntry = 'compose' | 'rough-cut' | 'sample-rough-cut' | 'range' | 'review' | WaitingRoughCutBrief
 const activeTab = ref<WorkbenchTab>('task'), mobileTasksOpen = ref(false)
 // Keep the library and ingest controls available before any editing code loads.
 const editorLoaders = {
@@ -219,6 +222,8 @@ const toolSource = computed(() => selectedJob.value ?? continuation.value)
 const toolsAvailable = computed(() => !!currentVideo.value && toolSource.value?.status === 'REVIEW_READY')
 const topicToolsAvailable = computed(() => toolsAvailable.value && toolSource.value?.config?.analysis_mode === 'topics')
 const sampleRoughCutAvailable = computed(() => fullWorkbench.value && isWorkbenchSampleAnalysis(currentVideo.value, toolSource.value))
+const waitingRoughCutScope = computed(() => fullWorkbench.value ? waitingRoughCutSource(selectedJob.value, currentVideo.value) : null)
+const waitingBriefStore = new BrowserDraftStore(() => localStorage)
 const activeEditor = computed<EditorPane | null>(() => {
   if (!resultsAvailable.value || activeTab.value === 'task') return null
   if (activeTab.value === 'topics') return topicMode.value ? 'topics' : 'products'
@@ -229,7 +234,12 @@ let editorEntry: { id: string; request: number; selection: number; mode: EditorE
 watch(() => selectedJob.value?.id, (id, previous) => {
   if (id === previous) return
   openedEditors.value = {}
-  if (!openingTool) activeTab.value = id && selectedJob.value?.status === 'REVIEW_READY' ? topicMode.value ? 'clips' : 'topics' : 'task'
+  if (!openingTool) {
+    const ready = selectedJob.value?.status === 'REVIEW_READY'
+    const scope = waitingRoughCutScope.value
+    const brief = ready && scope ? latestWaitingRoughCutBrief(waitingBriefStore, scope) : ''
+    activeTab.value = ready && !brief ? topicMode.value ? 'clips' : 'topics' : 'task'
+  }
   closeTasks()
 })
 function loadEditor(pane: EditorPane): Promise<boolean> {
@@ -266,7 +276,13 @@ async function openVisibleEditor() {
     if (sampleRoughCutAvailable.value && !document.hidden) intentEditor.value?.openSampleRoughCutComposer()
   } else if (entry.mode === 'compose') intentEditor.value?.openComposer()
   else if (entry.mode === 'review') intentEditor.value?.openReview()
-  else transcriptEditor.value?.openRangeSelection()
+  else if (typeof entry.mode === 'object') {
+    const scope = waitingRoughCutScope.value
+    const instruction = scope && waitingRoughCutText(entry.mode, scope)
+    if (instruction && topicResultsAvailable.value && !pending.value && !document.hidden) {
+      intentEditor.value?.openPreparedRoughCutComposer(instruction)
+    }
+  } else transcriptEditor.value?.openRangeSelection()
 }
 watch([activeEditor, () => selectedJob.value?.id], openVisibleEditor)
 function reloadWorkbench() {
@@ -275,6 +291,11 @@ function reloadWorkbench() {
 async function setTab(tab: WorkbenchTab, entry?: EditorEntry) {
   if (!fullWorkbench.value && (tab === 'agent' || entry === 'compose' || entry === 'rough-cut')) return
   if (entry === 'sample-rough-cut' && !sampleRoughCutAvailable.value) return
+  if (typeof entry === 'object') {
+    const scope = waitingRoughCutScope.value
+    if (tab !== 'clips' || activeTab.value !== 'task' || !topicResultsAvailable.value || pending.value
+      || document.hidden || !scope || !waitingRoughCutText(entry, scope)) return
+  }
   const request = ++requestedTab
   editorEntry = null
   if (tab === 'task' && openingTool) { selectionVersion++; openingTool = false }
@@ -1033,6 +1054,10 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelSampleRe
                 <p v-if="selectedJob.resumed_from_job_id" class="help">本次分析继续自任务 #{{ selectedJob.resumed_from_job_id.slice(0, 8) }}。将复用已完成的{{ srtAnalysisJob ? '媒体准备与已有字幕' : '音频与转写' }}。文本分析与预算独立，ASR 调用为 0 次。</p>
                 <div class="detail-status"><span class="status" :class="selectedJob.status.toLowerCase()">{{ names[selectedJob.status] ?? selectedJob.status }}</span><span>{{ completeCount }} / {{ selectedJob.stages.length }} 阶段完成</span></div>
                 <progress v-if="selectedJob.stages.length" class="stage-progress" :value="completeCount" :max="selectedJob.stages.length" aria-label="分析阶段完成进度"></progress>
+                <WaitingRoughCutBriefPanel v-if="waitingRoughCutScope"
+                  :key="`${waitingRoughCutScope.jobId}:${waitingRoughCutScope.videoId}:${waitingRoughCutScope.generation}:${waitingRoughCutScope.videoHash}`"
+                  :source="waitingRoughCutScope" :status="selectedJob.status" :blocked="!!pending"
+                  @continue="brief => setTab('clips', brief)" />
                 <button v-if="resultsAvailable && !topicMode" class="primary create-button" @click="setTab(topicMode ? 'clips' : 'topics')">打开片段审核 →</button>
                 <ol class="stages"><li v-for="(stage, index) in orderedStages" :key="stage.id" :class="stage.status.toLowerCase()"><span class="step">{{ stage.status === 'SUCCEEDED' ? '✓' : index + 1 }}</span><div><b>{{ stageLabel(stage.stage_type) }}</b><small>{{ names[stage.status] ?? stage.status }}<template v-if="stage.attempt"> · 第 {{ stage.attempt }} 次执行</template></small><TextRequestProgress v-if="stage.stage_type === 'SEGMENT'" :progress="stage.text_progress" :terminal="['SUCCEEDED', 'FAILED', 'CANCELLED', 'SKIPPED'].includes(stage.status)" text-configuration /><p v-if="stage.error_code === 'INVALID_SRT_TRANSCRIPT'" class="help">请检查这份字幕是否对应当前 MP4，且所有时间码都在原片时长内。修正后新建分析再提交。</p><FailureDiagnostic :diagnostic="stage.diagnostic" :error-code="stage.error_code" :attempt="stage.attempt" :text-configuration="stage.stage_type === 'SEGMENT'" /></div></li></ol>
                 <div class="budget"><span>已预留模型请求</span><b>文本 {{ selectedJob.budget.text_calls_reserved }}/{{ selectedJob.budget.max_text_calls }} <i>·</i> ASR {{ selectedJob.budget.asr_calls_reserved }}/{{ selectedJob.budget.max_asr_submissions }}</b><small>次数上限，不代表人民币费用</small></div>

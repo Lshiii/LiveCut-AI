@@ -212,7 +212,8 @@ test('Workbench starts topic results in editing and keyboard navigation follows 
     { getElementById: (id: string) => ({ focus: () => focused.push(id) }) }, exported)
   const key = async (key: string) => { exported.tabKey!({ key, preventDefault() {} }); await flushHost(); return activeTab.value }
   const order = ['clips', 'agent', 'transcript', 'topics', 'task']
-  assert.match(script, /selectedJob\.value\?\.status === 'REVIEW_READY' \? topicMode\.value \? 'clips' : 'topics' : 'task'/)
+  assert.match(script, /const ready = selectedJob\.value\?\.status === 'REVIEW_READY'/)
+  assert.match(script, /activeTab\.value = ready && !brief \? topicMode\.value \? 'clips' : 'topics' : 'task'/)
   assert.deepEqual([...source.matchAll(/<button[^>]* id="workbench-tab-([a-z]+)" role="tab"/g)].map(match => match[1]), order)
   for (const tab of order.slice(1)) assert.equal(await key('ArrowRight'), tab)
   assert.equal(await key('ArrowRight'), 'clips')
