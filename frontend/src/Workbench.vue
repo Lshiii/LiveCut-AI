@@ -73,7 +73,7 @@ watch([selectedVideoId, () => selectedSourceVideo.value?.content_hash], (_curren
 }, { flush: 'sync' })
 const recoveryBudget = ref(12)
 const pendingResumes = new Map<string, AnalysisResumeReceipt>()
-const uploadPanel = ref<{ chooseFile(): void; uploadFile(file: File): Promise<void> } | null>(null)
+const uploadPanel = ref<{ chooseFile(): void; uploadFiles(files: readonly File[]): Promise<void> } | null>(null)
 const dragOver = ref(false)
 const sourceImportPanel = ref<{ open: () => void } | null>(null)
 const reviewEditor = ref<{ dirty: boolean; pending: boolean } | null>(null)
@@ -102,7 +102,7 @@ const historyExpanded = ref(new URL(location.href).searchParams.has('job'))
 const taskListScope = ref<TaskListScope>('recent')
 const newRunSettings = ref(false)
 const continuation = computed(() => continuationForVideo(jobs.value, selectedVideoId.value))
-watch(selectedVideoId, () => { newRunSettings.value = false })
+watch(selectedVideoId, () => { newRunSettings.value = false }, { flush: 'sync' })
 const taskListExpanded = computed(() => compactLayout.value ? mobileTasksOpen.value : !sidebarCollapsed.value)
 const compactQuery = window.matchMedia('(max-width: 1100px)')
 function updateCompactLayout() {
@@ -317,8 +317,7 @@ function dropVideo(event: DragEvent) {
   dragOver.value = false
   const files = event.dataTransfer?.files
   if (!fullWorkbench.value || !files?.length || pending.value) return
-  if (files.length !== 1) { errorMessage.value = '请每次导入一个 MP4 视频。'; return }
-  void uploadPanel.value?.uploadFile(files[0]!)
+  void uploadPanel.value?.uploadFiles(Array.from(files))
 }
 async function chooseSourceImport() {
   if (!fullWorkbench.value) return
@@ -532,15 +531,22 @@ function sourceImportBusy(value: boolean) {
   else if (pending.value === 'source-import') pending.value = ''
 }
 function uploadStarted() { uploadSelectionVersion = selectionVersion; errorMessage.value = ''; notice.value = '' }
-async function uploaded(video: VideoAsset) {
+async function uploaded(video: VideoAsset, subtitle?: AnalysisSrt) {
   if (stopped) return
   if (!videos.value.some(item => item.id === video.id)) videos.value.unshift(video)
   // A delayed upload must not replace a task the user opened or edited while it ran.
-  if (selectionVersion === uploadSelectionVersion && !editorsDirty.value && !editorsPending.value) {
+  if (selectionVersion === uploadSelectionVersion && !editorsDirty.value && !editorsPending.value
+    && !(subtitle && (selectedSrt.value || srtReceipt.value || srtReading.value))) {
     selectedVideoId.value = video.id; selectVideo()
     activeTab.value = 'task'
     notice.value = '已选用该视频，可以继续已有分析或创建分析。'
-    void nextTick(() => document.getElementById('source-video')?.focus())
+    if (subtitle && !srtReceipt.value) {
+      srtReadVersion++; cancelImportedSubtitleRead(); importedSubtitleFailed.value = false
+      selectedSrt.value = subtitle; srtError.value = ''; transcriptMode.value = 'srt'; newRunSettings.value = true
+      notice.value = '视频与配套字幕已选用。请核对设置后创建分析，ASR 调用为 0 次。'
+      void nextTick(() => document.getElementById('analysis-srt-file')?.focus())
+    } else if (subtitle) notice.value = '视频已保存。这条视频有待核对的字幕分析提交，配套字幕未替换原提交。'
+    else void nextTick(() => document.getElementById('source-video')?.focus())
   } else notice.value = '视频已保存。当前审核和任务选择保持不变，可在视频来源中选择新视频。'
   await refresh()
 }
@@ -1036,7 +1042,7 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelImported
             @dragover.prevent="dragOver = !!$event.dataTransfer?.types.includes('Files')" @dragleave.self="dragOver = false" @drop.prevent="dropVideo">
             <div class="import-stage-body">
               <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M7 15V7h10m14 0h10v8M7 33v8h10m14 0h10v-8M24 31V17m-6 6 6-6 6 6"/></svg>
-              <h1>导入第一条视频</h1><p>把 MP4 拖到这里，或粘贴视频链接。</p>
+              <h1>导入第一条视频</h1><p>把一个 MP4 和可选的 SRT 或 WebVTT 字幕一起拖到这里，也可粘贴视频链接。</p>
               <div><button class="primary" :disabled="!!pending" @click="chooseUpload">上传本地视频</button><button class="secondary" :disabled="!!pending" @click="chooseSourceImport">从链接导入</button></div>
             </div>
             <AnalysisReadiness class="first-analysis-readiness" :state="setupExecutorState" compact />

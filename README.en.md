@@ -4,7 +4,7 @@
 
 **Find the part of a long video you want to keep, check the quoted evidence, and export the cut.**
 
-Given a brief with no timestamps, LiveCut found the nested-list selector comparison and Sass success-message example in a **2-hour, 3-minute** CS50 lecture. It reused the official subtitles and existing chapter analysis, made **two live text-model requests**, and exported a **113.917-second** MP4 after confirmation. [See the brief, source excerpts, and verification](docs/37-按需求检索与剪辑方案.md#whole-course-bridge-run-en)
+Given a brief with no timestamps, LiveCut found the nested-list selector comparison and Sass success-message example in a **2-hour, 3-minute** CS50 lecture. It reused the official subtitles and existing chapter analysis, made **two live text-model requests**, and exported a **113.917-second** MP4 after confirmation. [Watch the two source excerpts](https://lshiii.github.io/LiveCut-AI/start.en.html#whole-course-cut) · [Verification and reproduction](docs/37-按需求检索与剪辑方案.md#whole-course-bridge-run-en)
 
 In a **2-hour, 3-minute** CS50 lecture, transcript retrieval found no eligible cut in the requested window. LiveCut proposed a short interval from the source timestamps. The agent used two text requests and **one vision request** with two screenshots to verify that the webpage turned blue. Human review and confirmation produced a **6.250-second** MP4. [Inspect the two source frames](https://lshiii.github.io/LiveCut-AI/start.en.html#focused-vision) · [Verify the media without an API key](docs/87-按需视觉粗剪公开复现.md#local-verification) · [Compare two candidates](https://lshiii.github.io/LiveCut-AI/start.en.html#visual-comparison)
 
@@ -133,7 +133,7 @@ The demo opens on your local machine and uses no model API keys.
 
 Install Python 3.11 or newer and Docker with Compose, then download and extract the ZIP. On Windows, double-click **`Start-Workbench.cmd`** in the extracted folder. It opens the browser after the startup checks pass and the services are ready. The English quickstart includes terminal commands for all platforms, model setup, MP4 upload, and the labels you will see through your first export. [Download workbench ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip) · [Open the English quickstart](docs/quickstart.en.md)
 
-To try the full workflow with the browser sample, upload the 25-second lesson and its matching SRT, then use your configured text model to generate a new plan. [Get the input files and brief](docs/quickstart.en.md#first-agent-cut)
+To try the full workflow with the browser sample, select or drop the 25-second lesson and its matching SRT together. Create the analysis, then use your configured text model to generate a new plan. [Get the input files and brief](docs/quickstart.en.md#first-agent-cut)
 
 Analysis uses a configured text model and can start from cloud transcription or matching UTF-8 SRT or WebVTT subtitles. Local silent screen recordings can also use the subtitle workflow. Their MP4 and OTIO exports have a picture track only. Vision and local OCR can be enabled in the Docker workbench. Public single-video link import supports YouTube, Bilibili, and Douyin. When a YouTube import yields one eligible public creator-supplied subtitle track, you can select it to skip speech transcription. [Use existing subtitles](docs/quickstart.en.md#use-existing-subtitles) · [Enable Docker OCR](docs/quickstart.en.md#docker-local-ocr) · [Link import details](docs/81-视频链接导入.md)
 

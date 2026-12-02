@@ -58,7 +58,7 @@ RapidOCR ships the default recognition weights in its locked package. The image 
 
 ### Use existing subtitles
 
-Select the local MP4 and choose **已有字幕** (existing subtitles) in the analysis form. This works for MP4s with audio and silent recordings. Add a UTF-8 SRT or WebVTT file up to 1 MiB with ordered, non-overlapping timestamps aligned to the source video. The browser converts WebVTT to plain SRT before submission. The text provider receives subtitle passages to build chapters and find clips. The speech transcription budget is zero. Missing subtitle intervals leave gaps in the evidence. Automatic transcription requires an audio track.
+Select or drop one MP4 and its matching subtitle file together. The analysis form switches to **已有字幕** (existing subtitles) after the video upload completes. Check the subtitle filename and click **创建分析任务** (create analysis). You can also add subtitles in the analysis form after uploading an MP4. Use a UTF-8 SRT or WebVTT file up to 1 MiB with ordered, non-overlapping timestamps aligned to the video. The browser converts WebVTT to plain SRT before submission. The text provider receives subtitle passages to build chapters and find clips. The speech transcription budget is zero, including for silent recordings. Missing subtitle intervals leave gaps in the evidence.
 
 ## Native development setup on Windows
 
@@ -141,7 +141,7 @@ LIVECUT_TEXT_MODEL=livecut-qwen3-4b
 
 Use the 25-second silent synthetic lesson from the browser demo to generate a new plan in the full workbench. Configure a text model and use the paired subtitles for analysis. [Set up the workbench](#start-with-docker) · [Download MP4](https://lshiii.github.io/LiveCut-AI/sample/lesson.mp4) · [Download matching SRT](https://lshiii.github.io/LiveCut-AI/sample/lesson.srt)
 
-1. Upload the MP4 and select **已有字幕** (existing subtitles) when creating the analysis. Attach the SRT and wait for **解析完成** (analysis complete). The speech transcription budget is zero.
+1. Select or drop the sample MP4 and SRT together. When the upload completes, check the file under **已有字幕** (existing subtitles), click **创建分析任务** (create analysis), and wait for **解析完成** (analysis complete). The speech transcription budget is zero.
 2. Choose **生成一条粗剪** (make one rough cut), paste the brief below, check **模型请求上限** (model request limit), and click **生成粗剪方案** (generate a rough-cut plan).
 3. In **核对方案** (review plan), check that both source cues are included. **00:13.500–00:18.500** gives the prerequisite for reusing a stale value. **00:18.500–00:25.000** explains what to do when the schema changes. Save and confirm the selected plan, then render an MP4. [Export steps](#export-your-first-clip)
 
