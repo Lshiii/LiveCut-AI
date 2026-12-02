@@ -238,6 +238,24 @@ a.hero-proof-link {
   padding-block: clamp(2.75rem, 5vw, 4.5rem);
 }
 .focused-context .timecode { white-space: nowrap; }
+.focused-evidence { min-width: 0; display: grid; gap: .65rem; }
+.focused-step { min-width: 0; border: 1px solid var(--line); border-radius: .65rem; }
+.focused-step[open] { border-color: #668d75; background: var(--surface); }
+.focused-step > summary { cursor: pointer; min-height: 2.75rem; padding: .7rem .9rem; font-weight: 650; }
+.focused-step > summary::marker, .focused-step > summary:hover { color: var(--mint); }
+.focused-step > summary:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; border-radius: .6rem; }
+.focused-step-body { min-width: 0; display: grid; gap: .75rem; padding: 0 .9rem .9rem; }
+.focused-step-body > p { color: var(--muted); }
+.focused-step-body code { color: var(--mint); overflow-wrap: anywhere; }
+.focused-step-body video {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  border-radius: .45rem;
+  background: #0a1210;
+}
+.focused-step-body video:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; }
 .focused-frames { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(.45rem, 1.2vw, .875rem); }
 .focused-frames figure { overflow: hidden; border: 1px solid var(--line); border-radius: .55rem; background: #101b17; }
 .focused-frames img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; }
@@ -251,12 +269,12 @@ a.hero-proof-link {
   font-size: .9375rem;
 }
 .focused-frames .timecode { color: var(--muted); }
-.focused-outcome { display: grid; gap: .4rem; margin-top: .9rem; padding-block: .65rem; border-block: 1px solid var(--line); }
+.focused-outcome { display: grid; gap: .4rem; padding-block: .65rem; border-block: 1px solid var(--line); }
 .focused-outcome div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .05rem .9rem; }
 .focused-outcome dt, .focused-note { color: var(--muted); }
 .focused-outcome dd { font-weight: 600; }
-.focused-note { margin-top: .65rem; font-size: .9375rem; }
-.focused-links { display: flex; flex-wrap: wrap; gap: 0 1.15rem; margin-top: .3rem; }
+.focused-note { font-size: .9375rem; }
+.focused-links { display: flex; flex-wrap: wrap; gap: 0 1.15rem; }
 .focused-links a { display: inline-flex; align-items: center; min-height: 2.75rem; margin-top: 0; }
 
 .comparison-proof { border-bottom: 0; }

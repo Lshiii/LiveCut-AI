@@ -64,7 +64,7 @@
           <div class="proof-context focused-context">
             <h2 id="focused-vision-title">When transcript search misses the blue page</h2>
             <p class="example-request">Find the actual blue webpage between <span class="timecode">01:29:42.000–01:29:51.500</span> in the original lecture.</p>
-            <p>The CS50 lecture runs <span class="timecode">2:03:31.625</span>. Transcript search found no candidate in the requested window. The agent built a short candidate along subtitle boundaries and checked two screenshots from the source.</p>
+            <p>The CS50 lecture runs <span class="timecode">2:03:31.625</span>. Follow the three steps from a completed test below.</p>
             <ul class="comparison-budget" aria-label="Model requests and screenshots in the original test">
               <li><span>Text requests</span><strong>2</strong></li>
               <li><span>Vision request</span><strong>1</strong></li>
@@ -72,21 +72,45 @@
             </ul>
           </div>
           <div class="focused-evidence">
-            <div class="focused-frames" role="group" aria-label="Source frames sent for visual review">
-              <figure>
-                <img src="./visual-proof/focused-red.jpg" alt="The example webpage has a red background before the browser window narrows." width="640" height="360" loading="lazy" decoding="async" />
-                <figcaption><strong class="case-frame-red">Red webpage</strong><span class="timecode">01:29:45.000</span></figcaption>
-              </figure>
-              <figure>
-                <img src="./visual-proof/focused-blue.jpg" alt="The same webpage has a blue background after the browser window narrows." width="640" height="360" loading="lazy" decoding="async" />
-                <figcaption><strong class="case-frame-blue">Blue webpage</strong><span class="timecode">01:29:45.500</span></figcaption>
-              </figure>
-            </div>
-            <dl class="focused-outcome">
-              <div><dt>Selected source interval</dt><dd class="timecode">01:29:42.490–01:29:48.700</dd></div>
-              <div><dt>Export after human review and confirmation</dt><dd><strong>6.250-second</strong> MP4</dd></div>
-            </dl>
-            <p class="focused-note">The candidate relies on visual evidence and requires human review. The export test replayed the recorded responses with <strong>zero new model calls</strong>.</p>
+            <details class="focused-step" data-step="locate" id="focused-step-locate">
+              <summary>Locate the candidate interval</summary>
+              <div class="focused-step-body">
+                <p>Transcript retrieval found no eligible candidate within the requested window. Source subtitle boundaries supplied the interval <span class="timecode">01:29:42.490–01:29:48.700</span>. The frames in the next step provide the visual evidence.</p>
+              </div>
+            </details>
+            <details class="focused-step" data-step="verify" id="focused-step-verify" open>
+              <summary>Verify the two source frames</summary>
+              <div class="focused-step-body">
+                <p>The frames are 500 milliseconds apart. The first shows a red webpage. The second shows a narrower window with a blue background. The agent returned <code>SUPPORTED</code> for visual review. The draft remained <code>NEEDS_REVIEW</code> for a person to check.</p>
+                <div class="focused-frames" role="group" aria-label="Source frames sent for visual review">
+                  <figure>
+                    <img src="./visual-proof/focused-red.jpg" alt="The example webpage has a red background before the browser window narrows." width="640" height="360" loading="lazy" decoding="async" />
+                    <figcaption><strong class="case-frame-red">Red webpage</strong><span class="timecode">01:29:45.000</span></figcaption>
+                  </figure>
+                  <figure>
+                    <img src="./visual-proof/focused-blue.jpg" alt="The same webpage has a blue background after the browser window narrows." width="640" height="360" loading="lazy" decoding="async" />
+                    <figcaption><strong class="case-frame-blue">Blue webpage</strong><span class="timecode">01:29:45.500</span></figcaption>
+                  </figure>
+                </div>
+              </div>
+            </details>
+            <details class="focused-step" data-step="export" id="focused-step-export">
+              <summary>Review the confirmed export</summary>
+              <div class="focused-step-body">
+                <p>After a person selected and confirmed the candidate marked for review, the test exported an MP4 and decoded it fully.</p>
+                <dl class="focused-outcome">
+                  <div><dt>Planned source interval</dt><dd class="timecode">01:29:42.490–01:29:48.700</dd></div>
+                  <div><dt>Source interval length</dt><dd>6.210 seconds</dd></div>
+                  <div><dt>Actual exported cut</dt><dd><strong>6.250-second</strong> MP4</dd></div>
+                </dl>
+                <p class="focused-note">The original test used two text requests and one vision request. The export test replayed the recorded responses with <strong>zero new model calls</strong>.</p>
+                <p id="focused-source-label" class="focused-note">Watch the official CS50 source excerpt</p>
+                <video controls preload="none" playsinline width="640" height="360" poster="./visual-proof/focused-blue.jpg" aria-labelledby="focused-source-label" aria-describedby="focused-source-note">
+                  <source src="https://cdn.cs50.net/web/2020/spring/lectures/0/lecture0-360p.mp4#t=5382.49,5388.7" type="video/mp4" />
+                </video>
+                <p id="focused-source-note" class="focused-note">This player loads the 6.210-second interval from the official source. The 6.250 seconds above is the measured duration of the exported MP4.</p>
+              </div>
+            </details>
             <div class="focused-links">
               <a class="text-link" href="https://video.cs50.io/zFZrkCIc2Oc?screen=HbCJtscq-U8&amp;start=5382.49&amp;end=5388.7">Watch this interval in the CS50 player</a>
               <a class="text-link" href="https://github.com/Lshiii/LiveCut-AI/blob/main/docs/87-按需视觉粗剪公开复现.md">Verify the frames and export without an API key</a>

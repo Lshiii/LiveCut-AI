@@ -151,6 +151,11 @@ jobs:
                   self.sections, self.links, self.policies = [], [], []
                   self.references, self.evidence_text, self.posters = {}, {}, {}
                   self.focus_images = []
+                  self.focused_steps, self.focused_summaries = [], {}
+                  self.focused_step = None
+                  self.focused_labels = {"focused-source-label": [], "focused-source-note": []}
+                  self.focused_label_tag = self.focused_label_id = None
+                  self.focused_outcome, self.focused_outcome_tag = [], None
                   self.attribution = {course: [], license_url: []}
                   self.attribution_link = None
                   self.evidence_tag = None
@@ -169,6 +174,22 @@ jobs:
                           self.evidence_text[section] = {"ol": [], "figcaption": []}
                           self.posters[section] = []
                       self.sections.append(section)
+                  if section == "focused-vision":
+                      if tag == "details":
+                          step = attrs.get("data-step")
+                          assert "focused-step" in attrs.get("class", "").split() and self.focused_step is None, "Unexpected focused details"
+                          assert attrs.get("id") == "focused-step-" + str(step), "Missing focused step anchor"
+                          self.focused_step = step
+                          self.focused_steps.append((step, "open" in attrs))
+                          self.focused_summaries.setdefault(step, 0)
+                      if tag == "summary" and self.focused_step is not None:
+                          self.focused_summaries[self.focused_step] += 1
+                      if attrs.get("id") in self.focused_labels:
+                          assert tag == "p" and self.focused_step == "export", "Source label must describe the export-step player"
+                          self.focused_label_tag, self.focused_label_id = tag, attrs["id"]
+                      if tag == "dl" and "focused-outcome" in attrs.get("class", "").split():
+                          assert self.focused_step == "export", "Render outcome must stay in the export step"
+                          self.focused_outcome_tag = tag
                   if section and tag in {"ol", "figcaption"}:
                       assert self.evidence_tag is None, "Unexpected nested evidence"
                       self.evidence_tag = tag
@@ -178,6 +199,9 @@ jobs:
                       assert {"controls", "playsinline"} <= attrs.keys() and attrs.get("preload", "").lower() == "none", section
                       self.posters[section].append(attrs.get("poster"))
                       self.video_sources = 0
+                      if section == "focused-vision":
+                          assert self.focused_step == "export", "Focused replay belongs in the export step"
+                          assert attrs.get("aria-labelledby") == "focused-source-label" and attrs.get("aria-describedby") == "focused-source-note", "Label the official source excerpt separately from the rendered MP4"
                   if tag in {"video", "source"} and "src" in attrs:
                       assert section and self.video_sources is not None, "Unexpected media source"
                       self.references[section].append(attrs["src"])
@@ -202,6 +226,12 @@ jobs:
                   if tag == "video":
                       assert self.video_sources == 1, "Each proof video must have one source"
                       self.video_sources = None
+                  if tag == "details":
+                      self.focused_step = None
+                  if tag == self.focused_label_tag:
+                      self.focused_label_tag = self.focused_label_id = None
+                  if tag == self.focused_outcome_tag:
+                      self.focused_outcome_tag = None
                   if tag == "a":
                       self.attribution_link = None
 
@@ -210,6 +240,10 @@ jobs:
                       self.evidence_text[self.sections[-1]][self.evidence_tag].append(data)
                   if self.attribution_link:
                       self.attribution[self.attribution_link].append(data)
+                  if self.focused_label_id:
+                      self.focused_labels[self.focused_label_id].append(data)
+                  if self.focused_outcome_tag:
+                      self.focused_outcome.append(data)
 
               handle_startendtag = handle_starttag
 
@@ -217,10 +251,10 @@ jobs:
               page = ProofPage()
               page.feed(html)
               page.close()
-              assert not page.sections and page.video_sources is None, (name, "Unclosed section or video")
+              assert not page.sections and page.video_sources is None and page.focused_step is None, (name, "Unclosed section, step or video")
               assert tuple(page.references) == proof_sections, (name, "Missing or out-of-order proof sections")
               assert page.posters == {"visual-comparison": [f"./{blue_poster}", f"./{editor_poster}"],
-                                      "case-study": [None], "focused-vision": []}, (name, "Unexpected native proof videos or posters")
+                                      "case-study": [None], "focused-vision": [f"./{focused_blue}"]}, (name, "Unexpected native proof videos or posters")
               primary = ("5375.8", "5388.7")
               alternative = ("5396.12", "5399.68")
               retained = ("5391.67", "5396.12")
@@ -248,7 +282,14 @@ jobs:
               lang = "en" if name == "start.en.html" else "zh-CN"
               assert f"./?lang={lang}&mode=screen" in page.links, (name, "Missing sample screen search")
               assert "./livecut-workbench.zip" in page.links, (name, "Missing complete workbench download")
-              assert page.references["focused-vision"] == [player_url.format("5382.49", "5388.7")], (name, "Unexpected focused source link")
+              assert page.focused_steps == [("locate", False), ("verify", True), ("export", False)], (name, "Only the verification step should start open")
+              assert page.focused_summaries == {"locate": 1, "verify": 1, "export": 1}, (name, "Each native step needs one summary")
+              assert page.references["focused-vision"] == [media_url.format("5382.49", "5388.7"), player_url.format("5382.49", "5388.7")], (name, "Unexpected focused source clip or player link")
+              for label in page.focused_labels.values():
+                  assert re.search(r"原片|\bsource\b|\boriginal\b", " ".join(label), re.IGNORECASE), (name, "Identify this player as the official original source")
+              outcome = " ".join(page.focused_outcome)
+              assert "6.250" in outcome and "MP4" in outcome, (name, "Preserve the actual rendered MP4 duration")
+              assert tuple(re.findall(r"\b\d{2}:\d{2}:\d{2}\.\d{3}\b", outcome)) == ("01:29:42.490", "01:29:48.700"), (name, "Preserve the original source boundaries separately")
               assert stamps_in("focused-vision", "figcaption") == ("01:29:45.000", "01:29:45.500"), (name, "Missing focused frame timestamps")
               assert [attrs.get("src") for attrs in page.focus_images] == [f"./{focused_red}", f"./{focused_blue}"], (name, "Unexpected focused frames")
               colors = (r"\bred\b", r"\bblue\b") if name == "start.en.html" else ("红", "蓝")
