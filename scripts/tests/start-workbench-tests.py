@@ -188,7 +188,7 @@ class LauncherTests(unittest.TestCase):
         def render(args, options):
             candidate = Path(args[args.index("--env-file") + 1])
             self.assertNotEqual(candidate, self.env_file)
-            self.assertEqual(candidate.parent, self.env_file.parent)
+            self.assertTrue(candidate.parent.samefile(self.env_file.parent))
             self.assertTrue(self.env_file.is_file(), "Initialization precedes staged Compose validation")
             original = self.env_file.read_bytes()
             self.assertNotIn(SECRET_MARKER.encode(), original, "The new key is not published before validation")
@@ -237,7 +237,7 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(opened, [])
         self.assertEqual(replace.call_count, 1)
         self.assertEqual(Path(replace.call_args.args[0]), staged[0])
-        self.assertEqual(Path(replace.call_args.args[1]), self.env_file)
+        self.assertTrue(Path(replace.call_args.args[1]).samefile(self.env_file))
         self.assertNotIn(secret, output)
         self.assertNotIn(SECRET_MARKER, output)
         first = self.env_file.read_bytes()
