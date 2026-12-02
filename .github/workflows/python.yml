@@ -2,7 +2,15 @@ name: Python checks
 
 on:
   push:
+    paths-ignore:
+      - 'README.md'
+      - 'README.en.md'
+      - 'docs/**'
   pull_request:
+    paths-ignore:
+      - 'README.md'
+      - 'README.en.md'
+      - 'docs/**'
   workflow_dispatch:
     inputs:
       local_model:

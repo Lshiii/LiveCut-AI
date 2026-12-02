@@ -10,6 +10,7 @@ on:
       - 'infra/compose.workbench.yml'
       - 'infra/.env.workbench.example'
       - 'infra/docker-demo.Dockerfile*'
+      - 'infra/maven-container-settings.xml'
       - 'scripts/package-workbench.ps1'
       - 'scripts/run-workbench.ps1'
       - 'scripts/demo-workbench.py'
@@ -20,6 +21,7 @@ on:
       - 'worker-python/src/**'
       - 'pyproject.toml'
       - 'uv.lock'
+      - '.github/scripts/install-ffmpeg.sh'
       - '.github/workflows/workbench.yml'
   pull_request:
     paths:
@@ -30,6 +32,7 @@ on:
       - 'infra/compose.workbench.yml'
       - 'infra/.env.workbench.example'
       - 'infra/docker-demo.Dockerfile*'
+      - 'infra/maven-container-settings.xml'
       - 'scripts/package-workbench.ps1'
       - 'scripts/run-workbench.ps1'
       - 'scripts/demo-workbench.py'
@@ -40,6 +43,7 @@ on:
       - 'worker-python/src/**'
       - 'pyproject.toml'
       - 'uv.lock'
+      - '.github/scripts/install-ffmpeg.sh'
       - '.github/workflows/workbench.yml'
 
 permissions:
