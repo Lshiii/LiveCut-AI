@@ -289,6 +289,52 @@ jobs:
               assert hashlib.sha256((root / name).read_bytes()).hexdigest() == digest, (name, "Unexpected source frame digest")
           for name in ("start.html", "start.en.html"):
               verify_proof_page((root / name).read_text(encoding="utf-8"), name)
+          class DiscoveryPage(HTMLParser):
+              def __init__(self):
+                  super().__init__(convert_charrefs=True)
+                  self.meta, self.canonical, self.fallback_links = {}, [], set()
+                  self.in_fallback = self.fallback_main = self.fallback_heading = False
+                  self.app_mounts = 0
+
+              def handle_starttag(self, tag, attributes):
+                  attrs = dict(attributes)
+                  self.app_mounts += attrs.get("id") == "app"
+                  if tag == "meta":
+                      key = attrs.get("property", attrs.get("name"))
+                      if key:
+                          self.meta.setdefault(key, []).append(attrs.get("content"))
+                  if tag == "link" and attrs.get("rel") == "canonical":
+                      self.canonical.append(attrs.get("href"))
+                  if tag == "noscript":
+                      self.in_fallback = True
+                  if self.in_fallback:
+                      self.fallback_main |= tag == "main"
+                      self.fallback_heading |= tag == "h1"
+                      if tag == "a":
+                          self.fallback_links.add(attrs.get("href"))
+
+              def handle_endtag(self, tag):
+                  if tag == "noscript":
+                      self.in_fallback = False
+
+          demo, local = DiscoveryPage(), DiscoveryPage()
+          demo.feed((root / "index.html").read_text(encoding="utf-8"))
+          local.feed((root / "local.html").read_text(encoding="utf-8"))
+          assert demo.app_mounts == local.app_mounts == 1
+          assert demo.canonical == ["https://lshiii.github.io/LiveCut-AI/"]
+          assert local.canonical == ["https://lshiii.github.io/LiveCut-AI/local.html"]
+          assert demo.fallback_main and demo.fallback_heading
+          assert {"./start.html", "./start.en.html", "https://github.com/Lshiii/LiveCut-AI",
+                  "https://github.com/Lshiii/LiveCut-AI#用-docker-处理自己的视频"} <= demo.fallback_links
+          assert local.meta.get("og:type") == ["website"]
+          assert local.meta.get("og:url") == local.canonical
+          assert local.meta.get("twitter:card") == ["summary_large_image"]
+          assert local.meta.get("og:image") == ["https://lshiii.github.io/LiveCut-AI/social-preview.jpg"]
+          assert local.meta.get("og:image:width") == ["1200"] and local.meta.get("og:image:height") == ["630"]
+          for key in ("title", "description", "image", "image:alt"):
+              fields = local.meta.get("og:" + key, [])
+              assert len(fields) == 1 and fields[0]
+              assert local.meta.get("twitter:" + key) == fields
           allowed = required | {"sample/lesson.jpg"}
           for file in root.rglob("*"):
               assert not file.is_symlink(), file
