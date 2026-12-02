@@ -386,17 +386,9 @@ def _local_prompt_profile(context: StageContext, checkpoint: str) -> str | None:
         try:
             state = read_state(path)
         except FileNotFoundError:
-            profile = "legacy" if context.lease.attempt > 1 else profiles[-1]
-            if profile != "legacy":
-                try:
-                    _native_path(context.directory / checkpoint / "state.json").lstat()
-                except FileNotFoundError:
-                    pass
-                else:
-                    profile = "legacy"
             context.guard.check()
             try:
-                atomic_state(path, {"version": 1, "profile": profile}, create_only=True)
+                atomic_state(path, {"version": 1, "profile": "legacy"}, create_only=True)
             except FileExistsError:
                 pass
             state = read_state(path)

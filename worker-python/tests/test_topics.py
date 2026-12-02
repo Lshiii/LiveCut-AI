@@ -93,7 +93,7 @@ def test_local_compact_prompt_keeps_full_coverage_and_explicit_continuation(tmp_
 
     with httpx.Client(transport=httpx.MockTransport(provider), trust_env=False) as client:
         options = {"client": client, "window_ms": 2000, "job_id": "j", "video_id": "v"}
-        result = discover_topics(source, 4000, tmp_path, **options)
+        result = discover_topics(source, 4000, tmp_path, **options, local_prompt_profile="compact-v1")
         assert discover_topics(source, 4000, tmp_path, **options) == result
     assert len(requests) == 2
     assert all(messages[0] == {"role": "system", "content": LOCAL_SYSTEM} for messages in requests)
@@ -130,20 +130,21 @@ def test_legacy_local_checkpoint_keeps_its_prompt_and_wire_identity(tmp_path, mo
         options = {"client": client, "base_url": endpoint, "job_id": "j", "video_id": "v"}
         result = discover_topics(source, 4000, tmp_path, **options)
         assert discover_topics(source, 4000, tmp_path, **options) == result
+        assert discover_topics(source, 4000, tmp_path / "fresh", **options) == result
         with pytest.raises(SegmentationError, match="checkpoint belongs to different inputs"):
             discover_topics(source, 4000, tmp_path, **options, local_prompt_profile="compact-v1")
-    assert visits == [SYSTEM]
+    assert visits == [SYSTEM, SYSTEM]
     assert hashlib.sha256(visits[0].encode()).hexdigest() == (
         "1c6cea4ce21348004f9175d369e71c5feee7a7b8f96c9d96e3a07e9a58bafd5b")
     assert (result["provenance"]["prompt_version"], result["provenance"]["config_hash"]) == (PROMPT_VERSION, fingerprint)
 
 
-@pytest.mark.parametrize(("checkpoint", "latest"), [("intent", "compact-v2"), ("topics", "compact-v1")])
+@pytest.mark.parametrize("checkpoint", ["intent", "topics"])
 @pytest.mark.parametrize(("first_attempt", "existing_checkpoint"), [
     (1, False), (2, False), (1, True),
 ])
 def test_local_prompt_profile_is_frozen_across_worker_attempts(
-        tmp_path, monkeypatch, checkpoint, latest, first_attempt, existing_checkpoint):
+        tmp_path, monkeypatch, checkpoint, first_attempt, existing_checkpoint):
     monkeypatch.setenv("LIVECUT_TEXT_API_STYLE", "local-openai")
 
     def context(attempt):
@@ -155,18 +156,18 @@ def test_local_prompt_profile_is_frozen_across_worker_attempts(
         stage_state = initial.directory / checkpoint / "state.json"
         stage_state.parent.mkdir(parents=True)
         stage_state.write_text("{}", encoding="utf-8")
-    expected = "legacy" if first_attempt > 1 or existing_checkpoint else latest
-    assert _local_prompt_profile(initial, checkpoint) == expected
-    assert _local_prompt_profile(context(first_attempt + 1), checkpoint) == expected
+    assert _local_prompt_profile(initial, checkpoint) == "legacy"
+    assert _local_prompt_profile(context(first_attempt + 1), checkpoint) == "legacy"
     marker, = tmp_path.glob(f"jobs/*/stages/*/text-prompt-profiles/{checkpoint}.json")
-    assert json.loads(marker.read_text(encoding="utf-8")) == {"version": 1, "profile": expected}
+    assert json.loads(marker.read_text(encoding="utf-8")) == {"version": 1, "profile": "legacy"}
     marker.write_text('{"version":1,"profile":"unknown"}', encoding="utf-8")
     with pytest.raises(WorkerError, match="INVALID_LOCAL_PROMPT_PROFILE"):
         _local_prompt_profile(context(first_attempt + 1), checkpoint)
 
 
 @pytest.mark.parametrize(("checkpoint", "profile", "accepted"), [
-    ("intent", "compact-v1", True), ("topics", "compact-v2", False),
+    ("intent", "compact-v1", True), ("intent", "compact-v2", True),
+    ("topics", "compact-v1", True), ("topics", "compact-v2", False),
 ])
 def test_local_prompt_version_is_validated_per_checkpoint(tmp_path, monkeypatch, checkpoint, profile, accepted):
     from livecut.text_circuit import atomic_state, stage_state_directory
@@ -610,6 +611,8 @@ def test_uncertain_repair_never_repeats_the_initial_or_repair_provider_request(t
 @pytest.mark.parametrize("needs_repair", [False, True])
 @pytest.mark.parametrize("profile", [None, "legacy", "compact-v1"])
 def test_topic_requests_replay_verified_durable_budget_across_worker_attempts(tmp_path, monkeypatch, needs_repair, profile):
+    from livecut.text_circuit import atomic_state, stage_state_directory
+
     if profile is None:
         monkeypatch.setenv("LIVECUT_TEXT_API_STYLE", "dashscope")
     else:
@@ -646,6 +649,9 @@ def test_topic_requests_replay_verified_durable_budget_across_worker_attempts(tm
         lease = Lease.parse(claim(stage_type="SEGMENT", attempt=attempt, run_token=f"token-{attempt}"))
         ctx = StageContext(lease, tmp_path, tmp_path / f"attempt-{attempt}",
                            LeaseGuard(lease, threading.Event()))
+        if attempt == 1 and profile == "compact-v1":
+            marker = stage_state_directory(ctx, "text-prompt-profiles") / "topics.json"
+            atomic_state(marker, {"version": 1, "profile": profile}, create_only=True)
         # Pre-upgrade attempts used the legacy prompt but had no stage marker.
         selected = "legacy" if attempt == 1 and profile == "legacy" else _local_prompt_profile(ctx, "topics")
         assert selected == profile

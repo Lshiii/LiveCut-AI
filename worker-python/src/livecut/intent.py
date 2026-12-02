@@ -1229,7 +1229,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
     profiles = ("legacy", "compact-v1", "compact-v2")
     if local_prompt_profile is not None and (not local_rough or local_prompt_profile not in profiles):
         raise SegmentationError("INVALID_INPUT", "Invalid local rough-cut prompt profile")
-    profile = (local_prompt_profile or "compact-v2") if local_rough else "legacy"
+    profile = local_prompt_profile or "legacy"
     fingerprints = {"legacy": legacy_fingerprint}
     if local_rough:
         for variant in profiles[1:]:

@@ -224,15 +224,16 @@ def discover_topics(utterances: list[dict], duration_ms: int, output_dir: str | 
     directory = root / "topics"
     with _discovery_directory_lock(directory):
         state_path = directory / "state.json"
+        compact = local_prompt_profile == "compact-v1"
         try:
             state = json.loads(state_path.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            state = {"config_hash": local_fingerprint or legacy_fingerprint, "calls": [], "completed_windows": []}
+            state = {"config_hash": local_fingerprint if compact else legacy_fingerprint,
+                     "calls": [], "completed_windows": []}
         except (OSError, ValueError) as error:
             raise SegmentationError("INVALID_CHECKPOINT", "Topic checkpoint cannot be read") from error
-        compact = local_fingerprint is not None and (
-            local_prompt_profile is not None or not isinstance(state, dict)
-            or state.get("config_hash") != legacy_fingerprint)
+        if local_prompt_profile is None and local_fingerprint is not None and isinstance(state, dict):
+            compact = state.get("config_hash") == local_fingerprint
         system, prompt_version = (LOCAL_SYSTEM, LOCAL_PROMPT_VERSION) if compact else (SYSTEM, PROMPT_VERSION)
         fingerprint = local_fingerprint if compact else legacy_fingerprint
         _check_checkpoint(state, fingerprint, len(windows))

@@ -105,7 +105,7 @@ def token_totals(calls: list[dict]) -> dict:
             for name in ("prompt_tokens", "completion_tokens")}
 
 
-def run(output: Path, *, source_revision: str | None = None) -> dict:
+def run(output: Path, *, source_revision: str | None = None, experimental_rough_cut: bool = False) -> dict:
     if source_revision is not None and not re.fullmatch(r"[0-9a-f]{40}", source_revision):
         raise ValueError("--source-revision must be a full lowercase Git commit SHA")
     model = os.environ.get("LIVECUT_TEXT_MODEL")
@@ -137,6 +137,7 @@ def run(output: Path, *, source_revision: str | None = None) -> dict:
         common = {"model": model, "base_url": endpoint, "job_id": "demo-job", "video_id": "demo-lesson"}
         observed = []
         started = time.perf_counter()
+        print("Starting topic analysis", flush=True)
         with measured_client(observed) as client:
             analysis = discover_topics(utterances, SOURCE_DURATION_MS, work, **common,
                                        asr_model_id="authored-demo-cues", max_calls=TOPIC_MAX_CALLS, client=client)
@@ -149,11 +150,14 @@ def run(output: Path, *, source_revision: str | None = None) -> dict:
         print(f"Topic analysis validated {len(hints)} sections in {topic_calls} model requests", flush=True)
         observed = []
         started = time.perf_counter()
+        rough_cut_options = {"local_prompt_profile": "compact-v2"} if experimental_rough_cut else {}
+        print(f"Starting rough cut ({rough_cut_options.get('local_prompt_profile', 'default')})", flush=True)
         with measured_client(observed) as client:
             plan = build_clip_plan(
                 utterances, SOURCE_DURATION_MS, INSTRUCTION, work, **common,
                 request_id="demo-rough-cut", source_hash=SOURCE_SHA256, transcript_hash=transcript_sha256,
                 output_policy=ROUGH_CUT_POLICY, topic_hints=hints, max_calls=PLAN_MAX_CALLS, client=client,
+                **rough_cut_options,
             )
         plan_seconds = round(time.perf_counter() - started, 6)
         plan_calls = count_model_calls(work / "intent" / "state.json", 2, PLAN_MAX_CALLS)
@@ -195,6 +199,7 @@ def run(output: Path, *, source_revision: str | None = None) -> dict:
             "model_requests": {"topic_analysis": topic_calls, "rough_cut": plan_calls,
                                "total": topic_calls + plan_calls, "asr": 0, "visual": 0},
             "benchmark": {"source_revision": source_revision,
+                          "rough_cut_prompt": rough_cut_options.get("local_prompt_profile", "default"),
                           "wall_seconds": {"topic_analysis": topic_seconds, "rough_cut": plan_seconds,
                                            "export_and_decode": export_seconds,
                                            "pipeline": round(time.perf_counter() - pipeline_started, 6)},
@@ -220,10 +225,19 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, required=True, help="Empty directory for the MP4 and proof JSON")
     parser.add_argument("--source-revision", help="Optional full source SHA labeling the imported implementation")
+    parser.add_argument("--experimental-rough-cut", action="store_true",
+                        help="Use the experimental compact rough-cut prompt under the same acceptance gate")
     args = parser.parse_args()
     try:
-        proof = run(args.output_dir, source_revision=args.source_revision)
-    except (SegmentationError, MediaError) as error:
+        proof = run(args.output_dir, source_revision=args.source_revision, experimental_rough_cut=args.experimental_rough_cut)
+    except SegmentationError as error:
+        details = {key: error.diagnostic[key] for key in ("window_index", "window_count", "format_repair")
+                   if key in error.diagnostic}
+        if error.__cause__ is not None:
+            details["cause"] = type(error.__cause__).__name__
+        print(json.dumps(details), flush=True)
+        parser.exit(1, f"Local model smoke failed ({error.code}): {error}\n")
+    except MediaError as error:
         parser.exit(1, f"Local model smoke failed ({error.code}): {error}\n")
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         parser.exit(1, f"Local model smoke failed: {error}\n")

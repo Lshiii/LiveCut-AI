@@ -10,7 +10,7 @@ on:
         type: boolean
         default: false
       compare_local_model:
-        description: Compare with the original local-model implementation on the same CPU runner
+        description: Compare the experimental rough-cut prompt with the released prompt on the same CPU runner
         type: boolean
         default: false
 
@@ -108,6 +108,7 @@ jobs:
             label="$1"
             worker_source="$2"
             revision="$3"
+            shift 3
             export PYTHONPATH="$worker_source"
             uv run --frozen --no-sync python -c 'import livecut,sys; from pathlib import Path; assert Path(livecut.__file__).resolve().is_relative_to(Path(sys.argv[1]).resolve())' "$worker_source"
             LD_LIBRARY_PATH="$(dirname "$llama")" "$llama" --model "$assets/model.gguf" \
@@ -128,13 +129,15 @@ jobs:
             done
             curl --noproxy '*' --fail --silent http://127.0.0.1:18727/health >/dev/null
             uv run --frozen --no-sync python scripts/tests/local-text-model-smoke.py \
-              --source-revision "$revision" --output-dir "$assets/result/$label"
+              --source-revision "$revision" --output-dir "$assets/result/$label" "$@"
           )
-          run_model current "$GITHUB_WORKSPACE/worker-python/src" "$GITHUB_SHA"
           if [ "$COMPARE_LOCAL_MODEL" = true ]; then
+            run_model current "$GITHUB_WORKSPACE/worker-python/src" "$GITHUB_SHA" --experimental-rough-cut
             git fetch --no-tags --depth=1 origin "$BASELINE_LOCAL_MODEL_SHA"
             git worktree add --detach "$assets/baseline" "$BASELINE_LOCAL_MODEL_SHA"
             run_model baseline "$assets/baseline/worker-python/src" "$BASELINE_LOCAL_MODEL_SHA"
+          else
+            run_model current "$GITHUB_WORKSPACE/worker-python/src" "$GITHUB_SHA"
           fi
       - uses: actions/upload-artifact@v7.0.2
         if: ${{ !cancelled() }}

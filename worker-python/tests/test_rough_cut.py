@@ -137,8 +137,11 @@ def test_local_rough_cut_keeps_long_source_checks_and_replays_legacy_prompt(tmp_
         with httpx.Client(transport=httpx.MockTransport(provider), trust_env=False) as client:
             return build_clip_plan(**arguments(path, client=client, **params(**options))), requests
 
-    old, legacy_calls = call(old_path, [demand(), proposal()], local_prompt_profile="legacy")
-    new, compact_calls = call(new_path, [demand(), proposal()])
+    old, legacy_calls = call(old_path, [demand(), proposal()])
+    explicit_legacy, explicit_legacy_calls = call(
+        tmp_path / "explicit-legacy", [demand(), proposal()], local_prompt_profile="legacy")
+    assert (explicit_legacy, explicit_legacy_calls) == (old, legacy_calls)
+    new, compact_calls = call(new_path, [demand(), proposal()], local_prompt_profile="compact-v2")
     assert old == new
     assert len(legacy_calls) == len(compact_calls) == 2
     old_system, new_system = (calls[1]["messages"][0]["content"] for calls in (legacy_calls, compact_calls))
@@ -159,6 +162,8 @@ def test_local_rough_cut_keeps_long_source_checks_and_replays_legacy_prompt(tmp_
     assert call(v1_path, []) == (new, [])
     v1_phase = json.loads((v1_path / "intent" / "phase-1-input.json").read_text(encoding="utf-8"))
     assert v1_phase["system"] == v1_system
+    compact_phase = json.loads((new_path / "intent" / "phase-1-input.json").read_text(encoding="utf-8"))
+    assert compact_phase["system"] == new_system
     with pytest.raises(SegmentationError, match="different inputs"):
         call(old_path, [], local_prompt_profile="compact-v1")
 
