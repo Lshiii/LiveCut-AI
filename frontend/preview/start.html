@@ -42,16 +42,16 @@
           <h1 id="headline">一句话粗剪长视频</h1>
           <p class="lead">描述你想保留的内容。工作台从全片找候选，标出支持选段的原句，也能按需核对画面。回到原片调整剪点后，再导出成片。</p>
           <div class="hero-actions">
-            <a class="button button-primary" href="./?lang=zh-CN&amp;case=short">打开在线试剪</a>
+            <a class="button button-primary" href="./?lang=zh-CN&amp;case=short">试剪固定样例</a>
             <a class="button button-secondary" href="./local.html?lang=zh-CN">手动剪本机视频</a>
             <a class="button button-secondary" href="#own-video-ai">AI 剪自己的视频</a>
           </div>
+          <p class="hero-note">在线试剪使用固定候选，不调用模型。要输入自己的要求，可<a href="#first-agent-cut">试跑 Agent 粗剪</a>，需在完整工作台配置文本模型。</p>
           <div class="hero-proof-links">
             <a class="hero-proof-link text-link" href="#whole-course-cut">查看两小时课程的整片粗剪实测</a>
             <a class="hero-proof-link text-link" href="./?lang=zh-CN&amp;mode=screen">搜索样片里的画面文字</a>
             <a class="hero-proof-link text-link" href="#focused-vision">看 Agent 怎样找到字幕漏掉的画面</a>
           </div>
-          <p class="hero-note">用同一份样片体验两种选段方式：补回漏掉的台词，或从预先识别的画面文字定位原片。两种都能直接导出 MP4。</p>
         </div>
         <figure class="sample-view">
           <img src="./social-preview.jpg" width="1200" height="630" alt="在线试剪截图。左侧指出漏掉的前置条件，中间回看原片，右侧勾选原句。" fetchpriority="high" />
@@ -254,7 +254,7 @@
               <a class="button button-secondary" href="./livecut-workbench.zip" download>下载完整工作台 ZIP</a>
               <a class="text-link" href="https://github.com/Lshiii/LiveCut-AI#用-docker-处理自己的视频">查看启动与模型配置</a>
             </div>
-            <section id="first-agent-cut" class="first-agent-cut" aria-labelledby="first-agent-cut-title">
+            <section id="first-agent-cut" class="first-agent-cut" aria-labelledby="first-agent-cut-title" tabindex="-1">
               <h4 id="first-agent-cut-title">用这份样片跑一次 Agent 粗剪</h4>
               <p>下载 25 秒无声样片和配套字幕，一起选中或拖入工作台。导入后核对「已有字幕」再创建分析。需要配置文本模型，语音转写调用额度为 0。</p>
               <div class="run-option-actions">

@@ -1,6 +1,6 @@
 # LiveCut AI
 
-[**Try in your browser**](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [Search the screen](https://lshiii.github.io/LiveCut-AI/?lang=en&mode=screen) · [See a real vision run](https://lshiii.github.io/LiveCut-AI/start.en.html#focused-vision) · [Edit your own video](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) · [Docker demo](#run-with-docker) · [简体中文](README.md)
+[**Try a sample edit without an API key**](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [Run an Agent rough cut](https://lshiii.github.io/LiveCut-AI/start.en.html#first-agent-cut) · [Search the screen](https://lshiii.github.io/LiveCut-AI/?lang=en&mode=screen) · [See a real vision run](https://lshiii.github.io/LiveCut-AI/start.en.html#focused-vision) · [Edit your own video](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) · [Docker demo](#run-with-docker) · [简体中文](README.md)
 
 **Find the part of a long video you want to keep, check the quoted evidence, and export the cut.**
 

@@ -1,6 +1,6 @@
 # LiveCut AI
 
-[**在线试剪**](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short) · [搜画面文字](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&mode=screen) · [按需看图实测](https://lshiii.github.io/LiveCut-AI/start.html#focused-vision) · [剪自己的视频](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN) · [Docker 演示](#用-docker-启动) · [English](README.en.md)
+[**免密钥试剪样例**](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short) · [试跑 Agent 粗剪](https://lshiii.github.io/LiveCut-AI/start.html#first-agent-cut) · [搜画面文字](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&mode=screen) · [按需看图实测](https://lshiii.github.io/LiveCut-AI/start.html#focused-vision) · [剪自己的视频](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN) · [Docker 演示](#用-docker-启动) · [English](README.en.md)
 
 **用一句话从长视频找片段，沿原句核对剪辑理由，再导出成片。**
 
