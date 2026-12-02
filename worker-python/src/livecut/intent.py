@@ -160,6 +160,19 @@ time_windows 说明连续证据窗口及其精确毫秒长度。suggested_ranges
 各段从能独立听懂的完整句子起步，在一层意思结束处收住。不要从孤立的“然后”“而且”或依赖未保留前文的指代起步，也不要重复已解释的结论。
 输出 outputs，并尽量同时给出 shorter_outputs 作为更短的备选。两套列表都逐一对应相同的 goal_id，字段和状态相同。shorter_outputs 的每个目标最多保留一个连续区间，需能独立说明该目标；原选段已经简洁完整时可复用。只有部分解释可放入更短区间时标记 NEEDS_REVIEW，不能把不完整的解释标为 FOUND。
 逐段用末句 end_ms 减首句 start_ms 得长度，返回前核算合计。有重叠时合并计算。至少提供一套组合在硬上限内，程序只能在每个目标的完整候选之间选取，不会截短任何区间。"""
+_JOINT_DURATION_GOAL_SUFFIX = """
+把同一解释中的条件、例外、对应做法与结论归入同一素材目标，在 description 中保留各项要求。为该目标写能分别找到关键条件和做法的查询。
+同一操作的“在什么条件下使用、条件改变时该如何处理”是一个素材目标。把最重要的查询放在前面，每项目标最多三条。
+用户已逐项指定内容时，description 只列这些要求；讲懂所需的背景由选段阶段从原句补充。
+用户分别指定不同主题、不同例子或不同视频位置时，仍按要求分别列目标。"""
+_JOINT_DURATION_PLAN_SUFFIX = """
+先读 instruction 的全部保留要求，再从可见原句中找直接回答各项要求的句子，优先保留规则、适用条件和对应做法。开场、术语介绍和相似但无关的解释可跳过。
+先找能同时覆盖多项要求的同一段原句。多个目标可引用共有的可见原句，合并重叠时长只计一次；soft_share_ms 是软建议，可以把节省的时间给其他目标。
+time_windows 和 suggested_ranges 只供核对位置和时长。请通读窗口中的原句，按实际含义选出最短的完整解释，保留必要的指代和前后文。
+duration_budget.compact_combinations 列出程序已经核算过时长的整条候选。先逐项核对这些组合中的原句；能讲清全部要求时，把对应区间写入 outputs。需要调整时，仍须核算整条成片。
+在提交 JSON 前合并全部目标的保留区间，按末句 end_ms 减首句 start_ms 核算总长度，必须满足 duration_budget.maximum_ms。
+若粗选组合过长，先收窄到直接证据或复用共有区间。可再给 shorter_outputs，逐项对应相同的 goal_id，每个目标最多一个连续区间，合并后要缩短整条成片。
+没有合适的完整选段时用 NEEDS_REVIEW，说明缺少的内容。只引用可见的完整原句，不生成毫秒或句内剪点。"""
 _ROUGH_VISUAL_SUFFIX = """
 先给出基于原句的 outputs 草稿。如果用户的选段要求需要看实物、屏幕、代码或演示画面才能判断，另可提交一个 visual_check。
 visual_check 仅能是 null（跳过），或 {"goal_id":"已有目标ID","candidate_id":"该目标的已列候选ID","question":"核对这两张采样图应该看什么"}。
@@ -294,7 +307,8 @@ def _rough_cut_topics(topic_hints: list[dict] | None, items: list[dict]) -> list
     return topics
 
 
-def _goals(raw: dict, *, overview_ids: frozenset[str] | None = None, allow_screen_queries: bool = False) -> dict:
+def _goals(raw: dict, *, overview_ids: frozenset[str] | None = None, allow_screen_queries: bool = False,
+           normalize_query_list: bool = False) -> dict:
     value = _object(raw)
     # Some JSON-mode replies echo their response-format marker inside the body.
     # v19 can ignore this exact decoration without changing the recorded response.
@@ -317,10 +331,12 @@ def _goals(raw: dict, *, overview_ids: frozenset[str] | None = None, allow_scree
         seen.add(gid)
         description = _text(row["description"], 300, "GOAL_DESCRIPTION")
         queries = row.get("queries", [description])
-        if not isinstance(queries, list) or not 1 <= len(queries) <= 3:
+        if not isinstance(queries, list) or not 1 <= len(queries) <= (6 if normalize_query_list else 3):
             raise _InvalidOutput("QUERY_COUNT")
         queries = [_text(q, 300, "QUERY_TEXT") for q in queries]
-        if len(set(queries)) != len(queries):
+        if normalize_query_list:
+            queries = list(dict.fromkeys(queries))[:3]
+        elif len(set(queries)) != len(queries):
             raise _InvalidOutput("QUERY_DUPLICATE")
         goal = {"goal_id": gid, "description": description, "queries": queries}
         if allow_screen_queries and (screen := screen_queries(row.get("screen_queries"))):
@@ -524,7 +540,7 @@ def _check_rough_cut_duration(output: dict, maximum: int | None, *, rows: list[d
         raise _InvalidOutput("ROUGH_CUT_DURATION_LIMIT", duration_check=detail, duration_fallback=duration_fallback)
 
 
-def _shorter_rough_rows(value, goals, rows, items, visible):
+def _shorter_rough_rows(value, goals, rows, items, visible, *, compare_union=False):
     """Only verified complete source ranges are eligible optional choices."""
     if not isinstance(value, list) or len(value) != len(goals):
         return {}
@@ -542,12 +558,13 @@ def _shorter_rough_rows(value, goals, rows, items, visible):
             alternate, = _rows([by_goal[gid]], [goal], items, timed=False, visible=visible, normalize_source_order=True)
         except _InvalidOutput:
             continue
-        if len(alternate["parts"]) <= 1 and _duration_ms(alternate) <= _duration_ms(primary):
+        if len(alternate["parts"]) <= 1 and (compare_union or _duration_ms(alternate) <= _duration_ms(primary)):
             verified[gid] = alternate
     return verified
 
 
-def _bounded_rough_cut(rows, shorter, goals, items, instruction, maximum, soft_shares, *, allow_visual_partial=False):
+def _bounded_rough_cut(rows, shorter, goals, items, instruction, maximum, soft_shares, *,
+                       allow_visual_partial=False, prefer_shorter_union=False):
     """Choose complete model-proposed options under the exact union budget without cutting inside them."""
     variants, omitted = [], {}
     for row, goal in zip(rows, goals, strict=True):
@@ -593,6 +610,8 @@ def _bounded_rough_cut(rows, shorter, goals, items, instruction, maximum, soft_s
                 fallback = (combined, partial_score)
                 fallback_rows = selected
             continue
+        if prefer_shorter_union:
+            score = (*score[:2], -duration, *score[2:])
         if best_score is None or score > best_score:
             best, best_score = (combined, selected), score
     if best is not None:
@@ -654,18 +673,56 @@ def _rough_cut_runs(utterances, order):
     return runs
 
 
-def _rough_cut_time_windows(utterances, order, goal, topics, share, maximum):
+def _rough_cut_time_windows(utterances, order, goal, topics, share, maximum, *, offer_alternate_anchor=False):
     query_terms = {token for query in goal["queries"] for token in terms(query)}
     requested = [topics[sid] for sid in goal.get("section_ids", [])]
     windows = []
     for run in _rough_cut_runs(utterances, order):
-        hits = [sum(map(len, query_terms.intersection(terms(row["text"])))) for row in run]
+        matches = [query_terms.intersection(terms(row["text"])) for row in run]
+        hits = [sum(map(len, match)) for match in matches]
         anchor = max(range(len(run)), key=hits.__getitem__)
         inside = any(run[0]["start_ms"] < sec["end_ms"] and sec["start_ms"] < run[-1]["end_ms"] for sec in requested)
-        windows.append((inside, hits[anchor], run, anchor))
+        windows.append((inside, hits[anchor], run, anchor, matches))
     windows.sort(key=lambda window: (not window[0], -window[1], window[2][0]["start_ms"]))
-    return [{**_timed_range(run, 0, len(run) - 1), "anchor_utterance_id": run[anchor]["utterance_id"],
-             "suggested_ranges": _suggested_ranges(run, anchor, share, maximum)} for _, _, run, anchor in windows[:3]]
+    result = []
+    for _, _, run, anchor, matches in windows[:3]:
+        ranges = _suggested_ranges(run, anchor, share, maximum)
+        if offer_alternate_anchor:
+            # Offer a compact cue with different query matches without replacing the primary hit.
+            fit = min(maximum, share + share // 4)
+            alternate = max(
+                (pos for pos, row in enumerate(run)
+                 if matches[pos] - matches[anchor] and row["end_ms"] - row["start_ms"] <= fit),
+                key=lambda pos: sum(map(len, matches[pos] - matches[anchor])), default=None,
+            )
+            if alternate is not None and (suggestion := _timed_range(run, alternate, alternate)) not in ranges:
+                ranges = [*ranges[:2], suggestion]
+        result.append({**_timed_range(run, 0, len(run) - 1), "anchor_utterance_id": run[anchor]["utterance_id"],
+                       "suggested_ranges": ranges})
+    return result
+
+
+def _compact_rough_cut_combinations(goals, retrieval, items, order, maximum):
+    """Bounded timing suggestions. The planner still verifies their meaning from source."""
+    pools = []
+    for goal in goals:
+        windows = retrieval[goal["goal_id"]]["time_windows"]
+        if not windows or not windows[0]["suggested_ranges"]:
+            return []
+        pools.append(list(enumerate(windows[0]["suggested_ranges"])))
+    candidates = []
+    for choices in product(*pools):
+        intervals = _merge_intervals((order[part["start_utterance_id"]], order[part["end_utterance_id"]])
+                                     for _, part in choices)
+        duration = sum(items[last]["end_ms"] - items[first]["start_ms"] for first, last in intervals)
+        if duration <= maximum:
+            candidates.append((sum(rank for rank, _ in choices), duration, choices))
+    candidates.sort(key=lambda candidate: candidate[:2])
+    return [{"duration_ms": duration,
+             "ranges": [{"goal_id": goal["goal_id"], "start_utterance_id": part["start_utterance_id"],
+                         "end_utterance_id": part["end_utterance_id"]}
+                        for goal, (_, part) in zip(goals, choices, strict=True)]}
+            for _, duration, choices in candidates[:3]]
 
 
 def _visual_source_window(instruction):
@@ -1192,7 +1249,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                     screen_index: dict | None = None,
                     local_prompt_profile: str | None = None,
                     declared_exclusions: tuple[str, ...] | None = None,
-                    stitch_chapter_context: bool = False, extend_chapter_context: bool = False) -> dict:
+                    stitch_chapter_context: bool = False, extend_chapter_context: bool = False,
+                    plan_duration_together: bool = False) -> dict:
     items = _inputs(utterances, duration_ms)
     if (not isinstance(instruction, str) or not 1 <= len(instruction.strip()) <= 2000
             or any(not isinstance(v, str) or not _ID.fullmatch(v) for v in (request_id, job_id, video_id, model))
@@ -1218,6 +1276,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
     if ((topic_hints is not None and not rough) or (rough and component_candidates_enabled)
             or type(stitch_chapter_context) is not bool or stitch_chapter_context and output_policy != ROUGH_CUT_POLICY
             or type(extend_chapter_context) is not bool or extend_chapter_context and not stitch_chapter_context
+            or type(plan_duration_together) is not bool or plan_duration_together and not extend_chapter_context
             or visual_tool is not None and (not visual or not callable(visual_tool)) or visual and max_calls < 3
             or type(visual_guidance_version) is not int or visual_guidance_version not in (2, 3, 4, 5, 6, 7, 8)
             or guided and not visual
@@ -1229,6 +1288,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
     topics = _rough_cut_topics(topic_hints, items) if rough else []
     topic_by_id = {topic["segment_id"]: topic for topic in topics}
     explicit_cap = _rough_cut_max_duration(instruction) if rough else None
+    joint_duration_plan = plan_duration_together and explicit_cap is not None
     if any(value is not None for value in (review_model, review_endpoint, review_key)):
         if (rough or not isinstance(review_model, str) or not _ID.fullmatch(review_model) or review_model.casefold() == model.casefold()
                 or not isinstance(review_endpoint, str) or not isinstance(review_key, str) or not review_key.strip()
@@ -1251,7 +1311,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
         if stitch_chapter_context:
             config["chapter_context_version"] = 2 if extend_chapter_context else 1
         if explicit_cap is not None:
-            config["duration_guidance_version"] = 3
+            config["duration_guidance_version"] = 4 if joint_duration_plan else 3
     if visual:
         config["visual_guidance_version"] = visual_guidance_version
         config["visual_tool_configured"] = visual_tool is not None
@@ -1394,7 +1454,10 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                         plan_system += _LOCAL_ROUGH_FOUND_RULE
                 else:
                     plan_system += _ROUGH_PLAN_SUFFIX
-                if explicit_cap is not None:
+                if joint_duration_plan:
+                    goal_system += _JOINT_DURATION_GOAL_SUFFIX
+                    plan_system += _JOINT_DURATION_PLAN_SUFFIX
+                elif explicit_cap is not None:
                     plan_system += _LOCAL_ROUGH_DURATION_SUFFIX if compact else _ROUGH_DURATION_SUFFIX
                 if visual:
                     goal_system += "\n用户语言与章节使用的语言不同时，至少给出一条与原片同语言的简短查询。"
@@ -1427,7 +1490,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                 goal_system += "\ndeclared_exclusions 是调用方明确给定的排除项，将其原样填入 constraints.exclude。"
 
             def parse_rough_goals(raw):
-                parsed = _goals(raw, overview_ids=frozenset(topic_by_id), allow_screen_queries=with_screen)
+                parsed = _goals(raw, overview_ids=frozenset(topic_by_id), allow_screen_queries=with_screen,
+                                normalize_query_list=joint_duration_plan)
                 proposed_cap = parsed["constraints"].get("max_duration_ms")
                 if proposed_cap is not None and proposed_cap != explicit_cap:
                     raise _InvalidOutput("ROUGH_CUT_DURATION_FROM_BRIEF")
@@ -1438,17 +1502,11 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                 return parsed
 
             demand = phase(0, goal_system, goal_payload, parse_rough_goals if rough else _goals)
-            plan_schema = (_local_rough_response_schema(demand["goals"], capped=explicit_cap is not None)
-                           if profile == "focused-v3" and not demand["constraints"]["exclude"] else None)
+            _save(directory / "demand.json", demand)
             if key is None and rough and not demand["constraints"]["exclude"]:
                 plan_system += ("\nconstraints.exclude 为空，意味着没有指定需明确记录的排除项。"
                                 "每个 outputs 和 shorter_outputs 条目均使用 \"excluded\":[]。"
                                 "若 outputs 已完整且满足时长上限，可省略 shorter_outputs。")
-            soft_shares = None
-            if explicit_cap is not None:
-                share, remainder = divmod(explicit_cap, len(demand["goals"]))
-                soft_shares = [share + int(i < remainder) for i in range(len(demand["goals"]))]
-            _save(directory / "demand.json", demand)
             index = build_index(items, source_hash=source_hash, transcript_hash=transcript_hash,
                 cache_dir=index_cache_dir or directory / "indexes", dense_embedder=dense_embedder,
                 embedding_model_id=embedding_model_id)
@@ -1469,6 +1527,25 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                     options = {"top_k": 6, "context_before": 2, "context_after": 3, "montage_description": goal["description"]}
                 retrieval[goal["goal_id"]] = retrieve(index, goal["queries"], items, dense_embedder=dense_embedder,
                                                       max_visible_chars=evidence_limit, **options)
+            if joint_duration_plan and 0 < len(items) <= 24:
+                # When a search already returned the whole short transcript, plan the user's brief as a single edit.
+                # Expanded search descriptions need not become additional content requirements.
+                complete = next((goal for goal in demand["goals"]
+                                 if len(retrieval[goal["goal_id"]]["utterances"]) == len(items)), None)
+                if complete is not None:
+                    queries = list(dict.fromkeys(goal["queries"][0] for goal in demand["goals"]))[:3]
+                    goal = {"goal_id": complete["goal_id"], "description": instruction[:300], "queries": queries}
+                    demand = {**demand, "goals": [goal]}
+                    retrieval = {goal["goal_id"]: retrieval[goal["goal_id"]]}
+                    _save(directory / "demand.json", demand)
+                    plan_system += ("\n这个目标的证据已包含这条短视频的所有原句。按 instruction 审阅整份证据，"
+                                    "分别核对每项要求，再把最短的完整保留方案写入这一项目标。")
+            plan_schema = (_local_rough_response_schema(demand["goals"], capped=explicit_cap is not None)
+                           if profile == "focused-v3" and not demand["constraints"]["exclude"] else None)
+            soft_shares = None
+            if explicit_cap is not None:
+                share, remainder = divmod(explicit_cap, len(demand["goals"]))
+                soft_shares = [share + int(i < remainder) for i in range(len(demand["goals"]))]
             _save(root / "retrieval-trace.json", {"retrieval_mode": index["retrieval_mode"], "index_hash": index["index_hash"],
                                                    "goals": retrieval})
             visible = {gid: {u["utterance_id"] for u in evidence["utterances"]} for gid, evidence in retrieval.items()}
@@ -1535,9 +1612,11 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                     # bounded format repair, before accepting phase 1.
                     if montage:
                         if explicit_cap is not None and soft_shares is not None:
-                            alternate = _shorter_rough_rows(value.get("shorter_outputs"), demand["goals"], rows, items, visible)
+                            alternate = _shorter_rough_rows(value.get("shorter_outputs"), demand["goals"], rows, items, visible,
+                                                           compare_union=joint_duration_plan)
                             compiled, rows = _bounded_rough_cut(rows, alternate, demand["goals"], items, instruction,
-                                                               explicit_cap, soft_shares, allow_visual_partial=check is not None)
+                                                               explicit_cap, soft_shares, allow_visual_partial=check is not None,
+                                                               prefer_shorter_union=joint_duration_plan)
                         else:
                             compiled = _montage_output(rows, items, instruction)
                         if rough:
@@ -1566,7 +1645,11 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                         payload["duration_budget"]["goals"].append({"goal_number": number, "goal_id": gid, "soft_share_ms": share})
                         evidence = visible_retrieval[gid]
                         evidence["time_windows"] = _rough_cut_time_windows(evidence["utterances"], order, goal, topic_by_id,
-                                                                          share, explicit_cap)
+                                                                          share, explicit_cap,
+                                                                          offer_alternate_anchor=joint_duration_plan)
+                    if joint_duration_plan:
+                        payload["duration_budget"]["compact_combinations"] = _compact_rough_cut_combinations(
+                            demand["goals"], visible_retrieval, items, order, explicit_cap)
                 outputs = phase(1, plan_system, payload, parse_plan, local_response_schema=plan_schema)
                 if requested_check is not None and visual_rows is not None:
                     candidate = requested_check[0]

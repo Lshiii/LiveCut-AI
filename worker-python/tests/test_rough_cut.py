@@ -8,7 +8,9 @@ import pytest
 from livecut.intent import (
     ROUGH_CUT_POLICY,
     ROUGH_CUT_VERSION,
+    _compact_rough_cut_combinations,
     _rough_cut_max_duration,
+    _rough_cut_time_windows,
     build_clip_plan,
     validate_clip_plan,
 )
@@ -68,22 +70,126 @@ def phase_payload(request):
 
 
 def test_rough_cut_context_policy_does_not_reinterpret_existing_checkpoint(tmp_path):
-    policies = ((False, False), (True, False), (True, True))
-    for version, (stitch, extend) in enumerate(policies):
+    policies = ((False, False, False), (True, False, False), (True, True, False), (True, True, True))
+    for version, (stitch, extend, joint) in enumerate(policies):
         directory = tmp_path / str(version)
         result, calls = run(directory, [demand(), proposal()], again=True,
-                            **params(stitch_chapter_context=stitch, extend_chapter_context=extend, max_calls=2))
+                            **params(stitch_chapter_context=stitch, extend_chapter_context=extend,
+                                     plan_duration_together=joint, max_calls=2))
         assert len(calls) == 2 and result["outputs"][0]["status"] == "FOUND"
-        for changed_stitch, changed_extend in policies:
-            if (stitch, extend) != (changed_stitch, changed_extend):
+        for changed_stitch, changed_extend, changed_joint in policies:
+            if (stitch, extend, joint) != (changed_stitch, changed_extend, changed_joint):
                 with pytest.raises(SegmentationError, match="different inputs"):
                     run(directory, [], **params(stitch_chapter_context=changed_stitch,
-                                                extend_chapter_context=changed_extend, max_calls=2))
+                                                extend_chapter_context=changed_extend,
+                                                plan_duration_together=changed_joint, max_calls=2))
 
 
-def test_two_hour_rough_cut_surveys_late_hits_and_verified_sections_with_two_calls(tmp_path):
+def test_budgeted_planning_suggests_another_cue_with_different_matched_terms():
+    source = [
+        {"utterance_id": "u1", "start_ms": 0, "end_ms": 5000, "text": "The cache returns a stale value."},
+        {"utterance_id": "u2", "start_ms": 5000, "end_ms": 10000, "text": "It queues a background refresh."},
+        {"utterance_id": "u3", "start_ms": 10000, "end_ms": 15000, "text": "Reuse the value only if its schema matches."},
+        {"utterance_id": "u4", "start_ms": 15000, "end_ms": 28000, "text": "The same layout version is expected."},
+    ]
+    order = {row["utterance_id"]: i for i, row in enumerate(source)}
+    request = (source, order, {"queries": ["cache stale value schema layout version"]}, {}, 10000, 20000)
+    original, = _rough_cut_time_windows(*request)
+    current, = _rough_cut_time_windows(*request, offer_alternate_anchor=True)
+    assert original["anchor_utterance_id"] == current["anchor_utterance_id"] == "u1"
+    assert original["suggested_ranges"][0] == current["suggested_ranges"][0]
+    assert current["suggested_ranges"][-1] == {
+        "start_utterance_id": "u3", "end_utterance_id": "u3", "duration_ms": 5000,
+    }
+    assert len(current["suggested_ranges"]) <= 3
+
+
+def test_compact_timing_hints_rank_primary_matches_and_count_shared_cues_once():
+    items = [{"utterance_id": "intro", "start_ms": 0, "end_ms": 8500},
+             {"utterance_id": "condition", "start_ms": 10000, "end_ms": 15000},
+             {"utterance_id": "response", "start_ms": 15000, "end_ms": 21500}]
+    order = {row["utterance_id"]: i for i, row in enumerate(items)}
+    goals = [{"goal_id": "condition"}, {"goal_id": "response"}]
+    ranges = [
+        {"start_utterance_id": start, "end_utterance_id": end} for start, end in
+        [("condition", "condition"), ("intro", "condition"), ("condition", "response")]
+    ]
+    evidence = {"condition": {"time_windows": [{"suggested_ranges": ranges[:2]}]},
+                "response": {"time_windows": [{"suggested_ranges": ranges[2:]}]}}
+    assert _compact_rough_cut_combinations(goals, evidence, items, order, 11500) == [
+        {"duration_ms": 11500, "ranges": [{"goal_id": goal["goal_id"], **ranges[i]}
+                                          for goal, i in zip(goals, (0, 2), strict=True)]},
+    ]
+    assert _compact_rough_cut_combinations(goals, evidence, items, order, 11499) == []
+
+
+def test_joint_duration_uses_shared_source_once_in_a_two_call_plan(tmp_path):
+    # Both goals can point at the same explanation while retaining independently verified evidence.
+    proposed = proposal()
+    proposed["outputs"][1] = output("shipping", [("u684", "u686")], ["u684"])
+    requested = demand()
+    requested["goals"][1] = {"goal_id": "shipping", "description": "适用的组合规格",
+                              "queries": ["两瓶组合", "两瓶组合", "一升规格", "商品规格", "组合优惠"]}
+    result, calls = run(tmp_path, [requested, proposed], again=True,
+                        **params(instruction="保留玉米油价格和适用的规格，不超过30秒。", max_calls=2,
+                                 stitch_chapter_context=True, extend_chapter_context=True, plan_duration_together=True))
+    assert len(calls) == 2
+    assert "条件、例外、对应做法与结论归入同一素材目标" in _request_messages(calls[0])
+    assert "合并重叠时长只计一次" in _request_messages(calls[1])
+    assert phase_payload(calls[1])["goals"][1]["queries"] == ["两瓶组合", "一升规格", "商品规格"]
+    assert "compact_combinations" in phase_payload(calls[1])["duration_budget"]
+    final, = result["outputs"]
+    assert final["status"] == "FOUND" and not final["enabled"]
+    assert [(part["start_utterance_id"], part["end_utterance_id"]) for part in final["parts"]] == [("u684", "u686")]
+    validate_clip_plan(result, transcript())
+
+
+def test_joint_duration_accepts_a_longer_goal_that_shortens_the_full_cut(tmp_path):
+    source = [{"utterance_id": f"u{n}", "start_ms": start, "end_ms": end,
+               "text": text, "source_chunk_id": "audio"}
+              for n, (start, end, text) in enumerate([
+                  (0, 6000, "Release only after review."),
+                  (10000, 16000, "Retain the report with its approval."),
+                  (16000, 18000, "Release only after that approval."),
+              ])]
+    source.extend({"utterance_id": f"u{n}", "start_ms": 15000 + n * 1000, "end_ms": 16000 + n * 1000,
+                   "text": "Unrelated narration.", "source_chunk_id": "audio"} for n in range(3, 25))
+    requested = {"goals": [{"goal_id": "release", "description": "Release condition", "queries": ["release approval"]},
+                           {"goal_id": "retention", "description": "Report retention", "queries": ["retain report"]}],
+                 "constraints": {"keep_explanation_complete": True, "exclude": []}}
+    release = output("release", [("u0", "u0")], ["u0"])
+    retain = output("retention", [("u1", "u1")], ["u1"])
+    joined = output("release", [("u1", "u2")], ["u1", "u2"])
+    response = {"outputs": [release, retain], "shorter_outputs": [joined, retain]}
+    options = params(utterances=source, duration_ms=40000, topic_hints=[],
+                     instruction="Keep the release and retention requirements in at most 8 seconds.",
+                     stitch_chapter_context=True, extend_chapter_context=True, max_calls=2)
+    legacy, _ = run(tmp_path / "legacy", [requested, response], **options)
+    assert legacy["outputs"][0]["status"] == "NEEDS_REVIEW"
+    current, calls = run(tmp_path / "joint", [requested, response], again=True, **options, plan_duration_together=True)
+    assert len(calls) == 2
+    final, = current["outputs"]
+    assert final["status"] == "FOUND" and not final["enabled"]
+    assert [(part["start_ms"], part["end_ms"]) for part in final["parts"]] == [(10000, 18000)]
+    validate_clip_plan(current, source)
+
+    compact_options = {**options, "utterances": source[:3], "duration_ms": 18000}
+    compact, calls = run(tmp_path / "compact", [requested, {"outputs": [joined]}], again=True,
+                         **compact_options, plan_duration_together=True)
+    assert len(calls) == 2
+    payload = phase_payload(calls[1])
+    assert [(goal["goal_id"], goal["description"]) for goal in payload["goals"]] == [("release", options["instruction"])]
+    assert payload["retrieval"]["release"]["utterances"] == source[:3]
+    assert payload["duration_budget"]["goals"][0]["soft_share_ms"] == 8000
+    assert compact["outputs"][0]["status"] == "FOUND"
+
+
+@pytest.mark.parametrize("joint", [False, True])
+def test_two_hour_rough_cut_surveys_late_hits_and_verified_sections_with_two_calls(tmp_path, joint):
     source = transcript()
-    result, calls = run(tmp_path, [demand(), proposal()], again=True, **params(utterances=source))
+    options = params(utterances=source, stitch_chapter_context=joint, extend_chapter_context=joint,
+                     plan_duration_together=joint)
+    result, calls = run(tmp_path, [demand(), proposal()], again=True, **options)
     assert len(calls) == 2
     goal_request = phase_payload(calls[0])
     assert goal_request["user_instruction"] == INSTRUCTION
@@ -91,7 +197,14 @@ def test_two_hour_rough_cut_surveys_late_hits_and_verified_sections_with_two_cal
     assert goal_request["explicit_max_duration_ms"] == 60_000
     plan_request = phase_payload(calls[1])
     assert plan_request["constraints"]["max_duration_ms"] == 60_000
-    assert plan_request["duration_budget"] == {"maximum_ms": 60_000, "goals": [
+    budget = plan_request["duration_budget"].copy()
+    combinations = budget.pop("compact_combinations", None)
+    if joint:
+        assert combinations is not None and len(combinations) <= 3
+        assert all(option["duration_ms"] <= 60_000 for option in combinations)
+    else:
+        assert combinations is None
+    assert budget == {"maximum_ms": 60_000, "goals": [
         {"goal_number": 1, "goal_id": "price", "soft_share_ms": 30_000},
         {"goal_number": 2, "goal_id": "shipping", "soft_share_ms": 30_000},
     ]}
@@ -131,7 +244,7 @@ def test_two_hour_rough_cut_surveys_late_hits_and_verified_sections_with_two_cal
     changed = topics()
     changed[1]["summary"] = "A different verified topic projection."
     with pytest.raises(SegmentationError, match="different inputs"):
-        run(tmp_path, [], **params(utterances=source, topic_hints=changed))
+        run(tmp_path, [], **{**options, "topic_hints": changed})
 
 
 def test_local_rough_cut_keeps_long_source_checks_and_replays_legacy_prompt(tmp_path, monkeypatch):

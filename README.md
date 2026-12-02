@@ -263,7 +263,7 @@ docker compose --env-file .env.workbench -f infra/compose.workbench.yml down
 
 > Make one clip under 20 seconds explaining when a stale cache value is safe to reuse and what to do if its schema version changed. Keep the complete explanation.
 
-用本地 Qwen3-4B 和这组输入实测生成了约 11.5 秒的成片。选段和耗时会随模型和运行环境变化。 [实测记录](docs/38-文本请求自动恢复.md)
+用 DeepSeek Flash 在浏览器走完上述流程，两次粗剪文本请求生成了保留两句的方案。确认后下载的 MP4 时长为 **11.500 秒**。选段和耗时会随模型和运行环境变化。 [浏览器实测](docs/37-按需求检索与剪辑方案.md#first-cut-duration-run) · [本地 Qwen3-4B 实测](docs/38-文本请求自动恢复.md)
 
 ### Windows 桌面快捷方式
 

@@ -147,7 +147,7 @@ Use the 25-second silent synthetic lesson from the browser demo to generate a ne
 
 > Make one clip under 20 seconds explaining when a stale cache value is safe to reuse and what to do if its schema version changed. Keep the complete explanation.
 
-A recorded run with local Qwen3-4B and these inputs produced an approximately 11.5-second clip. The selection and runtime depend on the model and environment. [Run record](38-文本请求自动恢复.md)
+In a full browser run with DeepSeek Flash, two rough-cut text requests produced a plan that kept both cues. After confirmation, the **11.500-second** MP4 downloaded successfully and passed full decoding. The selection and runtime depend on the model and environment. [Browser run](37-按需求检索与剪辑方案.md#first-cut-duration-run) · [Local Qwen3-4B run](38-文本请求自动恢复.md)
 
 ## Export your first clip
 

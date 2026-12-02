@@ -4,13 +4,16 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ClipOutputPolicyTests {
-    @Test void newTranscriptRoughCutsUseContextProtocolWithoutTreatingOtherProtocolsAsLegacy() {
-        assertEquals(21, ClipOutputPolicy.requiredProtocol(ClipOutputPolicy.WHOLE_VIDEO, null));
+    @Test void newTranscriptRoughCutsUseDurationProtocolWithoutTreatingOtherProtocolsAsLegacy() {
+        assertEquals(22, ClipOutputPolicy.requiredProtocol(ClipOutputPolicy.WHOLE_VIDEO, null));
         assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(10));
         assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(20));
         assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(21));
-        for (int protocol : new int[]{1,7,9,11,19,22})
+        assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(22));
+        for (int protocol : new int[]{1,7,9,11,19,23})
             assertFalse(ClipOutputPolicy.transcriptRoughCutProtocol(protocol));
+        assertFalse(ClipOutputPolicy.transcriptContextProtocol(10));
+        for (int protocol : new int[]{20,21,22}) assertTrue(ClipOutputPolicy.transcriptContextProtocol(protocol));
         assertEquals(7, ClipOutputPolicy.requiredProtocol(ClipOutputPolicy.SINGLE_MONTAGE, null));
     }
 

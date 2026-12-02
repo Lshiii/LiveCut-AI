@@ -212,7 +212,7 @@ public class ClipRequestService {
 
     private static String transcriptContextSuffix(String policy,int protocol){
         return ClipOutputPolicy.WHOLE_VIDEO.equals(policy)
-            &&(protocol==ClipOutputPolicy.ROUGH_CUT_CONTEXT_PROTOCOL||protocol==ClipOutputPolicy.ROUGH_CUT_BRIDGE_PROTOCOL)
+            &&ClipOutputPolicy.transcriptContextProtocol(protocol)
                 ?"\nrough-cut-context="+protocol:"";
     }
 
@@ -224,9 +224,9 @@ public class ClipRequestService {
         return protocols.getFirst();
     }
 
-    /** Retrieval revisions have distinct identities; protocol 10 and 20 hashes remain byte-for-byte unchanged. */
+    /** Execution revisions have distinct identities; protocol 10, 20 and 21 hashes remain byte-for-byte unchanged. */
     private static void verifyTranscriptContext(Map<String,Object> owner,StageRow stage,JsonNode frozen){
-        if(stage.requiredWorkerProtocol()!=ClipOutputPolicy.ROUGH_CUT_CONTEXT_PROTOCOL&&stage.requiredWorkerProtocol()!=ClipOutputPolicy.ROUGH_CUT_BRIDGE_PROTOCOL)return;
+        if(!ClipOutputPolicy.transcriptContextProtocol(stage.requiredWorkerProtocol()))return;
         String expected=stageInputHash((String)owner.get("request_hash"),(String)owner.get("source_hash"),
             (String)owner.get("transcript_hash"),(String)owner.get("text_model_id"),TextExecutionPolicy.storedFallbacks(owner.get("text_fallback_models_json")),
             "\n"+ClipOutputPolicy.WHOLE_VIDEO,topicSuffix(frozen.path("topic_hints")),transcriptContextSuffix(ClipOutputPolicy.WHOLE_VIDEO,stage.requiredWorkerProtocol()));
@@ -341,7 +341,7 @@ public class ClipRequestService {
     }
     public ArtifactVerifier.VerifiedManifest verifyResult(StageRow stage,Map<String,Object> job,String key,String hash){
         var owner=lockOwner(stage.ownerId(),stage.jobId());var identity=identity(stage,job,String.valueOf(owner.get("source_hash")));
-        if(stage.requiredWorkerProtocol()==ClipOutputPolicy.ROUGH_CUT_CONTEXT_PROTOCOL||stage.requiredWorkerProtocol()==ClipOutputPolicy.ROUGH_CUT_BRIDGE_PROTOCOL)
+        if(ClipOutputPolicy.transcriptContextProtocol(stage.requiredWorkerProtocol()))
             verifyTranscriptContext(owner,stage,JSON.readTree(String.valueOf(owner.get("source_json"))));
         if(stage.requiredWorkerProtocol()==ClipVisualReview.SCREEN_PROTOCOL)
             ClipScreenSource.verify(jdbc,artifacts,owner,frozenScreenContext(owner,stage,JSON.readTree(String.valueOf(owner.get("source_json")))));

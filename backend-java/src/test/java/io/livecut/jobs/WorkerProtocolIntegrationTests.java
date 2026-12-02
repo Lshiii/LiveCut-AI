@@ -80,7 +80,7 @@ class WorkerProtocolIntegrationTests {
     @Test void registrationPreservesMissingVersionOneAndRejectsMalformedExplicitLists()throws Exception{
         var old=identity();var body=JSON.createObjectNode().put("worker_id",old.id()).put("session_id",old.session()).put("slots",1);body.putArray("stage_types").add("MEDIA");
         assertEquals(200,send("POST","/internal/workers/register",JSON.writeValueAsString(body)).statusCode());assertEquals(JSON.readTree("[1]"),JSON.readTree(jdbc.queryForObject("SELECT supported_protocol_versions FROM worker_instance WHERE worker_id=?",String.class,old.id())));
-        for(String invalid:List.of("null","true","1","\"1\"","[]","[null]","[true]","[1.0]","[\"1\"]","[1,1]","[22]","[0]","[-1]","[1,2,22]")){
+        for(String invalid:List.of("null","true","1","\"1\"","[]","[null]","[true]","[1.0]","[\"1\"]","[1,1]","[23]","[0]","[-1]","[1,2,23]")){
             var worker=identity();body.put("worker_id",worker.id()).put("session_id",worker.session());body.set("supported_protocol_versions",JSON.readTree(invalid));
             assertEquals(400,send("POST","/internal/workers/register",JSON.writeValueAsString(body)).statusCode(),invalid);assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM worker_instance WHERE worker_id=?",Integer.class,worker.id()),invalid);
         }
@@ -94,8 +94,8 @@ class WorkerProtocolIntegrationTests {
         }
     }
 
-    @Test void fullContiguousProtocolSetThroughTwentyOneRegistersWithoutDroppingLegacyVersions(){
-        var versions=java.util.stream.IntStream.rangeClosed(1,21).boxed().toList();
+    @Test void fullContiguousProtocolSetThroughTwentyTwoRegistersWithoutDroppingLegacyVersions(){
+        var versions=java.util.stream.IntStream.rangeClosed(1,22).boxed().toList();
         var worker=worker(List.of("MEDIA","SEGMENT"),versions,null);
         assertEquals(JSON.valueToTree(versions),JSON.readTree(jdbc.queryForObject("SELECT supported_protocol_versions FROM worker_instance WHERE worker_id=?",String.class,worker.id())));
     }
@@ -197,18 +197,26 @@ class WorkerProtocolIntegrationTests {
         assertEquals(200,bridge.statusCode());
         assertEquals(bridgeWorker.id(),JSON.readTree(bridge.body()).path("workers").get(0).path("worker_id").asText());
         assertEquals(1,JSON.readTree(bridge.body()).path("online_workers").intValue());
-        assertEquals(400,send("GET","/api/executors?required_worker_protocol=22",null).statusCode());
+        var durationWorker=worker(List.of("SEGMENT"),List.of(22),target.job());
+        var duration=send("GET","/api/executors?required_worker_protocol=22&job_id="+target.job(),null);
+        assertEquals(200,duration.statusCode());
+        assertEquals(durationWorker.id(),JSON.readTree(duration.body()).path("workers").get(0).path("worker_id").asText());
+        assertEquals(1,JSON.readTree(duration.body()).path("online_workers").intValue());
+        assertEquals(400,send("GET","/api/executors?required_worker_protocol=23",null).statusCode());
         var rejected=assertThrows(org.springframework.dao.DataAccessException.class,()->jdbc.update(
             "UPDATE job_stage SET required_worker_protocol=19 WHERE id=?",target.stage()));
         assertEquals(3819,assertInstanceOf(java.sql.SQLException.class,rejected.getMostSpecificCause()).getErrorCode());
     }
 
-    @ParameterizedTest @ValueSource(ints={20,21})
+    @ParameterizedTest @ValueSource(ints={20,21,22})
     void contextProtocolsRequireAnExplicitRegistrationAndClipSegmentOwner(int protocol){
         Fixture legacy=fixture("SEGMENT",10),context=fixture("SEGMENT",1);
         var rejected=assertThrows(org.springframework.dao.DataAccessException.class,()->jdbc.update(
             "UPDATE job_stage SET required_worker_protocol=? WHERE id=?",protocol,context.stage()));
         assertEquals(3819,assertInstanceOf(java.sql.SQLException.class,rejected.getMostSpecificCause()).getErrorCode());
+        var wrongType=assertThrows(org.springframework.dao.DataAccessException.class,()->jdbc.update(
+            "UPDATE job_stage SET owner_type='CLIP_REQUEST',owner_id=?,stage_type='MEDIA',required_worker_protocol=? WHERE id=?",UUID.randomUUID().toString(),protocol,context.stage()));
+        assertEquals(3819,assertInstanceOf(java.sql.SQLException.class,wrongType.getMostSpecificCause()).getErrorCode());
         Worker old=worker(List.of("SEGMENT"),List.of(10),context.job()),current=worker(List.of("SEGMENT"),List.of(protocol),context.job());
         assertTrue(jobs.ready("SEGMENT",10,context.job(),old.id(),old.session()).isEmpty());
         assertTrue(jobs.ready("SEGMENT",10,context.job(),current.id(),current.session()).isEmpty(),"A context protocol does not imply analysis protocol 1");
