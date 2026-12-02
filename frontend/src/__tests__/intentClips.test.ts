@@ -99,6 +99,21 @@ test('whole-video rough cuts bind one source-grounded output and preserve the or
   assert.equal(supportsWholeVideoRoughCut({ whole_video_rough_cut_supported: true, worker_protocol: 9 }), false)
   assert.equal(supportsWholeVideoRoughCut({ whole_video_rough_cut_supported: true, worker_protocol: 10, extra: true }), false)
 })
+test('whole-video rough-cut v2 remains readable alongside v1 without upgrading other policies or cached results', () => {
+  const legacy = snapshot(), plan = legacy.plan!
+  legacy.output_policy = WHOLE_VIDEO_ROUGH_CUT
+  plan.goals.pop(); plan.outputs.pop()
+  plan.provenance.prompt_version = 'rough-cut-clips-v1'
+  const parsedLegacy = parseIntentSnapshot(legacy, JOB)
+  const current = structuredClone(legacy)
+  current.plan!.provenance.prompt_version = 'rough-cut-clips-v2'
+  assert.equal(parseIntentSnapshot(current, JOB).plan?.provenance.prompt_version, 'rough-cut-clips-v2')
+  assert.throws(() => newestIntentSnapshot(parsedLegacy, parseIntentSnapshot(current, JOB)), IntentResponseError)
+  delete current.output_policy
+  assert.throws(() => parseIntentSnapshot(current, JOB), IntentResponseError)
+  current.output_policy = WHOLE_VIDEO_VISUAL_ROUGH_CUT
+  assert.throws(() => parseIntentSnapshot(current, JOB), IntentResponseError)
+})
 test('visual rough-cut evidence is tied to the original visual stage, exact source PTS and immutable report', () => {
   const value = snapshot(), plan = value.plan!
   value.output_policy = WHOLE_VIDEO_VISUAL_ROUGH_CUT

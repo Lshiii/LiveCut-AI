@@ -4,8 +4,8 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ClipOutputPolicyTests {
-    @Test void newTranscriptRoughCutsUseExclusionsProtocolWithoutTreatingOtherProtocolsAsLegacy() {
-        assertEquals(27, ClipOutputPolicy.requiredProtocol(ClipOutputPolicy.WHOLE_VIDEO, null));
+    @Test void newTranscriptRoughCutsUseDurationPhrasesProtocolWithoutTreatingOtherProtocolsAsLegacy() {
+        assertEquals(28, ClipOutputPolicy.requiredProtocol(ClipOutputPolicy.WHOLE_VIDEO, null));
         assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(10));
         assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(20));
         assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(21));
@@ -15,11 +15,19 @@ class ClipOutputPolicyTests {
         assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(25));
         assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(26));
         assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(27));
-        for (int protocol : new int[]{1,7,9,11,19,28})
+        assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(28));
+        for (int protocol : new int[]{1,7,9,11,19,29})
             assertFalse(ClipOutputPolicy.transcriptRoughCutProtocol(protocol));
         assertFalse(ClipOutputPolicy.transcriptContextProtocol(10));
-        for (int protocol : new int[]{20,21,22,23,24,25,26,27}) assertTrue(ClipOutputPolicy.transcriptContextProtocol(protocol));
+        for (int protocol : new int[]{20,21,22,23,24,25,26,27,28}) assertTrue(ClipOutputPolicy.transcriptContextProtocol(protocol));
         assertEquals(7, ClipOutputPolicy.requiredProtocol(ClipOutputPolicy.SINGLE_MONTAGE, null));
+    }
+
+    @Test void transcriptPromptComesFromTheFrozenProtocolRatherThanThePlanPayload() {
+        assertEquals("rough-cut-clips-v1", ClipOutputPolicy.transcriptPrompt(null));
+        for (int protocol : new int[]{10,20,21,22,23,24,25,26,27})
+            assertEquals("rough-cut-clips-v1", ClipOutputPolicy.transcriptPrompt(protocol));
+        assertEquals("rough-cut-clips-v2", ClipOutputPolicy.transcriptPrompt(28));
     }
 
     @Test void onlyExplicitInstructionsToCombineUseOneOutput() {

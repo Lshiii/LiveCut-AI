@@ -52,7 +52,7 @@ public final class ClipPlanValidator {
         if((montage||roughCut) && (anchored || goals.size()!=1 || plan.path("outputs").size()!=1))
             throw bad("A single-video request requires one unanchored goal and output");
         if(roughCut&&!goals.contains("montage"))throw bad("A rough cut must use the single montage goal");
-        String ordinaryPrompt = visualRoughCut ? ClipVisualReview.PROMPT : roughCut ? ClipOutputPolicy.ROUGH_CUT_PROMPT : montage ? ClipOutputPolicy.MONTAGE_PROMPT : "intent-clips-v1";
+        String ordinaryPrompt = visualRoughCut ? ClipVisualReview.PROMPT : roughCut ? ClipOutputPolicy.transcriptPrompt(request.get(ClipOutputPolicy.STAGE_PROTOCOL)) : montage ? ClipOutputPolicy.MONTAGE_PROMPT : "intent-clips-v1";
         equal(provenance,"prompt_version",anchored?AnswerClipSource.prompt(answer.source()):ordinaryPrompt);String mode=text(provenance,"retrieval_mode",64);
         if(!(anchored?Set.of("anchor_context"):Set.of("bm25","bm25_dense_rrf")).contains(mode))throw bad("Invalid retrieval mode");hash(text(provenance,"index_hash",64));
         Set<String> outputIds=new HashSet<>(),seenGoals=new HashSet<>();

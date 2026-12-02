@@ -107,7 +107,7 @@ class StageWakeupOutboxIntegrationTests {
         assertEquals(java.util.Set.of("schema_version","event_id","event_type","stage_id","job_id","stage_type","required_worker_protocol","reason","occurred_at"),payload.propertyNames());
     }
 
-    @ParameterizedTest @ValueSource(ints={20,21,22,23,24,25,26,27})
+    @ParameterizedTest @ValueSource(ints={20,21,22,23,24,25,26,27,28})
     void transcriptContextWakeupPreservesFrozenProtocolWithoutPublishingModelInputs(int protocol) {
         tx.executeWithoutResult(status -> {
             jdbc.update("UPDATE job_stage SET status='READY',owner_type='CLIP_REQUEST',owner_id=?,stage_type='SEGMENT',required_worker_protocol=? WHERE id=?",UUID.randomUUID().toString(),protocol,stage);

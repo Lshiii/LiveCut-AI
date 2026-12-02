@@ -18,7 +18,8 @@ from test_worker_presence import PresenceClient, worker
                                            (10, 20), (10, 20, 21), (10, 20, 21, 22), (10, 20, 21, 22, 23),
                                            (10, 20, 21, 22, 23, 24), (10, 20, 21, 22, 23, 24, 25),
                                            (10, 20, 21, 22, 23, 24, 25, 26),
-                                           (10, 20, 21, 22, 23, 24, 25, 26, 27)])
+                                           (10, 20, 21, 22, 23, 24, 25, 26, 27),
+                                           (10, 20, 21, 22, 23, 24, 25, 26, 27, 28)])
 def test_context_bootstrap_advertises_only_exact_supported_versions(new_protocols):
     paths = []
     def receive(request):
@@ -36,7 +37,8 @@ def test_context_bootstrap_advertises_only_exact_supported_versions(new_protocol
                   "/api/clip-capabilities/whole-video-rough-cut-options": ("whole_video_rough_cut_options_supported", 24),
                   "/api/clip-capabilities/whole-video-rough-cut-repair": ("whole_video_rough_cut_repair_supported", 25),
                   "/api/clip-capabilities/whole-video-rough-cut-opening": ("whole_video_rough_cut_opening_supported", 26),
-                  "/api/clip-capabilities/whole-video-rough-cut-exclusions": ("whole_video_rough_cut_exclusions_supported", 27)}
+                  "/api/clip-capabilities/whole-video-rough-cut-exclusions": ("whole_video_rough_cut_exclusions_supported", 27),
+                  "/api/clip-capabilities/whole-video-rough-cut-duration-phrases": ("whole_video_rough_cut_duration_phrases_supported", 28)}
         entry = routes.get(request.url.path)
         if entry and entry[1] in (2, *new_protocols):
             return httpx.Response(200, json={entry[0]: True, "worker_protocol": entry[1]})
@@ -52,6 +54,7 @@ def test_context_bootstrap_advertises_only_exact_supported_versions(new_protocol
     assert ("/api/clip-capabilities/whole-video-rough-cut-repair" in paths) == (24 in new_protocols)
     assert ("/api/clip-capabilities/whole-video-rough-cut-opening" in paths) == (25 in new_protocols)
     assert ("/api/clip-capabilities/whole-video-rough-cut-exclusions" in paths) == (26 in new_protocols)
+    assert ("/api/clip-capabilities/whole-video-rough-cut-duration-phrases" in paths) == (27 in new_protocols)
 
 
 @pytest.mark.parametrize("status,body,accepted", [
@@ -63,7 +66,8 @@ def test_context_bootstrap_advertises_only_exact_supported_versions(new_protocol
     (200, {"whole_video_rough_cut_exclusions_supported": True, "worker_protocol": True}, False),
     (200, {"whole_video_rough_cut_exclusions_supported": True, "worker_protocol": 27, "extra": True}, False),
 ])
-def test_exclusions_capability_requires_exact_negotiated_support(status, body, accepted):
+@pytest.mark.parametrize("protocol", [27, 28])
+def test_exclusions_and_duration_phrases_require_exact_negotiated_support(status, body, accepted, protocol):
     fields = {"speech-lookup": ("speech_lookup_supported", 2),
               "whole-video-rough-cut": ("whole_video_rough_cut_supported", 10),
               "whole-video-rough-cut-context": ("whole_video_rough_cut_context_supported", 20),
@@ -74,11 +78,23 @@ def test_exclusions_capability_requires_exact_negotiated_support(status, body, a
               "whole-video-rough-cut-repair": ("whole_video_rough_cut_repair_supported", 25),
               "whole-video-rough-cut-opening": ("whole_video_rough_cut_opening_supported", 26)}
     probes = []
+    capability = "whole-video-rough-cut-exclusions"
+    predecessor = "whole-video-rough-cut-opening"
+    expected = (1, 2, 10, 20, 21, 22, 23, 24, 25, 26)
+    if protocol == 28:
+        fields[capability] = ("whole_video_rough_cut_exclusions_supported", 27)
+        predecessor = capability
+        capability = "whole-video-rough-cut-duration-phrases"
+        body = {key.replace("exclusions_supported", "duration_phrases_supported"): value
+                for key, value in body.items()}
+        if type(body.get("worker_protocol")) is int and body["worker_protocol"] == 27:
+            body["worker_protocol"] = 28
+        expected = (*expected, 27)
 
     def receive(request):
         name = request.url.path.rsplit("/", 1)[-1]
         probes.append(name)
-        if name == "whole-video-rough-cut-exclusions":
+        if name == capability:
             return httpx.Response(status, json=body)
         if name in fields:
             field, protocol = fields[name]
@@ -87,16 +103,17 @@ def test_exclusions_capability_requires_exact_negotiated_support(status, body, a
 
     with closing(WorkerClient("http://localhost", "synthetic-key", transport=httpx.MockTransport(receive))) as client:
         if accepted:
-            assert client.worker_protocol_versions() == (1, 2, 10, 20, 21, 22, 23, 24, 25, 26)
+            assert client.worker_protocol_versions() == expected
         else:
             with pytest.raises(WorkerClientError):
                 client.worker_protocol_versions()
-    assert probes[-2:] == ["whole-video-rough-cut-opening", "whole-video-rough-cut-exclusions"]
+    assert probes[-2:] == [predecessor, capability]
 
 
-def test_exclusions_registration_cannot_omit_its_opening_predecessor(tmp_path):
+@pytest.mark.parametrize("last,missing", [(27, 26), (28, 27)])
+def test_rough_cut_registration_cannot_omit_its_predecessor(tmp_path, last, missing):
     client = ProtocolClient()
-    client.worker_protocol_versions = lambda: (1, 10, 20, 21, 22, 23, 24, 25, 27)
+    client.worker_protocol_versions = lambda: tuple(value for value in (1, 10, *range(20, last + 1)) if value != missing)
     runner = worker(tmp_path, client, [])
     with pytest.raises(WorkerClientError, match="INVALID_WORKER_PROTOCOL_CAPABILITY"):
         with runner._registered("SEGMENT"):
@@ -220,6 +237,13 @@ def test_context_only_worker_sessions_negotiate_new_versions(tmp_path, stage):
     (27, "VISUAL_ROUGH_CUT", {"clip_request": {"output_policy": "whole_video_rough_cut_v1",
                                   "topic_hints": [], "max_text_calls": 2}}, False),
     (27, "SEGMENT", {"clip_request": {"output_policy": "single_montage_v1"}}, False),
+    (28, "SEGMENT", {"clip_request": {"output_policy": "whole_video_rough_cut_v1",
+                                      "topic_hints": [], "max_text_calls": 2}}, True),
+    (28, "ASR", {"clip_request": {"output_policy": "whole_video_rough_cut_v1",
+                                  "topic_hints": [], "max_text_calls": 2}}, False),
+    (28, "VISUAL_ROUGH_CUT", {"clip_request": {"output_policy": "whole_video_rough_cut_v1",
+                                  "topic_hints": [], "max_text_calls": 2}}, False),
+    (28, "SEGMENT", {"clip_request": {"output_policy": "single_montage_v1"}}, False),
     (7, "SEGMENT", {"clip_request": {"output_policy": "whole_video_rough_cut_v1",
                                      "topic_hints": [], "max_text_calls": 2}}, False),
     (10, "SEGMENT", {"clip_request": {"output_policy": "whole_video_rough_cut_v1",

@@ -39,6 +39,7 @@ from .intent_visual_windows import (
 )
 from .model_budget import ModelBudgetError
 from .montage_candidates import component_candidates
+from .rough_cut_duration_limit import rough_cut_max_duration_v2
 from .rough_cut_duration_repair import (
     DURATION_REPAIR_SYSTEM,
     build_duration_repair_request,
@@ -70,6 +71,7 @@ if TYPE_CHECKING:
 PROMPT_VERSION = "intent-clips-v1"
 MONTAGE_VERSION = "montage-clips-v1"
 ROUGH_CUT_VERSION = "rough-cut-clips-v1"
+ROUGH_CUT_DURATION_VERSION = "rough-cut-clips-v2"
 ROUGH_CUT_POLICY = "whole_video_rough_cut_v1"
 VISUAL_ROUGH_CUT_VERSION = "rough-cut-visual-v1"
 VISUAL_ROUGH_CUT_POLICY = "whole_video_visual_rough_cut_v1"
@@ -1201,13 +1203,15 @@ def validate_clip_plan(plan: dict, utterances: list[dict], *, expected: dict | N
         if (not isinstance(provenance, dict) or set(provenance) not in (provenance_fields, provenance_fields | {"independent_review"},
                      provenance_fields | {"visual_review"}, provenance_fields | {"visual_review", "visual_comparison"})
                 or not isinstance(provenance["text_model_id"], str) or not _ID.fullmatch(provenance["text_model_id"])
-                or provenance["prompt_version"] not in {PROMPT_VERSION, MONTAGE_VERSION, ROUGH_CUT_VERSION, VISUAL_ROUGH_CUT_VERSION,
+                or provenance["prompt_version"] not in {PROMPT_VERSION, MONTAGE_VERSION, ROUGH_CUT_VERSION,
+                                                       ROUGH_CUT_DURATION_VERSION, VISUAL_ROUGH_CUT_VERSION,
                                                        "anchor-clips-v1", "anchor-clips-v2"}
                 or provenance["retrieval_mode"] not in ({"anchor_context"} if provenance["prompt_version"] in {"anchor-clips-v1", "anchor-clips-v2"} else {"bm25", "bm25_dense_rrf"})
                 or not isinstance(provenance["index_hash"], str) or not _HASH.fullmatch(provenance["index_hash"])):
             raise _InvalidOutput("PROVENANCE")
         visual = provenance["prompt_version"] == VISUAL_ROUGH_CUT_VERSION
-        rough = visual or provenance["prompt_version"] == ROUGH_CUT_VERSION
+        compound_duration = provenance["prompt_version"] == ROUGH_CUT_DURATION_VERSION
+        rough = visual or compound_duration or provenance["prompt_version"] == ROUGH_CUT_VERSION
         if visual != ("visual_review" in provenance):
             raise _InvalidOutput("ROUGH_CUT_VISUAL_MODE")
         # Validate the same goal/constraint protocol without pretending a new model response exists.
@@ -1241,7 +1245,8 @@ def validate_clip_plan(plan: dict, utterances: list[dict], *, expected: dict | N
             if plan["goals"][0]["goal_id"] != "montage":
                 raise _InvalidOutput("ROUGH_CUT_GOAL")
             cap = checked["constraints"].get("max_duration_ms")
-            if (cap != _rough_cut_max_duration(plan["instruction"])
+            read_limit = rough_cut_max_duration_v2 if compound_duration else _rough_cut_max_duration
+            if (cap != read_limit(plan["instruction"])
                     or cap is None and "max_duration_ms" in plan["constraints"]):
                 raise _InvalidOutput("ROUGH_CUT_DURATION_FROM_BRIEF")
             if not allow_enabled:
@@ -1316,7 +1321,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                     stitch_chapter_context: bool = False, extend_chapter_context: bool = False,
                     plan_duration_together: bool = False, offer_shared_duration_ranges: bool = False,
                     select_duration_option: bool = False, focus_duration_repair: bool = False,
-                    offer_opening_context: bool = False, preserve_duration_exclusions: bool = False) -> dict:
+                    offer_opening_context: bool = False, preserve_duration_exclusions: bool = False,
+                    parse_compound_duration: bool = False) -> dict:
     items = _inputs(utterances, duration_ms)
     if (not isinstance(instruction, str) or not 1 <= len(instruction.strip()) <= 2000
             or any(not isinstance(v, str) or not _ID.fullmatch(v) for v in (request_id, job_id, video_id, model))
@@ -1348,6 +1354,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
             or type(focus_duration_repair) is not bool or focus_duration_repair and not select_duration_option
             or type(offer_opening_context) is not bool or offer_opening_context and not focus_duration_repair
             or type(preserve_duration_exclusions) is not bool or preserve_duration_exclusions and not offer_opening_context
+            or type(parse_compound_duration) is not bool or parse_compound_duration and not preserve_duration_exclusions
             or visual_tool is not None and (not visual or not callable(visual_tool)) or visual and max_calls < 3
             or type(visual_guidance_version) is not int or visual_guidance_version not in (2, 3, 4, 5, 6, 7, 8)
             or guided and not visual
@@ -1358,7 +1365,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
         raise SegmentationError("INVALID_INPUT", "Unsupported clip option for this output policy")
     topics = _rough_cut_topics(topic_hints, items) if rough else []
     topic_by_id = {topic["segment_id"]: topic for topic in topics}
-    explicit_cap = _rough_cut_max_duration(instruction) if rough else None
+    read_limit = rough_cut_max_duration_v2 if parse_compound_duration else _rough_cut_max_duration
+    explicit_cap = read_limit(instruction) if rough else None
     joint_duration_plan = plan_duration_together and explicit_cap is not None
     shared_duration_plan = offer_shared_duration_ranges and joint_duration_plan
     duration_option_plan = select_duration_option and shared_duration_plan
@@ -1377,6 +1385,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
             raise SegmentationError("INVALID_CLIP_REVIEW_CONFIGURATION", "Invalid review endpoint")
         component_candidates_enabled = False
     version = VISUAL_ROUGH_CUT_VERSION if visual else ROUGH_CUT_VERSION if rough else MONTAGE_VERSION if montage else PROMPT_VERSION
+    if parse_compound_duration:
+        version = ROUGH_CUT_DURATION_VERSION
     config = {"prompt_version": version, "utterances": items, "duration_ms": duration_ms,
               "instruction": instruction, "request_id": request_id, "job_id": job_id, "video_id": video_id,
               "source_hash": source_hash, "transcript_hash": transcript_hash, "model": model, "endpoint": endpoint,
