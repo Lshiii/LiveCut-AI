@@ -47,7 +47,7 @@
             <a class="button button-secondary" href="#own-video-ai">Use AI on your own video</a>
           </div>
           <div class="hero-proof-links">
-            <a class="hero-proof-link text-link" href="https://github.com/Lshiii/LiveCut-AI/blob/main/docs/37-按需求检索与剪辑方案.md#whole-course-brief-run-en">See the rough-cut test on a two-hour lecture</a>
+            <a class="hero-proof-link text-link" href="#whole-course-cut">See the rough-cut test on a two-hour lecture</a>
             <a class="hero-proof-link text-link" href="./?lang=en&amp;mode=screen">Search on-screen text in the sample</a>
             <a class="hero-proof-link text-link" href="#focused-vision">See what the transcript search missed</a>
           </div>
@@ -57,6 +57,42 @@
           <img src="./social-preview.jpg" width="1200" height="630" alt="The browser demo flags a missing prerequisite on the left, displays the source video in the middle, and shows selectable transcript lines on the right." fetchpriority="high" />
           <figcaption><span class="timecode">00:13.500</span><span>Browser demo · Follow a citation to the source</span></figcaption>
         </figure>
+      </section>
+
+      <section class="proof focused-proof" id="whole-course-cut" aria-labelledby="whole-course-cut-title">
+        <div class="page-width focused-layout">
+          <div class="proof-context focused-context">
+            <h2 id="whole-course-cut-title">Two complete explanations from a two-hour lecture</h2>
+            <p class="example-request">Make a cut of up to two minutes that keeps the nested-list selectors and the Sass success-message example in source order. The submitted brief gave no timestamps.</p>
+            <ul class="comparison-budget" aria-label="Results from the whole-course test">
+              <li><span>CS50 lecture</span><strong class="timecode">2:03:31.625</strong></li>
+              <li><span>New text requests</span><strong>2</strong></li>
+              <li><span>Exported MP4</span><strong>113.917 seconds</strong></li>
+            </ul>
+          </div>
+          <div class="focused-evidence">
+            <details class="focused-step" id="whole-course-request">
+              <summary>Read the submitted brief</summary>
+              <div class="focused-step-body">
+                <p>Make one beginner-friendly recap in at most 2 minutes. Keep the nested list example that explains which items <code>ul &gt; li</code> and <code>ul li</code> match, then keep the Sass success-message example that explains how it inherits shared message styles and sets its own background color. Keep the original order. Skip the Bootstrap section, the separate warning and danger examples, and the course recap.</p>
+              </div>
+            </details>
+            <details class="focused-step" id="whole-course-sources" open>
+              <summary>Watch both official source excerpts</summary>
+              <div class="focused-step-body">
+                <ol class="case-frames" aria-label="Retained intervals in source order">
+                  <li><a href="https://video.cs50.io/zFZrkCIc2Oc?screen=HbCJtscq-U8&amp;start=4781&amp;end=4832">Direct-child and descendant selectors</a><span class="timecode">01:19:41.000–01:20:31.890</span></li>
+                  <li><a href="https://video.cs50.io/zFZrkCIc2Oc?screen=HbCJtscq-U8&amp;start=7217&amp;end=7281">Shared Sass styles and the green success message</a><span class="timecode">02:00:17.360–02:01:20.330</span></li>
+                </ol>
+                <p class="focused-note">The source player opens at whole-second boundaries. The workbench kept both explanations in its first draft, and the confirmed MP4 passed full decoding.</p>
+              </div>
+            </details>
+            <p class="focused-note">The run reused 2,350 official subtitle cues and 14 recorded chapter responses. The model’s new queries found the shared styles within the base retrieval budget. The test record also covers a separate offline check for missing source lines.</p>
+            <div class="focused-links">
+              <a class="text-link" href="https://github.com/Lshiii/LiveCut-AI/blob/main/docs/37-按需求检索与剪辑方案.md#whole-course-bridge-run-en">Read the test record and reproduction steps</a>
+            </div>
+          </div>
+        </div>
       </section>
 
       <section class="proof focused-proof" id="focused-vision" aria-labelledby="focused-vision-title">
@@ -220,7 +256,7 @@
             </div>
             <section id="first-agent-cut" class="first-agent-cut" aria-labelledby="first-agent-cut-title">
               <h4 id="first-agent-cut-title">Run an agent rough cut on this sample</h4>
-              <p>Download the same 25-second silent synthetic lesson used in the browser demo and its English subtitles. The workbench needs a configured text model. Choose <strong>已有字幕</strong> (existing subtitles) after import, with no ASR calls.</p>
+              <p>Download the 25-second silent lesson and its matching subtitles, then select or drop both files into the workbench. Check <strong>已有字幕</strong> (existing subtitles) and create the analysis. This uses your configured text model and zero speech transcription calls.</p>
               <div class="run-option-actions">
                 <a class="text-link" href="./sample/lesson.mp4" download="lesson.mp4">Download sample MP4</a>
                 <a class="text-link" href="./sample/lesson.srt" download="lesson.srt">Download matching SRT</a>

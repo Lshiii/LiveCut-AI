@@ -131,12 +131,18 @@ jobs:
           from pathlib import Path
           from zipfile import ZipFile
 
-          proof_sections = ("focused-vision", "visual-comparison", "case-study")
+          proof_sections = ("whole-course-cut", "focused-vision", "visual-comparison", "case-study")
           player = "https://video.cs50.io/zFZrkCIc2Oc"
           course = "https://cs50.harvard.edu/web/weeks/0/"
           license_url = "https://cs50.harvard.edu/web/license/"
           media_url = "https://cdn.cs50.net/web/2020/spring/lectures/0/lecture0-360p.mp4#t={},{}"
           player_url = player + "?screen=HbCJtscq-U8&start={}&end={}"
+          whole_course_brief = (
+              "Make one beginner-friendly recap in at most 2 minutes. Keep the nested list example that explains which items "
+              "ul > li and ul li match, then keep the Sass success-message example that explains how it inherits shared message "
+              "styles and sets its own background color. Keep the original order. Skip the Bootstrap section, the separate warning "
+              "and danger examples, and the course recap."
+          )
           blue_poster = "visual-proof/blue-page.jpg"
           editor_poster = "visual-proof/editor.jpg"
           focused_red = "visual-proof/focused-red.jpg"
@@ -161,6 +167,8 @@ jobs:
                   self.focused_labels = {"focused-source-label": [], "focused-source-note": []}
                   self.focused_label_tag = self.focused_label_id = None
                   self.focused_outcome, self.focused_outcome_tag = [], None
+                  self.whole_course_steps, self.whole_course_text = [], []
+                  self.whole_course_summaries = 0
                   self.first_cut_links, self.first_cut_count, self.first_cut_level = [], 0, None
                   self.attribution = {course: [], license_url: []}
                   self.attribution_link = None
@@ -184,6 +192,12 @@ jobs:
                           assert self.first_cut_level is None, "Nested first-cut instructions"
                           self.first_cut_count += 1
                           self.first_cut_level = len(self.sections)
+                  if section == "whole-course-cut":
+                      assert tag not in {"img", "audio", "video", "source"}, "Long-video proof links to original excerpts"
+                      if tag == "details":
+                          self.whole_course_steps.append((attrs.get("id"), "open" in attrs))
+                      if tag == "summary":
+                          self.whole_course_summaries += 1
                   if section == "focused-vision":
                       if tag == "details":
                           step = attrs.get("data-step")
@@ -250,6 +264,8 @@ jobs:
                       self.attribution_link = None
 
               def handle_data(self, data):
+                  if self.sections and self.sections[-1] == "whole-course-cut":
+                      self.whole_course_text.append(data)
                   if self.evidence_tag:
                       self.evidence_text[self.sections[-1]][self.evidence_tag].append(data)
                   if self.attribution_link:
@@ -267,12 +283,16 @@ jobs:
               page.close()
               assert not page.sections and page.video_sources is None and page.focused_step is None, (name, "Unclosed section, step or video")
               assert tuple(page.references) == proof_sections, (name, "Missing or out-of-order proof sections")
-              assert page.posters == {"visual-comparison": [f"./{blue_poster}", f"./{editor_poster}"],
+              assert page.posters == {"whole-course-cut": [], "visual-comparison": [f"./{blue_poster}", f"./{editor_poster}"],
                                       "case-study": [None], "focused-vision": [f"./{focused_blue}"]}, (name, "Unexpected native proof videos or posters")
               primary = ("5375.8", "5388.7")
               alternative = ("5396.12", "5399.68")
               retained = ("5391.67", "5396.12")
               expected = {
+                  "whole-course-cut": (
+                      [player_url.format("4781", "4832"), player_url.format("7217", "7281")],
+                      ("01:19:41.000", "01:20:31.890", "02:00:17.360", "02:01:20.330"),
+                  ),
                   "visual-comparison": (
                       [media_url.format(*primary), player_url.format(*primary),
                        media_url.format(*alternative), player_url.format(*alternative)],
@@ -290,10 +310,21 @@ jobs:
 
               for section, (references, stamps) in expected.items():
                   assert page.references[section] == references, (name, section, "Unexpected clip or player link")
-                  assert stamps_in(section, "ol") == stamps, (name, section, "Missing, repeated or out-of-order frame stamps")
+                  assert stamps_in(section, "ol") == stamps, (name, section, "Missing, repeated or out-of-order evidence timestamps")
               assert stamps_in("visual-comparison", "figcaption") == ("01:29:45.333", "01:29:56.625"), (name, "Missing poster timestamps")
               assert "#focused-vision" in page.links, (name, "Missing focused review navigation")
               lang = "en" if name == "start.en.html" else "zh-CN"
+              assert "#whole-course-cut" in page.links and f"./?lang={lang}&case=short" in page.links, (name, "Missing long-video proof or browser trial navigation")
+              bridge_anchor = "whole-course-bridge-run-en" if lang == "en" else "whole-course-bridge-run"
+              assert f"https://github.com/Lshiii/LiveCut-AI/blob/main/docs/37-按需求检索与剪辑方案.md#{bridge_anchor}" in page.links, (name, "Missing the latest complete rough-cut record")
+              assert page.whole_course_steps == [("whole-course-request", False), ("whole-course-sources", True)], (name, "Open the retained excerpts by default")
+              assert page.whole_course_summaries == 2, (name, "Each long-video proof step needs a summary")
+              proof_text = " ".join("".join(page.whole_course_text).split())
+              assert whole_course_brief in proof_text, (name, "Preserve the exact tested long-video instruction")
+              assert all(value in proof_text for value in ("2:03:31.625", "113.917", "MP4", "2,350", "14")), (name, "Missing long-video test provenance")
+              assert re.search(r"(?:新文本请求|New text requests)\s*2\b", proof_text), (name, "Preserve the two new model requests")
+              retrieval = ("base retrieval budget", "separate offline check") if lang == "en" else ("基础检索", "离线对照")
+              assert all(value in proof_text for value in retrieval), (name, "Preserve the live and offline retrieval observations")
               assert f"./?lang={lang}&mode=screen" in page.links, (name, "Missing sample screen search")
               assert "./livecut-workbench.zip" in page.links, (name, "Missing complete workbench download")
               assert page.first_cut_count == 1 and page.first_cut_links == [
