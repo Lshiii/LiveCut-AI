@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 ORIGIN = "https://github.com/Lshiii/LiveCut-AI.git"
 COMPOSE_PATH = "infra/compose.workbench.yml"
-COPIED_PATHS = ("scripts/start-workbench.py", "infra/.env.workbench.example")
+COPIED_PATHS = ("Start-Workbench.cmd", "scripts/start-workbench.py", "infra/.env.workbench.example")
 
 
 def render(revision: str) -> str:

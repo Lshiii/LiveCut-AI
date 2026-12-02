@@ -202,9 +202,9 @@ uv run --frozen --no-sync python scripts/demo-workbench.py --jar $jar
 
 安装 Python 3.11 或更新版本，以及带 Compose 的 Docker。启动本机的 Linux 容器引擎。Windows 上使用 Docker Desktop 的 Linux 容器模式。
 
-下载 ZIP 并解压到自己的目录，在包含 `scripts/` 和 `infra/` 的目录打开终端。启动包使用 CI 验证过的源码提交，Docker 首次启动会下载源码、镜像和依赖，在本机构建服务。已克隆仓库的开发者可以在仓库根目录运行相同命令。 [下载完整工作台 ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip) · [验证记录](https://github.com/Lshiii/LiveCut-AI/actions/workflows/browser-demo.yml)
+下载 ZIP 并解压到自己的目录。Windows 上双击解压目录中的 **`Start-Workbench.cmd`**，启动器会在检查通过、服务就绪后打开浏览器。启动包使用 CI 验证过的源码提交，Docker 首次启动会下载源码、镜像和依赖，在本机构建服务。已克隆仓库的开发者也可以使用下面的终端命令。 [下载完整工作台 ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip) · [验证记录](https://github.com/Lshiii/LiveCut-AI/actions/workflows/browser-demo.yml)
 
-按操作系统检查 Python 版本。显示 3.11 或更新版本后，运行对应的启动命令。
+也可以在包含 `scripts/` 和 `infra/` 的目录打开终端。按操作系统检查 Python 版本，显示 3.11 或更新版本后，运行对应的启动命令。
 
 | 系统 | 检查版本 | 启动工作台 |
 | --- | --- | --- |
@@ -213,9 +213,9 @@ uv run --frozen --no-sync python scripts/demo-workbench.py --jar $jar
 
 如果 Windows 上的 `python` 命令不可用或指向旧版本，已安装 Python 3.11 和 `py` 启动器时，可运行 `py -3.11 scripts/start-workbench.py`。
 
-启动器只在 `.env.workbench` 尚不存在时创建它，并分别生成数据库应用密码、数据库管理员密码和 Worker 口令。服务就绪后默认打开 `http://127.0.0.1:18181/`。可以先打开工作台，再配置分析所需的模型密钥。端口占用时，在 `.env.workbench` 中修改 `LIVECUT_WORKBENCH_PORT`。
+启动器只在 `.env.workbench` 尚不存在时创建它，并分别生成数据库应用密码、数据库管理员密码和 Worker 口令。服务就绪后默认打开 `http://127.0.0.1:18181/`。如果系统未能打开浏览器，双击启动的窗口会保留工作台地址供手动打开。可以先打开工作台，再配置分析所需的模型密钥。端口占用时，在 `.env.workbench` 中修改 `LIVECUT_WORKBENCH_PORT`。
 
-用本地文本编辑器打开启动目录的 `.env.workbench`。使用默认文本模型或自动语音转写时，填写 `DASHSCOPE_API_KEY`。有匹配的 SRT 或 WebVTT 时，可以只配置独立文本模型，然后在「转写来源」选「已有字幕」。保存文件后，在同一目录重跑上表中对应系统的启动命令。启动器显示的 `Text analysis` 和 `Automatic transcription` 来自本机配置。实际分析任务会按所选方式请求模型。 [环境变量示例](infra/.env.workbench.example)
+用本地文本编辑器打开启动目录的 `.env.workbench`。使用默认文本模型或自动语音转写时，填写 `DASHSCOPE_API_KEY`。有匹配的 SRT 或 WebVTT 时，可以只配置独立文本模型，然后在「转写来源」选「已有字幕」。保存文件后，再次双击 `Start-Workbench.cmd`，或在同一目录重跑上表中对应系统的启动命令。启动器显示的 `Text analysis` 和 `Automatic transcription` 来自本机配置。实际分析任务会按所选方式请求模型。 [环境变量示例](infra/.env.workbench.example)
 
 - `--init` 只准备配置文件，无需启动 Docker。
 - `--check` 读取已有配置并检查 Docker 和 Compose，不启动容器。

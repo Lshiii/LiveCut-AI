@@ -3,10 +3,12 @@ name: PowerShell checks
 on:
   push:
     paths:
+      - 'Start-Workbench.cmd'
       - 'scripts/**'
       - '.github/workflows/powershell.yml'
   pull_request:
     paths:
+      - 'Start-Workbench.cmd'
       - 'scripts/**'
       - '.github/workflows/powershell.yml'
 
@@ -48,3 +50,8 @@ jobs:
       - name: Test workbench helpers without starting services in Windows PowerShell
         shell: powershell
         run: ./scripts/tests/workbench-package-tests.ps1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.11'
+      - name: Exercise the CMD launcher and its browser fallback
+        run: python scripts/tests/start-workbench-tests.py -v

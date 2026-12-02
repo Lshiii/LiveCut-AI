@@ -154,7 +154,9 @@ def main(argv: list[str] | None = None) -> int:
     operations.add_argument("--check", action="store_true", help="Check Docker and the existing settings file.")
     parser.add_argument("--env-file", type=Path, default=DEFAULT_ENV_FILE,
                         help="Settings file (defaults to .env.workbench in the repository root).")
-    parser.add_argument("--no-browser", action="store_true", help="Print the URL without opening a browser.")
+    browser = parser.add_mutually_exclusive_group()
+    browser.add_argument("--no-browser", action="store_true", help="Print the URL without opening a browser.")
+    browser.add_argument("--require-browser", action="store_true", help="Return an error if the browser cannot be opened.")
     args = parser.parse_args(argv)
     settings = args.env_file.absolute()
     compose = ["docker", "compose", "--env-file", str(settings), "-f", str(COMPOSE_FILE)]
@@ -188,6 +190,8 @@ def main(argv: list[str] | None = None) -> int:
                 opened = False
             if not opened:
                 print("Open the Workbench URL in your browser.")
+                if args.require_browser:
+                    return 1
         return 0
     except LaunchError as error:
         print(f"Error: {error}", file=sys.stderr)

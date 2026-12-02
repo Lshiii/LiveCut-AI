@@ -9,6 +9,7 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -16,6 +17,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
+from zipfile import ZipFile
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("start_workbench", SCRIPTS / "start-workbench.py")
@@ -102,10 +104,10 @@ class LauncherTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.env_file = Path(directory.name) / ".env.workbench"
 
-    def invoke(self, *args, docker=None, env=None):
+    def invoke(self, *args, docker=None, env=None, browser_ok=True):
         stdout, stderr = io.StringIO(), io.StringIO()
         with (patch.dict(os.environ, env or {}, clear=True), patch.object(subprocess, "run", side_effect=docker),
-              patch.object(shutil, "which", return_value="docker"), patch.object(webbrowser, "open", return_value=True) as opened,
+              patch.object(shutil, "which", return_value="docker"), patch.object(webbrowser, "open", return_value=browser_ok) as opened,
               contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr)):
             if docker is None:
                 subprocess.run.side_effect = AssertionError("Unexpected Docker call")
@@ -186,6 +188,12 @@ class LauncherTests(unittest.TestCase):
             status, _, opened = self.invoke("--no-browser", docker=docker)
             self.assertEqual(status, 0)
             self.assertEqual(opened, [])
+            for flags, expected in (((), 0), (("--require-browser",), 1)):
+                status, output, opened = self.invoke(*flags, docker=docker, browser_ok=False)
+                self.assertEqual(status, expected, output)
+                self.assertEqual(opened[0].args, (url,))
+                self.assertIn("Workbench: " + url, output)
+                self.assertIn("Open the Workbench URL in your browser.", output)
 
     def test_unverified_ports_and_redirects_never_open_the_browser(self):
         self.assertEqual(self.invoke("--init")[0], 0)
@@ -210,6 +218,72 @@ class LauncherTests(unittest.TestCase):
         status, _, opened = self.invoke(env={"DOCKER_HOST": "tcp://192.0.2.1:2375"})
         self.assertNotEqual(status, 0)
         self.assertEqual(opened, [])
+
+
+@unittest.skipUnless(os.name == "nt", "Windows CMD entry point")
+class WindowsEntryTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="livecut-windows-launcher-test-")
+        self.addCleanup(directory.cleanup)
+        self.parent = Path(directory.name)
+        self.root = self.parent / "工作台 & (测试!)"
+        self.root.mkdir()
+        members = {"Start-Workbench.cmd", "scripts/start-workbench.py",
+                   "infra/compose.workbench.yml", "infra/.env.workbench.example"}
+        archive = os.environ.get("LIVECUT_TEST_WORKBENCH_ARCHIVE")
+        if archive:
+            with ZipFile(archive) as bundle:
+                self.assertEqual(sorted(bundle.namelist()), sorted(members))
+                self.assertIsNone(bundle.testzip())
+                bundle.extractall(self.root)
+        else:
+            for name in members:
+                target = self.root / name
+                target.parent.mkdir(exist_ok=True)
+                shutil.copyfile(SCRIPTS.parent / name, target)
+        self.wrapper = self.root / "Start-Workbench.cmd"
+        self.record = self.root / "invocation.json"
+        # The real Python launcher's Docker, readiness and browser behavior is tested above.
+        # Record the actual CMD invocation without starting services on the Windows runner.
+        (self.root / "scripts/start-workbench.py").write_text(
+            "import json, os, sys\n"
+            "from pathlib import Path\n"
+            "from_args = {'args': sys.argv[1:], 'auto_install': os.environ.get('PYTHON_MANAGER_AUTOMATIC_INSTALL')}\n"
+            "Path(__file__).resolve().parents[1].joinpath('invocation.json').write_text(json.dumps(from_args))\n"
+            "sys.exit(int(os.environ.get('LIVECUT_TEST_LAUNCHER_EXIT', '0')))\n",
+            encoding="utf-8",
+        )
+
+    def launch(self, *, path=None, status=0, arg=""):
+        env = os.environ | {"PATH": str(Path(sys.executable).parent) if path is None else path,
+                            "LIVECUT_TEST_LAUNCHER_EXIT": str(status)}
+        cmd = Path(os.environ["SystemRoot"]) / "System32/cmd.exe"
+        return subprocess.run(f'"{cmd}" /d /s /c ""{self.wrapper}"{arg}"', cwd=self.parent, env=env,
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
+
+    def test_invokes_python_from_another_directory_and_preserves_failure(self):
+        for expected in (0, 23):
+            with self.subTest(expected=expected):
+                process = self.launch(status=expected)
+                self.assertEqual(process.returncode, expected, process.stdout + process.stderr)
+                self.assertEqual(json.loads(self.record.read_text(encoding="utf-8")),
+                                 {"args": ["--require-browser"], "auto_install": "false"})
+
+    def test_reports_missing_python_and_incomplete_extraction(self):
+        process = self.launch(path="")
+        self.assertEqual(process.returncode, 1, process.stdout + process.stderr)
+        self.assertIn(b"Python 3.11 or newer", process.stderr)
+        (self.root / "infra/compose.workbench.yml").unlink()
+        process = self.launch()
+        self.assertEqual(process.returncode, 1, process.stdout + process.stderr)
+        self.assertIn(b"Extract the entire LiveCut Workbench ZIP", process.stderr)
+        self.assertFalse(self.record.exists())
+
+    def test_arguments_do_not_start_the_workbench(self):
+        process = self.launch(arg=" --check")
+        self.assertEqual(process.returncode, 2, process.stdout + process.stderr)
+        self.assertIn(b"for command-line options", process.stderr)
+        self.assertFalse(self.record.exists())
 
 
 if __name__ == "__main__":

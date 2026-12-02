@@ -8,9 +8,9 @@ You can open the workbench before adding model keys. Analysis uses a text model 
 
 Install Python 3.11 or newer and Docker with Compose. Start your local Linux container engine. In Docker Desktop on Windows, use Linux containers.
 
-Download and extract the workbench ZIP to a folder you own. Open a terminal in the extracted folder containing `scripts/` and `infra/`. Docker builds the workbench locally from the source revision verified in CI. The first build downloads source, images, and dependencies. If you already have a checkout, run the same commands from its root. [Download workbench ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip) · [Build and verification runs](https://github.com/Lshiii/LiveCut-AI/actions/workflows/browser-demo.yml)
+Download and extract the workbench ZIP to a folder you own. On Windows, double-click **`Start-Workbench.cmd`** in the extracted folder. It opens the browser after the startup checks pass and the services are ready. Docker builds the workbench locally from the source revision verified in CI. The first build downloads source, images, and dependencies. If you already have a checkout, you can use the terminal commands below from its root. [Download workbench ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip) · [Build and verification runs](https://github.com/Lshiii/LiveCut-AI/actions/workflows/browser-demo.yml)
 
-Check your Python version. If it reports 3.11 or newer, run the startup command for your operating system.
+To use a terminal instead, open one in the extracted folder containing `scripts/` and `infra/`. Check your Python version. If it reports 3.11 or newer, run the startup command for your operating system.
 
 | System | Check the version | Start the workbench |
 | --- | --- | --- |
@@ -19,9 +19,9 @@ Check your Python version. If it reports 3.11 or newer, run the startup command 
 
 If `python` is missing or points to an older version on Windows, run `py -3.11 scripts/start-workbench.py` if both Python 3.11 and the `py` launcher are installed.
 
-The launcher creates `.env.workbench` if it is absent, with independent credentials for the application database account, the database administrator, and the worker. It starts the stack and opens the workbench at `http://127.0.0.1:18181/` once ready. Set `LIVECUT_WORKBENCH_PORT` in `.env.workbench` if that port is busy.
+The launcher creates `.env.workbench` if it is absent, with independent credentials for the application database account, the database administrator, and the worker. It starts the stack and opens the workbench at `http://127.0.0.1:18181/` once ready. If Windows cannot open your browser, the launch window keeps the address visible to open manually. Set `LIVECUT_WORKBENCH_PORT` in `.env.workbench` if that port is busy.
 
-Open `.env.workbench` in your launch directory with a local text editor. Set `DASHSCOPE_API_KEY` for the default text model or automatic transcription. With matching SRT or WebVTT subtitles, you can configure a separate text provider and leave the DashScope key empty. Save the file and rerun the startup command for your operating system from the same directory. Its `Text analysis` and `Automatic transcription` statuses describe local configuration. Model requests run as part of the analysis task you create. [Environment variables](../infra/.env.workbench.example)
+Open `.env.workbench` in your launch directory with a local text editor. Set `DASHSCOPE_API_KEY` for the default text model or automatic transcription. With matching SRT or WebVTT subtitles, you can configure a separate text provider and leave the DashScope key empty. Save the file, then double-click `Start-Workbench.cmd` again or rerun the startup command for your operating system from the same directory. Its `Text analysis` and `Automatic transcription` statuses describe local configuration. Model requests run as part of the analysis task you create. [Environment variables](../infra/.env.workbench.example)
 
 - `--init` prepares the configuration file without Docker.
 - `--check` reads the existing configuration and runs a read-only Docker and Compose preflight.

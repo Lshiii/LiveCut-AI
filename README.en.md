@@ -129,7 +129,7 @@ The demo opens on your local machine and uses no model API keys.
 
 ### Use your own video
 
-Start from the downloadable ZIP with Python and Docker Compose. The English quickstart covers model setup, MP4 upload, and the labels you will see through your first export. [Download workbench ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip) · [Open the English quickstart](docs/quickstart.en.md)
+Install Python 3.11 or newer and Docker with Compose, then download and extract the ZIP. On Windows, double-click **`Start-Workbench.cmd`** in the extracted folder. It opens the browser after the startup checks pass and the services are ready. The English quickstart includes terminal commands for all platforms, model setup, MP4 upload, and the labels you will see through your first export. [Download workbench ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip) · [Open the English quickstart](docs/quickstart.en.md)
 
 Analysis uses a configured text model and can start from cloud transcription or matching UTF-8 SRT or WebVTT subtitles. Local silent screen recordings can also use the subtitle workflow. Their MP4 and OTIO exports have a picture track only. Vision and local OCR can be enabled in the Docker workbench. Public single-video link import supports YouTube, Bilibili, and Douyin. When a YouTube import yields one eligible public creator-supplied subtitle track, you can select it to skip speech transcription. [Use existing subtitles](docs/quickstart.en.md#use-existing-subtitles) · [Enable Docker OCR](docs/quickstart.en.md#docker-local-ocr) · [Link import details](docs/81-视频链接导入.md)
 

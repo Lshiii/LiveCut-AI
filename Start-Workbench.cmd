@@ -1,0 +1,49 @@
+@echo off
+setlocal EnableExtensions DisableDelayedExpansion
+
+if not "%~1"=="" goto command_options
+if not exist "%~dp0scripts\start-workbench.py" goto incomplete
+if not exist "%~dp0infra\compose.workbench.yml" goto incomplete
+if not exist "%~dp0infra\.env.workbench.example" goto incomplete
+
+rem Select an installed runtime without invoking Python's on-demand installer.
+set "PYLAUNCHER_ALLOW_INSTALL="
+set "PYLAUNCHER_ALWAYS_INSTALL="
+set "PYLAUNCHER_DRYRUN="
+set "PYTHON_MANAGER_AUTOMATIC_INSTALL=false"
+for %%I in (py.exe) do set "workbench_py=%%~$PATH:I"
+if not defined workbench_py goto direct_python
+"%workbench_py%" -3 -I -c "import sys; sys.exit(sys.version_info < (3, 11))" >nul 2>&1
+if errorlevel 1 goto direct_python
+"%workbench_py%" -3 -I -X utf8 "%~dp0scripts\start-workbench.py" --require-browser
+set "workbench_result=%errorlevel%"
+goto done
+
+:direct_python
+for %%I in (python.exe) do set "workbench_python=%%~$PATH:I"
+if not defined workbench_python goto missing_python
+if /i "%workbench_python%"=="%LOCALAPPDATA%\Microsoft\WindowsApps\python.exe" goto missing_python
+"%workbench_python%" -I -c "import sys; sys.exit(sys.version_info < (3, 11))" >nul 2>&1
+if errorlevel 1 goto missing_python
+"%workbench_python%" -I -X utf8 "%~dp0scripts\start-workbench.py" --require-browser
+set "workbench_result=%errorlevel%"
+goto done
+
+:incomplete
+echo Extract the entire LiveCut Workbench ZIP, then open Start-Workbench.cmd in the extracted folder. 1>&2
+set "workbench_result=1"
+goto done
+
+:missing_python
+echo LiveCut needs Python 3.11 or newer available as py.exe or python.exe on PATH. 1>&2
+set "workbench_result=1"
+goto done
+
+:command_options
+echo Use scripts\start-workbench.py for command-line options. 1>&2
+exit /b 2
+
+:done
+if "%workbench_result%"=="0" exit /b 0
+pause
+exit /b %workbench_result%
