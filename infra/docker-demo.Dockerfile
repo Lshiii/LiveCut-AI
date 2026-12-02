@@ -11,24 +11,33 @@ RUN npm run build
 FROM eclipse-temurin:21-jdk-jammy@sha256:d8f38a1b0dd10ea48bfdd161614157d29ef6154ca86371446dcd54cadcda8faf AS java-build
 WORKDIR /build/backend-java
 COPY backend-java/.mvn/wrapper/maven-wrapper.properties /tmp/maven-wrapper.properties
-# Cache a verified Maven distribution before copying the sources. Retry only the download.
+# Use the same Maven Central mirror as dependency resolution, with the upstream hosts as fallbacks.
 RUN set -eu; \
     version=3.10.0; \
-    central="https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/$version"; \
-    grep -Fxq "distributionUrl=$central/apache-maven-$version-bin.zip" /tmp/maven-wrapper.properties; \
+    artifact="org/apache/maven/apache-maven/$version"; \
+    central="https://repo.maven.apache.org/maven2/$artifact"; \
+    grep -Fxq "distributionUrl=$central/apache-maven-$version-bin.zip" /tmp/maven-wrapper.properties \
+        || { echo 'The Docker Maven version does not match the Maven Wrapper distribution.' >&2; exit 1; }; \
     archive="apache-maven-$version-bin.tar.gz"; \
     checksum=908b1501bfb420bf7c8affb855534a9c407fd6099367bfb9f2f2dcb8e9799102bffb84518cde74c679bd76870247c6528683abdd620581bffa90f95d92d175aa; \
-    for mirror in "$central" "https://archive.apache.org/dist/maven/maven-3/$version/binaries"; do \
+    for mirror in "https://maven-central.storage-download.googleapis.com/maven2/$artifact" \
+        "$central" "https://archive.apache.org/dist/maven/maven-3/$version/binaries"; do \
+        echo "Downloading Maven $version from $mirror"; \
         if timeout 45s wget --no-verbose --timeout=15 --tries=2 --waitretry=2 --retry-on-http-error=429,500,502,503,504 \
-            -O "/tmp/$archive" "$mirror/$archive" \
-            && printf '%s  %s\n' "$checksum" "/tmp/$archive" | sha512sum --check; then \
+            -O "/tmp/$archive" "$mirror/$archive"; then \
+            if ! printf '%s  %s\n' "$checksum" "/tmp/$archive" | sha512sum --check; then \
+                echo "Maven archive checksum mismatch from $mirror" >&2; \
+                continue; \
+            fi; \
             mkdir -p /opt/maven; \
             tar -xzf "/tmp/$archive" -C /opt/maven --strip-components=1; \
             rm "/tmp/$archive" /tmp/maven-wrapper.properties; \
             exit 0; \
+        else \
+            echo "Maven archive download failed from $mirror (exit $?)" >&2; \
         fi; \
     done; \
-    echo 'Could not download the pinned Maven distribution from either host.' >&2; exit 1
+    echo 'Could not obtain the pinned Maven distribution from any configured host.' >&2; exit 1
 COPY backend-java/pom.xml ./
 COPY backend-java/src/main ./src/main
 COPY backend-java/tools/buildvalidate/WorkbenchDistValidator.java ./tools/buildvalidate/

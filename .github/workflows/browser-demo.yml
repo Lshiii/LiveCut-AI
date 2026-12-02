@@ -90,6 +90,7 @@ jobs:
       - name: Start and export with the anonymous Docker launcher
         if: github.repository == 'Lshiii/LiveCut-AI' && github.ref == 'refs/heads/main'
         env:
+          COMPOSE_PROGRESS: plain
           GIT_TERMINAL_PROMPT: '0'
           LIVECUT_DEMO_HOST_PORT: '18180'
         run: |
@@ -469,6 +470,7 @@ jobs:
     needs: build
     timeout-minutes: 15
     env:
+      COMPOSE_PROGRESS: plain
       WORKBENCH_SHA256: ${{ needs.build.outputs.workbench_sha256 }}
       GIT_TERMINAL_PROMPT: '0'
     steps:

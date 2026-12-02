@@ -95,6 +95,7 @@ jobs:
     timeout-minutes: 18
     env:
       COMPOSE_FILE: infra/compose.workbench.yml
+      COMPOSE_PROGRESS: plain
       COMPOSE_PROJECT_NAME: livecut-workbench-ci
       LIVECUT_WORKBENCH_PORT: '18181'
     steps:
@@ -127,6 +128,7 @@ jobs:
     timeout-minutes: 18
     env:
       COMPOSE_FILE: infra/compose.workbench.yml
+      COMPOSE_PROGRESS: plain
       COMPOSE_PROJECT_NAME: livecut-workbench-ocr-ci
       LIVECUT_WORKBENCH_PORT: '18182'
       LIVECUT_WORKBENCH_OCR: '1'
