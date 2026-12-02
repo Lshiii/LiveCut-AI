@@ -310,6 +310,12 @@ def main():
         assert compose("ps", "--all", "-q") == before_check, "Launcher --check changed the disposable containers"
         launch(cold_file, text="MISSING")
         cold_readiness = check_startup(api, text="MISSING")
+        probe = subprocess.run([
+            *compose_args, "exec", "-T", "worker", "/app/.venv/bin/python", "-m", "livecut", "check-text",
+        ], env=environment, capture_output=True, timeout=30)
+        assert probe.returncode == 2 and json.loads(probe.stdout) == {
+            "status": "error", "code": "MISSING_CONFIG", "attempts": 0,
+        }, "The packaged text check must report missing credentials before contacting any provider"
         check_packaged_ui(request, api)
         assert api("/api/uploads/capabilities") == {"max_video_bytes": 2 * 1024 ** 3}
         cold_ids, cold_volumes = inspect_services(text_configured=False)

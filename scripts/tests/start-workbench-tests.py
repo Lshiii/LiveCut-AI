@@ -29,18 +29,23 @@ SECRET_MARKER = "test-secret-that-must-not-be-printed"
 
 class DockerCommands:
     def __init__(self, port="127.0.0.1:18181", *, engine="linux", context="unix:///var/run/docker.sock",
-                 config_ok=True):
+                 config_ok=True, text_result=None, text_returncode=0, text_error=None):
         self.port = port
         self.engine = engine
         self.context = context
         self.config_ok = config_ok
+        self.text_result = text_result
+        self.text_returncode = text_returncode
+        self.text_error = text_error
         self.commands = []
         self.directories = []
+        self.options = []
 
     def __call__(self, command, **kwargs):
         args = [str(value) for value in command]
         self.commands.append(args)
         self.directories.append(Path(kwargs["cwd"]))
+        self.options.append(kwargs)
         code = 0
         if args[1:3] == ["compose", "version"]:
             output = "2.39.0\n"
@@ -57,13 +62,18 @@ class DockerCommands:
             output = self.port + "\n"
         elif args[-5:] == ["up", "--build", "--wait", "--wait-timeout", "180"]:
             output = ""
+        elif args[-7:] == ["exec", "-T", "worker", "/app/.venv/bin/python", "-m", "livecut", "check-text"]:
+            if self.text_error is not None:
+                raise self.text_error
+            output = self.text_result
+            code = self.text_returncode
         else:
             raise AssertionError(f"Unexpected launcher command {args}")
         if not kwargs.get("text", False) and not kwargs.get("encoding"):
             output = output.encode()
         if code and kwargs.get("check"):
             raise subprocess.CalledProcessError(code, args, output=output, stderr=output)
-        return subprocess.CompletedProcess(args, code, stdout=output, stderr=output)
+        return subprocess.CompletedProcess(args, code, stdout=output, stderr=SECRET_MARKER)
 
 
 @contextlib.contextmanager
@@ -149,7 +159,145 @@ class LauncherTests(unittest.TestCase):
         ])
         self.assertTrue(all(path == SCRIPTS.parent for path in docker.directories))
         self.assertFalse(any("up" in args for args in docker.commands))
+        self.assertFalse(any("exec" in args for args in docker.commands))
         self.assertEqual(opened, [])
+
+    def test_text_check_requires_existing_settings_without_initializing_or_starting(self):
+        status, output, opened = self.invoke("--check-text")
+        self.assertEqual(status, 1, output)
+        self.assertIn("--init", output)
+        self.assertFalse(self.env_file.exists())
+        self.assertEqual(opened, [])
+
+    def test_text_check_runs_once_in_the_existing_worker_with_a_bounded_timeout(self):
+        self.assertEqual(self.invoke("--init")[0], 0)
+        docker = DockerCommands(text_result=json.dumps({
+            "status": "ok", "code": "READY", "attempts": 1, "http_status": 200,
+        }))
+        with patch.object(launcher, "get_snapshot", side_effect=AssertionError("Unexpected API call")):
+            status, output, opened = self.invoke("--check-text", docker=docker)
+        self.assertEqual(status, 0, output)
+        self.assertIn("Text check: READY (1 request(s); HTTP 200)", output)
+        self.assertIn("running Worker's loaded settings", output)
+        self.assertIn("rerun the launcher", output)
+        self.assertNotIn(SECRET_MARKER, output)
+        self.assertEqual(opened, [])
+        self.assertFalse(any("up" in args or "port" in args for args in docker.commands))
+        self.assertTrue(all(path == SCRIPTS.parent for path in docker.directories))
+        calls = [(args, options) for args, options in zip(docker.commands, docker.options, strict=True)
+                 if "exec" in args]
+        self.assertEqual(len(calls), 1)
+        args, options = calls[0]
+        self.assertEqual(args, ["docker", "compose", "--env-file", str(self.env_file), "-f",
+                                str(launcher.COMPOSE_FILE), "exec", "-T", "worker",
+                                "/app/.venv/bin/python", "-m", "livecut", "check-text"])
+        self.assertEqual(options["timeout"], 30)
+        self.assertTrue(options["capture_output"])
+        self.assertTrue(options["text"])
+        self.assertFalse(options["check"])
+
+    def test_text_check_maps_all_redacted_failure_codes_without_echoing_stderr(self):
+        self.assertEqual(self.invoke("--init")[0], 0)
+        for code in sorted(set(launcher.TEXT_CHECK_HINTS) - {"READY"}):
+            with self.subTest(code=code):
+                before_request = code in {"MISSING_CONFIG", "INVALID_CONFIG"}
+                payload = {"status": "error", "code": code, "attempts": 0 if before_request else 1}
+                docker = DockerCommands(text_result=json.dumps(payload), text_returncode=2)
+                status, output, opened = self.invoke("--check-text", docker=docker)
+                self.assertEqual(status, 1, output)
+                self.assertIn("Text check: " + code, output)
+                self.assertIn(launcher.TEXT_CHECK_HINTS[code], output)
+                self.assertNotIn(SECRET_MARKER, output)
+                self.assertEqual(opened, [])
+                self.assertEqual(sum("exec" in args for args in docker.commands), 1)
+                self.assertFalse(any("up" in args for args in docker.commands))
+
+    def test_text_check_accepts_received_http_errors_and_business_error_envelopes(self):
+        self.assertEqual(self.invoke("--init")[0], 0)
+        for code, http_status in (("AUTH_REJECTED", 401), ("QUOTA_EXHAUSTED", 200),
+                                  ("TIMEOUT", 408), ("SERVICE_ERROR", 599)):
+            with self.subTest(code=code, http_status=http_status):
+                docker = DockerCommands(text_result=json.dumps({
+                    "status": "error", "code": code, "attempts": 1, "http_status": http_status,
+                }), text_returncode=2)
+                status, output, _ = self.invoke("--check-text", docker=docker)
+                self.assertEqual(status, 1, output)
+                self.assertIn(f"Text check: {code} (1 request(s); HTTP {http_status})", output)
+
+    def test_text_check_rejects_untrusted_or_inconsistent_results(self):
+        self.assertEqual(self.invoke("--init")[0], 0)
+        ready = {"status": "ok", "code": "READY", "attempts": 1, "http_status": 200}
+        error = {"status": "error", "code": "AUTH_REJECTED", "attempts": 1}
+        cases = [
+            (SECRET_MARKER, 1), (json.dumps([ready]), 0), ("null", 0), ("", 0),
+            (json.dumps(ready) + "\n" + json.dumps(ready), 0),
+            ('{"status":"ok","code":"READY","attempts":1,"http_status":200,"code":"READY"}', 0),
+            (json.dumps({**ready, "detail": SECRET_MARKER}), 0),
+            (json.dumps({key: value for key, value in ready.items() if key != "attempts"}), 0),
+            (json.dumps({**ready, "code": SECRET_MARKER}), 0),
+            (json.dumps({**ready, "status": "error"}), 0),
+            (json.dumps({**ready, "attempts": True}), 0),
+            (json.dumps({**ready, "attempts": 1.0}), 0),
+            (json.dumps({**ready, "attempts": 0}), 0),
+            (json.dumps({**ready, "attempts": 2}), 0),
+            (json.dumps({**ready, "http_status": True}), 0),
+            (json.dumps({**ready, "http_status": 200.0}), 0),
+            (json.dumps({**ready, "http_status": 99}), 0),
+            (json.dumps({**ready, "http_status": 600}), 0),
+            (json.dumps({**ready, "http_status": 401}), 0),
+            (json.dumps({key: value for key, value in ready.items() if key != "http_status"}), 0),
+            (json.dumps(ready), 2), (json.dumps(error), 0), (json.dumps(error), 1),
+            (json.dumps({**error, "attempts": 0}), 2),
+            (json.dumps({**error, "status": "ok"}), 2),
+            (json.dumps({"status": "error", "code": "MISSING_CONFIG", "attempts": 0, "http_status": 400}), 2),
+            (json.dumps({"status": "error", "code": "INVALID_CONFIG", "attempts": 1}), 2),
+            (" " * 4097, 0),
+        ]
+        for payload, returncode in cases:
+            with self.subTest(payload=payload[:100], returncode=returncode):
+                docker = DockerCommands(text_result=payload, text_returncode=returncode)
+                status, output, opened = self.invoke("--check-text", docker=docker)
+                self.assertEqual(status, 1, output)
+                self.assertIn("did not return a valid text-check result", output)
+                self.assertNotIn("Text check:", output)
+                self.assertNotIn(SECRET_MARKER, output)
+                self.assertEqual(opened, [])
+
+    def test_text_check_subprocess_failures_are_redacted_and_never_retried(self):
+        self.assertEqual(self.invoke("--init")[0], 0)
+        errors = [OSError(SECRET_MARKER), subprocess.CalledProcessError(1, [SECRET_MARKER],
+                   output=SECRET_MARKER, stderr=SECRET_MARKER),
+                  subprocess.TimeoutExpired([SECRET_MARKER], 30, output=SECRET_MARKER, stderr=SECRET_MARKER)]
+        for error in errors:
+            with self.subTest(error=type(error).__name__):
+                docker = DockerCommands(text_error=error)
+                status, output, opened = self.invoke("--check-text", docker=docker)
+                self.assertEqual(status, 1, output)
+                self.assertNotIn(SECRET_MARKER, output)
+                self.assertEqual(opened, [])
+                self.assertEqual(sum("exec" in args for args in docker.commands), 1)
+                self.assertFalse(any("up" in args for args in docker.commands))
+                if isinstance(error, subprocess.TimeoutExpired):
+                    self.assertIn("A request may have reached the provider", output)
+                    self.assertIn("no retry was sent", output)
+
+    def test_text_check_retains_local_engine_and_configuration_preflight(self):
+        self.assertEqual(self.invoke("--init")[0], 0)
+        for docker in (DockerCommands(context="ssh://remote.invalid"), DockerCommands(engine="windows"),
+                       DockerCommands(config_ok=False)):
+            with self.subTest(docker=docker):
+                status, output, opened = self.invoke("--check-text", docker=docker)
+                self.assertEqual(status, 1, output)
+                self.assertFalse(any("exec" in args or "up" in args for args in docker.commands))
+                self.assertNotIn(SECRET_MARKER, output)
+                self.assertEqual(opened, [])
+
+    def test_text_check_is_mutually_exclusive_with_initialization_and_static_check(self):
+        for operation in ("--init", "--check"):
+            with self.subTest(operation=operation), self.assertRaises(SystemExit) as caught:
+                self.invoke("--check-text", operation)
+            self.assertEqual(caught.exception.code, 2)
+        self.assertFalse(self.env_file.exists())
 
     def test_invalid_configuration_and_windows_engine_are_reported_without_raw_diagnostics(self):
         self.assertEqual(self.invoke("--init")[0], 0)
@@ -185,6 +333,7 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(len(opened), 1)
             self.assertEqual(opened[0].args[0], url)
             self.assertEqual(requests, ["/actuator/health", "/api/executors"])
+            self.assertFalse(any("exec" in args for args in docker.commands))
             status, _, opened = self.invoke("--no-browser", docker=docker)
             self.assertEqual(status, 0)
             self.assertEqual(opened, [])

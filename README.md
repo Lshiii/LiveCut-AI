@@ -219,7 +219,7 @@ uv run --frozen --no-sync python scripts/demo-workbench.py --jar $jar
 
 启动器只在 `.env.workbench` 尚不存在时创建它，并分别生成数据库应用密码、数据库管理员密码和 Worker 口令。服务就绪后默认打开 `http://127.0.0.1:18181/`。如果系统未能打开浏览器，双击启动的窗口会保留工作台地址供手动打开。可以先打开工作台，再配置分析所需的模型密钥。端口占用时，在 `.env.workbench` 中修改 `LIVECUT_WORKBENCH_PORT`。
 
-用本地文本编辑器打开启动目录的 `.env.workbench`。使用默认文本模型或自动语音转写时，填写 `DASHSCOPE_API_KEY`。有匹配的 SRT 或 WebVTT 时，可以只配置独立文本模型，然后在「转写来源」选「已有字幕」。保存文件后，再次双击 `Start-Workbench.cmd`，或在同一目录重跑上表中对应系统的启动命令。启动器显示的 `Text analysis` 和 `Automatic transcription` 来自本机配置。实际分析任务会按所选方式请求模型。 [环境变量示例](infra/.env.workbench.example)
+用本地文本编辑器打开启动目录的 `.env.workbench`。使用默认文本模型或自动语音转写时，填写 `DASHSCOPE_API_KEY`。有匹配的 SRT 或 WebVTT 时，可以只配置独立文本模型，然后在「转写来源」选「已有字幕」。保存文件后，再次双击 `Start-Workbench.cmd`，或在同一目录重跑上表中对应系统的启动命令，让 Worker 加载新配置。 [环境变量示例](infra/.env.workbench.example) · [检查文本模型](#test-text-model)
 
 - `--init` 只准备配置文件，无需启动 Docker。
 - `--check` 读取已有配置并检查 Docker 和 Compose，不启动容器。
@@ -237,6 +237,39 @@ docker compose --env-file .env.workbench -f infra/compose.workbench.yml up --bui
 
 ```sh
 docker compose --env-file .env.workbench -f infra/compose.workbench.yml down
+```
+
+<a id="test-text-model"></a>
+
+#### 检查文本模型连接
+
+默认的百炼文本模型使用 `LIVECUT_TEXT_MODEL=qwen-plus` 和 `DASHSCOPE_API_KEY`。使用 DeepSeek 时，在 `.env.workbench` 中更新模型并设置下面几个字段，把占位符换成自己的 DeepSeek API Key。保存后，重新运行工作台启动命令，让运行中的 Worker 使用新设置。 [DeepSeek 官方模型与 API 地址](https://api-docs.deepseek.com/quick_start/pricing/)
+
+```dotenv
+LIVECUT_TEXT_API_STYLE=openai
+LIVECUT_TEXT_BASE_URL=https://api.deepseek.com
+LIVECUT_TEXT_MODEL=deepseek-flash
+LIVECUT_TEXT_API_KEY=YOUR_DEEPSEEK_API_KEY
+```
+
+启动器的 `Text analysis: CONFIGURED` 和 `--check` 只核对本地配置及启动环境。Docker 工作台就绪后，在同一启动目录运行下面的命令，验证当前主文本模型能否返回预期 JSON。macOS 或 Linux 可使用 `python3`。
+
+```powershell
+python scripts/start-workbench.py --check-text
+```
+
+检查最多向主文本模型发送一个固定请求，供应商可能计费。请求不包含视频或字幕，也不会创建分析任务或调用备用模型。终端只显示检查结果，隐藏 API Key 和模型原始回答。
+
+原生 Windows 环境完成下文的依赖安装后，在仓库根目录运行以下命令。它和正常 Worker 一样读取 `.env.java` 及当前终端环境。若使用 `DASHSCOPE_API_KEY`，先在同一终端按下文的方式输入。
+
+```powershell
+.\scripts\worker.ps1 -CheckText
+```
+
+如果已经在终端设置好 Worker 的全部文本模型环境变量，也可在仓库根目录直接运行下面的命令。使用 `local-openai` 时，先启动本机模型服务。 [本地文本模型配置](docs/quickstart.en.md#use-a-local-text-model-with-existing-subtitles)
+
+```sh
+uv run --frozen --no-sync python -m livecut check-text
 ```
 
 <a id="docker-local-ocr"></a>

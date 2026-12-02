@@ -6,8 +6,9 @@ $testDirectory = [IO.Path]::GetFullPath((Join-Path ([IO.Path]::GetTempPath()) ('
 $configPath = Join-Path $testDirectory 'worker.env'
 $variableName = 'LIVECUT_WORKER_LAUNCH_TEST'
 $originalValue = [Environment]::GetEnvironmentVariable($variableName, 'Process')
+$originalPythonDownloads = [Environment]::GetEnvironmentVariable('UV_PYTHON_DOWNLOADS', 'Process')
 $originalCulture = [Globalization.CultureInfo]::CurrentCulture
-$workerLaunchTestState = @{ LaunchCount = 0; Arguments = @() }
+$workerLaunchTestState = @{ LaunchCount = 0; Arguments = @(); ExitCode = 0; Directory = '' }
 
 # The launcher resolves this function before the external uv command. No worker
 # process, Java service, model API, or real configuration is used by this test.
@@ -15,9 +16,14 @@ function uv {
     if ([Environment]::GetEnvironmentVariable($variableName, 'Process') -cne 'fixture-loaded') {
         throw 'The mock command did not receive the isolated fixture environment.'
     }
+    $expectedPythonDownloads = if ($args -contains 'check-text') { 'never' } else { 'automatic' }
+    if ([Environment]::GetEnvironmentVariable('UV_PYTHON_DOWNLOADS', 'Process') -cne $expectedPythonDownloads) {
+        throw 'Only the text check should override the Python download policy.'
+    }
     $workerLaunchTestState.LaunchCount += 1
     $workerLaunchTestState.Arguments = @($args)
-    $global:LASTEXITCODE = 0
+    $workerLaunchTestState.Directory = (Get-Location).Path
+    $global:LASTEXITCODE = $workerLaunchTestState.ExitCode
 }
 function Assert-WorkerFlag {
     param([string]$Flag, [string]$Expected)
@@ -33,7 +39,65 @@ try {
     New-Item -ItemType Directory -Path $testDirectory | Out-Null
     [IO.File]::WriteAllText($configPath, "$variableName=fixture-loaded`n", [Text.UTF8Encoding]::new($false))
     [Environment]::SetEnvironmentVariable($variableName, 'before-launch', 'Process')
+    [Environment]::SetEnvironmentVariable('UV_PYTHON_DOWNLOADS', 'automatic', 'Process')
     [Globalization.CultureInfo]::CurrentCulture = [Globalization.CultureInfo]::GetCultureInfo('fr-FR')
+    $isolatedScripts = Join-Path $testDirectory 'scripts'
+    New-Item -ItemType Directory -Path $isolatedScripts | Out-Null
+    $isolatedLauncher = Join-Path $isolatedScripts 'worker.ps1'
+    Copy-Item -LiteralPath $launcher -Destination $isolatedLauncher
+    $isolatedConfig = Join-Path $testDirectory '.env.java'
+    [IO.File]::WriteAllText($isolatedConfig, "$variableName=fixture-loaded`nLIVECUT_DISPATCH_MODE=invalid-for-worker`nLIVECUT_STORAGE_ROOT=missing-probe-storage`n", [Text.UTF8Encoding]::new($false))
+    $originalDirectory = (Get-Location).Path
+    $originalDispatch = [Environment]::GetEnvironmentVariable('LIVECUT_DISPATCH_MODE', 'Process')
+    $originalStorage = [Environment]::GetEnvironmentVariable('LIVECUT_STORAGE_ROOT', 'Process')
+    & $isolatedLauncher -CheckText
+    $expectedCheckArguments = 'run --frozen --no-sync python -m livecut check-text'
+    if (($workerLaunchTestState.Arguments -join ' ') -cne $expectedCheckArguments -or
+        $workerLaunchTestState.Directory -cne $testDirectory -or
+        $workerLaunchTestState.LaunchCount -ne 1 -or $LASTEXITCODE -ne 0) {
+        throw 'Default text check must run only the fixed command from the project root.'
+    }
+    if ([Environment]::GetEnvironmentVariable($variableName, 'Process') -cne 'before-launch' -or
+        [Environment]::GetEnvironmentVariable('LIVECUT_DISPATCH_MODE', 'Process') -cne $originalDispatch -or
+        [Environment]::GetEnvironmentVariable('LIVECUT_STORAGE_ROOT', 'Process') -cne $originalStorage -or
+        [Environment]::GetEnvironmentVariable('UV_PYTHON_DOWNLOADS', 'Process') -cne 'automatic' -or
+        (Get-Location).Path -cne $originalDirectory) {
+        throw 'Default text check did not restore the fixture environment and current directory.'
+    }
+    $workerLaunchTestState.ExitCode = 7
+    $checkFailed = $false
+    try { & $launcher -EnvFile $configPath -CheckText }
+    catch { $checkFailed = $_.Exception.Message -ceq 'Text model check exited with code 7.' }
+    finally { $workerLaunchTestState.ExitCode = 0 }
+    if (-not $checkFailed -or $LASTEXITCODE -ne 7 -or $workerLaunchTestState.LaunchCount -ne 2 -or
+        ($workerLaunchTestState.Arguments -join ' ') -cne $expectedCheckArguments -or
+        $workerLaunchTestState.Directory -cne $repoRoot -or
+        [Environment]::GetEnvironmentVariable($variableName, 'Process') -cne 'before-launch' -or
+        [Environment]::GetEnvironmentVariable('UV_PYTHON_DOWNLOADS', 'Process') -cne 'automatic' -or
+        (Get-Location).Path -cne $originalDirectory) {
+        throw 'Failed text check must report the exit code and restore the fixture environment and current directory.'
+    }
+    $workerParameters = @(
+        @{ JavaUrl = 'http://127.0.0.1:8080' }, @{ WorkerId = 'worker-local' }, @{ JobId = 'job-test' },
+        @{ ReuseAsrJob = 'job-test' }, @{ DispatchMode = 'poll' }, @{ KafkaBootstrapServers = '127.0.0.1:9092' },
+        @{ ReconcileSeconds = 60 }, @{ StageType = 'MEDIA' }, @{ RegistrationWaitSeconds = 45 },
+        @{ ReconnectWaitSeconds = 180 }, @{ Once = $true }, @{ CachedAnswerReplayOnly = $true },
+        @{ MinimalDependencies = $true }
+    )
+    foreach ($workerParameter in $workerParameters) {
+        $rejected = $false
+        try { & $launcher -EnvFile (Join-Path $testDirectory 'missing.env') -CheckText @workerParameter }
+        catch { $rejected = $_.Exception.Message -ceq '-CheckText only accepts -EnvFile.' }
+        if (-not $rejected -or $workerLaunchTestState.LaunchCount -ne 2) {
+            throw 'Text check must reject Worker parameters before reading configuration or launching a process.'
+        }
+    }
+    $unexpectedParameterRejected = $false
+    try { & $launcher -EnvFile (Join-Path $testDirectory 'missing.env') -CheckText -Unknown }
+    catch { $unexpectedParameterRejected = $_.Exception.Message -ceq '-CheckText only accepts -EnvFile.' }
+    if (-not $unexpectedParameterRejected -or $workerLaunchTestState.LaunchCount -ne 2) {
+        throw 'Text check must reject unrecognized arguments before reading configuration.'
+    }
     $cases = @(
         @{ Registration = $null; Reconnect = $null; ExpectedRegistration = '45'; ExpectedReconnect = '180' },
         @{ Registration = 0; Reconnect = $null; ExpectedRegistration = '0'; ExpectedReconnect = '180' },
@@ -169,12 +233,15 @@ try {
         [Environment]::SetEnvironmentVariable('LIVECUT_DISPATCH_MODE', $dispatchBeforeKafkaTest, 'Process')
         [Environment]::SetEnvironmentVariable('LIVECUT_KAFKA_RECONCILE_SECONDS', $reconcileBeforeKafkaTest, 'Process')
     }
-    [pscustomobject]@{ status = 'passed'; launches = $workerLaunchTestState.LaunchCount; stages_forwarded = $stageCases.Count;
+    [pscustomobject]@{ status = 'passed'; launches = $workerLaunchTestState.LaunchCount; text_checks = 2;
+        text_check_conflicts_rejected = $workerParameters.Count + 1; stages_forwarded = $stageCases.Count;
         invalid_stages_rejected = $invalidStages; invalid_waits_rejected = $invalidWaits;
         registration_default = 45; reconnect_default = 180; culture = 'fr-FR' } | ConvertTo-Json -Compress
 } finally {
     [Globalization.CultureInfo]::CurrentCulture = $originalCulture
     [Environment]::SetEnvironmentVariable($variableName, $originalValue, 'Process')
+    if ($null -eq $originalPythonDownloads) { $originalPythonDownloads = [NullString]::Value }
+    [Environment]::SetEnvironmentVariable('UV_PYTHON_DOWNLOADS', $originalPythonDownloads, 'Process')
     $expectedParent = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd([IO.Path]::DirectorySeparatorChar)
     $actualParent = [IO.Path]::GetDirectoryName($testDirectory)
     if ($actualParent -cne $expectedParent -or [IO.Path]::GetFileName($testDirectory) -notlike 'livecut-worker-launch-test-*') {

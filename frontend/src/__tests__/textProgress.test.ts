@@ -87,10 +87,40 @@ test('quota copy requires the exact provider code and cannot mislabel local budg
   assert.match(textRecoveryFailureCopy('PROVIDER_QUOTA_EXHAUSTED')!.detail, /模型平台/)
   for (const code of ['PROVIDER_UNAUTHORIZED', 'PROVIDER_RATE_LIMITED', 'BUDGET_EXHAUSTED', 'PROVIDER_ERROR',
     'AllocationQuota.FreeTierOnly', 'PROVIDER_QUOTA_EXHAUSTED<script>', 'UNKNOWN_FUTURE_FAILURE']) {
-    assert.equal(textRecoveryFailureCopy(code), undefined)
+    if (!['PROVIDER_UNAUTHORIZED', 'PROVIDER_RATE_LIMITED'].includes(code)) assert.equal(textRecoveryFailureCopy(code), undefined)
     assert.notEqual(textProgressCopy({ ...progress(), state: 'EXHAUSTED', error_code: code }).title, '模型服务额度不足')
   }
   assert.notEqual(textProgressCopy({ ...progress(), error_code: 'PROVIDER_QUOTA_EXHAUSTED' }).title, '模型服务额度不足', 'an active event is not a terminal quota failure')
+})
+
+test('exact received provider failures distinguish authentication, rejected requests and rate limits', () => {
+  for (const [code, title, detail, guide] of [
+    ['PROVIDER_UNAUTHORIZED', /拒绝了凭证或权限/, /API Key.*模型访问权限/, true],
+    ['PROVIDER_REQUEST_INVALID', /未接受这次请求/, /服务地址、API 类型、模型名称/, true],
+    ['PROVIDER_RATE_LIMITED', /限制了请求频率/, /原预算/, false],
+  ] as const) {
+    const parsed = parseTextProgress({ ...progress(), state: 'EXHAUSTED', error_code: code,
+      message: 'private provider message', endpoint: 'https://private.invalid' })!
+    const copy = textProgressCopy(parsed)
+    assert.match(copy.title, title); assert.match(copy.detail, detail)
+    assert.equal(Boolean(copy.guide), guide)
+    if (copy.guide) {
+      assert.equal(copy.guide.href, 'https://github.com/Lshiii/LiveCut-AI#test-text-model')
+      assert.equal(copy.guide.label, '测试文本模型连接')
+    }
+    assert.doesNotMatch(JSON.stringify(copy), /private|免费额度|余额不足/)
+    for (const state of ['REQUESTING', 'SWITCHING_PROVIDER', 'SUCCEEDED'] as const) {
+      const active = textProgressCopy({ ...parsed, state })
+      assert.doesNotMatch(active.title, title)
+      assert.equal(active.guide, undefined, 'Earlier provider errors cannot turn the active fallback into a terminal failure')
+    }
+  }
+  assert.equal(textRecoveryFailureCopy('PROVIDER_ERROR'), undefined)
+  assert.equal(textRecoveryFailureCopy('PROVIDER_UNAUTHORIZED<script>'), undefined)
+  const waiting = textProgressCopy({ ...progress(), state: 'RETRY_WAIT', error_code: 'PROVIDER_RATE_LIMITED', retry_in_seconds: 7 })
+  assert.match(waiting.title, /限流.*等待重试/)
+  assert.match(waiting.detail, /7 秒后重试/)
+  assert.equal(waiting.guide, undefined)
 })
 test('progress copy distinguishes retry, switching service and exhaustion using actual bounds', () => {
   assert.match(textProgressCopy(progress()).detail, /单次上限 90 秒/)

@@ -700,6 +700,11 @@ def _endpoint(base_url: str | None, *, style: str | None = None) -> str:
     parsed = urlsplit(base_url)
     if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
         raise SegmentationError("INVALID_INPUT", "base_url must be an HTTPS URL without credentials")
+    try:
+        if parsed.port == 0:
+            raise ValueError
+    except ValueError:
+        raise SegmentationError("INVALID_INPUT", "base_url must have a valid HTTPS port") from None
     if parsed.query or parsed.fragment:
         raise SegmentationError("INVALID_INPUT", "base_url must not contain query or fragment")
     path = base_url.rstrip("/")
@@ -715,9 +720,12 @@ def _endpoint(base_url: str | None, *, style: str | None = None) -> str:
 
 def _configured_text_endpoint(base_url: str | None = None, *, legacy_default: str = DEFAULT_BASE_URL) -> str:
     configured = base_url or os.environ.get("LIVECUT_TEXT_BASE_URL")
-    if os.environ.get("LIVECUT_TEXT_API_STYLE") == LOCAL_TEXT_STYLE:
+    style = os.environ.get("LIVECUT_TEXT_API_STYLE", "dashscope")
+    if style == LOCAL_TEXT_STYLE:
         return _endpoint(configured, style=LOCAL_TEXT_STYLE)
-    return _endpoint(configured or legacy_default)
+    if style == "openai" and not configured:
+        raise SegmentationError("INVALID_INPUT", "OpenAI-compatible text requires LIVECUT_TEXT_BASE_URL")
+    return _endpoint(configured or legacy_default, style=style)
 
 
 def _new_text_client(timeout_seconds: float, key: str | None) -> httpx.Client:

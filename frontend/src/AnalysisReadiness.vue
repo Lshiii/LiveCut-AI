@@ -32,8 +32,11 @@ const nextSteps = computed(() => {
 const needsOcrSetup = computed(() => nextSteps.value.ocr || nextSteps.value.ocrWorker)
 const canChooseSubtitle = computed(() => !props.compact && props.canUseSubtitles && nextSteps.value.asr)
 const canTurnOffOcr = computed(() => !props.compact && props.canSkipOcr && needsOcrSetup.value)
+const canTestText = computed(() => !props.compact && props.state.status === 'fresh'
+  && checks.value.some(check => check.key === 'text' && check.status === 'CONFIGURED'))
 const configGuide = 'https://github.com/Lshiii/LiveCut-AI#本地启动'
 const textGuide = 'https://github.com/Lshiii/LiveCut-AI/blob/main/docs/38-文本请求自动恢复.md#本地配置'
+const textCheckGuide = 'https://github.com/Lshiii/LiveCut-AI#test-text-model'
 const workerGuide = 'https://github.com/Lshiii/LiveCut-AI#开发模式与计算-worker'
 const dockerOcrGuide = 'https://github.com/Lshiii/LiveCut-AI#docker-local-ocr'
 const compactHint = computed(() => {
@@ -86,6 +89,7 @@ function turnOffOcr() { if (canTurnOffOcr.value) emit('skip-ocr') }
         </div>
       </div>
       <p v-else>此处检查 Worker 的本地配置。模型服务在分析时连接。</p>
+      <a v-if="canTestText" :href="textCheckGuide" target="_blank" rel="noopener noreferrer">测试文本模型连接</a>
     </template>
   </section>
 </template>

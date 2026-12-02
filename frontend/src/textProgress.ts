@@ -4,6 +4,11 @@ export interface TextProgress {
   attempt_number: number; max_attempts: number; provider: string; model_id: string
   timeout_seconds: number; elapsed_seconds: number; retry_in_seconds: number; error_code?: string
 }
+interface TextFeedback {
+  title: string; detail: string
+  guide?: { href: string; label: string }
+}
+const textCheckGuide = { href: 'https://github.com/Lshiii/LiveCut-AI#test-text-model', label: '测试文本模型连接' }
 const states = new Set(['REQUESTING', 'RETRY_WAIT', 'SWITCHING_PROVIDER', 'SUCCEEDED', 'EXHAUSTED'])
 /** Polling recreates objects; only a changed event payload resets the clock. */
 export function textProgressSignature(progress: TextProgress | undefined): string {
@@ -36,21 +41,37 @@ export function parseTextProgress(raw: unknown): TextProgress | undefined {
     timeout_seconds: value.timeout_seconds, elapsed_seconds: value.elapsed_seconds, retry_in_seconds: value.retry_in_seconds,
     ...(typeof value.error_code === 'string' ? { error_code: value.error_code } : {}) }
 }
-export function textProgressCopy(progress: TextProgress): { title: string; detail: string } {
+export function textProgressCopy(progress: TextProgress): TextFeedback {
   const attempt = `第 ${progress.attempt_number} / ${progress.max_attempts} 次尝试`
-  if (progress.state === 'EXHAUSTED' && progress.error_code === 'PROVIDER_QUOTA_EXHAUSTED') {
-    const failure = textRecoveryFailureCopy(progress.error_code)!
-    return { title: failure.title, detail: `${attempt} · 本轮已用 ${progress.elapsed_seconds} 秒。${failure.detail}` }
+  if (progress.state === 'EXHAUSTED' && ['PROVIDER_QUOTA_EXHAUSTED', 'PROVIDER_UNAUTHORIZED',
+    'PROVIDER_REQUEST_INVALID', 'PROVIDER_RATE_LIMITED'].includes(progress.error_code ?? '')) {
+    const failure = textRecoveryFailureCopy(progress.error_code!)!
+    return { ...failure, detail: `${attempt} · 本轮已用 ${progress.elapsed_seconds} 秒。${failure.detail}` }
   }
   switch (progress.state) {
-    case 'RETRY_WAIT': return { title: '短暂异常，正在自动恢复', detail: `${progress.retry_in_seconds} 秒后重试 · ${attempt}。已完成的语音转写和分析进度会保留。` }
+    case 'RETRY_WAIT': return { title: progress.error_code === 'PROVIDER_RATE_LIMITED' ? '模型服务限流，等待重试' : '短暂异常，正在自动恢复',
+      detail: `${progress.retry_in_seconds} 秒后重试 · ${attempt}。已完成的语音转写和分析进度会保留。` }
     case 'SWITCHING_PROVIDER': return { title: '正在切换备用文本服务', detail: `${attempt} · 单次上限 ${progress.timeout_seconds} 秒。将继续处理当前内容。` }
     case 'SUCCEEDED': return { title: '本次文本请求已完成', detail: `${attempt} · 本轮已用 ${progress.elapsed_seconds} 秒，继续处理后续内容。` }
     case 'EXHAUSTED': return { title: '本轮自动恢复已结束', detail: `${attempt} · 本轮已用 ${progress.elapsed_seconds} 秒。请查看下方失败原因，核对后再重试；已完成的语音转写会保留。` }
     default: return { title: '正在请求文本服务', detail: `${attempt} · 单次上限 ${progress.timeout_seconds} 秒 · 本轮已用 ${progress.elapsed_seconds} 秒。短暂错误会在剩余次数内自动恢复。` }
   }
 }
-export function textRecoveryFailureCopy(errorCode: string | null): { title: string; detail: string } | undefined {
+export function textRecoveryFailureCopy(errorCode: string | null): TextFeedback | undefined {
+  if (errorCode === 'PROVIDER_UNAUTHORIZED') {
+    return { title: '模型服务拒绝了凭证或权限',
+      detail: '请核对当前模型服务的 API Key、服务地址和模型访问权限。修改本机配置并重启服务后，再按任务允许的方式继续。',
+      guide: textCheckGuide }
+  }
+  if (errorCode === 'PROVIDER_REQUEST_INVALID') {
+    return { title: '模型服务未接受这次请求',
+      detail: '请核对服务地址、API 类型、模型名称和请求参数。已有任务保留原设置，请按任务允许的方式继续，或使用修正后的配置新建请求。',
+      guide: textCheckGuide }
+  }
+  if (errorCode === 'PROVIDER_RATE_LIMITED') {
+    return { title: '模型服务限制了请求频率',
+      detail: '请等待后按任务允许的方式重试。自动恢复和备用服务请求仍计入本任务原预算。' }
+  }
   if (errorCode === 'PROVIDER_QUOTA_EXHAUSTED') {
     return { title: '模型服务额度不足', detail: '模型平台的免费额度可能已用完，或账户可用额度不足。请先到模型平台核对额度与计费限制，再决定是否调整配置后重试。' }
   }

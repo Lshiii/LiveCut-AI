@@ -1409,9 +1409,9 @@ onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose()
                     : '继续查找会复用原转写，按新上限发起一次文本分析。'
                   : '候选生成后会自动出现在这里。你也可以稍后从历史请求打开。' }}</p>
                 <div class="intent-search-meta"><span>{{ snapshot.output_policy === WHOLE_VIDEO_VISUAL_ROUGH_CUT ? '模型请求已预留' : '文本请求已预留' }} <b>{{ snapshot.budget.text_calls_reserved }} / {{ snapshot.budget.max_text_calls }}</b></span><span v-if="snapshot.output_policy">整片粗剪</span><span v-if="snapshot.output_policy === WHOLE_VIDEO_VISUAL_ROUGH_CUT">按需核验画面</span><span v-if="snapshot.review_mode">双模型复核</span><span v-if="snapshot.resumed_from_request_id">继续自 #{{ snapshot.resumed_from_request_id.slice(0, 8) }}</span></div>
-                <TextRequestProgress v-if="!waitingForStatus" :progress="snapshot.stage.text_progress" :terminal="['FAILED', 'CANCELLED'].includes(snapshot.status)" />
+                <TextRequestProgress v-if="!waitingForStatus" :progress="snapshot.stage.text_progress" :terminal="['FAILED', 'CANCELLED'].includes(snapshot.status)" :text-configuration="snapshot.stage.stage_type === 'SEGMENT' && !snapshot.review_mode" />
                 <p v-if="snapshot.status === 'FAILED' && ['AGENT_SCREEN_SOURCE_INVALID', 'CLIP_SCREEN_SOURCE_INVALID'].includes(snapshot.stage.error_code ?? '')" class="intent-validation" role="status">已有画面文字文件缺失或来源不一致。可检查 OCR 产物，也可以用「仅用转写」新建粗剪。</p>
-                <FailureDiagnostic v-else-if="snapshot.status !== 'CANCELLED'" :error-code="snapshot.stage.error_code" :attempt="snapshot.stage.attempt" />
+                <FailureDiagnostic v-else-if="snapshot.status !== 'CANCELLED'" :error-code="snapshot.stage.error_code" :attempt="snapshot.stage.attempt" :text-configuration="snapshot.stage.stage_type === 'SEGMENT' && !snapshot.review_mode" />
                 <div v-if="['QUEUED', 'RUNNING'].includes(snapshot.status)" class="intent-search-actions">
                   <button class="secondary" :disabled="!canCancel" @click="cancelRequest">{{ action === 'cancel' ? '正在取消…' : '取消本次查找' }}</button>
                 </div>

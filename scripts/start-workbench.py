@@ -20,6 +20,21 @@ LOCAL_SECRETS = ("LIVECUT_DB_PASSWORD", "LIVECUT_DB_ROOT_PASSWORD", "LIVECUT_WOR
 LOOPBACK = "127.0.0.1"
 READINESS_STATES = {"CONFIGURED", "MISSING", "INVALID", "UNKNOWN"}
 MAX_RESPONSE_BYTES = 1024 * 1024
+TEXT_CHECK_TIMEOUT = 30
+TEXT_CHECK_HINTS = {
+    "READY": "The running Worker can use its configured text model.",
+    "MISSING_CONFIG": "Add the text provider settings to the existing settings file.",
+    "INVALID_CONFIG": "Correct the text model, endpoint, and API-style settings.",
+    "AUTH_REJECTED": "Check the text provider API key and its model permissions.",
+    "NOT_FOUND": "Check the text endpoint and model name.",
+    "QUOTA_EXHAUSTED": "Check the text provider account balance and quota.",
+    "RATE_LIMITED": "The text provider is rate limiting requests. Wait before another explicit check.",
+    "REQUEST_REJECTED": "Check that the configured endpoint supports this text model and API style.",
+    "SERVICE_ERROR": "The text provider reported a service error. Check its service status.",
+    "TIMEOUT": "The text request timed out. Check the provider connection before another explicit check.",
+    "TRANSPORT_ERROR": "Check the running Worker's network access to the text provider.",
+    "INVALID_RESPONSE": "The text provider did not return a valid text response. Check its API compatibility.",
+}
 
 
 class LaunchError(Exception):
@@ -91,6 +106,60 @@ def preflight(compose: list[str]) -> None:
     probe([*compose, "config", "--quiet"], "Invalid Workbench Compose settings. Check the settings file and local credential fields.")
 
 
+def check_text(compose: list[str]) -> dict:
+    """Run one explicit check in the existing Worker and accept only its redacted result."""
+    failure = ("The running Worker did not return a valid text-check result. "
+               "Start or update the Workbench with the launcher, then retry --check-text explicitly.")
+    try:
+        result = subprocess.run(
+            [*compose, "exec", "-T", "worker", "/app/.venv/bin/python", "-m", "livecut", "check-text"],
+            cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=TEXT_CHECK_TIMEOUT, check=False,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise LaunchError("The text-check command exceeded 30 seconds. A request may have reached the provider. "
+                          "Check the running Worker before another explicit check; no retry was sent.") from error
+    except (OSError, subprocess.SubprocessError) as error:
+        raise LaunchError(failure) from error
+
+    def unique_fields(pairs):
+        fields = {}
+        for key, value in pairs:
+            if key in fields:
+                raise ValueError("Duplicate field")
+            fields[key] = value
+        return fields
+
+    # Never display subprocess stdout/stderr: even a failed container command can include credentials.
+    try:
+        if not isinstance(result.stdout, str) or len(result.stdout) > 4096:
+            raise ValueError("Invalid result size")
+        snapshot = json.loads(result.stdout, object_pairs_hook=unique_fields)
+        required = {"status", "code", "attempts"}
+        if not isinstance(snapshot, dict) or not required <= snapshot.keys() <= required | {"http_status"}:
+            raise ValueError("Invalid fields")
+        code, attempts = snapshot["code"], snapshot["attempts"]
+        if not isinstance(code, str) or code not in TEXT_CHECK_HINTS or type(attempts) is not int:
+            raise ValueError("Invalid result")
+        if "http_status" in snapshot and (
+            type(snapshot["http_status"]) is not int or not 100 <= snapshot["http_status"] <= 599
+        ):
+            raise ValueError("Invalid HTTP status")
+        if code == "READY":
+            valid = (snapshot["status"] == "ok" and attempts == 1 and result.returncode == 0
+                     and 200 <= snapshot.get("http_status", 0) <= 299)
+        else:
+            before_request = code in {"MISSING_CONFIG", "INVALID_CONFIG"}
+            valid = (snapshot["status"] == "error" and result.returncode == 2
+                     and attempts == (0 if before_request else 1)
+                     and (not before_request or "http_status" not in snapshot))
+        if not valid:
+            raise ValueError("Inconsistent result")
+    except (ValueError, TypeError, RecursionError) as error:
+        raise LaunchError(failure) from error
+    return snapshot
+
+
 def start(compose: list[str]) -> int:
     start_error = "The Workbench did not start. Check the Docker Compose progress above."
     try:
@@ -152,6 +221,8 @@ def main(argv: list[str] | None = None) -> int:
     operations = parser.add_mutually_exclusive_group()
     operations.add_argument("--init", action="store_true", help="Create the settings file if it is missing.")
     operations.add_argument("--check", action="store_true", help="Check Docker and the existing settings file.")
+    operations.add_argument("--check-text", action="store_true",
+                            help="Explicitly test the running Worker's text provider (at most one request; no startup).")
     parser.add_argument("--env-file", type=Path, default=DEFAULT_ENV_FILE,
                         help="Settings file (defaults to .env.workbench in the repository root).")
     browser = parser.add_mutually_exclusive_group()
@@ -161,7 +232,7 @@ def main(argv: list[str] | None = None) -> int:
     settings = args.env_file.absolute()
     compose = ["docker", "compose", "--env-file", str(settings), "-f", str(COMPOSE_FILE)]
     try:
-        if args.check:
+        if args.check or args.check_text:
             if not settings.is_file():
                 raise LaunchError("The settings file is missing. Create it with --init first.")
         else:
@@ -174,6 +245,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.check:
             print("Docker Compose and the Linux engine are ready. Workbench configuration is valid.")
             return 0
+        if args.check_text:
+            result = check_text(compose)
+            http_status = f"; HTTP {result['http_status']}" if "http_status" in result else ""
+            print(f"Text check: {result['code']} ({result['attempts']} request(s){http_status}).")
+            print(TEXT_CHECK_HINTS[result["code"]])
+            print("This checks the running Worker's loaded settings. If you changed .env.workbench, "
+                  "rerun the launcher to apply them before another explicit check.")
+            return 0 if result["status"] == "ok" else 1
 
         port = start(compose)
         states = readiness(port)

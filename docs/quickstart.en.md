@@ -21,7 +21,7 @@ If `python` is missing or points to an older version on Windows, run `py -3.11 s
 
 The launcher creates `.env.workbench` if it is absent, with independent credentials for the application database account, the database administrator, and the worker. It starts the stack and opens the workbench at `http://127.0.0.1:18181/` once ready. If Windows cannot open your browser, the launch window keeps the address visible to open manually. Set `LIVECUT_WORKBENCH_PORT` in `.env.workbench` if that port is busy.
 
-Open `.env.workbench` in your launch directory with a local text editor. Set `DASHSCOPE_API_KEY` for the default text model or automatic transcription. With matching SRT or WebVTT subtitles, you can configure a separate text provider and leave the DashScope key empty. Save the file, then double-click `Start-Workbench.cmd` again or rerun the startup command for your operating system from the same directory. Its `Text analysis` and `Automatic transcription` statuses describe local configuration. Model requests run as part of the analysis task you create. [Environment variables](../infra/.env.workbench.example)
+Open `.env.workbench` in your launch directory with a local text editor. Set `DASHSCOPE_API_KEY` for the default text model or automatic transcription. With matching SRT or WebVTT subtitles, you can configure a separate text provider and leave the DashScope key empty. Save the file, then double-click `Start-Workbench.cmd` again or rerun the startup command from the same directory to apply your settings to the worker. [Environment variables](../infra/.env.workbench.example) · [Test your text model](#test-text-model)
 
 - `--init` prepares the configuration file without Docker.
 - `--check` reads the existing configuration and runs a read-only Docker and Compose preflight.
@@ -46,6 +46,39 @@ Use `docker compose --env-file .env.workbench -f infra/compose.workbench.yml log
 
 ```sh
 docker compose --env-file .env.workbench -f infra/compose.workbench.yml down
+```
+
+<a id="test-text-model"></a>
+
+### Test your text model
+
+The default DashScope setup uses `LIVECUT_TEXT_MODEL=qwen-plus` and `DASHSCOPE_API_KEY`. To use DeepSeek, update the model in `.env.workbench` and set these fields with your own DeepSeek API key in place of the placeholder. Save the file and rerun the workbench startup command to apply the settings to the running worker. [DeepSeek models and API base URL](https://api-docs.deepseek.com/quick_start/pricing/)
+
+```dotenv
+LIVECUT_TEXT_API_STYLE=openai
+LIVECUT_TEXT_BASE_URL=https://api.deepseek.com
+LIVECUT_TEXT_MODEL=deepseek-flash
+LIVECUT_TEXT_API_KEY=YOUR_DEEPSEEK_API_KEY
+```
+
+The launcher's `Text analysis: CONFIGURED` status and `--check` cover local configuration and startup requirements. Once the Docker workbench is running, use the following command from its launch directory to test whether the primary text model returns the expected JSON. On macOS and Linux, use `python3` if needed.
+
+```sh
+python scripts/start-workbench.py --check-text
+```
+
+The check sends at most one fixed request to the primary text model. Your provider may charge for it. The check passes no video or subtitles, creates no analysis job, and calls no fallback model. Terminal output contains the check result and omits the API key and raw model reply.
+
+For a native Windows installation, first install the dependencies following the setup below, then run this command from the repository root. It reads `.env.java` and the current terminal environment as the regular worker does. If you use `DASHSCOPE_API_KEY`, enter it in the same terminal using the command in the setup below.
+
+```powershell
+.\scripts\worker.ps1 -CheckText
+```
+
+If the terminal already has all the worker's text model settings, you can also run the direct check from the repository root. With `local-openai`, start the loopback model server first. [Native local model setup](#use-a-local-text-model-with-existing-subtitles)
+
+```sh
+uv run --frozen --no-sync python -m livecut check-text
 ```
 
 ### Docker local OCR

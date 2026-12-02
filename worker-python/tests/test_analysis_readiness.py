@@ -27,6 +27,7 @@ def test_local_hints_follow_actual_provider_configuration(monkeypatch):
     assert local_analysis_readiness() == {"asr": "CONFIGURED", "text": "CONFIGURED", "ocr": "CONFIGURED"}
 
     monkeypatch.setenv("LIVECUT_TEXT_API_STYLE", "openai")
+    assert local_analysis_readiness()["text"] == "INVALID"
     monkeypatch.setenv("LIVECUT_TEXT_BASE_URL", "https://text.invalid/v1")
     assert local_analysis_readiness()["text"] == "MISSING"
     monkeypatch.setenv("LIVECUT_TEXT_API_KEY", "synthetic-compatible-key")

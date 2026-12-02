@@ -17,9 +17,14 @@ param(
     [double]$ReconnectWaitSeconds = 180,
     [switch]$Once,
     [switch]$CachedAnswerReplayOnly,
-    [switch]$MinimalDependencies
+    [switch]$MinimalDependencies,
+    [switch]$CheckText
 )
 $ErrorActionPreference = 'Stop'
+if ($CheckText) {
+    $workerParameters = @($PSBoundParameters.Keys | Where-Object { $_ -notin @('CheckText', 'EnvFile') })
+    if ($args.Count -gt 0 -or $workerParameters.Count -gt 0) { throw '-CheckText only accepts -EnvFile.' }
+}
 if ($CachedAnswerReplayOnly -and ($ReuseAsrJob -or ($StageType -and $StageType -ne 'AGENT_EVIDENCE'))) {
     throw 'Cached answer replay only supports AGENT_EVIDENCE and cannot submit or reuse ASR.'
 }
@@ -38,6 +43,17 @@ try {
         if ($original.ContainsKey($entryName)) { throw 'Duplicate environment variable.' }
         $original[$entryName] = [Environment]::GetEnvironmentVariable($entryName, 'Process')
         [Environment]::SetEnvironmentVariable($entryName, $entryValue, 'Process')
+    }
+    if ($CheckText) {
+        # --no-sync does not control uv's Python interpreter downloads.
+        $original['UV_PYTHON_DOWNLOADS'] = [Environment]::GetEnvironmentVariable('UV_PYTHON_DOWNLOADS', 'Process')
+        [Environment]::SetEnvironmentVariable('UV_PYTHON_DOWNLOADS', 'never', 'Process')
+        Push-Location $repoRoot
+        try {
+            & uv run --frozen --no-sync python -m livecut check-text
+            if ($LASTEXITCODE -ne 0) { throw "Text model check exited with code $LASTEXITCODE." }
+        } finally { Pop-Location }
+        return
     }
     $storage = if ($env:LIVECUT_STORAGE_ROOT) { $env:LIVECUT_STORAGE_ROOT } else { '../storage' }
     if (-not [IO.Path]::IsPathRooted($storage)) { $storage = [IO.Path]::GetFullPath((Join-Path (Join-Path $repoRoot 'backend-java') $storage)) }
@@ -68,5 +84,9 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Worker exited with code $LASTEXITCODE." }
     } finally { Pop-Location }
 } finally {
-    foreach ($entryName in $original.Keys) { [Environment]::SetEnvironmentVariable($entryName, $original[$entryName], 'Process') }
+    foreach ($entryName in $original.Keys) {
+        $previous = $original[$entryName]
+        if ($null -eq $previous) { $previous = [NullString]::Value }
+        [Environment]::SetEnvironmentVariable($entryName, $previous, 'Process')
+    }
 }

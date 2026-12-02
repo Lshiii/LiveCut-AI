@@ -213,3 +213,24 @@ test('configuration and Worker setup guidance remains accessible as real documen
   assert.match(ui.text(), /原生运行/)
   assert.equal(ui.sections()[0]!.props['aria-live'], 'polite')
 })
+
+test('a locally configured text service offers an explicit test guide without claiming an online check', async t => {
+  const ui = mount(t, { state: state(configured), reuseAsr: true })
+  const testLink = () => ui.nodes().find(node => node.type === 'a' && hostText(node).trim() === '测试文本模型连接')
+  assert.equal(testLink()?.props.href, 'https://github.com/Lshiii/LiveCut-AI#test-text-model')
+  assert.equal(testLink()?.props.target, '_blank')
+  assert.match(testLink()!.props.rel, /noopener/)
+  assert.match(ui.text(), /检查 Worker 的本地配置.*模型服务在分析时连接/)
+  assert.deepEqual(ui.emitted, [])
+  for (const status of ['loading', 'stale', 'unavailable'] as const) {
+    await ui.update({ state: state(configured, status) })
+    assert.equal(testLink(), undefined)
+  }
+  for (const text of ['MISSING', 'INVALID', 'UNKNOWN', 'NO_EXECUTOR'] as const) {
+    await ui.update({ state: state({ ...configured, text }) })
+    assert.equal(testLink(), undefined)
+  }
+  await ui.update({ state: state(configured), compact: true })
+  assert.equal(testLink(), undefined)
+  assert.equal(ui.sections().length, 0)
+})

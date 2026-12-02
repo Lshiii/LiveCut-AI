@@ -95,6 +95,7 @@ def main(argv: list[str] | None = None) -> int:
     agent_evaluation.add_argument("--output-dir", type=Path, required=True)
     agent_evaluation.add_argument("--ffprobe", default=os.environ.get("LIVECUT_FFPROBE_PATH", "ffprobe"))
     sub.add_parser("doctor", help="Report tools and credential presence, never secret values")
+    sub.add_parser("check-text", help="Send one small request to check the configured primary text model")
     worker = sub.add_parser("worker", help="Execute leased Java stages with durable model budgets")
     worker.add_argument("--java-url", default=os.environ.get("LIVECUT_JAVA_URL", "http://127.0.0.1:8080"))
     worker.add_argument("--worker-id", default=os.environ.get("LIVECUT_WORKER_ID", "worker-local"))
@@ -181,6 +182,12 @@ def main(argv: list[str] | None = None) -> int:
             media.add_argument("--start-ms", type=int, required=True)
             media.add_argument("--end-ms", type=int, required=True)
     args = parser.parse_args(argv)
+    if args.command == "check-text":
+        from .text_provider_check import check_text_provider
+
+        result = check_text_provider()
+        _emit(result)
+        return 0 if result["status"] == "ok" else 2
     try:
         if args.command == "worker":
             from .analysis_readiness import local_analysis_readiness
