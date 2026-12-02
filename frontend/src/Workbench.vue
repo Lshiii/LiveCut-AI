@@ -44,6 +44,9 @@ function updateExecutorState(jobId: string | null, state: ExecutorState) {
 const pending = ref(''), errorMessage = ref(''), listConnectionError = ref(''), detailConnectionError = ref(''), notice = ref('')
 const connectionError = computed(() => detailConnectionError.value || listConnectionError.value)
 const online = ref(false), loading = ref(true), query = ref(''), filter = ref('ALL')
+const demoMode = ref<boolean | null>(null)
+const fullWorkbench = computed(() => demoMode.value === false)
+const workbenchModeRequest = new AbortController()
 const visualProvider = ref<'ocr' | 'none'>('none'), maxTextCalls = ref(24), maxOcrFrames = ref(DEFAULT_OCR_MAX_FRAMES)
 const transcriptMode = ref<'asr' | 'srt'>('asr')
 const selectedSourceVideo = computed(() => videos.value.find(video => video.id === selectedVideoId.value))
@@ -74,10 +77,11 @@ const uploadPanel = ref<{ chooseFile(): void; uploadFile(file: File): Promise<vo
 const dragOver = ref(false)
 const sourceImportPanel = ref<{ open: () => void } | null>(null)
 const reviewEditor = ref<{ dirty: boolean; pending: boolean } | null>(null)
-const intentEditor = ref<{ dirty: boolean; pending: boolean; openComposer(): boolean; openRoughCutComposer(): boolean; prefillInstruction(value: string): boolean; prefillAnswerClip(value: AnswerClipSelection): boolean } | null>(null)
+const intentEditor = ref<{ dirty: boolean; pending: boolean; openComposer(): boolean; openRoughCutComposer(): boolean; openReview(): boolean; prefillInstruction(value: string): boolean; prefillAnswerClip(value: AnswerClipSelection): boolean } | null>(null)
 const agentEditor = ref<{ dirty: boolean; pending: boolean } | null>(null)
 const transcriptEditor = ref<{ dirty: boolean; pending: boolean; openRangeSelection(): void } | null>(null)
 type WorkbenchTab = 'agent' | 'transcript' | 'topics' | 'clips' | 'task'
+type EditorEntry = 'compose' | 'rough-cut' | 'range' | 'review'
 const activeTab = ref<WorkbenchTab>('task'), mobileTasksOpen = ref(false)
 // Keep the library and ingest controls available before any editing code loads.
 const editorLoaders = {
@@ -171,7 +175,7 @@ const activeCount = computed(() => jobs.value.filter(j => ['QUEUED', 'RUNNING'].
 const reviewCount = computed(() => jobs.value.filter(j => j.status === 'REVIEW_READY').length)
 const visibleJobs = computed(() => workbenchTasks(jobs.value, taskListScope.value, query.value, filter.value, videoSearchText))
 const currentVideo = computed(() => videos.value.find(v => v.id === (selectedJob.value?.video_id || selectedVideoId.value)))
-const canChangeAnalysisSetup = computed(() => activeTab.value === 'task' && !!currentVideo.value && !selectedJob.value && online.value
+const canChangeAnalysisSetup = computed(() => fullWorkbench.value && activeTab.value === 'task' && !!currentVideo.value && !selectedJob.value && online.value
   && !pending.value && !srtReceipt.value && !editorsDirty.value && !editorsPending.value)
 function useExistingSubtitles() {
   if (!canChangeAnalysisSetup.value || transcriptMode.value !== 'asr') return
@@ -208,7 +212,7 @@ const activeEditor = computed<EditorPane | null>(() => {
   return topicMode.value ? activeTab.value : null
 })
 let requestedTab = 0, openingTool = false
-let editorEntry: { id: string; request: number; mode: 'compose' | 'rough-cut' | 'range' } | null = null
+let editorEntry: { id: string; request: number; mode: EditorEntry } | null = null
 watch(() => selectedJob.value?.id, (id, previous) => {
   if (id === previous) return
   openedEditors.value = {}
@@ -246,13 +250,15 @@ async function openVisibleEditor() {
   if (!current() || entry.request !== requestedTab) return
   if (entry.mode === 'rough-cut') intentEditor.value?.openRoughCutComposer()
   else if (entry.mode === 'compose') intentEditor.value?.openComposer()
+  else if (entry.mode === 'review') intentEditor.value?.openReview()
   else transcriptEditor.value?.openRangeSelection()
 }
 watch([activeEditor, () => selectedJob.value?.id], openVisibleEditor)
 function reloadWorkbench() {
   if (!editorsDirty.value && !editorsPending.value && !pending.value) window.location.reload()
 }
-async function setTab(tab: WorkbenchTab, entry?: 'compose' | 'rough-cut' | 'range') {
+async function setTab(tab: WorkbenchTab, entry?: EditorEntry) {
+  if (!fullWorkbench.value && (tab === 'agent' || entry === 'compose' || entry === 'rough-cut')) return
   const request = ++requestedTab
   editorEntry = null
   if (tab === 'task' && openingTool) { selectionVersion++; openingTool = false }
@@ -275,7 +281,9 @@ async function setTab(tab: WorkbenchTab, entry?: 'compose' | 'rough-cut' | 'rang
 }
 function tabKey(event: KeyboardEvent) {
   if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
-  const tabs: WorkbenchTab[] = topicToolsAvailable.value ? ['clips', 'agent', 'transcript', 'topics', 'task'] : toolsAvailable.value ? ['topics', 'task'] : ['task']
+  const tabs: WorkbenchTab[] = topicToolsAvailable.value
+    ? fullWorkbench.value ? ['clips', 'agent', 'transcript', 'topics', 'task'] : ['clips', 'transcript', 'topics', 'task']
+    : toolsAvailable.value ? ['topics', 'task'] : ['task']
   event.preventDefault()
   const index = tabs.indexOf(activeTab.value)
   const next = event.key === 'Home' ? tabs[0]! : event.key === 'End' ? tabs.at(-1)! : tabs[(index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length]!
@@ -283,6 +291,7 @@ function tabKey(event: KeyboardEvent) {
   void nextTick(() => document.getElementById(`workbench-tab-${next}`)?.focus())
 }
 function openNewAnalysis(useSrt = false) {
+  if (!fullWorkbench.value) return
   closeTasks()
   selectVideo()
   if (selectedJob.value) return
@@ -298,6 +307,7 @@ function openTask(id: string) {
   void loadDetail(id)
 }
 async function chooseUpload() {
+  if (!fullWorkbench.value) return
   closeTasks()
   // The file input lives in main, which is inert while the task drawer is open.
   await nextTick()
@@ -306,11 +316,12 @@ async function chooseUpload() {
 function dropVideo(event: DragEvent) {
   dragOver.value = false
   const files = event.dataTransfer?.files
-  if (!files?.length || pending.value) return
+  if (!fullWorkbench.value || !files?.length || pending.value) return
   if (files.length !== 1) { errorMessage.value = '请每次导入一个 MP4 视频。'; return }
   void uploadPanel.value?.uploadFile(files[0]!)
 }
 async function chooseSourceImport() {
+  if (!fullWorkbench.value) return
   closeTasks()
   await nextTick()
   sourceImportPanel.value?.open()
@@ -499,6 +510,7 @@ function selectVideo() {
   const url = new URL(location.href); url.searchParams.delete('job'); history.replaceState({}, '', url)
 }
 function canStartUpload() {
+  if (!fullWorkbench.value) return false
   if (pending.value && pending.value !== 'upload') { errorMessage.value = '请等待当前操作完成，再上传视频。'; return false }
   if (editorsPending.value) { errorMessage.value = '请等待审核、剪辑方案或对话提交完成，再上传新视频。'; return false }
   if (editorsDirty.value) { errorMessage.value = '请先保存或放弃审核、剪辑方案修改或对话输入，再上传新视频。'; return false }
@@ -509,6 +521,7 @@ function uploadBusy(value: boolean) {
   else if (pending.value === 'upload') pending.value = ''
 }
 function canStartSourceImport() {
+  if (!fullWorkbench.value) return false
   if (pending.value && pending.value !== 'source-import') { errorMessage.value = '请等待当前操作完成，再导入链接。'; return false }
   if (editorsPending.value) { errorMessage.value = '请等待审核、剪辑方案或对话提交完成，再使用导入视频。'; return false }
   if (editorsDirty.value) { errorMessage.value = '请先保存或放弃审核、剪辑方案修改或对话输入，再使用导入视频。'; return false }
@@ -653,6 +666,7 @@ async function acceptSrtJob(raw: unknown, video: VideoAsset, receipt: SrtAnalysi
   await refresh()
 }
 async function submitSrtJob(replay = false) {
+  if (!fullWorkbench.value) return
   const video = selectedSourceVideo.value, subtitle = selectedSrt.value
   const original = replay ? srtReceipt.value : null
   if (!video || !subtitle || srtReading.value || pending.value || !online.value || (replay && (!original || !canReplaySrt.value))) return
@@ -717,7 +731,7 @@ async function reconcileSrtJob(discard = false) {
   } finally { if (version === selectionVersion) pending.value = '' }
 }
 async function createJob() {
-  if (!selectedVideoId.value || pending.value) return
+  if (!fullWorkbench.value || !selectedVideoId.value || pending.value) return
   cancelImportedSubtitleRead()
   syncSrtReceipt()
   if (srtReceipt.value) { showError(new ApiError('JOB_SRT_RECEIPT_PENDING')); return }
@@ -750,6 +764,7 @@ async function createJob() {
   finally { pending.value = '' }
 }
 async function resumeFromAsr() {
+  if (!fullWorkbench.value) return
   const source = selectedJob.value
   if (!source || pending.value) return
   if (editorsPending.value) { errorMessage.value = '审核、剪辑方案或对话正在提交，请稍后再重新分析。'; return }
@@ -791,6 +806,7 @@ async function resumeFromAsr() {
   finally { if (!stopped && version === selectionVersion) pending.value = '' }
 }
 async function action(kind: 'cancel' | 'retry') {
+  if (!fullWorkbench.value) return
   if (!selectedJob.value || pending.value) return
   if (kind === 'retry' && !selectedJob.value.actions?.can_retry) {
     errorMessage.value = ['ATTEMPTS_EXHAUSTED', 'TEXT_RECOVERY_EXHAUSTED'].includes(selectedJob.value.actions?.retry_block_reason ?? '')
@@ -810,7 +826,17 @@ async function action(kind: 'cancel' | 'retry') {
   } catch (error) { if (!stopped && selectedJob.value?.id === jobId && version === selectionVersion) showError(error) }
   finally { pending.value = '' }
 }
+async function checkWorkbenchMode() {
+  let demo = false
+  const timeout = window.setTimeout(() => workbenchModeRequest.abort(), 2500)
+  try {
+    const mode = await api<{ demo?: unknown }>('/api/workbench-mode', { signal: workbenchModeRequest.signal })
+    demo = !Array.isArray(mode) && Object.keys(mode).length === 1 && Object.hasOwn(mode, 'demo') && mode.demo === true
+  } catch { /* Optional marker. Legacy or unavailable servers retain the ordinary workbench. */ }
+  finally { window.clearTimeout(timeout); if (!stopped) demoMode.value = demo }
+}
 onMounted(async () => {
+  void checkWorkbenchMode()
   window.addEventListener('storage', videoStorageChanged)
   compactQuery.addEventListener('change', updateCompactLayout)
   const id = new URL(location.href).searchParams.get('job'), initialVersion = selectionVersion
@@ -818,7 +844,7 @@ onMounted(async () => {
   if (!stopped && selectionVersion === initialVersion && id && /^[0-9a-f-]{36}$/i.test(id)) await loadDetail(id)
   if (!stopped) timer = window.setInterval(() => { if (!document.hidden) void refresh() }, 15000)
 })
-onUnmounted(() => { stopped = true; cancelImportedSubtitleRead(); window.removeEventListener('storage', videoStorageChanged); compactQuery.removeEventListener('change', updateCompactLayout); detailRecovery.cancel(); selectionVersion++; window.clearInterval(timer); taskStream.dispose() })
+onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelImportedSubtitleRead(); window.removeEventListener('storage', videoStorageChanged); compactQuery.removeEventListener('change', updateCompactLayout); detailRecovery.cancel(); selectionVersion++; window.clearInterval(timer); taskStream.dispose() })
 </script>
 
 <template>
@@ -832,7 +858,7 @@ onUnmounted(() => { stopped = true; cancelImportedSubtitleRead(); window.removeE
       <button id="workbench-task-close" class="mobile-sidebar-close" aria-label="收起任务列表" @click="closeTasks">×</button>
       <div class="library-scroll">
       <div class="sidebar-heading"><h2>素材库</h2><span class="bin-count">{{ videos.length }}</span></div>
-      <div class="bin-actions"><button class="secondary" :disabled="!!pending" @click="chooseUpload">＋ 上传视频</button><button class="secondary" :disabled="!!pending" @click="chooseSourceImport">链接导入</button></div>
+      <div v-if="fullWorkbench" class="bin-actions"><button class="secondary" :disabled="!!pending" @click="chooseUpload">＋ 上传视频</button><button class="secondary" :disabled="!!pending" @click="chooseSourceImport">链接导入</button></div>
       <div v-if="videos.length" class="asset-bin">
         <button v-for="video in libraryVideos" :key="video.id" class="asset-card" :class="{ chosen: currentVideo?.id === video.id }" :disabled="!!pending" :aria-label="'选用素材 ' + videoName(video.id)" @click="pickAsset(video)">
           <span class="asset-preview"><img v-if="covers.get(video.content_url)" :src="covers.get(video.content_url)" alt=""><svg v-else viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m10 9 5 3-5 3z"/></svg></span>
@@ -864,15 +890,25 @@ onUnmounted(() => { stopped = true; cancelImportedSubtitleRead(); window.removeE
       </header>
       <div class="workspace-tabs" role="tablist" aria-label="视频工作区" @keydown="tabKey">
         <button id="workbench-tab-clips" role="tab" aria-controls="workbench-pane-clips" :aria-selected="activeTab === 'clips'" :tabindex="activeTab === 'clips' ? 0 : -1" :disabled="!topicToolsAvailable" @click="setTab('clips')"><svg class="workspace-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="m8.5 7.5 12 13m-12-4 12-13"/></svg>按需剪辑<span v-if="intentEditor?.dirty" class="draft-dot" aria-label="有未提交修改"></span></button>
-        <button id="workbench-tab-agent" role="tab" aria-controls="workbench-pane-agent" :aria-selected="activeTab === 'agent'" :tabindex="activeTab === 'agent' ? 0 : -1" :disabled="!topicToolsAvailable" @click="setTab('agent')"><svg class="workspace-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 3V6a2 2 0 0 1 2-2Z"/><path d="M7 9h10M7 13h6"/></svg>视频对话<span v-if="agentEditor?.dirty" class="draft-dot" aria-label="有未提交输入"></span></button>
+        <button v-if="fullWorkbench" id="workbench-tab-agent" role="tab" aria-controls="workbench-pane-agent" :aria-selected="activeTab === 'agent'" :tabindex="activeTab === 'agent' ? 0 : -1" :disabled="!topicToolsAvailable" @click="setTab('agent')"><svg class="workspace-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 3V6a2 2 0 0 1 2-2Z"/><path d="M7 9h10M7 13h6"/></svg>视频对话<span v-if="agentEditor?.dirty" class="draft-dot" aria-label="有未提交输入"></span></button>
         <button id="workbench-tab-transcript" role="tab" aria-controls="workbench-pane-transcript" :aria-selected="activeTab === 'transcript'" :tabindex="activeTab === 'transcript' ? 0 : -1" :disabled="!topicToolsAvailable" @click="setTab('transcript')"><svg class="workspace-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5M7 9h7M7 12h5"/></svg>原句搜索</button>
         <button id="workbench-tab-topics" role="tab" aria-controls="workbench-pane-topics" :aria-selected="activeTab === 'topics'" :tabindex="activeTab === 'topics' ? 0 : -1" :disabled="!toolsAvailable" @click="setTab('topics')"><svg class="workspace-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 4v16M15 4v16"/></svg>{{ toolsAvailable && !topicToolsAvailable ? '片段审核' : '话题切分' }}<span v-if="reviewEditor?.dirty" class="draft-dot" aria-label="有未保存修改"></span></button>
         <button id="workbench-tab-task" role="tab" aria-controls="workbench-pane-task" :aria-selected="activeTab === 'task'" :tabindex="activeTab === 'task' ? 0 : -1" @click="setTab('task')"><svg class="workspace-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/></svg>{{ selectedJob ? '任务详情' : currentVideo ? '素材工作区' : '导入素材' }}</button>
       </div>
-      <div id="workbench-material-actions" class="workspace-material-actions" role="group" aria-label="视频素材操作"><button class="header-upload secondary" aria-label="上传视频" title="上传视频" :disabled="!!pending" @click="chooseUpload"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 16V4m-4 4 4-4 4 4M5 15v4a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4"/></svg><span class="header-upload-label">上传视频</span><span class="header-upload-short">上传</span></button></div>
+      <div v-if="fullWorkbench" id="workbench-material-actions" class="workspace-material-actions" role="group" aria-label="视频素材操作"><button class="header-upload secondary" aria-label="上传视频" title="上传视频" :disabled="!!pending" @click="chooseUpload"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 16V4m-4 4 4-4 4 4M5 15v4a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4"/></svg><span class="header-upload-label">上传视频</span><span class="header-upload-short">上传</span></button></div>
       </div>
       <div class="workspace-messages"><div v-if="errorMessage || connectionError" class="message error" role="alert"><span>{{ errorMessage || connectionError }}</span><button aria-label="关闭错误提示" @click="dismissErrors">×</button></div><div v-if="notice" class="message notice" role="status"><span>{{ notice }}</span><button aria-label="关闭操作提示" @click="notice = ''">×</button></div></div>
-      <div class="upload-host"><UploadPanel ref="uploadPanel" :can-start="canStartUpload" @busy="uploadBusy" @started="uploadStarted" @complete="uploaded" /><SourceImportPanel ref="sourceImportPanel" toggle-target="#workbench-material-actions" :can-start="canStartSourceImport" :video-titles="importVideoTitles" @busy="sourceImportBusy" @started="uploadStarted" @complete="uploaded" /></div>
+      <div class="upload-host">
+        <section v-if="demoMode" class="workbench-demo-guide" aria-labelledby="workbench-demo-title">
+          <div><h2 id="workbench-demo-title">免密钥演示</h2><p>用内置合成视频和预置候选试剪，可导出真实 MP4。</p></div>
+          <button id="demo-open-review" type="button" class="secondary" :disabled="!topicToolsAvailable || !!pending" @click="setTab('clips', 'review')">查看示例剪辑</button>
+          <ol><li>回看候选，勾选要保留的目标</li><li>保存方案，再确认所选目标</li><li>生成独立 MP4，完成后下载</li></ol>
+        </section>
+        <template v-else-if="fullWorkbench">
+          <UploadPanel ref="uploadPanel" :can-start="canStartUpload" @busy="uploadBusy" @started="uploadStarted" @complete="uploaded" />
+          <SourceImportPanel ref="sourceImportPanel" toggle-target="#workbench-material-actions" :can-start="canStartSourceImport" :video-titles="importVideoTitles" @busy="sourceImportBusy" @started="uploadStarted" @complete="uploaded" />
+        </template>
+      </div>
       <div class="workbench-content">
         <div v-if="activeEditor && !editorOpened(activeEditor)" class="editor-load-state" :role="editorLoadErrors[activeEditor] ? 'alert' : 'status'">
           <template v-if="editorLoadErrors[activeEditor]">
@@ -882,7 +918,7 @@ onUnmounted(() => { stopped = true; cancelImportedSubtitleRead(); window.removeE
           </template>
           <p v-else>正在加载编辑工具…</p>
         </div>
-        <div id="workbench-pane-agent" v-show="activeTab === 'agent'" class="workbench-pane conversation-pane" role="tabpanel" aria-labelledby="workbench-tab-agent">
+        <div v-if="fullWorkbench" id="workbench-pane-agent" v-show="activeTab === 'agent'" class="workbench-pane conversation-pane" role="tabpanel" aria-labelledby="workbench-tab-agent">
           <component :is="editorComponents.agent" v-if="selectedJob && currentVideo && topicMode && editorOpened('agent')" :key="`agent-${selectedJob.id}`" ref="agentEditor" :active="activeTab === 'agent'" :job-id="selectedJob.id" :video-id="currentVideo.id" :video-hash="currentVideo.content_hash" :video-url="currentVideo.content_url" :clip-target-busy="!!intentEditor?.dirty || !!intentEditor?.pending" @clip-instruction="useAgentClipInstruction" @clip-anchor="useAgentClipAnchor" />
         </div>
         <div id="workbench-pane-transcript" v-show="activeTab === 'transcript'" class="workbench-pane" role="tabpanel" aria-labelledby="workbench-tab-transcript">
@@ -893,10 +929,10 @@ onUnmounted(() => { stopped = true; cancelImportedSubtitleRead(); window.removeE
           <component :is="editorComponents.products" v-else-if="selectedJob && currentVideo && !topicMode && editorOpened('products')" :key="`products-${selectedJob.id}`" ref="reviewEditor" :active="activeTab === 'topics'" :job-id="selectedJob.id" :video-url="currentVideo.content_url" />
         </div>
         <div id="workbench-pane-clips" v-show="activeTab === 'clips'" class="workbench-pane intent-workspace-pane" role="tabpanel" aria-labelledby="workbench-tab-clips">
-          <component :is="editorComponents.clips" v-if="selectedJob && currentVideo && topicMode && editorOpened('clips')" :key="`intent-${selectedJob.id}`" ref="intentEditor" :video-name="currentVideo.original_filename" :playheads="sourcePlayheads" @select-range="setTab('transcript', 'range')" :active="activeTab === 'clips'" :job-id="selectedJob.id" :video-url="currentVideo.content_url" :video-id="currentVideo.id" :video-hash="currentVideo.content_hash" />
+          <component :is="editorComponents.clips" v-if="selectedJob && currentVideo && topicMode && editorOpened('clips')" :key="`intent-${selectedJob.id}`" ref="intentEditor" :video-name="currentVideo.original_filename" :playheads="sourcePlayheads" @select-range="setTab('transcript', 'range')" :active="activeTab === 'clips'" :job-id="selectedJob.id" :video-url="currentVideo.content_url" :video-id="currentVideo.id" :video-hash="currentVideo.content_hash" :allow-ai-requests="fullWorkbench" />
         </div>
         <div id="workbench-pane-task" v-show="activeTab === 'task'" class="workbench-pane task-pane" role="tabpanel" aria-labelledby="workbench-tab-task"><SourceStudio v-if="currentVideo || selectedJob || videos.length" :video="currentVideo" :active="activeTab === 'task'" :setup-first="!selectedJob" :playheads="sourcePlayheads" @cover="rememberCover">
-          <template v-if="topicToolsAvailable && !newRunSettings" #start>
+          <template v-if="fullWorkbench && topicToolsAvailable && !newRunSettings" #start>
             <EditStartPanel :disabled="!!pending" @rough-cut="setTab('clips', 'rough-cut')" @describe="setTab('clips', 'compose')" @range="setTab('transcript', 'range')" @resume="setTab('clips')" />
           </template>
           <section class="panel setup-panel">
@@ -913,6 +949,7 @@ onUnmounted(() => { stopped = true; cancelImportedSubtitleRead(); window.removeE
                 <ol class="stages"><li v-for="(stage, index) in orderedStages" :key="stage.id" :class="stage.status.toLowerCase()"><span class="step">{{ stage.status === 'SUCCEEDED' ? '✓' : index + 1 }}</span><div><b>{{ stageLabel(stage.stage_type) }}</b><small>{{ names[stage.status] ?? stage.status }}<template v-if="stage.attempt"> · 第 {{ stage.attempt }} 次执行</template></small><TextRequestProgress v-if="stage.stage_type === 'SEGMENT'" :progress="stage.text_progress" :terminal="['SUCCEEDED', 'FAILED', 'CANCELLED', 'SKIPPED'].includes(stage.status)" /><p v-if="stage.error_code === 'INVALID_SRT_TRANSCRIPT'" class="help">请检查这份字幕是否对应当前 MP4，且所有时间码都在原片时长内。修正后新建分析再提交。</p><FailureDiagnostic :diagnostic="stage.diagnostic" :error-code="stage.error_code" :attempt="stage.attempt" /></div></li></ol>
                 <div class="budget"><span>已预留模型请求</span><b>文本 {{ selectedJob.budget.text_calls_reserved }}/{{ selectedJob.budget.max_text_calls }} <i>·</i> ASR {{ selectedJob.budget.asr_calls_reserved }}/{{ selectedJob.budget.max_asr_submissions }}</b><small>次数上限，不代表人民币费用</small></div>
 
+                <template v-if="fullWorkbench">
                 <p v-if="selectedJob.status === 'FAILED' && !selectedJob.actions?.can_retry" class="help" role="status">{{ retryExplanation }}</p>
                 <p v-else-if="selectedJob.actions?.can_retry" class="help">重试仅恢复失败阶段，每阶段最多执行 {{ selectedJob.actions.max_attempts }} 次；模型请求仍受本任务原预算限制。</p>
                 <div v-if="selectedJob.actions?.can_resume_from_asr" class="analysis-recovery">
@@ -929,6 +966,7 @@ onUnmounted(() => { stopped = true; cancelImportedSubtitleRead(); window.removeE
                 </div>
                 <p v-if="missingSourceAudio" class="help">自动语音转写需要音轨。为这条无音轨的原片选择时间匹配的字幕，即可开始新分析。</p>
                 <p v-else class="help">新建分析时可选择转写来源。</p>
+                </template>
               </template>
               <template v-else-if="videos.length">
                 <div v-if="continuation && !topicToolsAvailable" class="continue-analysis">
@@ -936,8 +974,8 @@ onUnmounted(() => { stopped = true; cancelImportedSubtitleRead(); window.removeE
                     <p>第 {{ continuation.generation }} 次分析 · {{ date(continuation.created_at) }}</p></div>
                   <button class="primary" :disabled="!!pending" @click="openTask(continuation.id)">{{ continuation.status === 'REVIEW_READY' ? '继续审核' : '查看进度' }} →</button>
                 </div>
-                <button v-if="continuation" class="text-button new-run-toggle" :aria-expanded="newRunSettings" aria-controls="analysis-new-settings" @click="newRunSettings = !newRunSettings">{{ newRunSettings ? '收起新分析设置' : '重新分析此视频' }}</button>
-                <div v-if="!continuation || newRunSettings || srtReceipt" id="analysis-new-settings">
+                <button v-if="fullWorkbench && continuation" class="text-button new-run-toggle" :aria-expanded="newRunSettings" aria-controls="analysis-new-settings" @click="newRunSettings = !newRunSettings">{{ newRunSettings ? '收起新分析设置' : '重新分析此视频' }}</button>
+                <div v-if="fullWorkbench && (!continuation || newRunSettings || srtReceipt)" id="analysis-new-settings">
                 <p class="help">分析完成后，可从原句选片、调整剪点并导出。</p>
                 <div v-if="srtReceipt" class="analysis-srt-receipt" role="status">
                   <b>字幕分析原提交待核对</b>
@@ -994,7 +1032,7 @@ onUnmounted(() => { stopped = true; cancelImportedSubtitleRead(); window.removeE
         </SourceStudio>
           <div v-else-if="loading" class="import-stage" role="status">正在读取素材库…</div>
           <div v-else-if="!online" class="import-stage" role="status"><div class="import-stage-body"><h1>暂时无法读取素材库</h1><button class="secondary" @click="refresh">重新连接</button></div></div>
-          <section v-else class="import-stage" aria-label="导入第一条素材" :class="{ hovering: dragOver }"
+          <section v-else-if="fullWorkbench" class="import-stage" aria-label="导入第一条素材" :class="{ hovering: dragOver }"
             @dragover.prevent="dragOver = !!$event.dataTransfer?.types.includes('Files')" @dragleave.self="dragOver = false" @drop.prevent="dropVideo">
             <div class="import-stage-body">
               <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M7 15V7h10m14 0h10v8M7 33v8h10m14 0h10v-8M24 31V17m-6 6 6-6 6 6"/></svg>
@@ -1003,6 +1041,7 @@ onUnmounted(() => { stopped = true; cancelImportedSubtitleRead(); window.removeE
             </div>
             <AnalysisReadiness class="first-analysis-readiness" :state="setupExecutorState" compact />
           </section>
+          <div v-else class="import-stage" role="status">{{ demoMode ? '等待演示素材就绪…' : '正在读取工作台…' }}</div>
           <details v-if="!selectedJob && !videos.length && online" class="executor-disclosure"><summary>执行服务状态</summary><ExecutorStatus :job="null" @snapshot-state="updateExecutorState" /></details>
         </div>
       </div>

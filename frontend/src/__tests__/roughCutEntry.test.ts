@@ -13,14 +13,14 @@ import { allHostNodes, compileHostComponent, flushHost, hostNode, hostRenderer, 
 const source = readFileSync(new URL('../IntentClipPanel.vue', import.meta.url), 'utf8')
 const script = parse(source).descriptor.scriptSetup!.content
 const ast = ts.createSourceFile('intent.ts', script, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TS)
-const names = ['inputAnswerBinding', 'pending', 'emptyRoughCutMode', 'hasUnsubmittedInput', 'planDirty', 'planRevisionConflict', 'dirty']
+const names = ['aiRequestsAllowed', 'inputAnswerBinding', 'pending', 'emptyRoughCutMode', 'hasUnsubmittedInput', 'planDirty', 'planRevisionConflict', 'dirty']
 const declarations = names.map(name => {
   const declaration = ast.statements.filter(ts.isVariableStatement).flatMap(node => [...node.declarationList.declarations])
     .find(node => node.name.getText(ast) === name)
   assert.ok(declaration, name)
   return `const ${declaration.getText(ast)};`
 }).join('\n')
-const methods = ['canChangeRequest', 'readCreateReceipt', 'openComposer', 'openRoughCutComposer', 'openNewComposer',
+const methods = ['canChangeRequest', 'readCreateReceipt', 'openComposer', 'openRoughCutComposer', 'openReview', 'openNewComposer',
   'prefillInstruction', 'prefillAnswerClip', 'bindingMatchesCurrent'].map(name => {
   const fn = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name)
   assert.ok(fn, name)
@@ -42,7 +42,7 @@ function fixture() {
     instructionInput: ref({ focus: () => { focusCalls++ } }),
   }
   let stored: string | null = null, view = 'review', focusCalls = 0
-  const code = ts.transpileModule(`${declarations}\n${methods}\nreturn { openComposer, openRoughCutComposer, prefillInstruction, prefillAnswerClip, dirty, hasUnsubmittedInput };`,
+  const code = ts.transpileModule(`${declarations}\n${methods}\nreturn { openComposer, openRoughCutComposer, openReview, prefillInstruction, prefillAnswerClip, dirty, hasUnsubmittedInput };`,
     { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
   const entry = new Function(...Object.keys(context), code)(...Object.values(context))
   const content = () => JSON.stringify(Object.fromEntries(['instruction', 'maxCalls', 'wholeVideoRoughCut', 'visualRoughCut', 'independentReview',
@@ -85,6 +85,44 @@ test('a blank explicit rough-cut entry only presets policy and focus; ordinary e
   assert.equal(ui.openComposer(), true)
   assert.equal(ui.context.wholeVideoRoughCut.value, false)
   assert.equal(ui.context.visualRoughCut.value, false)
+})
+
+test('demo restriction blocks composer and agent handoff while preserving review access', () => {
+  const ui = fixture()
+  ui.context.props.allowAiRequests = false
+  ui.context.intentView.value = 'deliveries'
+  ui.context.snapshot.value = { plan: null }
+  const before = ui.content()
+  assert.equal(ui.openRoughCutComposer(), false)
+  assert.equal(ui.openComposer(), false)
+  assert.equal(ui.prefillInstruction('保留原片示例'), false)
+  assert.equal(ui.content(), before)
+  assert.equal(ui.openReview(), true)
+  assert.equal(ui.view(), 'review')
+})
+
+test('only an exact affirmative workbench marker activates demo guidance', async () => {
+  const workbench = readFileSync(new URL('../Workbench.vue', import.meta.url), 'utf8')
+  const script = parse(workbench).descriptor.scriptSetup!.content
+  const ast = ts.createSourceFile('workbench.ts', script, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TS)
+  const method = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'checkWorkbenchMode')
+  assert.ok(method)
+  const code = ts.transpileModule(`${method.getText(ast)}\nreturn checkWorkbenchMode();`,
+    { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+  const run = new Function('window', 'api', 'workbenchModeRequest', 'stopped', 'demoMode', code)
+  for (const [marker, expected] of [[{ demo: true }, true], [{ demo: false }, false], [{ demo: 'true' }, false],
+    [{ demo: true, extra: 1 }, false], [[], false], [new Error('HTTP_404'), false], [new Error('NETWORK_UNAVAILABLE'), false]] as const) {
+    const mode = ref<boolean | null>(null), controller = new AbortController()
+    const api = async (path: string, init: RequestInit) => {
+      assert.equal(mode.value, null)
+      assert.equal(path, '/api/workbench-mode'); assert.equal(init.method, undefined)
+      assert.equal(init.signal, controller.signal)
+      if (marker instanceof Error) throw marker
+      return marker
+    }
+    await run({ setTimeout, clearTimeout }, api, controller, false, mode)
+    assert.equal(mode.value, expected)
+  }
 })
 
 const protectedStates: Record<string, (context: Record<string, any>) => void> = {

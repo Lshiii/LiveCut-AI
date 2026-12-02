@@ -9,6 +9,7 @@ on:
       - 'infra/Start-Demo.ps1'
       - 'infra/docker-demo-download.md'
       - 'scripts/demo-image-inventory.py'
+      - 'scripts/tests/docker-demo-browser-smoke.py'
 
 permissions:
   contents: read
@@ -103,7 +104,7 @@ jobs:
   verify:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 20
     env:
       COMPOSE_FILE: compose.json
       LIVECUT_DEMO_HOST_PORT: '18180'
@@ -153,21 +154,30 @@ jobs:
           actual="$(sha256sum "$generated" | cut -d ' ' -f 1)"
           test "$actual" = "$expected"
           printf 'Reproduced dependency inventory SHA-256: %s\n' "$actual"
-      - name: Verify seeded candidates through the published loopback port
+      - name: Check out only the external browser tester
+        uses: actions/checkout@v7.0.1
+        with:
+          path: browser-tester
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            scripts/tests/docker-demo-browser-smoke.py
+            .github/scripts/install-ffmpeg.sh
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.11'
+      - name: Install the pinned browser and independent media verifier
+        run: |
+          python -m pip install playwright==1.65.3
+          python -m playwright install --with-deps chromium
+          bash "$GITHUB_WORKSPACE/browser-tester/.github/scripts/install-ffmpeg.sh"
+      - name: Save, confirm, export and download from the same launched demo in Chromium
         working-directory: ${{ runner.temp }}/${{ env.BUNDLE_NAME }}
         run: |
           base="http://127.0.0.1:$LIVECUT_DEMO_HOST_PORT"
           path="$(docker compose exec -T demo cat /tmp/livecut-demo-ready)"
           job="$(python3 -c 'from uuid import UUID; import sys; assert sys.argv[1].startswith("/?job="); print(UUID(sys.argv[1][6:]))' "$path")"
-          curl --fail --silent --show-error --max-time 15 "$base$path" | grep -F 'type="module"'
-          curl --fail --silent --show-error --max-time 15 "$base/api/jobs/$job/clip-requests" |
-            jq -e '(.items | length == 1) and ([.items[0].plan.outputs[].status] == ["FOUND", "NEEDS_REVIEW"])'
-      - name: Export and decode an MP4 from the bundled image
-        working-directory: ${{ runner.temp }}/${{ env.BUNDLE_NAME }}
-        run: |
-          docker compose down
-          docker compose up --no-build --wait --wait-timeout 120 mysql
-          docker compose run --rm --no-deps --pull never demo --smoke
+          python "$GITHUB_WORKSPACE/browser-tester/scripts/tests/docker-demo-browser-smoke.py" \
+            --base-url "$base" --job-id "$job" --output-dir "$RUNNER_TEMP/docker-demo-browser-acceptance"
       - name: Link to the verified package
         env:
           BUNDLE_URL: ${{ needs.build.outputs.artifact_url }}

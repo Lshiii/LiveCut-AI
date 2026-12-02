@@ -107,6 +107,12 @@
 .workbench-shell .workspace-messages .message { margin: 0 0 8px; font-size: 13px; padding: 8px 12px; }
 .upload-host { background: var(--workspace-surface); padding: 0 20px; max-height: 140px; overflow: auto; }
 .upload-host:has(.source-import-expanded) { max-height: min(420px, 40dvh); }
+.upload-host:has(.workbench-demo-guide) { max-height: min(210px, 40dvh); }
+.workbench-demo-guide { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 12px; align-items: center; margin: 9px 0; padding: 9px 12px; border: 1px solid var(--workspace-border); border-radius: 7px; background: var(--workspace-accent-soft); }
+.workbench-demo-guide h2 { margin: 0; color: var(--workspace-text); font-size: 13px; }
+.workbench-demo-guide p, .workbench-demo-guide ol { margin: 0; color: var(--workspace-muted); font-size: 12px; }
+.workbench-demo-guide ol { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 3px 26px; padding-inline-start: 18px; }
+.workbench-demo-guide > button { min-height: 36px; white-space: nowrap; }
 .upload-host > .upload-hint { margin: 0; padding: 3px 0 8px; color: var(--workspace-muted); font-size: 12px; line-height: 17px; }
 .upload-host .upload-panel { margin: 0 0 12px; padding: 12px 16px; }
 .upload-host .upload-panel h2 { font-size: 14px; }

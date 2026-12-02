@@ -388,7 +388,8 @@ def run(args, runtime, *, compose_password=None, host_port=None):
     with database as (port, password):
         env = {**runtime, **local, "LIVECUT_DB_USER": user, "LIVECUT_DB_PASSWORD": password,
                "LIVECUT_DB_URL": f"jdbc:mysql://{db_host}:{port}/livecut_demo?useSSL=false&allowPublicKeyRetrieval=true",
-               "LIVECUT_STORAGE_ROOT": str(work / "storage"), "LIVECUT_DISPATCH_MODE": "poll"}
+               "LIVECUT_STORAGE_ROOT": str(work / "storage"), "LIVECUT_DISPATCH_MODE": "poll",
+               "LIVECUT_WORKBENCH_DEMO": "true"}
         log = work / "java.log"
         print("Starting workbench…", flush=True)
         with process([args.java, "-jar", str(args.jar), f"--server.address={address}", f"--server.port={listen_port}",

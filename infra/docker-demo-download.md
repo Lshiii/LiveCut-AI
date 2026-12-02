@@ -21,6 +21,8 @@ docker compose -f compose.json up --no-build
 
 等终端打印 **Open the demo**，打开后面的完整链接进入准备好的试剪任务。工作台的默认地址是 [127.0.0.1:18180](http://127.0.0.1:18180/)。如果端口被占用，启动前设置环境变量 `LIVECUT_DEMO_HOST_PORT`。
 
+在工作台点 **查看示例剪辑**，勾选「改了前缀为什么会失效」。依次点 **保存方案**、**确认所选目标**、**生成独立 MP4**，到「成片与字幕」下载 MP4。候选来自预置的合成课程，体验过程无需模型密钥。
+
 演示素材、任务和成片使用容器的临时存储。先下载需要保留的 MP4。如果 Compose 仍在前台运行，可按 Ctrl+C 停止。再在同一目录运行以下命令移除演示容器。
 
 ```sh
@@ -53,6 +55,8 @@ docker compose -f compose.json up --no-build
 ```
 
 Wait for **Open the demo** and open the full URL shown to go straight to the prepared editing job. The workbench defaults to [127.0.0.1:18180](http://127.0.0.1:18180/). If that port is in use, set `LIVECUT_DEMO_HOST_PORT` before starting.
+
+Select **查看示例剪辑** (view sample cut) and tick **改了前缀为什么会失效** (why changing the prefix invalidates the cache). Select **保存方案** (save), **确认所选目标** (confirm), and **生成独立 MP4** (export), then download the MP4 under **成片与字幕** (clips and captions). The candidates come from a prepared synthetic lesson. This demo runs without model keys.
 
 The demo stores its media, jobs, and exports in temporary container storage. Download any MP4 you want to keep. If Compose is running in the foreground, press Ctrl+C. Then run this command from the same directory to remove the demo containers.
 

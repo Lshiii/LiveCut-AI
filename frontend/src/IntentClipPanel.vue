@@ -40,8 +40,9 @@ import { intentCanCancel, intentCanConfirm, intentCanExport, intentCanResume, in
   IntentReadScope, IntentResponseError, newestIntentSnapshot, parseIntentSnapshot, refreshIntentEvidence,
   parseResumedIntentSnapshot, type IntentOutput, type IntentOutputPolicy, type IntentResumeReceipt, type IntentSnapshot, type IntentUtterance } from './intentClips'
 
-const props = defineProps<{ jobId: string; videoUrl: string; videoId?: string; videoHash?: string; videoName?: string; playheads?: Map<string, number>; active?: boolean }>()
+const props = withDefaults(defineProps<{ jobId: string; videoUrl: string; videoId?: string; videoHash?: string; videoName?: string; playheads?: Map<string, number>; active?: boolean; allowAiRequests?: boolean }>(), { allowAiRequests: true })
 const emit = defineEmits<{ selectRange: [] }>()
+const aiRequestsAllowed = computed(() => props.allowAiRequests !== false)
 const instruction = ref(''), maxCalls = ref<number | string>(6)
 const independentReview = ref(false), wholeVideoRoughCut = ref(false), visualRoughCut = ref(false)
 const reviewMode = computed(() => independentReview.value ? INDEPENDENT_REVIEW : undefined)
@@ -140,7 +141,7 @@ const visualReadinessCopy = {
   unconfirmed: '暂时无法读取视觉配置。提交时会再次检查。',
 }
 const visualReadiness = ref<keyof typeof visualReadinessCopy>('idle')
-const showVisualReadiness = computed(() => props.active !== false && intentView.value === 'compose'
+const showVisualReadiness = computed(() => aiRequestsAllowed.value && props.active !== false && intentView.value === 'compose'
   && wholeVideoRoughCut.value && visualRoughCut.value && !pendingCreate.value && !inputAnswerBinding.value)
 watch([showVisualReadiness, () => props.jobId], async ([visible], _previous, onCleanup) => {
   visualReadiness.value = visible ? 'checking' : 'idle'
@@ -160,8 +161,8 @@ const pendingResumes = new Map<string, IntentResumeReceipt>()
 const pending = computed(() => !!action.value || !!manualReviewEditor.value?.pending)
 const emptyRoughCutMode = computed(() => wholeVideoRoughCut.value && !instruction.value.length && maxCalls.value === 6
   && !visualRoughCut.value && !independentReview.value && !inputAnswerBinding.value && !pendingCreate.value)
-const hasUnsubmittedInput = computed(() => !!instruction.value.trim() || independentReview.value || wholeVideoRoughCut.value && !emptyRoughCutMode.value
-  || !!inputAnswerBinding.value || !!pendingCreate.value)
+const hasUnsubmittedInput = computed(() => aiRequestsAllowed.value && (!!instruction.value.trim() || independentReview.value || wholeVideoRoughCut.value && !emptyRoughCutMode.value
+  || !!inputAnswerBinding.value || !!pendingCreate.value))
 const manualReviewBlocked = computed(() => !!action.value || planDirty.value || saveNeedsCheck.value || planRevisionConflict.value || !!rangePickerTarget.value
   || !!captionTarget.value || !!captionEditor.value?.dirty || !!captionEditor.value?.pending || hasUnsubmittedInput.value)
 const planDirty = computed(() => !!snapshot.value?.plan && JSON.stringify(intentPayload(outputs.value)) !== baseline.value)
@@ -190,12 +191,12 @@ const resumeMin = computed(() => snapshot.value?.review_mode ? MIN_INDEPENDENT_R
 const callBudgetValid = (minimum: number) => Number.isInteger(maxCalls.value) && Number(maxCalls.value) >= minimum && Number(maxCalls.value) <= 24
 const budgetValid = computed(() => callBudgetValid(createMin.value))
 const resumeBudgetValid = computed(() => callBudgetValid(resumeMin.value))
-const canCreate = computed(() => budgetValid.value && !!instruction.value.trim() && !pending.value && !pendingCreate.value
+const canCreate = computed(() => aiRequestsAllowed.value && budgetValid.value && !!instruction.value.trim() && !pending.value && !pendingCreate.value
   && !manualReviewProtected.value && !planDirty.value && !saveNeedsCheck.value && !planRevisionConflict.value && !rangePickerTarget.value)
 const canConfirm = computed(() => !manualReviewProtected.value && !saveNeedsCheck.value && !planRevisionConflict.value && !rangePickerTarget.value && !hasUnsubmittedInput.value && intentCanConfirm(snapshot.value, outputs.value, planDirty.value, pending.value))
 const canExport = computed(() => !manualReviewProtected.value && !saveNeedsCheck.value && !planRevisionConflict.value && !rangePickerTarget.value && !hasUnsubmittedInput.value && intentCanExport(snapshot.value, planDirty.value, pending.value))
 const canCancel = computed(() => intentCanCancel(snapshot.value, planDirty.value, pending.value))
-const canResume = computed(() => resumeBudgetValid.value && intentCanResume(snapshot.value, dirty.value, pending.value))
+const canResume = computed(() => aiRequestsAllowed.value && resumeBudgetValid.value && intentCanResume(snapshot.value, dirty.value, pending.value))
 const independentReport = computed(() => snapshot.value?.plan?.provenance.independent_review)
 const verdictByOutput = computed(() => new Map(independentReport.value?.verdicts.map(verdict => [verdict.output_id, verdict])))
 const reviewNames = { SUPPORTED: '复核支持', DISPUTED: '双模型有分歧', UNCHECKED: '未完成独立复核' }
@@ -256,10 +257,16 @@ const rangePickerApplyHandler = computed(() => {
 const names: Record<string, string> = { QUEUED: '等待执行', RUNNING: '正在查找', PLAN_READY: '候选已生成', FAILED: '执行失败', CANCELLED: '已取消',
   FOUND: '已找到证据', NOT_FOUND: '未找到', NEEDS_REVIEW: '需进一步核对', READY: '等待领取', BLOCKED: '等待前序',
   RETRY_WAIT: '等待重试', SUCCEEDED: '已完成', PARTIAL_FAILED: '部分失败', SKIPPED: '已跳过' }
-defineExpose({ dirty: computed(() => dirty.value || !!captionEditor.value?.dirty), pending: computed(() => pending.value || !!captionEditor.value?.pending), prefillInstruction, prefillAnswerClip, openComposer, openRoughCutComposer })
+defineExpose({ dirty: computed(() => dirty.value || !!captionEditor.value?.dirty), pending: computed(() => pending.value || !!captionEditor.value?.pending), prefillInstruction, prefillAnswerClip, openComposer, openRoughCutComposer, openReview })
 function openComposer(): boolean { return openNewComposer(false) }
 function openRoughCutComposer(): boolean { return openNewComposer(true) }
+function openReview(): boolean {
+  if (!snapshot.value || props.active === false) return false
+  setView('review', false)
+  return true
+}
 function openNewComposer(roughCut: boolean): boolean {
+  if (!aiRequestsAllowed.value) return false
   if (stopped || props.active === false || !canChangeRequest()) return false
   if (instruction.value.length || maxCalls.value !== 6) {
     error.value = '本页有未提交的要求或预算设置，已保留原内容。请先提交或放弃，再切换剪辑方式。'
@@ -280,6 +287,7 @@ function openNewComposer(roughCut: boolean): boolean {
   return true
 }
 function prefillInstruction(value: string): boolean {
+  if (!aiRequestsAllowed.value) return false
   if (!canPrefillClipInstruction(value, dirty.value || !!captionEditor.value?.dirty, pending.value || !!captionEditor.value?.pending)) return false
   closeRangePicker(false)
   if (emptyRoughCutMode.value) wholeVideoRoughCut.value = false
@@ -552,6 +560,7 @@ async function refreshNow(lease: IntentRefreshLease) {
 }
 function validOperation(requestId: string, version: number) { return !stopped && selectedId.value === requestId && version === selectionVersion }
 async function create(reconcile = false) {
+  if (!aiRequestsAllowed.value) return
   if (pending.value || manualReviewEditor.value?.opened || !reconcile && manualReviewProtected.value || rangePickerTarget.value || props.active === false) return
   if (saveNeedsCheck.value || planRevisionConflict.value || planDirty.value) { error.value = '请先核对、保存或放弃当前方案修改，再创建其他请求。'; return }
   if (!pendingCreate.value && !readCreateReceipt(true)) { error.value = '另一个页面有不同的未核对提交。本页新要求保留，请先在原页面核对，不能替换原请求标识。'; return }
@@ -638,6 +647,7 @@ async function cancelRequest() {
   finally { if (validOperation(id, version)) action.value = '' }
 }
 async function resumeRequest() {
+  if (!aiRequestsAllowed.value) return
   const source = snapshot.value
   if (!source || !canChangeRequest() || !intentCanResume(source, dirty.value, pending.value)) return
   if (!resumeBudgetValid.value) { error.value = `模型请求上限须为 ${resumeMin.value}～24 的整数。`; return }
@@ -1153,6 +1163,7 @@ function guardPlayback(event: Event) {
   if (!(player === sourcePlayer.value && sourceContextOpen.value && mediaActive('review')) && !(player === exportPlayer.value && mediaActive('deliveries'))) player.pause()
 }
 function setView(view: IntentView, userInitiated = true) {
+  if (view === 'compose' && !aiRequestsAllowed.value) return
   if (view !== 'compose' && !snapshot.value) return
   if (preparedSequence) stopSequencePreview()
   if (userInitiated) { viewChosen = true; navigationVersion++ }
@@ -1166,7 +1177,9 @@ function setView(view: IntentView, userInitiated = true) {
 }
 function viewKey(event: KeyboardEvent) {
   if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
-  const views: IntentView[] = snapshot.value ? ['compose', 'review', 'deliveries'] : ['compose']
+  const views: IntentView[] = aiRequestsAllowed.value ? ['compose'] : []
+  if (snapshot.value) views.push('review', 'deliveries')
+  if (!views.length) return
   event.preventDefault()
   const index = views.indexOf(intentView.value)
   const next = event.key === 'Home' ? views[0]! : event.key === 'End' ? views.at(-1)! : views[(index + (event.key === 'ArrowRight' ? 1 : -1) + views.length) % views.length]!
@@ -1247,7 +1260,7 @@ onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose()
     <div class="intent-surface" :inert="historyOpen || manualReviewEditor?.opened || fineCutTarget ? true : undefined">
       <header class="intent-toolbar"><h2>按需剪辑 <span v-if="snapshot" class="status">{{ waitingForStatus ? '状态待更新' : names[snapshot.status] }}</span></h2>
       <nav class="intent-view-tabs" role="tablist" aria-label="按需剪辑流程" @keydown="viewKey">
-        <button :id="`intent-view-${jobId}-compose`" role="tab" :aria-controls="`intent-page-${jobId}-compose`" :aria-selected="intentView === 'compose'" :tabindex="intentView === 'compose' ? 0 : -1" @click="setView('compose')">剪辑要求<span v-if="hasUnsubmittedInput" class="draft-dot" aria-label="有未提交要求"></span></button>
+        <button v-if="aiRequestsAllowed" :id="`intent-view-${jobId}-compose`" role="tab" :aria-controls="`intent-page-${jobId}-compose`" :aria-selected="intentView === 'compose'" :tabindex="intentView === 'compose' ? 0 : -1" @click="setView('compose')">剪辑要求<span v-if="hasUnsubmittedInput" class="draft-dot" aria-label="有未提交要求"></span></button>
         <button :id="`intent-view-${jobId}-review`" role="tab" :aria-controls="`intent-page-${jobId}-review`" :aria-selected="intentView === 'review'" :tabindex="intentView === 'review' ? 0 : -1" :disabled="!snapshot" @click="setView('review')">核对方案<span v-if="planDirty" class="draft-dot" aria-label="有未保存修改"></span></button>
         <button :id="`intent-view-${jobId}-deliveries`" role="tab" :aria-controls="`intent-page-${jobId}-deliveries`" :aria-selected="intentView === 'deliveries'" :tabindex="intentView === 'deliveries' ? 0 : -1" :disabled="!snapshot" @click="setView('deliveries')">成片与字幕<span v-if="batches.length" class="intent-view-count">{{ completedClips }}</span></button>
       </nav>
@@ -1255,7 +1268,7 @@ onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose()
       <div class="intent-feedback"><div v-if="error" class="message error" role="alert"><span>{{ error }}</span><button aria-label="关闭剪辑错误" @click="error = ''">×</button></div><p v-if="planRevisionConflict" class="intent-warning" role="status">服务端已更新为 r{{ snapshot?.revision }}，与当前基于 r{{ draftRevision }} 的草稿不同。请先核对保存结果；本地修改仍保留。</p><p v-else-if="saveNeedsCheck" class="intent-warning" role="status">上次保存结果尚未确认。请先核对服务端，当前修改仍保留。</p><p v-if="refreshError" class="intent-warning" role="status">{{ refreshError }} 后台状态会继续刷新，当前修改不受影响。</p><p v-if="notice" class="intent-notice" role="status">{{ notice }}</p></div>
       <DraftBackupPanel kind="intent" :document-id="jobId" :value="backupValue" :blocked="backupBlocked" :assess="assessBackup" @restore="restoreBackup" />
       <div class="intent-views">
-        <div v-show="intentView === 'compose'" :id="`intent-page-${jobId}-compose`" class="intent-compose-view studio-compose" role="tabpanel" :aria-labelledby="`intent-view-${jobId}-compose`">
+        <div v-if="aiRequestsAllowed" v-show="intentView === 'compose'" :id="`intent-page-${jobId}-compose`" class="intent-compose-view studio-compose" role="tabpanel" :aria-labelledby="`intent-view-${jobId}-compose`">
           <SourceStudio compose :playheads="playheads" :video="{ id: videoId || jobId, content_url: videoUrl, original_filename: videoName || '原视频' }"
             :active="active !== false && intentView === 'compose' && !historyOpen && !manualReviewEditor?.opened">
           <div class="studio-brief">
@@ -1355,7 +1368,7 @@ onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose()
                 <div v-if="['QUEUED', 'RUNNING'].includes(snapshot.status)" class="intent-search-actions">
                   <button class="secondary" :disabled="!canCancel" @click="cancelRequest">{{ action === 'cancel' ? '正在取消…' : '取消本次查找' }}</button>
                 </div>
-                <div v-else-if="['FAILED', 'CANCELLED'].includes(snapshot.status)" class="intent-search-actions">
+                <div v-else-if="aiRequestsAllowed && ['FAILED', 'CANCELLED'].includes(snapshot.status)" class="intent-search-actions">
                   <label class="intent-resume-budget">新请求上限<input v-model.number="maxCalls" type="number" :min="resumeMin" max="24" :aria-invalid="!resumeBudgetValid" :disabled="pending || !!pendingCreate || manualReviewProtected" aria-label="继续查找模型请求上限">次</label>
                   <button class="primary" :disabled="!canResume" @click="resumeRequest">{{ action === 'resume' ? '正在继续…' : '继续查找' }}</button>
                   <button v-if="instruction.trim()" class="text-button" @click="setView('compose')">先处理未提交的新要求</button>
