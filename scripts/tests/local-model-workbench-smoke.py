@@ -150,6 +150,9 @@ def observe_stage(context, operation, elapsed, completed):
 def run(args, proof):
     sample = fixture()
     source = ROOT / sample.SOURCE
+    subtitles = source.with_suffix(".srt")
+    subtitle_srt = subtitles.read_text(encoding="utf-8")
+    require(subtitle_srt == authored_srt(sample.CUES), "PUBLISHED_SUBTITLES_CHANGED")
     require(digest(source) == sample.SOURCE_SHA256, "SOURCE_HASH_CHANGED")
     media = probe_media(source)
     require(media.duration_ms == sample.SOURCE_DURATION_MS and media.audio_codec is None, "SOURCE_MEDIA_CHANGED")
@@ -170,7 +173,8 @@ def run(args, proof):
     timer.daemon = True
     timer.start()
     started = time.monotonic()
-    proof.update(source={"sha256": sample.SOURCE_SHA256, "duration_ms": media.duration_ms},
+    proof.update(source={"sha256": sample.SOURCE_SHA256, "duration_ms": media.duration_ms,
+                         "subtitle_sha256": digest(subtitles)},
                  retry_policy=asdict(policy), stages=[], budgets={})
     try:
         require(internal.analysis_readiness_supported(), "AUTHENTICATED_CURRENT_WORKER_API_REQUIRED")
@@ -183,7 +187,7 @@ def run(args, proof):
         require(video["content_hash"] == sample.SOURCE_SHA256, "UPLOADED_SOURCE_CHANGED")
         require(digest(storage / "videos" / (video["id"] + ".mp4")) == sample.SOURCE_SHA256, "SHARED_STORAGE_MISMATCH")
         job = api.call("/api/jobs", method="POST", key=str(uuid4()), body={"video_id": video["id"],
-                       "subtitle_srt": authored_srt(sample.CUES), "config": {
+                       "subtitle_srt": subtitle_srt, "config": {
                            "analysis_mode": "topics", "visual_provider": "none", "max_text_calls": ANALYSIS_CALLS}})
         job_id = str(UUID(job["id"]))
         proof.update(video_id=video["id"], job_id=job_id)

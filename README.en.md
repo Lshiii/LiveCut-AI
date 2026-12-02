@@ -18,7 +18,7 @@ The demo uses a synthetic lesson and fixed candidates. The browser seeks to the 
 | --- | --- |
 | Cut a video you already have | Open an MP4, MOV, or WebM. Select subtitle cues or pick up a LiveCut OTIO timeline, then refine and export the cut. [Open the local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) |
 | See the full review and export workflow | Open the workbench with a built-in sample and a ready-to-review plan. [Run the Docker demo](#run-with-docker) |
-| Use AI to find moments in your own video | Start the full workbench with Docker. Upload an MP4 up to 2 GiB by default, or configure up to 8 GiB. Transcribe it or supply an SRT or WebVTT file. [Download workbench ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip) · [Setup guide](docs/quickstart.en.md#start-with-docker) |
+| Use AI to find moments in your own video | Start the full workbench with Docker. Try the browser sample with its matching SRT, or upload your own MP4 up to 2 GiB by default, configurable up to 8 GiB. [Make your first Agent cut](docs/quickstart.en.md#first-agent-cut) · [Download workbench ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip) · [Setup guide](docs/quickstart.en.md#start-with-docker) |
 
 ## What you can do
 
@@ -130,6 +130,8 @@ The demo opens on your local machine and uses no model API keys.
 ### Use your own video
 
 Install Python 3.11 or newer and Docker with Compose, then download and extract the ZIP. On Windows, double-click **`Start-Workbench.cmd`** in the extracted folder. It opens the browser after the startup checks pass and the services are ready. The English quickstart includes terminal commands for all platforms, model setup, MP4 upload, and the labels you will see through your first export. [Download workbench ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip) · [Open the English quickstart](docs/quickstart.en.md)
+
+To try the full workflow with the browser sample, upload the 25-second lesson and its matching SRT, then use your configured text model to generate a new plan. [Get the input files and brief](docs/quickstart.en.md#first-agent-cut)
 
 Analysis uses a configured text model and can start from cloud transcription or matching UTF-8 SRT or WebVTT subtitles. Local silent screen recordings can also use the subtitle workflow. Their MP4 and OTIO exports have a picture track only. Vision and local OCR can be enabled in the Docker workbench. Public single-video link import supports YouTube, Bilibili, and Douyin. When a YouTube import yields one eligible public creator-supplied subtitle track, you can select it to skip speech transcription. [Use existing subtitles](docs/quickstart.en.md#use-existing-subtitles) · [Enable Docker OCR](docs/quickstart.en.md#docker-local-ocr) · [Link import details](docs/81-视频链接导入.md)
 

@@ -1,0 +1,19 @@
+1
+00:00:00,000 --> 00:00:04,500
+A fresh cache hit returns immediately.
+
+2
+00:00:04,500 --> 00:00:09,000
+A stale hit can return while the cache refreshes.
+
+3
+00:00:09,000 --> 00:00:13,500
+A background refresh avoids blocking the request.
+
+4
+00:00:13,500 --> 00:00:18,500
+Only reuse a stale value if its schema version still matches.
+
+5
+00:00:18,500 --> 00:00:25,000
+If the version changed, fetch a fresh value before replying.

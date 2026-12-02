@@ -18,7 +18,7 @@
 | --- | --- |
 | 剪一条本机视频 | 打开 MP4、MOV 或 WebM，按字幕选段或接续 LiveCut 导出的 OTIO，微调剪点后再导出。 [剪自己的视频](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN) |
 | 看完整的复核与导出流程 | 用 Docker 打开示例工作台，复核预置的候选并生成独立 MP4。 [启动 Docker 演示](#用-docker-启动) |
-| 用一句话粗剪自己的长视频 | 解压启动包，用 Docker 启动完整工作台。上传 MP4，选择自动转写或已有字幕，再点「生成一条粗剪」。 [下载完整工作台 ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip) · [启动和配置](#用-docker-处理自己的视频) |
+| 用一句话粗剪自己的长视频 | 在完整工作台配置文本模型，先用样片和配套字幕跑一次，也可上传自己的 MP4，选择自动转写或已有字幕。 [试跑 Agent](#first-agent-cut) · [下载完整工作台 ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip) · [启动和配置](#用-docker-处理自己的视频) |
 
 | 你想做的事 | 工作台怎么帮你 |
 | --- | --- |
@@ -248,6 +248,20 @@ docker compose --env-file .env.workbench -f infra/compose.workbench.yml down
 #### 用已有 SRT 直接进入 AI 剪辑
 
 上传本地 MP4，在「新建分析」的转写来源选「已有字幕」，选择同一原片的 UTF-8 `.srt` 或 `.vtt` 文件再创建分析。WebVTT 会在浏览器转成纯文本 SRT，保留原句时间码。有音轨的视频和无音轨录屏都可以使用这一入口。时间码需要与原片对齐，按顺序排列且互不重叠，文件上限 1 MiB。章节分析和粗剪使用文本模型，语音转写调用额度为 0。无音轨原片导出的 MP4 和 OTIO 时间线只含画面轨道。 [剪辑流程](docs/37-按需求检索与剪辑方案.md#从已有字幕开始)
+
+<a id="first-agent-cut"></a>
+
+#### 用样片跑一次 Agent 粗剪
+
+用在线试剪的 25 秒无声合成样片生成一份新方案。完整工作台需配置文本模型，配套字幕可直接作为分析输入。 [启动和配置](#用-docker-处理自己的视频) · [下载样片 MP4](https://lshiii.github.io/LiveCut-AI/sample/lesson.mp4) · [下载配套 SRT](https://lshiii.github.io/LiveCut-AI/sample/lesson.srt)
+
+1. 上传 MP4，创建分析时选择「已有字幕」并上传 SRT，等待解析完成。语音转写调用额度为 0。
+2. 选择「生成一条粗剪」，粘贴下面的要求，查看「模型请求上限」后点「生成粗剪方案」。
+3. 在「核对方案」检查两条原句都被保留。**00:13.500–00:18.500** 说明结构版本一致时才能复用旧值，**00:18.500–00:25.000** 说明版本变化时应先取新值。核对后保存、确认并生成 MP4。
+
+> Make one clip under 20 seconds explaining when a stale cache value is safe to reuse and what to do if its schema version changed. Keep the complete explanation.
+
+用本地 Qwen3-4B 和这组输入实测生成了约 11.5 秒的成片。选段和耗时会随模型和运行环境变化。 [实测记录](docs/38-文本请求自动恢复.md)
 
 ### Windows 桌面快捷方式
 

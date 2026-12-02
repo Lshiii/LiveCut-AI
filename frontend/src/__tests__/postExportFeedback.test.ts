@@ -76,10 +76,14 @@ for (const filename of ['PreviewApp.vue', 'LocalCutApp.vue']) {
       assert.equal(ui.links().length, 0, 'Encoding is not successful export')
       ui.resolve(); await first; await flushHost()
       assert.deepEqual(ui.downloads, ['cut.mp4'])
-      assert.deepEqual(ui.links().map(node => hostText(node)), locale === 'zh-CN'
-        ? ['查看 GitHub', '反馈问题'] : ['View GitHub', 'Report a problem'])
-      assert.deepEqual(ui.links().map(node => node.props.href), [
-        'https://github.com/Lshiii/LiveCut-AI', 'https://github.com/Lshiii/LiveCut-AI/issues/new/choose'])
+      const labels = locale === 'zh-CN' ? ['查看 GitHub', '反馈问题'] : ['View GitHub', 'Report a problem']
+      const hrefs = ['https://github.com/Lshiii/LiveCut-AI', 'https://github.com/Lshiii/LiveCut-AI/issues/new/choose']
+      if (filename === 'PreviewApp.vue') {
+        labels.push(locale === 'zh-CN' ? '用样片试跑 Agent' : 'Try an Agent rough cut')
+        hrefs.push(locale === 'zh-CN' ? './start.html#first-agent-cut' : './start.en.html#first-agent-cut')
+      }
+      assert.deepEqual(ui.links().map(node => hostText(node)), labels)
+      assert.deepEqual(ui.links().map(node => node.props.href), hrefs)
       for (const link of ui.links()) {
         assert.equal(link.props.target, '_blank')
         assert.equal(link.props.rel, 'noopener noreferrer')

@@ -22,6 +22,7 @@ on:
       - '.gitattributes'
       - 'scripts/tests/start-workbench-tests.py'
       - 'scripts/tests/compose-workbench-smoke.py'
+      - 'scripts/tests/local-text-model-smoke.py'
       - '.github/workflows/browser-demo.yml'
   pull_request:
     paths:
@@ -37,6 +38,7 @@ on:
       - '.gitattributes'
       - 'scripts/tests/start-workbench-tests.py'
       - 'scripts/tests/compose-workbench-smoke.py'
+      - 'scripts/tests/local-text-model-smoke.py'
       - '.github/workflows/browser-demo.yml'
   workflow_dispatch:
 
@@ -62,6 +64,7 @@ jobs:
       offline_worker_sha256: ${{ steps.artifact.outputs.offline_worker_sha256 }}
       image_sha256: ${{ steps.artifact.outputs.image_sha256 }}
       lesson_sha256: ${{ steps.artifact.outputs.lesson_sha256 }}
+      lesson_srt_sha256: ${{ steps.artifact.outputs.lesson_srt_sha256 }}
       blue_poster_sha256: ${{ steps.artifact.outputs.blue_poster_sha256 }}
       editor_poster_sha256: ${{ steps.artifact.outputs.editor_poster_sha256 }}
       focused_red_sha256: ${{ steps.artifact.outputs.focused_red_sha256 }}
@@ -118,6 +121,7 @@ jobs:
         id: artifact
         run: |
           python3 - <<'PY'
+          import ast
           import hashlib
           import json
           import os
@@ -156,6 +160,7 @@ jobs:
                   self.focused_labels = {"focused-source-label": [], "focused-source-note": []}
                   self.focused_label_tag = self.focused_label_id = None
                   self.focused_outcome, self.focused_outcome_tag = [], None
+                  self.first_cut_links, self.first_cut_count, self.first_cut_level = [], 0, None
                   self.attribution = {course: [], license_url: []}
                   self.attribution_link = None
                   self.evidence_tag = None
@@ -174,6 +179,10 @@ jobs:
                           self.evidence_text[section] = {"ol": [], "figcaption": []}
                           self.posters[section] = []
                       self.sections.append(section)
+                      if section_id == "first-agent-cut":
+                          assert self.first_cut_level is None, "Nested first-cut instructions"
+                          self.first_cut_count += 1
+                          self.first_cut_level = len(self.sections)
                   if section == "focused-vision":
                       if tag == "details":
                           step = attrs.get("data-step")
@@ -211,6 +220,8 @@ jobs:
                   if tag == "a":
                       href = attrs.get("href", "")
                       self.links.append(href)
+                      if self.first_cut_level is not None and ("download" in attrs or href.startswith("./sample/")):
+                          self.first_cut_links.append((href, attrs.get("download")))
                       self.attribution_link = href if href in self.attribution else None
                       if href.startswith(player + "?"):
                           assert section, "An official player link must be scoped to its proof"
@@ -220,6 +231,8 @@ jobs:
 
               def handle_endtag(self, tag):
                   if tag == "section":
+                      if self.first_cut_level == len(self.sections):
+                          self.first_cut_level = None
                       self.sections.pop()
                   if tag == self.evidence_tag:
                       self.evidence_tag = None
@@ -282,6 +295,9 @@ jobs:
               lang = "en" if name == "start.en.html" else "zh-CN"
               assert f"./?lang={lang}&mode=screen" in page.links, (name, "Missing sample screen search")
               assert "./livecut-workbench.zip" in page.links, (name, "Missing complete workbench download")
+              assert page.first_cut_count == 1 and page.first_cut_links == [
+                  ("./sample/lesson.mp4", "lesson.mp4"), ("./sample/lesson.srt", "lesson.srt")
+              ], (name, "First-cut instructions need explicit same-origin MP4 and matching SRT downloads")
               assert page.focused_steps == [("locate", False), ("verify", True), ("export", False)], (name, "Only the verification step should start open")
               assert page.focused_summaries == {"locate": 1, "verify": 1, "export": 1}, (name, "Each native step needs one summary")
               assert page.references["focused-vision"] == [media_url.format("5382.49", "5388.7"), player_url.format("5382.49", "5388.7")], (name, "Unexpected focused source clip or player link")
@@ -309,10 +325,30 @@ jobs:
           root = Path("preview/dist")
           worker = "local-offline-worker.js"
           required = {"index.html", "local.html", "start.html", "start.en.html", "docker-demo.compose.json", "livecut-workbench.zip",
-                      "sitemap.xml", worker, "THIRD-PARTY-NOTICES.md", "sample/lesson.mp4", "social-preview.jpg",
+                      "sitemap.xml", worker, "THIRD-PARTY-NOTICES.md", "sample/lesson.mp4", "sample/lesson.srt", "social-preview.jpg",
                       *proof_image_digests}
           for name in required:
               assert (root / name).is_file() and (root / name).stat().st_size, name
+          fixture = ast.parse((Path("..") / "scripts/tests/local-text-model-smoke.py").read_text(encoding="utf-8"))
+
+          def fixture_value(name):
+              values = [ast.literal_eval(node.value) for node in fixture.body if isinstance(node, ast.Assign)
+                        and any(isinstance(target, ast.Name) and target.id == name for target in node.targets)]
+              assert len(values) == 1, (name, "Expected one authoritative authored fixture")
+              return values[0]
+
+          def srt_clock(milliseconds):
+              seconds, ms = divmod(milliseconds, 1000)
+              minutes, second = divmod(seconds, 60)
+              hour, minute = divmod(minutes, 60)
+              return f"{hour:02d}:{minute:02d}:{second:02d},{ms:03d}"
+
+          cues = fixture_value("CUES")
+          assert len(cues) == 5 and cues[0][1] == 0 and cues[-1][2] == fixture_value("SOURCE_DURATION_MS")
+          authored = "\n\n".join(f"{index}\n{srt_clock(start)} --> {srt_clock(end)}\n{text}"
+                                 for index, (_, start, end, text) in enumerate(cues, 1)) + "\n"
+          assert (root / "sample/lesson.srt").read_bytes() == authored.encode("utf-8"), "Published SRT must match the exact five authored cues and timestamps"
+          assert hashlib.sha256((root / "sample/lesson.mp4").read_bytes()).hexdigest() == fixture_value("SOURCE_SHA256"), "Published MP4 must match the authored-cue source"
           with ZipFile(root / "livecut-workbench.zip") as bundle:
               project_files = ("Start-Workbench.cmd", "scripts/start-workbench.py", "infra/.env.workbench.example")
               assert sorted(bundle.namelist()) == sorted((*project_files, "infra/compose.workbench.yml"))
@@ -406,6 +442,7 @@ jobs:
                   ("offline_worker_sha256", worker),
                   ("image_sha256", "social-preview.jpg"),
                   ("lesson_sha256", "sample/lesson.mp4"),
+                  ("lesson_srt_sha256", "sample/lesson.srt"),
                   ("blue_poster_sha256", blue_poster),
                   ("editor_poster_sha256", editor_poster),
                   ("focused_red_sha256", focused_red),
@@ -529,6 +566,7 @@ jobs:
           OFFLINE_WORKER_SHA256: ${{ needs.build.outputs.offline_worker_sha256 }}
           IMAGE_SHA256: ${{ needs.build.outputs.image_sha256 }}
           LESSON_SHA256: ${{ needs.build.outputs.lesson_sha256 }}
+          LESSON_SRT_SHA256: ${{ needs.build.outputs.lesson_srt_sha256 }}
           BLUE_POSTER_SHA256: ${{ needs.build.outputs.blue_poster_sha256 }}
           EDITOR_POSTER_SHA256: ${{ needs.build.outputs.editor_poster_sha256 }}
           FOCUSED_RED_SHA256: ${{ needs.build.outputs.focused_red_sha256 }}
@@ -546,6 +584,7 @@ jobs:
                curl --fail --silent --show-error --compressed --max-time 8 "${base}local-offline-worker.js?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/local-offline-worker.js" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}social-preview.jpg?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/demo-cover.jpg" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}sample/lesson.mp4?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/demo-lesson.mp4" &&
+               curl --fail --silent --show-error --compressed --max-time 8 "${base}sample/lesson.srt?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/demo-lesson.srt" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}visual-proof/blue-page.jpg?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/blue-page.jpg" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}visual-proof/editor.jpg?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/editor.jpg" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}visual-proof/focused-red.jpg?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/focused-red.jpg" &&
@@ -556,6 +595,7 @@ jobs:
                  "$SITEMAP_SHA256" "$RUNNER_TEMP/sitemap.xml" \
                  "$OFFLINE_WORKER_SHA256" "$RUNNER_TEMP/local-offline-worker.js" \
                  "$IMAGE_SHA256" "$RUNNER_TEMP/demo-cover.jpg" "$LESSON_SHA256" "$RUNNER_TEMP/demo-lesson.mp4" \
+                 "$LESSON_SRT_SHA256" "$RUNNER_TEMP/demo-lesson.srt" \
                  "$BLUE_POSTER_SHA256" "$RUNNER_TEMP/blue-page.jpg" "$EDITOR_POSTER_SHA256" "$RUNNER_TEMP/editor.jpg" \
                  "$FOCUSED_RED_SHA256" "$RUNNER_TEMP/focused-red.jpg" "$FOCUSED_BLUE_SHA256" "$RUNNER_TEMP/focused-blue.jpg" | sha256sum --check; then
               exit 0

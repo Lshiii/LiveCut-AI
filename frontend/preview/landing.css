@@ -398,6 +398,9 @@ a.hero-proof-link {
   overflow-wrap: break-word;
 }
 .run-options code { font: .875rem/1.5 var(--mono); }
+.first-agent-cut { min-width: 0; margin-top: 1.25rem; padding-top: 1.25rem; border-top: 1px solid var(--line); }
+.first-agent-cut h4 { margin: 0; font-size: 1.05rem; line-height: 1.4; }
+.first-agent-cut > .text-link { display: inline-flex; align-items: center; min-height: 2.75rem; margin-top: .5rem; }
 .site-footer { justify-content: space-between; padding-block: .6rem; border-top: 1px solid var(--line); }
 
 @media (max-width: 54rem) {

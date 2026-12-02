@@ -2,7 +2,7 @@
 
 Analyze a local MP4 and export your first cut. The full workbench uses Simplified Chinese. The clip steps show the original labels with English translations.
 
-You can open the workbench before adding model keys. Analysis uses a text model and can start from matching SRT or WebVTT subtitles or use automatic speech transcription. For a quick trial with a synthetic lesson, use either demo. [Browser demo](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [Key-free Docker demo](../README.en.md#run-with-docker)
+You can open the workbench before adding model keys. Analysis uses a text model and can start from matching SRT or WebVTT subtitles or use automatic speech transcription. [Make your first Agent cut with the sample lesson](#first-agent-cut) · [Browser demo](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [Key-free Docker demo](../README.en.md#run-with-docker)
 
 ## Start with Docker
 
@@ -134,6 +134,20 @@ LIVECUT_TEXT_API_STYLE=local-openai
 LIVECUT_TEXT_BASE_URL=http://127.0.0.1:11434/v1
 LIVECUT_TEXT_MODEL=livecut-qwen3-4b
 ```
+
+<a id="first-agent-cut"></a>
+
+## Make your first Agent cut with the sample
+
+Use the 25-second silent synthetic lesson from the browser demo to generate a new plan in the full workbench. Configure a text model and use the paired subtitles for analysis. [Set up the workbench](#start-with-docker) · [Download MP4](https://lshiii.github.io/LiveCut-AI/sample/lesson.mp4) · [Download matching SRT](https://lshiii.github.io/LiveCut-AI/sample/lesson.srt)
+
+1. Upload the MP4 and select **已有字幕** (existing subtitles) when creating the analysis. Attach the SRT and wait for **解析完成** (analysis complete). The speech transcription budget is zero.
+2. Choose **生成一条粗剪** (make one rough cut), paste the brief below, check **模型请求上限** (model request limit), and click **生成粗剪方案** (generate a rough-cut plan).
+3. In **核对方案** (review plan), check that both source cues are included. **00:13.500–00:18.500** gives the prerequisite for reusing a stale value. **00:18.500–00:25.000** explains what to do when the schema changes. Save and confirm the selected plan, then render an MP4. [Export steps](#export-your-first-clip)
+
+> Make one clip under 20 seconds explaining when a stale cache value is safe to reuse and what to do if its schema version changed. Keep the complete explanation.
+
+A recorded run with local Qwen3-4B and these inputs produced an approximately 11.5-second clip. The selection and runtime depend on the model and environment. [Run record](38-文本请求自动恢复.md)
 
 ## Export your first clip
 
