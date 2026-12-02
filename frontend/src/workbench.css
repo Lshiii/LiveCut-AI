@@ -293,6 +293,7 @@
 .bin-count { padding:1px 6px; border-radius:4px; color:var(--workspace-muted); background:var(--studio-raised); font:11px/1.5 var(--workspace-mono); }
 .bin-actions { display:flex; gap:6px; margin:8px 0; }
 .bin-actions button { flex:1; min-height:34px; }
+.bin-sample-action { min-height:36px; margin:0 0 6px; }
 .asset-bin { display:grid; gap:6px; }
 .asset-card { display:flex; align-items:center; gap:9px; min-width:0; width:100%; text-align:left; padding:5px; border:1px solid transparent; background:transparent; color:var(--workspace-text); border-radius:6px; }
 .asset-card:hover { background:var(--studio-raised); }

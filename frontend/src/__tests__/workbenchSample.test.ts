@@ -7,6 +7,7 @@ import { computed, effectScope, nextTick, ref, watch } from 'vue'
 import { isWorkbenchSampleAnalysis, isWorkbenchSampleVideo, loadWorkbenchSample, workbenchSampleRoughCutBrief,
   workbenchSampleSubtitle, workbenchSampleSubtitleIdentity } from '../workbenchSample.ts'
 import { readAnalysisSrt, SRT_TRANSCRIPT_SOURCE } from '../srtAnalysis.ts'
+import { continuationForVideo } from '../workbenchTasks.ts'
 
 const video = readFileSync(new URL('../../preview/public/sample/lesson.mp4', import.meta.url))
 const subtitle = readFileSync(new URL('../../preview/public/sample/lesson.srt', import.meta.url), 'utf8')
@@ -95,21 +96,23 @@ test('failed and redirected responses are refused, and cancellation before dispa
 function coordinator(t: TestContext, loader?: (url: URL, text: string, signal: AbortSignal) => Promise<readonly File[]>) {
   const script = parse(readFileSync(new URL('../Workbench.vue', import.meta.url), 'utf8')).descriptor.scriptSetup!.content
   const ast = ts.createSourceFile('Workbench.ts', script, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
-  const declarations = ['canStageImportedSubtitle', 'canUseSampleSubtitle', 'canImportSample'].map(name =>
+  const declarations = ['continuation', 'existingSample', 'canStageImportedSubtitle', 'canUseSampleSubtitle', 'canImportSample'].map(name =>
     ast.statements.find(node => ts.isVariableStatement(node) && node.declarationList.declarations.some(d => d.name.getText(ast) === name))!.getText(ast))
-  const methods = ['cancelSampleRead', 'importWorkbenchSample', 'uploadStarted', 'useSampleSubtitle', 'stageSrtFile', 'selectSrtFile'].map(name =>
+  const methods = ['pickAsset', 'selectVideo', 'cancelSampleRead', 'importWorkbenchSample', 'uploadStarted', 'useSampleSubtitle', 'stageSrtFile', 'selectSrtFile'].map(name =>
     ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name)!.getText(ast))
   const cancellation = ast.statements.find(node => ts.isExpressionStatement(node)
     && node.getText(ast).startsWith('watch([selectedVideoId, () => selectedJob.value?.id'))!.getText(ast)
   const handoffs: File[][] = [], writes: string[] = [], state: Record<string, any> = {
     computed, watch, nextTick, stopped: false, sampleRead: null, sampleLoading: ref(false), sampleError: ref(''),
     selectionVersion: 1, uploadSelectionVersion: 0, fullWorkbench: ref(true), online: ref(true), loading: ref(false),
-    pending: ref(''), videos: ref([]), selectedVideoId: ref(''), selectedJob: ref(null), activeTab: ref('task'),
-    continuation: ref(null), newRunSettings: ref(false), editorsDirty: ref(false), editorsPending: ref(false),
+    pending: ref(''), videos: ref([]), jobs: ref([]), selectedVideoId: ref(''), selectedJob: ref(null), activeTab: ref('task'),
+    newRunSettings: ref(false), editorsDirty: ref(false), editorsPending: ref(false),
     selectedSrt: ref(null), srtReceipt: ref(null), srtReading: ref(false), srtReadVersion: 0, srtError: ref(''),
     importedSubtitleFailed: ref(false), transcriptMode: ref('asr'), errorMessage: ref(''), notice: ref(''),
     sampleVideoUrl: url, sampleSubtitleText: subtitle, isWorkbenchSampleVideo, workbenchSampleSubtitle, workbenchSampleSubtitleIdentity,
-    readAnalysisSrt, cancelImportedSubtitleRead: () => {}, closeTasks: () => {}, canStartUpload: () => true,
+    readAnalysisSrt, continuationForVideo, cancelImportedSubtitleRead: () => {}, closeTasks: () => {}, canStartUpload: () => true,
+    requestedTab: 0, openingTool: false, detailRecovery: { cancel: () => {} }, detailConnectionError: ref(''),
+    taskStream: { select: () => {} }, location: { href: 'http://127.0.0.1/?job=old-job' }, history: { replaceState: () => {} },
     loadWorkbenchSample: loader ?? (async () => [new File([video], 'lesson.mp4'), workbenchSampleSubtitle(subtitle)]),
     uploadPanel: ref({ uploadFiles: async (files: readonly File[]) => { handoffs.push([...files]) } }),
     window: { setTimeout: () => 1, clearTimeout: () => {} }, document: { hidden: false, getElementById: () => ({ focus: () => {} }) },
@@ -118,7 +121,7 @@ function coordinator(t: TestContext, loader?: (url: URL, text: string, signal: A
   }
   state.selectedSourceVideo = computed(() => state.videos.value.find((v: any) => v.id === state.selectedVideoId.value))
   const code = ts.transpileModule([...declarations, ...methods, cancellation,
-    'return { importWorkbenchSample, cancelSampleRead, uploadStarted, useSampleSubtitle, stageSrtFile, selectSrtFile, bump: () => { selectionVersion++ }, controller: () => sampleRead };'].join('\n'),
+    'return { importWorkbenchSample, cancelSampleRead, uploadStarted, useSampleSubtitle, stageSrtFile, selectSrtFile, bump: () => { selectionVersion++ }, controller: () => sampleRead, continuation: () => continuation.value, canImport: () => canImportSample.value };'].join('\n'),
   { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
   const scope = effectScope()
   const actions = scope.run(() => new Function(...Object.keys(state), code)(...Object.values(state)))!
@@ -136,14 +139,80 @@ test('an explicit sample click hands off the pair once without creating an analy
   assert.equal(ui.state.sampleLoading.value, false)
 })
 
-for (const change of ['scope', 'video', 'own-upload', 'dirty', 'cancel'] as const) test(`a late sample fetch cannot replace ${change}`, async t => {
+test('a nonempty selected library with a clean prior job can still explicitly import the sample pair', async t => {
+  const ui = coordinator(t)
+  const ownVideo = { ...sample, id: '22222222-2222-4222-8222-222222222222', content_hash: 'a'.repeat(64) }
+  ui.state.videos.value = [ownVideo]; ui.state.selectedVideoId.value = ownVideo.id
+  ui.state.selectedJob.value = { id: 'prior-job', video_id: ownVideo.id, status: 'REVIEW_READY' }
+  assert.equal(ui.actions.canImport(), true)
+  await ui.actions.importWorkbenchSample()
+  assert.equal(ui.handoffs.length, 1)
+  assert.deepEqual(ui.handoffs[0]!.map(file => file.name), ['lesson.mp4', 'lesson.srt'])
+  assert.deepEqual(ui.writes, [])
+})
+
+test('the existing exact sample is selected and its subtitles staged without fetching or uploading it again', async t => {
+  const ui = coordinator(t, async () => { assert.fail('Existing sample must not be fetched again') })
+  const ownVideo = { ...sample, id: '22222222-2222-4222-8222-222222222222', content_hash: 'a'.repeat(64) }
+  ui.state.videos.value = [ownVideo, sample]; ui.state.selectedVideoId.value = ownVideo.id
+  ui.state.selectedJob.value = { id: 'prior-job', video_id: ownVideo.id, status: 'REVIEW_READY' }
+  ui.state.activeTab.value = 'clips'
+  await ui.actions.importWorkbenchSample()
+  assert.equal(ui.state.selectedVideoId.value, sample.id)
+  assert.equal(ui.state.selectedJob.value, null)
+  assert.equal(ui.state.activeTab.value, 'task')
+  assert.equal(ui.state.selectedSrt.value.sha256, workbenchSampleSubtitleIdentity.sha256)
+  assert.equal(ui.state.transcriptMode.value, 'srt')
+  assert.equal(ui.handoffs.length, 0); assert.deepEqual(ui.writes, [])
+})
+
+test('an existing sample analysis remains the ordinary continuation instead of being overwritten by a new job', async t => {
+  const ui = coordinator(t, async () => { assert.fail('An analyzed existing sample needs no media fetch') })
+  const job = { ...sampleAnalysis(), id: 'sample-job', generation: 1 }
+  ui.state.videos.value = [sample]; ui.state.jobs.value = [job]
+  await ui.actions.importWorkbenchSample()
+  assert.equal(ui.state.selectedVideoId.value, sample.id)
+  assert.equal(ui.actions.continuation().id, job.id)
+  assert.equal(ui.state.selectedSrt.value, null)
+  assert.equal(ui.state.transcriptMode.value, 'asr', 'Do not silently replace the existing analysis setup')
+  assert.equal(ui.handoffs.length, 0); assert.deepEqual(ui.writes, [])
+})
+
+for (const guard of ['dirty', 'editor-pending', 'pending', 'subtitle', 'receipt', 'reading', 'loading', 'offline', 'demo'] as const) {
+  test(`sample access from a nonempty library preserves ${guard}`, async t => {
+    const ui = coordinator(t, async () => { assert.fail('Protected workspace must not read sample media') })
+    ui.state.videos.value = [sample]
+    ui.state.selectedJob.value = { id: 'prior-job', video_id: 'other-source' }
+    if (guard === 'dirty') ui.state.editorsDirty.value = true
+    else if (guard === 'editor-pending') ui.state.editorsPending.value = true
+    else if (guard === 'pending') ui.state.pending.value = 'create'
+    else if (guard === 'subtitle') ui.state.selectedSrt.value = { sha256: 'a'.repeat(64) }
+    else if (guard === 'receipt') ui.state.srtReceipt.value = { key: 'original', input: 'exact frozen submission' }
+    else if (guard === 'reading') ui.state.srtReading.value = true
+    else if (guard === 'loading') ui.state.loading.value = true
+    else if (guard === 'offline') ui.state.online.value = false
+    else ui.state.fullWorkbench.value = false
+    const before = JSON.stringify({ video: ui.state.selectedVideoId.value, job: ui.state.selectedJob.value,
+      subtitle: ui.state.selectedSrt.value, receipt: ui.state.srtReceipt.value })
+    await ui.actions.importWorkbenchSample()
+    assert.equal(JSON.stringify({ video: ui.state.selectedVideoId.value, job: ui.state.selectedJob.value,
+      subtitle: ui.state.selectedSrt.value, receipt: ui.state.srtReceipt.value }), before)
+    assert.equal(ui.handoffs.length, 0); assert.deepEqual(ui.writes, [])
+  })
+}
+
+for (const change of ['scope', 'video', 'job', 'own-upload', 'dirty', 'subtitle', 'receipt', 'reading', 'cancel'] as const) test(`a late sample fetch cannot replace ${change}`, async t => {
   const pending = deferred<readonly File[]>(), ui = coordinator(t, async () => pending.promise)
   const action = ui.actions.importWorkbenchSample(), controller = ui.actions.controller()
   assert.ok(ui.state.sampleLoading.value)
   if (change === 'scope') ui.actions.bump()
   else if (change === 'video') ui.state.videos.value = [sample]
+  else if (change === 'job') ui.state.selectedJob.value = { id: 'another-job' }
   else if (change === 'own-upload') ui.actions.uploadStarted()
   else if (change === 'dirty') ui.state.editorsDirty.value = true
+  else if (change === 'subtitle') ui.state.selectedSrt.value = { sha256: 'a'.repeat(64) }
+  else if (change === 'receipt') ui.state.srtReceipt.value = { key: 'keep-this-receipt' }
+  else if (change === 'reading') ui.state.srtReading.value = true
   else ui.actions.cancelSampleRead()
   pending.resolve([new File([video], 'lesson.mp4'), workbenchSampleSubtitle(subtitle)])
   await action

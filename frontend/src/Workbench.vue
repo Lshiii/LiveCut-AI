@@ -152,8 +152,9 @@ const canStageImportedSubtitle = computed(() => online.value && !pending.value &
   && (!continuation.value || newRunSettings.value) && !editorsDirty.value && !editorsPending.value && !selectedSrt.value && !srtReceipt.value)
 const canUseSampleSubtitle = computed(() => fullWorkbench.value && canStageImportedSubtitle.value
   && !srtReading.value && !sampleLoading.value && isWorkbenchSampleVideo(selectedSourceVideo.value))
+const existingSample = computed(() => videos.value.find(isWorkbenchSampleVideo))
 const canImportSample = computed(() => fullWorkbench.value && online.value && !loading.value && !pending.value
-  && !videos.value.length && !selectedVideoId.value && !selectedJob.value && !editorsDirty.value && !editorsPending.value
+  && !editorsDirty.value && !editorsPending.value
   && !selectedSrt.value && !srtReceipt.value && !srtReading.value)
 const canResumeFromAsr = computed(() => analysisCanResume(selectedJob.value, editorsDirty.value, !!pending.value || editorsPending.value))
 const streamMode = ref<StreamMode>('idle')
@@ -550,13 +551,22 @@ function sourceImportBusy(value: boolean) {
 function cancelSampleRead() {
   sampleRead?.abort(); sampleRead = null; sampleLoading.value = false
 }
-watch([selectedVideoId, () => selectedJob.value?.id, fullWorkbench, online, () => videos.value.length,
-  pending, editorsDirty, editorsPending], () => { if (sampleRead) cancelSampleRead() }, { flush: 'sync' })
+watch([selectedVideoId, () => selectedJob.value?.id, fullWorkbench, online, () => existingSample.value?.id,
+  pending, editorsDirty, editorsPending, selectedSrt, srtReceipt, srtReading], () => {
+  if (sampleRead) cancelSampleRead()
+  sampleError.value = ''
+}, { flush: 'sync' })
 async function importWorkbenchSample() {
   if (sampleLoading.value || !canImportSample.value || !uploadPanel.value || !canStartUpload()) return
+  sampleError.value = ''
+  if (existingSample.value) {
+    pickAsset(existingSample.value)
+    if (!continuation.value) await useSampleSubtitle()
+    return
+  }
   closeTasks()
   const version = selectionVersion, controller = new AbortController()
-  sampleRead = controller; sampleLoading.value = true; sampleError.value = ''
+  sampleRead = controller; sampleLoading.value = true
   let timedOut = false
   const timeout = window.setTimeout(() => { timedOut = true; controller.abort() }, 15000)
   try {
@@ -927,6 +937,10 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelSampleRe
       <div class="library-scroll">
       <div class="sidebar-heading"><h2>素材库</h2><span class="bin-count">{{ videos.length }}</span></div>
       <div v-if="fullWorkbench" class="bin-actions"><button class="secondary" :disabled="!!pending" @click="chooseUpload">＋ 上传视频</button><button class="secondary" :disabled="!!pending" @click="chooseSourceImport">链接导入</button></div>
+      <button v-if="fullWorkbench && videos.length" type="button" class="text-button bin-sample-action"
+        :disabled="sampleLoading || !canImportSample" @click="importWorkbenchSample">
+        {{ sampleLoading ? '正在读取样片…' : existingSample ? '选用内置样片' : '导入样片与字幕' }}
+      </button>
       <div v-if="videos.length" class="asset-bin">
         <button v-for="video in libraryVideos" :key="video.id" class="asset-card" :class="{ chosen: currentVideo?.id === video.id }" :disabled="!!pending" :aria-label="'选用素材 ' + videoName(video.id)" @click="pickAsset(video)">
           <span class="asset-preview"><img v-if="covers.get(video.content_url)" :src="covers.get(video.content_url)" alt=""><svg v-else viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m10 9 5 3-5 3z"/></svg></span>
@@ -965,7 +979,12 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelSampleRe
       </div>
       <div v-if="fullWorkbench" id="workbench-material-actions" class="workspace-material-actions" role="group" aria-label="视频素材操作"><button class="header-upload secondary" aria-label="上传视频" title="上传视频" :disabled="!!pending" @click="chooseUpload"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 16V4m-4 4 4-4 4 4M5 15v4a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4"/></svg><span class="header-upload-label">上传视频</span><span class="header-upload-short">上传</span></button></div>
       </div>
-      <div class="workspace-messages"><div v-if="errorMessage || connectionError" class="message error" role="alert"><span>{{ errorMessage || connectionError }}</span><button aria-label="关闭错误提示" @click="dismissErrors">×</button></div><div v-if="notice" class="message notice" role="status"><span>{{ notice }}</span><button aria-label="关闭操作提示" @click="notice = ''">×</button></div></div>
+      <div class="workspace-messages">
+        <div v-if="errorMessage || connectionError" class="message error" role="alert"><span>{{ errorMessage || connectionError }}</span><button aria-label="关闭错误提示" @click="dismissErrors">×</button></div>
+        <div v-if="sampleError" class="message error" role="alert"><span>{{ sampleError }}</span><button aria-label="关闭样片错误提示" @click="sampleError = ''">×</button></div>
+        <div v-if="notice" class="message notice" role="status"><span>{{ notice }}</span><button aria-label="关闭操作提示" @click="notice = ''">×</button></div>
+        <p v-if="sampleLoading" class="message notice" role="status">正在读取并核对内置样片。也可改选自己的视频。</p>
+      </div>
       <div class="upload-host">
         <section v-if="demoMode" class="workbench-demo-guide" aria-labelledby="workbench-demo-title">
           <div><h2 id="workbench-demo-title">免密钥演示</h2><p>用内置合成视频和预置候选试剪，可导出真实 MP4。</p></div>
@@ -1111,8 +1130,6 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelSampleRe
               <h1>导入第一条视频</h1><p>把一个 MP4 和可选的 SRT 或 WebVTT 字幕一起拖到这里，也可粘贴视频链接。</p>
               <div><button class="primary" :disabled="!!pending" @click="chooseUpload">上传本地视频</button><button class="secondary" :disabled="!!pending" @click="chooseSourceImport">从链接导入</button><button id="workbench-import-sample" type="button" class="secondary" :disabled="sampleLoading || !canImportSample" aria-describedby="workbench-sample-help" @click="importWorkbenchSample">{{ sampleLoading ? '正在读取样片…' : '导入样片与字幕' }}</button></div>
               <p id="workbench-sample-help" class="help">内置 25 秒合成视频和配套字幕。导入后手动创建分析，仍需配置文本模型，无需语音转写。</p>
-              <p v-if="sampleLoading" class="help" role="status">正在读取并核对内置样片。也可改选自己的视频。</p>
-              <p v-if="sampleError" class="message error" role="alert">{{ sampleError }}</p>
             </div>
             <AnalysisReadiness class="first-analysis-readiness" :state="setupExecutorState" compact />
           </section>
