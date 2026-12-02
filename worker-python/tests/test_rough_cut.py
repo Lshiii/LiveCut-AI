@@ -9,6 +9,7 @@ from livecut.intent import (
     ROUGH_CUT_POLICY,
     ROUGH_CUT_VERSION,
     _compact_rough_cut_combinations,
+    _local_rough_response_schema,
     _rough_cut_max_duration,
     _rough_cut_time_windows,
     build_clip_plan,
@@ -70,7 +71,8 @@ def phase_payload(request):
 
 
 def test_rough_cut_context_policy_does_not_reinterpret_existing_checkpoint(tmp_path):
-    flags = ("stitch_chapter_context", "extend_chapter_context", "plan_duration_together", "offer_shared_duration_ranges")
+    flags = ("stitch_chapter_context", "extend_chapter_context", "plan_duration_together",
+             "offer_shared_duration_ranges", "select_duration_option")
     for version in range(len(flags) + 1):
         options = {name: i < version for i, name in enumerate(flags)}
         directory = tmp_path / str(version)
@@ -207,12 +209,13 @@ def test_joint_duration_accepts_a_longer_goal_that_shortens_the_full_cut(tmp_pat
     assert compact["outputs"][0]["status"] == "FOUND"
 
 
-@pytest.mark.parametrize("protocol", [10, 22, 23])
+@pytest.mark.parametrize("protocol", [10, 22, 23, 24])
 def test_two_hour_rough_cut_surveys_late_hits_and_verified_sections_with_two_calls(tmp_path, protocol):
     source = transcript()
     joint = protocol >= 22
     options = params(utterances=source, stitch_chapter_context=joint, extend_chapter_context=joint,
-                     plan_duration_together=joint, offer_shared_duration_ranges=protocol == 23)
+                     plan_duration_together=joint, offer_shared_duration_ranges=protocol >= 23,
+                     select_duration_option=protocol == 24)
     result, calls = run(tmp_path, [demand(), proposal()], again=True, **options)
     assert len(calls) == 2
     goal_request = phase_payload(calls[0])
@@ -220,13 +223,14 @@ def test_two_hour_rough_cut_surveys_late_hits_and_verified_sections_with_two_cal
     assert goal_request["overview"] == {"duration_ms": DURATION, "sections": topics()}
     assert goal_request["explicit_max_duration_ms"] == 60_000
     plan_request = phase_payload(calls[1])
-    assert ("只用于定位" in _request_messages(calls[1])) == (protocol == 23)
+    assert ("只用于定位" in _request_messages(calls[1])) == (protocol >= 23)
     assert plan_request["constraints"]["max_duration_ms"] == 60_000
     budget = plan_request["duration_budget"].copy()
     combinations = budget.pop("compact_combinations", None)
     if joint:
         assert combinations is not None and len(combinations) <= 3
         assert all(option["duration_ms"] <= 60_000 for option in combinations)
+        assert all(("combination_id" in option) == (protocol == 24) for option in combinations)
     else:
         assert combinations is None
     assert budget == {"maximum_ms": 60_000, "goals": [
@@ -270,6 +274,72 @@ def test_two_hour_rough_cut_surveys_late_hits_and_verified_sections_with_two_cal
     changed[1]["summary"] = "A different verified topic projection."
     with pytest.raises(SegmentationError, match="different inputs"):
         run(tmp_path, [], **{**options, "topic_hints": changed})
+
+
+@pytest.mark.parametrize(("reply", "error"), [
+    ("selected", None), ("stale", "ROUGH_CUT_OPTION_REFERENCE"),
+    ("out_of_range_citation", "EVIDENCE_REFERENCE"), ("cross_goal_exclusion", "MONTAGE_EXCLUSION_CONFLICT"),
+])
+def test_planner_expands_only_offered_combinations_and_keeps_ordinary_review_checks(tmp_path, reply, error, monkeypatch):
+    hints = [{"duration_ms": 50_000, "ranges": [
+        {"goal_id": "price", "start_utterance_id": "u684", "end_utterance_id": "u686"},
+        {"goal_id": "shipping", "start_utterance_id": "u360", "end_utterance_id": "u361"},
+    ]}]
+    monkeypatch.setattr("livecut.intent._compact_rough_cut_combinations", lambda *args, **kwargs: hints)
+    monkeypatch.setattr("livecut.intent.shared_anchor_combinations", lambda *args, **kwargs: [])
+    calls = []
+
+    def provider(request):
+        calls.append(json.loads(request.content))
+        if len(calls) == 1:
+            return httpx.Response(200, json=raw(demand()))
+        assert len(calls) == 2
+        assert "省略 parts" in _request_messages(calls[1])
+        option, = phase_payload(calls[1])["duration_budget"]["compact_combinations"]
+        option_id = option.pop("combination_id")
+        assert option == hints[0] and option_id.startswith("cut-")
+        rows = proposal()["outputs"]
+        for row in rows:
+            del row["parts"]
+        if reply == "stale":
+            option_id = "cut-old"
+        elif reply == "out_of_range_citation":
+            rows[0]["evidence_utterance_ids"] = ["u360"]
+        elif reply == "cross_goal_exclusion":
+            rows[0]["excluded"] = [{"utterance_id": "u360", "reason": "不保留其他目标。"}]
+        return httpx.Response(200, json=raw({"combination_id": option_id, "outputs": rows}))
+
+    with httpx.Client(transport=httpx.MockTransport(provider)) as client:
+        args = arguments(tmp_path, client=client, **params(
+            max_calls=2, stitch_chapter_context=True, extend_chapter_context=True,
+            plan_duration_together=True, offer_shared_duration_ranges=True, select_duration_option=True))
+        if error:
+            with pytest.raises(SegmentationError, match="max_calls reached"):
+                build_clip_plan(**args)
+            state = json.loads((tmp_path / "intent/state.json").read_text(encoding="utf-8"))
+            assert state["calls"][-1]["validation_rule"] == error
+            assert not (tmp_path / "clip-plan.json").is_file()
+        else:
+            result = build_clip_plan(**args)
+            assert build_clip_plan(**args) == result
+            selection, = result["outputs"]
+            assert selection["status"] == "FOUND" and not selection["enabled"]
+            assert [(part["start_utterance_id"], part["end_utterance_id"]) for part in selection["parts"]] == [
+                ("u360", "u361"), ("u684", "u686")]
+            assert selection["evidence_utterance_ids"] == ["u360", "u684", "u685", "u686"]
+            validate_clip_plan(result, args["utterances"])
+    assert len(calls) == 2
+
+
+def test_option_response_schema_keeps_manual_range_format_available():
+    goal = {"goal_id": "cache"}
+    legacy = _local_rough_response_schema([goal], capped=True)
+    schema = _local_rough_response_schema([goal], capped=True, option_ids=("cut-0123456789ab",))
+    assert "parts" in legacy["properties"]["outputs"]["items"]["required"]
+    assert "parts" not in schema["properties"]["outputs"]["items"]["required"]
+    assert schema["properties"]["shorter_outputs"] == legacy["properties"]["shorter_outputs"]
+    assert schema["properties"]["combination_id"] == {"enum": ["cut-0123456789ab", None]}
+    assert schema["required"] == ["outputs"]
 
 
 def test_local_rough_cut_keeps_long_source_checks_and_replays_legacy_prompt(tmp_path, monkeypatch):

@@ -241,6 +241,9 @@ class ClipRequestIntegrationTests {
         var sharedCapability=send("GET","/api/clip-capabilities/whole-video-rough-cut-shared",null,null,false);
         assertEquals(200,sharedCapability.statusCode());
         assertEquals(JSON.valueToTree(Map.of("whole_video_rough_cut_shared_supported",true,"worker_protocol",23)),JSON.readTree(sharedCapability.body()));
+        var optionsCapability=send("GET","/api/clip-capabilities/whole-video-rough-cut-options",null,null,false);
+        assertEquals(200,optionsCapability.statusCode());
+        assertEquals(JSON.valueToTree(Map.of("whole_video_rough_cut_options_supported",true,"worker_protocol",24)),JSON.readTree(optionsCapability.body()));
 
         String path="/api/jobs/"+f.job()+"/clip-requests", key="rough-"+UUID.randomUUID();
         var body=JSON.createObjectNode().put("instruction","提炼核心解释，不超过 2 秒")
@@ -263,11 +266,11 @@ class ClipRequestIntegrationTests {
         String older="rough-old-"+UUID.randomUUID(),worker="rough-new-"+UUID.randomUUID();
         String oldSession=UUID.randomUUID().toString(),session=UUID.randomUUID().toString();
         ownWorkers.addAll(List.of(older,worker));
-        capacity.register(new WorkerModels.Registration(older,oldSession,List.of("SEGMENT"),1,f.job(),List.of(1,7)));
+        capacity.register(new WorkerModels.Registration(older,oldSession,List.of("SEGMENT"),1,f.job(),List.of(1,23)));
         assertEquals("WORKER_PROTOCOL_MISMATCH",failure(()->jobs.claim(new ClaimRequest(resumed.stage().id(),older,UUID.randomUUID().toString(),f.job(),oldSession))));
-        capacity.register(new WorkerModels.Registration(worker,session,List.of("SEGMENT"),1,f.job(),List.of(1,23)));
+        capacity.register(new WorkerModels.Registration(worker,session,List.of("SEGMENT"),1,f.job(),List.of(1,24)));
         var lease=jobs.claim(new ClaimRequest(resumed.stage().id(),worker,UUID.randomUUID().toString(),f.job(),session));
-        assertEquals(23,lease.requiredWorkerProtocol());
+        assertEquals(24,lease.requiredWorkerProtocol());
         var frozen=JSON.valueToTree(lease.config()).path("clip_request");
         assertEquals("whole_video_rough_cut_v1",frozen.path("output_policy").asText());
         assertEquals(JSON.valueToTree(List.of(Map.of("segment_id","topic-1","title","缓存","summary","合成缓存示例",
@@ -288,16 +291,16 @@ class ClipRequestIntegrationTests {
         assertEquals(1,exports.createClipRequest(selected.id(),exportInput(selected)).clips().size());
     }
 
-    @Test void uncappedTranscriptRoughCutAlsoFreezesTheNewSharedProtocol() throws Exception {
+    @Test void uncappedTranscriptRoughCutAlsoFreezesTheNewOptionsProtocol() throws Exception {
         var f=fixture();String key="uncapped-rough-"+UUID.randomUUID();
         var input=new ClipRequestModels.CreateRequest("保留完整的核心解释",2,null,null,ClipOutputPolicy.WHOLE_VIDEO);
         var request=clips.create(f.job(),input,key);
-        assertEquals(23,jdbc.queryForObject("SELECT required_worker_protocol FROM job_stage WHERE id=?",Integer.class,request.stage().id()));
+        assertEquals(24,jdbc.queryForObject("SELECT required_worker_protocol FROM job_stage WHERE id=?",Integer.class,request.stage().id()));
         assertEquals(request.id(),clips.create(f.job(),input,key).id());
         assertEquals(0,request.budget().textCallsReserved());
     }
 
-    @ParameterizedTest @CsvSource({"10","20","21","22","23"})
+    @ParameterizedTest @CsvSource({"10","20","21","22","23","24"})
     void transcriptRoughCutReplaysAndResumesItsFrozenProtocolWithoutResettingUnknownCalls(int protocol)throws Exception{
         var f=fixture();String key="context-"+UUID.randomUUID();
         var input=new ClipRequestModels.CreateRequest("保留完整解释，不超过 2 秒",2,null,null,ClipOutputPolicy.WHOLE_VIDEO);
@@ -313,9 +316,11 @@ class ClipRequestIntegrationTests {
         assertNotEquals(contextHash,bridgeHash);
         assertNotEquals(bridgeHash,durationHash);
         assertNotEquals(durationHash,sharedHash);
-        assertEquals(sharedHash,jdbc.queryForObject("SELECT input_hash FROM job_stage WHERE id=?",String.class,request.stage().id()));
-        String frozenHash=protocol==10?legacyHash:protocol==20?contextHash:protocol==21?bridgeHash:protocol==22?durationHash:sharedHash;
-        if(protocol!=23)jdbc.update("UPDATE job_stage SET required_worker_protocol=?,input_hash=? WHERE id=?",protocol,frozenHash,request.stage().id());
+        String optionsHash=sha((legacyInput+"\nrough-cut-context=24").getBytes(StandardCharsets.UTF_8));
+        assertNotEquals(sharedHash,optionsHash);
+        assertEquals(optionsHash,jdbc.queryForObject("SELECT input_hash FROM job_stage WHERE id=?",String.class,request.stage().id()));
+        String frozenHash=protocol==10?legacyHash:protocol==20?contextHash:protocol==21?bridgeHash:protocol==22?durationHash:protocol==23?sharedHash:optionsHash;
+        if(protocol!=24)jdbc.update("UPDATE job_stage SET required_worker_protocol=?,input_hash=? WHERE id=?",protocol,frozenHash,request.stage().id());
         assertEquals(request.id(),clips.create(f.job(),input,key).id());
         assertEquals(protocol,jdbc.queryForObject("SELECT required_worker_protocol FROM job_stage WHERE id=?",Integer.class,request.stage().id()));
         assertEquals(frozenHash,jdbc.queryForObject("SELECT input_hash FROM job_stage WHERE id=?",String.class,request.stage().id()));
@@ -324,13 +329,13 @@ class ClipRequestIntegrationTests {
         String worker="context-"+UUID.randomUUID(),session=UUID.randomUUID().toString(),older="context-other-"+UUID.randomUUID(),otherSession=UUID.randomUUID().toString();
         ownWorkers.addAll(List.of(worker,older));
         capacity.register(new WorkerModels.Registration(worker,session,List.of("SEGMENT"),1,f.job(),List.of(protocol)));
-        capacity.register(new WorkerModels.Registration(older,otherSession,List.of("SEGMENT"),1,f.job(),List.of(10,20,21,22,23).stream().filter(value->value!=protocol).toList()));
+        capacity.register(new WorkerModels.Registration(older,otherSession,List.of("SEGMENT"),1,f.job(),List.of(10,20,21,22,23,24).stream().filter(value->value!=protocol).toList()));
         assertTrue(jobs.ready("SEGMENT",10,f.job(),older,otherSession).isEmpty());
         assertEquals(request.stage().id(),jobs.ready("SEGMENT",10,f.job(),worker,session).getFirst().id());
         assertEquals("WORKER_PROTOCOL_MISMATCH",failure(()->jobs.claim(new ClaimRequest(request.stage().id(),older,UUID.randomUUID().toString(),f.job(),otherSession))));
         String claimKey=UUID.randomUUID().toString();var claimInput=new ClaimRequest(request.stage().id(),worker,claimKey,f.job(),session);
         if(protocol!=10){
-            jdbc.update("UPDATE job_stage SET input_hash=? WHERE id=?",protocol==20?legacyHash:contextHash,request.stage().id());
+            jdbc.update("UPDATE job_stage SET input_hash=? WHERE id=?",protocol==24?sharedHash:protocol==20?legacyHash:contextHash,request.stage().id());
             assertEquals("CLIP_STAGE_UNAVAILABLE",failure(()->jobs.claim(claimInput)));
             assertEquals(0,jdbc.queryForObject("SELECT attempt FROM job_stage WHERE id=?",Integer.class,request.stage().id()));
             jdbc.update("UPDATE job_stage SET input_hash=? WHERE id=?",frozenHash,request.stage().id());
