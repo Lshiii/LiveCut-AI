@@ -67,6 +67,16 @@ def phase_payload(request):
     return json.loads(request["input"]["messages"][1]["content"])
 
 
+def test_rough_cut_context_policy_does_not_reinterpret_existing_checkpoint(tmp_path):
+    for stitch in (False, True):
+        directory = tmp_path / str(stitch)
+        result, calls = run(directory, [demand(), proposal()], again=True,
+                            **params(stitch_chapter_context=stitch, max_calls=2))
+        assert len(calls) == 2 and result["outputs"][0]["status"] == "FOUND"
+        with pytest.raises(SegmentationError, match="different inputs"):
+            run(directory, [], **params(stitch_chapter_context=not stitch, max_calls=2))
+
+
 def test_two_hour_rough_cut_surveys_late_hits_and_verified_sections_with_two_calls(tmp_path):
     source = transcript()
     result, calls = run(tmp_path, [demand(), proposal()], again=True, **params(utterances=source))

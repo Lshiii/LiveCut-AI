@@ -1,10 +1,12 @@
 """Synthetic retrieval/index integrity cases, not relevance benchmark claims."""
 import json
 import math
+from copy import deepcopy
 
 import pytest
-from livecut.intent_retrieval import build_index, retrieve
-from livecut.segmentation import SegmentationError
+from livecut.intent import _InvalidOutput, _rows
+from livecut.intent_retrieval import _chapter_gaps, build_index, retrieve
+from livecut.segmentation import SegmentationError, _json
 
 
 def source():
@@ -112,3 +114,114 @@ def test_long_source_sentence_tail_is_encoded_without_splitting_its_asr_id(tmp_p
     assert len(calls) == 3 and max(map(len, calls)) <= 400
     assert "".join(calls) == item["text"] and calls[-1].endswith("结尾关键解释")
     assert data["chunks"][0]["utterance_ids"] == [item["utterance_id"]]
+
+
+def chapter_source():
+    rows = [{"utterance_id": f"u{i}", "start_ms": i * 1000, "end_ms": i * 1000 + 800,
+             "text": "plain context", "source_chunk_id": "audio"} for i in range(41)]
+    for pos, repeats in ((16, 3), (24, 2), (40, 1)):
+        rows[pos]["text"] = " ".join(["signal"] * repeats)
+    rows[40].update(start_ms=6_000_000, end_ms=6_000_800)
+    return rows
+
+
+def chapter(rows, first, last, sid="chapter"):
+    return {"segment_id": sid, "start_ms": rows[first]["start_ms"], "end_ms": rows[last]["end_ms"],
+            "start_utterance_id": rows[first]["utterance_id"], "end_utterance_id": rows[last]["utterance_id"]}
+
+
+def test_chapter_stitch_makes_an_interior_range_visible_without_losing_a_distant_hit(tmp_path):
+    rows = chapter_source()
+    original = deepcopy(rows)
+    idx = build_index(rows, source_hash="a" * 64, transcript_hash="b" * 64, cache_dir=tmp_path, max_items=1)
+    needed = {16, *range(17, 24), 24, 40}
+    limit = len(_json([rows[i] for i in sorted(needed)]))
+    options = {"top_k": 3, "context_before": 0, "context_after": 0, "max_visible_chars": limit,
+               "rough_cut_duration_ms": 7_200_000, "section_hints": (chapter(rows, 0, 35),)}
+    legacy = retrieve(idx, ["signal"], rows, **options)
+    assert _json(legacy) == _json(retrieve(idx, ["signal"], rows, **options, stitch_chapter_context=False))
+    stitched = retrieve(idx, ["signal"], rows, **options, stitch_chapter_context=True)
+    assert stitched["utterances"] == [rows[i] for i in sorted(needed)]
+    assert len(_json(stitched["utterances"])) == limit
+    assert rows == original
+    # This response has valid visible endpoints, but the legacy evidence has missing interior cues.
+    reply = [{"goal_id": "g", "title": "Selected explanation", "status": "FOUND", "reason": "Both statements",
+              "parts": [{"start_utterance_id": "u16", "end_utterance_id": "u24"}],
+              "excluded": [], "evidence_utterance_ids": ["u16", "u24"]}]
+    for evidence, accepted in ((legacy, False), (stitched, True)):
+        visible = {"g": {u["utterance_id"] for u in evidence["utterances"]}}
+        if accepted:
+            assert _rows(reply, [{"goal_id": "g"}], rows, timed=False, visible=visible)
+        else:
+            with pytest.raises(_InvalidOutput, match="UNSEEN_SOURCE"):
+                _rows(reply, [{"goal_id": "g"}], rows, timed=False, visible=visible)
+
+
+@pytest.mark.parametrize("bounds", [[(0, 35)], [(0, 19), (20, 35)]])
+def test_chapter_stitch_joins_same_or_touching_selected_chapters(tmp_path, bounds):
+    rows = chapter_source()
+    idx = build_index(rows, source_hash="a" * 64, transcript_hash="b" * 64, cache_dir=tmp_path, max_items=1)
+    needed = [rows[i] for i in [*range(16, 25), 40]]
+    result = retrieve(idx, ["signal"], rows, top_k=3, context_before=0, context_after=0,
+                      max_visible_chars=len(_json(needed)), rough_cut_duration_ms=7_200_000,
+                      section_hints=tuple(chapter(rows, a, b, f"c{n}") for n, (a, b) in enumerate(bounds)),
+                      stitch_chapter_context=True)
+    assert {r["utterance_id"] for r in needed}.issubset(r["utterance_id"] for r in result["utterances"])
+
+
+def test_chapter_stitch_never_borrows_budget_or_chapters(tmp_path):
+    rows = chapter_source()
+    idx = build_index(rows, source_hash="a" * 64, transcript_hash="b" * 64, cache_dir=tmp_path, max_items=1)
+    required = [rows[i] for i in [*range(16, 25), 40]]
+    limit = len(_json(required)) - 1
+    options = {"top_k": 3, "context_before": 0, "context_after": 0, "max_visible_chars": limit,
+               "rough_cut_duration_ms": 7_200_000, "stitch_chapter_context": True}
+    result = retrieve(idx, ["signal"], rows, **options, section_hints=(chapter(rows, 0, 35),))
+    visible = {r["utterance_id"] for r in result["utterances"]}
+    assert len(_json(result["utterances"])) <= limit
+    assert {"u16", "u24", "u40"} <= visible and not {r["utterance_id"] for r in required} <= visible
+    no_chapter = retrieve(idx, ["signal"], rows, **options)
+    assert {r["utterance_id"] for r in no_chapter["utterances"]} == {"u16", "u24", "u40"}
+    separated = retrieve(idx, ["signal"], rows, **options,
+                         section_hints=(chapter(rows, 0, 18, "a"), chapter(rows, 21, 35, "b")))
+    assert {"u19", "u20"}.isdisjoint(r["utterance_id"] for r in separated["utterances"])
+
+
+def test_chapter_gap_is_not_partially_added_when_the_whole_join_misses_the_cap_by_one(tmp_path):
+    rows = chapter_source()
+    rows[16]["text"] = rows[24]["text"] = "plain context"
+    for pos, repeats in ((0, 4), (20, 3), (28, 2)):
+        rows[pos]["text"] = " ".join(["signal"] * repeats)
+    idx = build_index(rows, source_hash="a" * 64, transcript_hash="b" * 64, cache_dir=tmp_path, max_items=1)
+    required = [rows[i] for i in [0, *range(20, 29), 40]]
+    limit = len(_json(required)) - 1
+    result = retrieve(idx, ["signal"], rows, top_k=4, context_before=0, context_after=0,
+                      max_visible_chars=limit, rough_cut_duration_ms=7_200_000,
+                      section_hints=(chapter(rows, 0, 35),), stitch_chapter_context=True)
+    visible = {r["utterance_id"] for r in result["utterances"]}
+    assert {"u0", "u20", "u28", "u40"} <= visible
+    # Guided context surrounds u0, so the only way to add these seven rows would be the atomic join.
+    assert {f"u{i}" for i in range(21, 28)}.isdisjoint(visible)
+    assert len(_json(result["utterances"])) <= limit
+
+
+@pytest.mark.parametrize("left,right,bounds,span,allowed", [
+    (1, 10, [(0, 12)], 20_000, True),  # Eight missing cues, at the inclusive time boundary.
+    (1, 11, [(0, 12)], 20_000, False),
+    (1, 10, [(0, 12)], 20_001, False),
+    (1, 4, [(0, 2)], 5000, False),
+    (1, 4, [(0, 2), (4, 12)], 5000, False),  # An unselected source cue lies between the chapters.
+    (1, 4, [(0, 1), (2, 2), (3, 12)], 5000, False),  # Do not bridge three selected chapters.
+])
+def test_chapter_gap_bounds_are_applied_before_adding_any_source_rows(left, right, bounds, span, allowed):
+    rows = chapter_source()
+    rows[right]["start_ms"] = rows[left]["end_ms"] + span
+    assert bool(_chapter_gaps(rows, {left, right}, bounds)) is allowed
+
+
+@pytest.mark.parametrize("flag", [None, 0, 1, "true"])
+def test_chapter_stitch_requires_a_boolean_and_the_whole_video_route(tmp_path, flag):
+    with pytest.raises(SegmentationError, match="Invalid retrieval bounds"):
+        retrieve(index(tmp_path), ["缓存"], source(), stitch_chapter_context=flag)
+    with pytest.raises(SegmentationError, match="Invalid whole-video retrieval bounds"):
+        retrieve(index(tmp_path), ["缓存"], source(), stitch_chapter_context=True)

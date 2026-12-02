@@ -145,17 +145,18 @@ def retrieve(index: dict, queries: list[str], items: list[dict], *, dense_embedd
              top_k: int = 4, context_before: int = 1, context_after: int = 2,
              max_visible_chars: int = 16000, montage_description: str | None = None,
              rough_cut_duration_ms: int | None = None, section_hints: tuple[dict, ...] = (),
-             chapter_follow_up: bool = False) -> dict:
+             chapter_follow_up: bool = False, stitch_chapter_context: bool = False) -> dict:
     """Rank each goal independently, then expose bounded whole-sentence context."""
     if (not isinstance(queries, list) or not 1 <= len(queries) <= 3
             or any(not isinstance(q, str) or not 1 <= len(q) <= 300 for q in queries)
             or type(top_k) is not int or not 1 <= top_k <= 12
             or type(context_before) is not int or not 0 <= context_before <= 5
             or type(context_after) is not int or not 0 <= context_after <= 5
-            or type(max_visible_chars) is not int or max_visible_chars < 100):
+            or type(max_visible_chars) is not int or max_visible_chars < 100
+            or type(stitch_chapter_context) is not bool):
         raise SegmentationError("INVALID_INPUT", "Invalid retrieval bounds")
     if (rough_cut_duration_ms is not None and (type(rough_cut_duration_ms) is not int or rough_cut_duration_ms <= 0)
-            or (section_hints or chapter_follow_up) and rough_cut_duration_ms is None):
+            or (section_hints or chapter_follow_up or stitch_chapter_context) and rough_cut_duration_ms is None):
         raise SegmentationError("INVALID_INPUT", "Invalid whole-video retrieval bounds")
     chunks = index["chunks"]
     if not chunks:
@@ -192,7 +193,8 @@ def retrieve(index: dict, queries: list[str], items: list[dict], *, dense_embedd
     ranking = sorted(fused, key=lambda i: (-fused[i], i))
     if rough_cut_duration_ms is not None:
         return _rough_cut_evidence(chunks, items, queries, ranking, fused, rough_cut_duration_ms, section_hints,
-                                   top_k, context_before, context_after, max_visible_chars, chapter_follow_up)
+                                   top_k, context_before, context_after, max_visible_chars, chapter_follow_up,
+                                   stitch_chapter_context)
     if montage_description:
         # Keep a slot for the passage that introduces a term. An exact term can
         # be far more frequent in later benchmarks than in its ASR introduction.
@@ -233,8 +235,24 @@ def retrieve(index: dict, queries: list[str], items: list[dict], *, dense_embedd
             "utterances": [items[i] for i in sorted(visible)], "context_truncated": truncated}
 
 
+def _chapter_gaps(items, visible, chapter_bounds):
+    """Eligible short joins between visible portions of explicitly selected source chapters."""
+    gaps = []
+    positions = sorted(visible)
+    for left, right in zip(positions, positions[1:]):
+        if not 1 <= right - left - 1 <= 8 or items[right]["start_ms"] - items[left]["end_ms"] > 20_000:
+            continue
+        a = next((n for n, (first, last) in enumerate(chapter_bounds) if first <= left <= last), None)
+        b = next((n for n, (first, last) in enumerate(chapter_bounds) if first <= right <= last), None)
+        if a is None or b is None or not (a == b or b == a + 1 and chapter_bounds[a][1] + 1 == chapter_bounds[b][0]):
+            continue
+        gaps.append((right - left - 1, left, right))
+    return sorted(gaps)
+
+
 def _rough_cut_evidence(chunks, items, queries, ranking, fused, duration_ms, sections,
-                        top_k, context_before, context_after, char_limit, chapter_follow_up):
+                        top_k, context_before, context_after, char_limit, chapter_follow_up,
+                        stitch_chapter_context):
     """Survey scored hits across the whole source before filling nearby context."""
     band_count = min(12, (duration_ms + 299_999) // 300_000)
 
@@ -296,13 +314,36 @@ def _rough_cut_evidence(chunks, items, queries, ranking, fused, duration_ms, sec
         nonlocal used
         if pos in visible:
             return
-        cost = len(_json(items[pos])) + int(bool(visible))
+        cost = len(_json(items[pos])) + (2 if stitch_chapter_context else 1) * int(bool(visible))
         if used + cost <= char_limit:
             visible.add(pos)
             used += cost
 
     for anchor, _, _ in (*guided, *windows):
         take(anchor)
+
+    def take_whole(positions):
+        nonlocal used
+        missing = set(positions) - visible
+        cost = sum(len(_json(items[pos])) + 2 for pos in missing) - (2 if missing and not visible else 0)
+        if used + cost <= char_limit:
+            visible.update(missing)
+            used += cost
+
+    chapter_bounds = (sorted((order[s["start_utterance_id"]], order[s["end_utterance_id"]]) for s in sections)
+                      if stitch_chapter_context else [])
+
+    def stitch():
+        for _, left, right in _chapter_gaps(items, visible, chapter_bounds):
+            take_whole(range(left + 1, right))
+
+    if stitch_chapter_context:
+        # Keep globally spread anchors first. Spend chapter context on whole hit chunks and short joins
+        # before unrelated padding can exhaust the fixed evidence budget.
+        for _, first, last in chosen:
+            for chapter_first, chapter_last in chapter_bounds:
+                take_whole(range(max(first, chapter_first), min(last, chapter_last) + 1))
+        stitch()
     # Preserve one hit per region when possible, then complete passages without leaping over unaffordable sentences.
     for group in (guided, windows):
         farthest = max((max(anchor - first, last - anchor) for anchor, first, last in group), default=0)
@@ -313,6 +354,8 @@ def _rough_cut_evidence(chunks, items, queries, ranking, fused, duration_ms, sec
                     take(before)
                 if after <= last and after - 1 in visible:
                     take(after)
+        if stitch_chapter_context:
+            stitch()
 
     selected = [items[pos] for pos in sorted(visible)]
     visible_bands = {band(row) for row in selected}

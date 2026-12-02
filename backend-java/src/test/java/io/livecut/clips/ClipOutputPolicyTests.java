@@ -4,6 +4,15 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ClipOutputPolicyTests {
+    @Test void newTranscriptRoughCutsUseContextProtocolWithoutTreatingOtherProtocolsAsLegacy() {
+        assertEquals(20, ClipOutputPolicy.requiredProtocol(ClipOutputPolicy.WHOLE_VIDEO, null));
+        assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(10));
+        assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(20));
+        for (int protocol : new int[]{1,7,9,11,19,21})
+            assertFalse(ClipOutputPolicy.transcriptRoughCutProtocol(protocol));
+        assertEquals(7, ClipOutputPolicy.requiredProtocol(ClipOutputPolicy.SINGLE_MONTAGE, null));
+    }
+
     @Test void onlyExplicitInstructionsToCombineUseOneOutput() {
         for (String instruction : new String[]{
                 "把开头的qwen系列模型开源宣传和qwen3 embedding和reranker模型介绍剪辑到一起",

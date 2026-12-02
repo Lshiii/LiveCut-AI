@@ -24,6 +24,10 @@ public class ClipRequestController {
     public java.util.Map<String,Object> wholeVideoRoughCutCapability(){
         return java.util.Map.of("whole_video_rough_cut_supported",true,"worker_protocol",ClipOutputPolicy.ROUGH_CUT_PROTOCOL);
     }
+    @GetMapping("/api/clip-capabilities/whole-video-rough-cut-context")
+    public java.util.Map<String,Object> wholeVideoRoughCutContextCapability(){
+        return java.util.Map.of("whole_video_rough_cut_context_supported",true,"worker_protocol",ClipOutputPolicy.ROUGH_CUT_CONTEXT_PROTOCOL);
+    }
     @GetMapping("/api/clip-capabilities/independent-review")
     public java.util.Map<String,Object> independentReviewCapability(){
         return java.util.Map.of("independent_review_supported",requests.independentReviewConfigured(),"worker_protocol",ClipIndependentReview.PROTOCOL);

@@ -193,10 +193,11 @@ public class ClipRequestService {
         String policySuffix = outputPolicy == null ? "" : "\n" + outputPolicy;
         String reviewSuffix = reviewer == null ? "" : "\n" + ClipIndependentReview.MODE + "\n" + reviewer;
         int protocol = reviewer == null ? ClipOutputPolicy.requiredProtocol(outputPolicy,answer) : ClipIndependentReview.PROTOCOL;
-        if(visualModel!=null&&resumedFrom!=null)protocol=visualStageProtocol(resumedFrom);
+        if(ClipOutputPolicy.WHOLE_VIDEO.equals(outputPolicy)&&resumedFrom!=null)protocol=transcriptRoughCutStageProtocol(resumedFrom);
+        else if(visualModel!=null&&resumedFrom!=null)protocol=visualStageProtocol(resumedFrom);
         else if(screen!=null)protocol=ClipVisualReview.SCREEN_PROTOCOL;
         String inputHash=stageInputHash(fingerprint,source.hash(),source.transcriptHash(),source.model(),fallbackModels,
-            answerJson==null?"":"\n"+answerJson,policySuffix,topicSuffix(source.topicHints()),reviewSuffix,visualSuffix(visualModel,protocol,screen));
+            answerJson==null?"":"\n"+answerJson,policySuffix,topicSuffix(source.topicHints()),reviewSuffix,visualSuffix(visualModel,protocol,screen),transcriptContextSuffix(outputPolicy,protocol));
         jdbc.update("INSERT INTO job_stage (id,job_id,owner_type,owner_id,stage_type,shard_key,status,input_hash,required_worker_protocol) VALUES (?,?,'CLIP_REQUEST',?,?,?,'READY',?,?)",
             stage,parent,id,ClipOutputPolicy.stageType(outputPolicy,answer),"clip-"+id,inputHash,protocol);
         wakeups.ready(stage);
@@ -208,6 +209,27 @@ public class ClipRequestService {
     }
 
     private static String topicSuffix(JsonNode topics){return topics==null?"":"\n"+sha(canonicalJson(topics));}
+
+    private static String transcriptContextSuffix(String policy,int protocol){
+        return ClipOutputPolicy.WHOLE_VIDEO.equals(policy)&&protocol==ClipOutputPolicy.ROUGH_CUT_CONTEXT_PROTOCOL?"\nrough-cut-context=20":"";
+    }
+
+    private int transcriptRoughCutStageProtocol(String requestId){
+        var protocols=jdbc.queryForList("SELECT required_worker_protocol FROM job_stage WHERE owner_type='CLIP_REQUEST' AND owner_id=? AND stage_type='SEGMENT'",
+                Integer.class,requestId);
+        if(protocols.size()!=1||!ClipOutputPolicy.transcriptRoughCutProtocol(protocols.getFirst()))
+            throw conflict("CLIP_STAGE_UNAVAILABLE","Original transcript rough-cut stage does not match its frozen protocol");
+        return protocols.getFirst();
+    }
+
+    /** The new retrieval context has a distinct identity; protocol 10 hashes remain byte-for-byte unchanged. */
+    private static void verifyTranscriptContext(Map<String,Object> owner,StageRow stage,JsonNode frozen){
+        if(stage.requiredWorkerProtocol()!=ClipOutputPolicy.ROUGH_CUT_CONTEXT_PROTOCOL)return;
+        String expected=stageInputHash((String)owner.get("request_hash"),(String)owner.get("source_hash"),
+            (String)owner.get("transcript_hash"),(String)owner.get("text_model_id"),TextExecutionPolicy.storedFallbacks(owner.get("text_fallback_models_json")),
+            "\n"+ClipOutputPolicy.WHOLE_VIDEO,topicSuffix(frozen.path("topic_hints")),transcriptContextSuffix(ClipOutputPolicy.WHOLE_VIDEO,stage.requiredWorkerProtocol()));
+        if(!expected.equals(stage.inputHash()))throw conflict("CLIP_STAGE_UNAVAILABLE","Frozen transcript rough-cut context does not match its stage input");
+    }
 
     private static String visualSuffix(String model,int protocol,JsonNode screen){
         return model==null?"":"\n"+model+(protocol==ClipVisualReview.LEGACY_PROTOCOL?"":"\nvisual-guidance="+protocol)
@@ -286,7 +308,10 @@ public class ClipRequestService {
         String visualModel = (String)owner.get("visual_model_id");
         int protocol = reviewer == null ? ClipOutputPolicy.requiredProtocol(outputPolicy,answer) : ClipIndependentReview.PROTOCOL;
         boolean matchesProtocol=ClipVisualReview.POLICY.equals(outputPolicy)
-                ? ClipVisualReview.supportsProtocol(stage.requiredWorkerProtocol()) : stage.requiredWorkerProtocol()==protocol;
+                ? ClipVisualReview.supportsProtocol(stage.requiredWorkerProtocol())
+                : ClipOutputPolicy.WHOLE_VIDEO.equals(outputPolicy)
+                    ? reviewer==null&&answer==null&&ClipOutputPolicy.transcriptRoughCutProtocol(stage.requiredWorkerProtocol())
+                    : stage.requiredWorkerProtocol()==protocol;
         if(!expected.equals(stage.stageType())||!matchesProtocol||reviewer!=null&&answer!=null
                 ||ClipVisualReview.POLICY.equals(outputPolicy)!=(visualModel!=null)
                 ||visualModel!=null&&(!ClipIndependentReview.validModel(visualModel)||answer!=null||reviewer!=null))
@@ -298,6 +323,7 @@ public class ClipRequestService {
             if(!hints.isArray()||hints.size()>RoughCutTopics.MAX_TOPICS)
                 throw conflict("CLIP_STAGE_UNAVAILABLE","Frozen rough-cut topic hints are invalid");
             clip.put("topic_hints",hints);
+            verifyTranscriptContext(owner,stage,frozenSource);
             if(stage.requiredWorkerProtocol()==ClipVisualReview.SCREEN_PROTOCOL)
                 clip.put(ClipScreenSource.FIELD,frozenScreenContext(owner,stage,frozenSource));
             else if(frozenSource.has(ClipScreenSource.FIELD))throw ClipScreenSource.invalid();
@@ -313,6 +339,8 @@ public class ClipRequestService {
     }
     public ArtifactVerifier.VerifiedManifest verifyResult(StageRow stage,Map<String,Object> job,String key,String hash){
         var owner=lockOwner(stage.ownerId(),stage.jobId());var identity=identity(stage,job,String.valueOf(owner.get("source_hash")));
+        if(stage.requiredWorkerProtocol()==ClipOutputPolicy.ROUGH_CUT_CONTEXT_PROTOCOL)
+            verifyTranscriptContext(owner,stage,JSON.readTree(String.valueOf(owner.get("source_json"))));
         if(stage.requiredWorkerProtocol()==ClipVisualReview.SCREEN_PROTOCOL)
             ClipScreenSource.verify(jdbc,artifacts,owner,frozenScreenContext(owner,stage,JSON.readTree(String.valueOf(owner.get("source_json")))));
         var manifest=artifacts.verifyClipPlanManifest(key,hash,identity);var plan=manifest.artifacts().stream().filter(a->a.kind().equals("clip_plan")).findFirst().orElseThrow();

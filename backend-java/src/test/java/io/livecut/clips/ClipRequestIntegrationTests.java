@@ -229,6 +229,9 @@ class ClipRequestIntegrationTests {
         var capability=send("GET","/api/clip-capabilities/whole-video-rough-cut",null,null,false);
         assertEquals(200,capability.statusCode());
         assertEquals(JSON.valueToTree(Map.of("whole_video_rough_cut_supported",true,"worker_protocol",10)),JSON.readTree(capability.body()));
+        var contextCapability=send("GET","/api/clip-capabilities/whole-video-rough-cut-context",null,null,false);
+        assertEquals(200,contextCapability.statusCode());
+        assertEquals(JSON.valueToTree(Map.of("whole_video_rough_cut_context_supported",true,"worker_protocol",20)),JSON.readTree(contextCapability.body()));
 
         String path="/api/jobs/"+f.job()+"/clip-requests", key="rough-"+UUID.randomUUID();
         var body=JSON.createObjectNode().put("instruction","提炼核心解释，不超过 2 秒")
@@ -253,9 +256,9 @@ class ClipRequestIntegrationTests {
         ownWorkers.addAll(List.of(older,worker));
         capacity.register(new WorkerModels.Registration(older,oldSession,List.of("SEGMENT"),1,f.job(),List.of(1,7)));
         assertEquals("WORKER_PROTOCOL_MISMATCH",failure(()->jobs.claim(new ClaimRequest(resumed.stage().id(),older,UUID.randomUUID().toString(),f.job(),oldSession))));
-        capacity.register(new WorkerModels.Registration(worker,session,List.of("SEGMENT"),1,f.job(),List.of(1,10)));
+        capacity.register(new WorkerModels.Registration(worker,session,List.of("SEGMENT"),1,f.job(),List.of(1,20)));
         var lease=jobs.claim(new ClaimRequest(resumed.stage().id(),worker,UUID.randomUUID().toString(),f.job(),session));
-        assertEquals(10,lease.requiredWorkerProtocol());
+        assertEquals(20,lease.requiredWorkerProtocol());
         var frozen=JSON.valueToTree(lease.config()).path("clip_request");
         assertEquals("whole_video_rough_cut_v1",frozen.path("output_policy").asText());
         assertEquals(JSON.valueToTree(List.of(Map.of("segment_id","topic-1","title","缓存","summary","合成缓存示例",
@@ -274,6 +277,77 @@ class ClipRequestIntegrationTests {
         var selected=select(clips.get(resumed.id()));
         clips.confirm(selected.id(),confirmation(selected));
         assertEquals(1,exports.createClipRequest(selected.id(),exportInput(selected)).clips().size());
+    }
+
+    @ParameterizedTest @CsvSource({"10","20"})
+    void transcriptRoughCutReplaysAndResumesItsFrozenProtocolWithoutResettingUnknownCalls(int protocol)throws Exception{
+        var f=fixture();String key="context-"+UUID.randomUUID();
+        var input=new ClipRequestModels.CreateRequest("保留完整解释，不超过 2 秒",2,null,null,ClipOutputPolicy.WHOLE_VIDEO);
+        var request=clips.create(f.job(),input,key);
+        var owner=jdbc.queryForMap("SELECT * FROM clip_request WHERE id=?",request.id());
+        JsonNode source=JSON.readTree(String.valueOf(owner.get("source_json")));
+        String legacyInput=String.join("\n",String.valueOf(owner.get("request_hash")),String.valueOf(owner.get("source_hash")),
+            String.valueOf(owner.get("transcript_hash")),String.valueOf(owner.get("text_model_id")),
+            TextExecutionPolicy.serialize(TextExecutionPolicy.storedFallbacks(owner.get("text_fallback_models_json"))))
+            +"\n"+ClipOutputPolicy.WHOLE_VIDEO+"\n"+sha(ClipRequestService.canonicalJson(source.path("topic_hints")).getBytes(StandardCharsets.UTF_8));
+        String legacyHash=sha(legacyInput.getBytes(StandardCharsets.UTF_8)),contextHash=sha((legacyInput+"\nrough-cut-context=20").getBytes(StandardCharsets.UTF_8));
+        assertNotEquals(legacyHash,contextHash);
+        assertEquals(contextHash,jdbc.queryForObject("SELECT input_hash FROM job_stage WHERE id=?",String.class,request.stage().id()));
+        if(protocol==10)jdbc.update("UPDATE job_stage SET required_worker_protocol=10,input_hash=? WHERE id=?",legacyHash,request.stage().id());
+        String frozenHash=protocol==10?legacyHash:contextHash;
+        assertEquals(request.id(),clips.create(f.job(),input,key).id());
+        assertEquals(protocol,jdbc.queryForObject("SELECT required_worker_protocol FROM job_stage WHERE id=?",Integer.class,request.stage().id()));
+        assertEquals(frozenHash,jdbc.queryForObject("SELECT input_hash FROM job_stage WHERE id=?",String.class,request.stage().id()));
+
+        var capacity=app.getBean(WorkerCapacityService.class);
+        String worker="context-"+UUID.randomUUID(),session=UUID.randomUUID().toString(),older="context-other-"+UUID.randomUUID(),otherSession=UUID.randomUUID().toString();
+        ownWorkers.addAll(List.of(worker,older));
+        capacity.register(new WorkerModels.Registration(worker,session,List.of("SEGMENT"),1,f.job(),List.of(protocol)));
+        capacity.register(new WorkerModels.Registration(older,otherSession,List.of("SEGMENT"),1,f.job(),List.of(protocol==10?20:10)));
+        assertTrue(jobs.ready("SEGMENT",10,f.job(),older,otherSession).isEmpty());
+        assertEquals(request.stage().id(),jobs.ready("SEGMENT",10,f.job(),worker,session).getFirst().id());
+        assertEquals("WORKER_PROTOCOL_MISMATCH",failure(()->jobs.claim(new ClaimRequest(request.stage().id(),older,UUID.randomUUID().toString(),f.job(),otherSession))));
+        String claimKey=UUID.randomUUID().toString();var claimInput=new ClaimRequest(request.stage().id(),worker,claimKey,f.job(),session);
+        if(protocol==20){
+            jdbc.update("UPDATE job_stage SET input_hash=? WHERE id=?",legacyHash,request.stage().id());
+            assertEquals("CLIP_STAGE_UNAVAILABLE",failure(()->jobs.claim(claimInput)));
+            assertEquals(0,jdbc.queryForObject("SELECT attempt FROM job_stage WHERE id=?",Integer.class,request.stage().id()));
+            jdbc.update("UPDATE job_stage SET input_hash=? WHERE id=?",contextHash,request.stage().id());
+        }
+        var lease=jobs.claim(claimInput);assertEquals(protocol,lease.requiredWorkerProtocol());assertEquals(frozenHash,lease.inputHash());
+        assertEquals("ALREADY_CLAIMED",jobs.claim(claimInput).outcome());
+        assertEquals(lease.runToken(),jobs.claim(claimInput).runToken());
+        String callId="context-unknown-"+UUID.randomUUID();
+        calls.reserve(new ReserveRequest(lease.stageId(),lease.attempt(),lease.runToken(),callId,"a".repeat(64),"context-plan","qwen-plus","TEXT"));
+        calls.update(callId,new UpdateRequest(lease.stageId(),lease.attempt(),lease.runToken(),"DISPATCHING",null,Map.of()));
+        calls.update(callId,new UpdateRequest(lease.stageId(),lease.attempt(),lease.runToken(),"UNKNOWN_OUTCOME",null,Map.of()));
+        assertEquals(request.id(),clips.create(f.job(),input,key).id());
+        assertEquals(1,clips.get(request.id()).budget().textCallsReserved());
+        clips.cancel(request.id());String resumeKey="context-resume-"+UUID.randomUUID();
+        var resumed=clips.resume(request.id(),new ClipRequestModels.ResumeRequest(2),resumeKey);
+        assertEquals(resumed.id(),clips.resume(request.id(),new ClipRequestModels.ResumeRequest(2),resumeKey).id());
+        assertEquals(protocol,jdbc.queryForObject("SELECT required_worker_protocol FROM job_stage WHERE id=?",Integer.class,resumed.stage().id()));
+        assertEquals(0,resumed.budget().textCallsReserved());
+        assertEquals(1,clips.get(request.id()).budget().textCallsReserved());
+        assertEquals("UNKNOWN_OUTCOME",jdbc.queryForObject("SELECT status FROM model_call WHERE request_id=?",String.class,callId));
+        var next=jobs.claim(new ClaimRequest(resumed.stage().id(),worker,UUID.randomUUID().toString(),f.job(),session));
+        assertEquals(protocol,next.requiredWorkerProtocol());
+        var completion=publishPlan(f,resumed,next,plan->{
+            plan.putArray("goals").addObject().put("goal_id","montage").put("description","完整解释");
+            ((tools.jackson.databind.node.ArrayNode)plan.path("outputs")).remove(1);
+            ((ObjectNode)plan.at("/outputs/0")).put("goal_id","montage");
+            ((ObjectNode)plan.path("provenance")).put("prompt_version","rough-cut-clips-v1");
+        });
+        if(protocol==20){
+            jdbc.update("UPDATE job_stage SET input_hash=? WHERE id=?","f".repeat(64),next.stageId());
+            assertEquals("CLIP_STAGE_UNAVAILABLE",failure(()->jobs.complete(next.stageId(),completion)));
+            assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM clip_plan_revision WHERE request_id=?",Integer.class,resumed.id()));
+            jdbc.update("UPDATE job_stage SET input_hash=? WHERE id=?",next.inputHash(),next.stageId());
+        }
+        assertEquals("ACCEPTED",jobs.complete(next.stageId(),completion).outcome());
+        assertEquals("PLAN_READY",clips.get(resumed.id()).status());
+        assertEquals("CANCELLED",clips.get(request.id()).status());
+        assertEquals("UNKNOWN_OUTCOME",jdbc.queryForObject("SELECT status FROM model_call WHERE request_id=?",String.class,callId));
     }
 
     @Test void visualRoughCutAdmissionAndLedgerSurviveConfigurationAndAttemptChanges() throws Exception {

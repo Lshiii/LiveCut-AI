@@ -17,9 +17,9 @@ from datetime import datetime
 from typing import Callable
 from uuid import UUID
 
+from .clip_rough_cut_protocol import MAX_WORKER_PROTOCOL, ROUGH_CUT_CONTEXT_PROTOCOL
 from .clip_vision_provider import (
     VISUAL_ROUGH_CUT_PROTOCOLS,
-    VISUAL_ROUGH_CUT_SCREEN_PROTOCOL,
     VISUAL_ROUGH_CUT_STAGE,
 )
 from .srt_transcript import SILENT_SRT_PROTOCOL, UPLOADED_SRT_PROTOCOL
@@ -58,10 +58,11 @@ def validate_wakeup(raw: bytes, *, key: bytes | None = None) -> dict:
         if (value["schema_version"] != "1.0" or value["event_type"] != "STAGE_WAKEUP"
                 or value["stage_type"] not in STAGE_TYPES
                 or type(value["required_worker_protocol"]) is not int
-                or not 1 <= value["required_worker_protocol"] <= VISUAL_ROUGH_CUT_SCREEN_PROTOCOL
+                or not 1 <= value["required_worker_protocol"] <= MAX_WORKER_PROTOCOL
                 or (value["required_worker_protocol"] in VISUAL_ROUGH_CUT_PROTOCOLS) != (value["stage_type"] == VISUAL_ROUGH_CUT_STAGE)
                 or value["required_worker_protocol"] == UPLOADED_SRT_PROTOCOL and value["stage_type"] != "ASR"
                 or value["required_worker_protocol"] == SILENT_SRT_PROTOCOL and value["stage_type"] not in {"MEDIA", "ASR"}
+                or value["required_worker_protocol"] == ROUGH_CUT_CONTEXT_PROTOCOL and value["stage_type"] != "SEGMENT"
                 or value["reason"] not in {"READY", "CAPACITY_RELEASED"}):
             raise ValueError("field")
         for field in ("event_id", "stage_id", "job_id"):

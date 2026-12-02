@@ -7,14 +7,14 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from livecut.clip_vision_provider import VISUAL_ROUGH_CUT_SCREEN_PROTOCOL
+from livecut.clip_rough_cut_protocol import MAX_WORKER_PROTOCOL
 from livecut.worker import Lease, WorkerError
 from livecut.worker_client import WorkerClient, WorkerClientError
 from test_worker import claim
 from test_worker_presence import PresenceClient, worker
 
 
-@pytest.mark.parametrize("new_protocols", [(), (5,), (6,), (5, 6), (7,), (5, 6, 7), (7, 8), (7, 8, 10)])
+@pytest.mark.parametrize("new_protocols", [(), (5,), (6,), (5, 6), (7,), (5, 6, 7), (7, 8), (7, 8, 10), (10, 20)])
 def test_context_bootstrap_advertises_only_exact_supported_versions(new_protocols):
     paths = []
     def receive(request):
@@ -24,7 +24,8 @@ def test_context_bootstrap_advertises_only_exact_supported_versions(new_protocol
                   "/api/agent-capabilities/text-coverage": ("text_coverage_supported", 6),
                   "/api/clip-capabilities/single-montage": ("single_montage_supported", 7),
                   "/api/clip-capabilities/paper-cut-suggestions": ("paper_cut_supported", 8),
-                  "/api/clip-capabilities/whole-video-rough-cut": ("whole_video_rough_cut_supported", 10)}
+                  "/api/clip-capabilities/whole-video-rough-cut": ("whole_video_rough_cut_supported", 10),
+                  "/api/clip-capabilities/whole-video-rough-cut-context": ("whole_video_rough_cut_context_supported", 20)}
         entry = routes.get(request.url.path)
         if entry and entry[1] in (2, *new_protocols):
             return httpx.Response(200, json={entry[0]: True, "worker_protocol": entry[1]})
@@ -32,6 +33,7 @@ def test_context_bootstrap_advertises_only_exact_supported_versions(new_protocol
     with closing(WorkerClient("http://localhost", "synthetic-key", transport=httpx.MockTransport(receive))) as client:
         assert client.worker_protocol_versions() == (1, 2, *new_protocols)
     assert "/api/clip-capabilities/anchor-context" in paths
+    assert ("/api/clip-capabilities/whole-video-rough-cut-context" in paths) == (10 in new_protocols)
 
 
 @pytest.mark.parametrize("local,remote,expected", [(False, True, (1, 2)), (True, False, (1, 2)), (True, True, (1, 2, 9))])
@@ -114,6 +116,11 @@ def test_context_only_worker_sessions_negotiate_new_versions(tmp_path, stage):
                                      "max_text_calls": 3}}, False),
     (10, "SEGMENT", {"clip_request": {"output_policy": "whole_video_rough_cut_v1",
                                       "topic_hints": [], "max_text_calls": 2}}, True),
+    (20, "SEGMENT", {"clip_request": {"output_policy": "whole_video_rough_cut_v1",
+                                      "topic_hints": [], "max_text_calls": 2}}, True),
+    (20, "SEGMENT", {"clip_request": {"output_policy": "single_montage_v1"}}, False),
+    (20, "ASR", {"clip_request": {"output_policy": "whole_video_rough_cut_v1",
+                                  "topic_hints": [], "max_text_calls": 2}}, False),
     (7, "SEGMENT", {"clip_request": {"output_policy": "whole_video_rough_cut_v1",
                                      "topic_hints": [], "max_text_calls": 2}}, False),
     (10, "SEGMENT", {"clip_request": {"output_policy": "whole_video_rough_cut_v1",
@@ -189,7 +196,7 @@ def test_only_actual_http_404_can_select_old_protocol(status, body):
     assert requests == ["/api/agent-capabilities/speech-lookup"]
 
 
-@pytest.mark.parametrize("versions", [[], [True], [1, 1], [VISUAL_ROUGH_CUT_SCREEN_PROTOCOL + 1], [None], "1,2"])
+@pytest.mark.parametrize("versions", [[], [True], [1, 1], [MAX_WORKER_PROTOCOL + 1], [None], "1,2"])
 def test_invalid_registration_versions_are_rejected_before_dispatch(versions):
     client = WorkerClient("http://localhost", "synthetic-key", transport=httpx.MockTransport(lambda _: pytest.fail("No register dispatch")))
     try:

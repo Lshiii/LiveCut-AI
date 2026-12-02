@@ -26,6 +26,12 @@ from uuid import uuid4
 import httpx
 
 from .asr import transcribe_file
+from .clip_rough_cut_protocol import (
+    MAX_WORKER_PROTOCOL,
+    ROUGH_CUT_CONTEXT_PROTOCOL,
+    ROUGH_CUT_PROTOCOL,
+    ROUGH_CUT_PROTOCOLS,
+)
 from .clip_vision_provider import (
     VISUAL_ROUGH_CUT_COMPARISON_PROTOCOL,
     VISUAL_ROUGH_CUT_EVIDENCE_PROTOCOL,
@@ -216,13 +222,13 @@ class Lease:
         anchor_v2 = isinstance(anchor_source, dict) and anchor_source.get("schema_version") == "1.1"
         qa_policy = turn.get("qa_policy") if isinstance(turn, dict) else None
         paper = isinstance(turn, dict) and turn.get("kind") == "PAPER_CUT"
-        if (type(protocol) is not int or not 1 <= protocol <= VISUAL_ROUGH_CUT_SCREEN_PROTOCOL
+        if (type(protocol) is not int or not 1 <= protocol <= MAX_WORKER_PROTOCOL
                 or "required_worker_protocol" in value and protocol == 1
                 or not srt_claim_matches(value["config"], value["stage_type"], protocol)
                 or has_output_policy and output_policy not in ("single_montage_v1", "whole_video_rough_cut_v1", VISUAL_ROUGH_CUT_POLICY)
                 or protocol == 7 and output_policy != "single_montage_v1"
                 or output_policy == "single_montage_v1" and protocol not in {7, 9}
-                or rough_cut != (protocol == 10)
+                or rough_cut != (protocol in ROUGH_CUT_PROTOCOLS)
                 or visual_cut != (protocol in VISUAL_ROUGH_CUT_PROTOCOLS) or visual_cut != (value["stage_type"] == VISUAL_ROUGH_CUT_STAGE)
                 or isinstance(clip, dict) and ("visual_model_id" in clip) != visual_cut
                 or isinstance(clip, dict) and ("screen_context" in clip) != (protocol == VISUAL_ROUGH_CUT_SCREEN_PROTOCOL)
@@ -245,7 +251,7 @@ class Lease:
                 or paper != (protocol == 8)
                 or paper and (value["stage_type"] != "SEGMENT" or not isinstance(turn.get("paper_context"), dict)
                               or "clip_request" in value["config"])
-                or protocol in {7, 10} and (value["stage_type"] != "SEGMENT" or "answer_source" in clip
+                or protocol in {7, *ROUGH_CUT_PROTOCOLS} and (value["stage_type"] != "SEGMENT" or "answer_source" in clip
                                       or "agent_turn" in value["config"])
                 or protocol == 5 and (value["stage_type"] != "ANCHOR_CLIP" or not anchor_v2)
                 or anchor_v2 and protocol != 5
@@ -789,13 +795,14 @@ class StageWorker:
                 if (not isinstance(protocols, tuple) or any(type(v) is not int for v in protocols)
                         or protocols not in {(1,), (3,)} and (protocols[:2] != (1, 2)
                             or protocols != tuple(sorted(set(protocols)))
-                            or any(not 1 <= v <= VISUAL_ROUGH_CUT_SCREEN_PROTOCOL for v in protocols)
+                            or any(not 1 <= v <= MAX_WORKER_PROTOCOL for v in protocols)
                             or VISUAL_ROUGH_CUT_GUIDANCE_PROTOCOL in protocols and VISUAL_ROUGH_CUT_PROTOCOL not in protocols
                             or VISUAL_ROUGH_CUT_COMPARISON_PROTOCOL in protocols and VISUAL_ROUGH_CUT_GUIDANCE_PROTOCOL not in protocols
                             or VISUAL_ROUGH_CUT_EVIDENCE_PROTOCOL in protocols and VISUAL_ROUGH_CUT_COMPARISON_PROTOCOL not in protocols
                             or VISUAL_ROUGH_CUT_LONG_CUE_PROTOCOL in protocols and VISUAL_ROUGH_CUT_EVIDENCE_PROTOCOL not in protocols
                             or VISUAL_ROUGH_CUT_FOCUS_PROTOCOL in protocols and VISUAL_ROUGH_CUT_LONG_CUE_PROTOCOL not in protocols
-                            or VISUAL_ROUGH_CUT_SCREEN_PROTOCOL in protocols and VISUAL_ROUGH_CUT_FOCUS_PROTOCOL not in protocols)):
+                            or VISUAL_ROUGH_CUT_SCREEN_PROTOCOL in protocols and VISUAL_ROUGH_CUT_FOCUS_PROTOCOL not in protocols
+                            or ROUGH_CUT_CONTEXT_PROTOCOL in protocols and ROUGH_CUT_PROTOCOL not in protocols)):
                     raise WorkerClientError("INVALID_WORKER_PROTOCOL_CAPABILITY")
                 self._evidence_protocol_versions = tuple(protocols)
             self._protocol_versions = self._evidence_protocol_versions
@@ -1046,10 +1053,11 @@ class StageWorker:
                         _identifier(row.get("id"))
                         protocol = row.get("required_worker_protocol", 1)
                         if (type(protocol) is not int or protocol not in (self._protocol_versions or (1,))
-                                or "required_worker_protocol" in row and not 2 <= protocol <= VISUAL_ROUGH_CUT_SCREEN_PROTOCOL
+                                or "required_worker_protocol" in row and not 2 <= protocol <= MAX_WORKER_PROTOCOL
                                 or (protocol in VISUAL_ROUGH_CUT_PROTOCOLS) != (row.get("stage_type") == VISUAL_ROUGH_CUT_STAGE)
                                 or protocol == UPLOADED_SRT_PROTOCOL and row.get("stage_type") != "ASR"
-                                or protocol == SILENT_SRT_PROTOCOL and row.get("stage_type") not in {"MEDIA", "ASR"}):
+                                or protocol == SILENT_SRT_PROTOCOL and row.get("stage_type") not in {"MEDIA", "ASR"}
+                                or protocol == ROUGH_CUT_CONTEXT_PROTOCOL and row.get("stage_type") != "SEGMENT"):
                             raise WorkerError("INVALID_WORKER_PROTOCOL")
                         if self.target_job_id is not None and row.get("job_id") != self.target_job_id:
                             raise WorkerError("CLAIM_TARGET_CHANGED")
@@ -1068,7 +1076,7 @@ class StageWorker:
                     raise WorkerError("CLAIM_STAGE_TYPE_CHANGED")
                 pending = {"stage_id": _identifier(item.get("id")),
                            "worker_id": self.worker_id, "claim_request_id": str(uuid4()), **target}
-                if item.get("required_worker_protocol") in range(2, VISUAL_ROUGH_CUT_SCREEN_PROTOCOL + 1):
+                if item.get("required_worker_protocol") in range(2, MAX_WORKER_PROTOCOL + 1):
                     pending["required_worker_protocol"] = item["required_worker_protocol"]
                 _write(claim_path, pending)
             if pending.get("worker_id") != self.worker_id:
@@ -1729,10 +1737,13 @@ class AnalysisStageExecutor:
             return unavailable, unavailable
 
         options = {}
-        if with_vision or lease.required_worker_protocol == 10:
+        rough_cut = lease.required_worker_protocol in ROUGH_CUT_PROTOCOLS
+        if with_vision or rough_cut:
             options["topic_hints"] = config["topic_hints"]
-        if lease.required_worker_protocol == 10 and (profile := _local_prompt_profile(context, "intent")):
+        if rough_cut and (profile := _local_prompt_profile(context, "intent")):
             options["local_prompt_profile"] = profile
+        if lease.required_worker_protocol == ROUGH_CUT_CONTEXT_PROTOCOL:
+            options["stitch_chapter_context"] = True
         if with_vision:
             options["visual_tool"] = check_candidate
         if with_guidance:

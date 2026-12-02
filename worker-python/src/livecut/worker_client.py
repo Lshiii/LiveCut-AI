@@ -15,6 +15,11 @@ from uuid import UUID
 import httpx
 
 from .analysis_readiness import ANALYSIS_READINESS_KEYS, ANALYSIS_READINESS_STATES
+from .clip_rough_cut_protocol import (
+    MAX_WORKER_PROTOCOL,
+    ROUGH_CUT_CONTEXT_PROTOCOL,
+    ROUGH_CUT_PROTOCOL,
+)
 from .clip_vision_provider import (
     VISUAL_ROUGH_CUT_COMPARISON_PROTOCOL,
     VISUAL_ROUGH_CUT_EVIDENCE_PROTOCOL,
@@ -203,8 +208,9 @@ class WorkerClient:
 
         if configured_reviewer() and self.independent_clip_review_supported():
             versions = (*versions, REVIEW_PROTOCOL)
-        if self._context_capability("/api/clip-capabilities/whole-video-rough-cut", "whole_video_rough_cut_supported", 10):
-            versions = (*versions, 10)
+        if self._context_capability("/api/clip-capabilities/whole-video-rough-cut",
+                                    "whole_video_rough_cut_supported", ROUGH_CUT_PROTOCOL):
+            versions = (*versions, ROUGH_CUT_PROTOCOL)
         if configured_clip_vision():
             checks = (
                 (VISUAL_ROUGH_CUT_PROTOCOL, self.visual_rough_cut_supported),
@@ -219,6 +225,10 @@ class WorkerClient:
                 if not supported():
                     break
                 versions = (*versions, protocol)
+        if ROUGH_CUT_PROTOCOL in versions and self._context_capability(
+                "/api/clip-capabilities/whole-video-rough-cut-context",
+                "whole_video_rough_cut_context_supported", ROUGH_CUT_CONTEXT_PROTOCOL):
+            versions = (*versions, ROUGH_CUT_CONTEXT_PROTOCOL)
         return versions
 
     def visual_rough_cut_supported(self) -> bool:
@@ -393,7 +403,7 @@ class WorkerClient:
                    "session_id": self._session_id(session_id), "stage_types": stage_types, "slots": 1}
         if supported_protocol_versions is not None:
             if (not isinstance(supported_protocol_versions, list) or not supported_protocol_versions
-                    or any(type(v) is not int or not 1 <= v <= VISUAL_ROUGH_CUT_SCREEN_PROTOCOL for v in supported_protocol_versions)
+                    or any(type(v) is not int or not 1 <= v <= MAX_WORKER_PROTOCOL for v in supported_protocol_versions)
                     or len(set(supported_protocol_versions)) != len(supported_protocol_versions)):
                 raise WorkerClientError("INVALID_WORKER_PROTOCOL_VERSIONS")
             payload["supported_protocol_versions"] = sorted(supported_protocol_versions)
