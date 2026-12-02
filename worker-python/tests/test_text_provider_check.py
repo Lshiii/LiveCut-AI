@@ -60,6 +60,13 @@ def test_uses_the_primary_worker_wire_format_once(monkeypatch, style, base, path
     ("LIVECUT_TEXT_BASE_URL", "", "INVALID_CONFIG"),
     ("LIVECUT_TEXT_BASE_URL", "https://provider.invalid:abc/v1", "INVALID_CONFIG"),
     ("LIVECUT_TEXT_MODEL", "bad model id", "INVALID_CONFIG"),
+    ("LIVECUT_TEXT_MODEL", "", "INVALID_CONFIG"),
+    ("LIVECUT_TEXT_MODEL", " ", "INVALID_CONFIG"),
+    ("LIVECUT_TEXT_MODEL", "model\n", "INVALID_CONFIG"),
+    ("LIVECUT_TEXT_MODEL", "-model", "INVALID_CONFIG"),
+    ("LIVECUT_TEXT_MODEL", "model/name", "INVALID_CONFIG"),
+    ("LIVECUT_TEXT_MODEL", "模型", "INVALID_CONFIG"),
+    ("LIVECUT_TEXT_MODEL", "m" * 129, "INVALID_CONFIG"),
     ("LIVECUT_TEXT_MAX_ATTEMPTS", "many", "INVALID_CONFIG"),
 ])
 def test_invalid_configuration_does_not_contact_provider(monkeypatch, env, value, code):
@@ -70,6 +77,28 @@ def test_invalid_configuration_does_not_contact_provider(monkeypatch, env, value
 
     result = check_text_provider(transport=httpx.MockTransport(unexpected))
     assert result == {"status": "error", "code": code, "attempts": 0}
+
+
+@pytest.mark.parametrize(("configured_model", "expected_model"), [
+    (None, "qwen-plus"), ("a", "a"), ("model.v1:stable_0-1", "model.v1:stable_0-1"),
+    ("m" * 128, "m" * 128),
+])
+def test_shared_default_model_selection_preserves_the_exact_primary_wire(monkeypatch, configured_model, expected_model):
+    if configured_model is None:
+        monkeypatch.delenv("LIVECUT_TEXT_MODEL", raising=False)
+    else:
+        monkeypatch.setenv("LIVECUT_TEXT_MODEL", configured_model)
+    hits = []
+
+    def serve(request):
+        hits.append(request)
+        assert json.loads(request.content)["model"] == expected_model
+        return response()
+
+    assert check_text_provider(transport=httpx.MockTransport(serve)) == {
+        "status": "ok", "code": "READY", "attempts": 1, "http_status": 200,
+    }
+    assert len(hits) == 1
 
 
 @pytest.mark.parametrize(("status", "code"), [

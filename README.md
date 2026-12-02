@@ -254,11 +254,12 @@ LIVECUT_TEXT_MODEL=deepseek-flash
 LIVECUT_TEXT_API_KEY=YOUR_DEEPSEEK_API_KEY
 ```
 
-启动器的 `Text analysis: CONFIGURED` 和 `--check` 只核对本地配置及启动环境。Docker 工作台就绪后，在同一启动目录运行下面的命令，验证当前主文本模型能否返回预期 JSON。macOS 或 Linux 可使用 `python3`。
+启动器的 `Text analysis: CONFIGURED` 和 `--check` 只核对本地配置及启动环境。Docker 工作台就绪后，在同一启动目录执行对应命令，验证当前主文本模型能否返回预期 JSON。修改 `.env.workbench` 后先重新启动，检查的是正在运行的 Worker。
 
-```powershell
-python scripts/start-workbench.py --check-text
-```
+| 系统 | 检查命令 |
+| --- | --- |
+| Windows PowerShell | `.\Start-Workbench.cmd --check-text` |
+| macOS 或 Linux | `python3 scripts/start-workbench.py --check-text` |
 
 检查最多向主文本模型发送一个固定请求，供应商可能计费。请求不包含视频或字幕，也不会创建分析任务或调用备用模型。终端只显示检查结果，隐藏 API Key 和模型原始回答。
 
@@ -292,7 +293,7 @@ uv run --frozen --no-sync python -m livecut check-text
 
 #### 用样片跑一次 Agent 粗剪
 
-用在线试剪的 25 秒无声合成样片生成一份新方案。完整工作台需配置文本模型。素材库为空时可点「导入样片与字幕」，上传样片并选用配套 SRT。也可下载两份文件后一起选中或拖入工作台。 [启动和配置](#用-docker-处理自己的视频) · [下载样片 MP4](https://lshiii.github.io/LiveCut-AI/sample/lesson.mp4) · [下载配套 SRT](https://lshiii.github.io/LiveCut-AI/sample/lesson.srt)
+用在线试剪的 25 秒无声合成样片生成一份新方案。先启动完整工作台并配置文本模型。素材库为空时可点「导入样片与字幕」，上传样片并选用配套 SRT。也可下载两份文件后一起选中或拖入工作台。 [启动工作台](#用-docker-处理自己的视频) · [配置及检查文本模型](#test-text-model) · [下载样片 MP4](https://lshiii.github.io/LiveCut-AI/sample/lesson.mp4) · [下载配套 SRT](https://lshiii.github.io/LiveCut-AI/sample/lesson.srt)
 
 1. 若刷新后字幕尚未选用，重新选中已导入的样片，点击「使用样片字幕」。在「已有字幕」下核对文件名后，点击「创建分析任务」并等待解析完成。配套 SRT 直接用于分析，语音转写调用额度为 0。
 2. 选择「生成一条粗剪」，粘贴下面的要求，查看「模型请求上限」后点「生成粗剪方案」。

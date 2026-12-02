@@ -15,7 +15,7 @@ _STATUS = {"asr": "MISSING", "text": "CONFIGURED", "ocr": "UNKNOWN"}
 
 def test_local_hints_follow_actual_provider_configuration(monkeypatch):
     for setting in ("DASHSCOPE_API_KEY", "LIVECUT_ASR_BASE_URL", "DASHSCOPE_HTTP_BASE_URL", "DASHSCOPE_BASE_URL",
-                    "LIVECUT_TEXT_API_KEY", "LIVECUT_TEXT_API_STYLE", "LIVECUT_TEXT_BASE_URL",
+                    "LIVECUT_TEXT_API_KEY", "LIVECUT_TEXT_API_STYLE", "LIVECUT_TEXT_BASE_URL", "LIVECUT_TEXT_MODEL",
                     "LIVECUT_TEXT_MAX_ATTEMPTS", "LIVECUT_TEXT_ATTEMPT_TIMEOUT_SECONDS",
                     "LIVECUT_TEXT_TOTAL_TIMEOUT_SECONDS", "LIVECUT_TEXT_RETRY_BACKOFF_SECONDS"):
         monkeypatch.delenv(setting, raising=False)
@@ -48,6 +48,35 @@ def test_local_openai_readiness_requires_the_exact_url_but_no_provider_key(monke
     assert local_analysis_readiness()["text"] == "CONFIGURED"
     monkeypatch.setenv("LIVECUT_TEXT_BASE_URL", "http://localhost:11434/v1")
     assert local_analysis_readiness()["text"] == "INVALID"
+
+
+@pytest.mark.parametrize(("style", "base"), [
+    ("dashscope", "https://text.invalid/api/v1"),
+    ("openai", "https://text.invalid/v1"),
+    ("local-openai", "http://127.0.0.1:19413/v1"),
+])
+@pytest.mark.parametrize(("model", "expected"), [
+    (None, "CONFIGURED"), ("qwen-plus", "CONFIGURED"), ("a", "CONFIGURED"),
+    ("model.v1:stable_0-1", "CONFIGURED"), ("m" * 128, "CONFIGURED"),
+    ("", "INVALID"), (" ", "INVALID"), ("bad model", "INVALID"), ("model\n", "INVALID"),
+    ("-model", "INVALID"), ("model/name", "INVALID"), ("模型", "INVALID"), ("m" * 129, "INVALID"),
+])
+def test_default_model_id_is_checked_without_changing_dependency_or_provider_semantics(monkeypatch, style, base, model, expected):
+    monkeypatch.setenv("LIVECUT_TEXT_API_STYLE", style)
+    monkeypatch.setenv("LIVECUT_TEXT_BASE_URL", base)
+    monkeypatch.setenv("LIVECUT_TEXT_API_KEY", "fixture-text-key")
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "fixture-asr-key")
+    for setting in ("LIVECUT_ASR_BASE_URL", "DASHSCOPE_HTTP_BASE_URL", "DASHSCOPE_BASE_URL",
+                    "LIVECUT_TEXT_MAX_ATTEMPTS", "LIVECUT_TEXT_ATTEMPT_TIMEOUT_SECONDS",
+                    "LIVECUT_TEXT_TOTAL_TIMEOUT_SECONDS", "LIVECUT_TEXT_RETRY_BACKOFF_SECONDS"):
+        monkeypatch.delenv(setting, raising=False)
+    if model is None:
+        monkeypatch.delenv("LIVECUT_TEXT_MODEL", raising=False)
+    else:
+        monkeypatch.setenv("LIVECUT_TEXT_MODEL", model)
+    monkeypatch.setattr("livecut.analysis_readiness.find_spec", lambda package: object())
+    monkeypatch.setattr(httpx.Client, "send", lambda *a, **k: pytest.fail("Readiness must not contact a provider"))
+    assert local_analysis_readiness() == {"asr": "CONFIGURED", "text": expected, "ocr": "CONFIGURED"}
 
 
 @pytest.mark.parametrize(("status", "body", "advertised"), [

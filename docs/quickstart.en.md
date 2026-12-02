@@ -63,11 +63,12 @@ LIVECUT_TEXT_MODEL=deepseek-flash
 LIVECUT_TEXT_API_KEY=YOUR_DEEPSEEK_API_KEY
 ```
 
-The launcher's `Text analysis: CONFIGURED` status and `--check` cover local configuration and startup requirements. Once the Docker workbench is running, use the following command from its launch directory to test whether the primary text model returns the expected JSON. On macOS and Linux, use `python3` if needed.
+The launcher's `Text analysis: CONFIGURED` status and `--check` cover local configuration and startup requirements. Once the Docker workbench is running, use the command for your operating system from its launch directory to test whether the primary text model returns the expected JSON. Rerun the launcher first if you edited `.env.workbench`. The check uses settings loaded by the running worker.
 
-```sh
-python scripts/start-workbench.py --check-text
-```
+| System | Test the configured model |
+| --- | --- |
+| Windows PowerShell | `.\Start-Workbench.cmd --check-text` |
+| macOS or Linux | `python3 scripts/start-workbench.py --check-text` |
 
 The check sends at most one fixed request to the primary text model. Your provider may charge for it. The check passes no video or subtitles, creates no analysis job, and calls no fallback model. Terminal output contains the check result and omits the API key and raw model reply.
 
@@ -174,7 +175,7 @@ LIVECUT_TEXT_MODEL=livecut-qwen3-4b
 
 ## Make your first Agent cut with the sample
 
-Use the 25-second silent synthetic lesson from the browser demo to generate a new plan in the full workbench. Configure a text model and use the paired subtitles for analysis. [Set up the workbench](#start-with-docker) · [Download MP4](https://lshiii.github.io/LiveCut-AI/sample/lesson.mp4) · [Download matching SRT](https://lshiii.github.io/LiveCut-AI/sample/lesson.srt)
+Use the 25-second silent synthetic lesson from the browser demo to generate a new plan in the full workbench. Configure a text model and use the paired subtitles for analysis. [Start the workbench](#start-with-docker) · [Configure and test the text model](#test-text-model) · [Download MP4](https://lshiii.github.io/LiveCut-AI/sample/lesson.mp4) · [Download matching SRT](https://lshiii.github.io/LiveCut-AI/sample/lesson.srt)
 
 1. With an empty media library, click **导入样片与字幕** (import sample and subtitles). You can also select or drop the downloaded MP4 and SRT together. After a refresh, select the imported sample and click **使用样片字幕** (use sample subtitles) if needed. Check the file under **已有字幕** (existing subtitles), click **创建分析任务** (create analysis), and wait for **解析完成** (analysis complete). The speech transcription budget is zero.
 2. Choose **生成一条粗剪** (make one rough cut), paste the brief below, check **模型请求上限** (model request limit), and click **生成粗剪方案** (generate a rough-cut plan).

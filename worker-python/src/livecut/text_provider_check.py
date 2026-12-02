@@ -1,12 +1,11 @@
 """Explicit single-request check of the configured primary text provider."""
 
 import json
-import os
 import time
 
 import httpx
 
-from .analysis_readiness import _key_state
+from .analysis_readiness import _configured_text_model, _key_state
 from .segmentation import (
     _configured_text_endpoint,
     _provider_request_body,
@@ -14,7 +13,6 @@ from .segmentation import (
     _text_api_key,
 )
 from .text_resilience import (
-    _MODEL,
     DeadlineHTTPTransport,
     TextRecoveryError,
     TextRetryPolicy,
@@ -70,9 +68,7 @@ def check_text_provider(*, transport: httpx.BaseTransport | None = None) -> dict
     try:
         endpoint = _configured_text_endpoint()
         TextRetryPolicy.from_env()
-        model = os.environ.get("LIVECUT_TEXT_MODEL", "qwen-plus")
-        if not _MODEL.fullmatch(model):
-            return _result("INVALID_CONFIG", 0)
+        model = _configured_text_model()
         key = _text_api_key(None, endpoint)
         if key is not None:
             state = _key_state(key)

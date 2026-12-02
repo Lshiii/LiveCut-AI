@@ -1,7 +1,20 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
 
-if not "%~1"=="" goto command_options
+set "workbench_arguments=--require-browser"
+set "workbench_check_text="
+if "%~1"=="" goto no_arguments
+if not "%~1"=="--check-text" goto command_options
+if not "%~2"=="" goto command_options
+if not "%2"=="" goto command_options
+set "workbench_arguments=--check-text"
+set "workbench_check_text=1"
+goto prerequisites
+
+:no_arguments
+if not "%1"=="" goto command_options
+
+:prerequisites
 if not exist "%~dp0scripts\start-workbench.py" goto incomplete
 if not exist "%~dp0infra\compose.workbench.yml" goto incomplete
 if not exist "%~dp0infra\.env.workbench.example" goto incomplete
@@ -23,7 +36,7 @@ set "workbench_python_selector=-3"
 if errorlevel 1 goto direct_python
 
 :launch_py
-"%workbench_py%" %workbench_python_selector% -I -X utf8 "%~dp0scripts\start-workbench.py" --require-browser
+"%workbench_py%" %workbench_python_selector% -I -X utf8 "%~dp0scripts\start-workbench.py" %workbench_arguments%
 set "workbench_result=%errorlevel%"
 goto done
 
@@ -33,7 +46,7 @@ if not defined workbench_python goto missing_python
 if /i "%workbench_python%"=="%LOCALAPPDATA%\Microsoft\WindowsApps\python.exe" goto missing_python
 "%workbench_python%" -I -c "import sys; sys.exit(sys.version_info < (3, 11))" >nul 2>&1
 if errorlevel 1 goto missing_python
-"%workbench_python%" -I -X utf8 "%~dp0scripts\start-workbench.py" --require-browser
+"%workbench_python%" -I -X utf8 "%~dp0scripts\start-workbench.py" %workbench_arguments%
 set "workbench_result=%errorlevel%"
 goto done
 
@@ -52,6 +65,7 @@ echo Use scripts\start-workbench.py for command-line options. 1>&2
 exit /b 2
 
 :done
+if defined workbench_check_text exit /b %workbench_result%
 if "%workbench_result%"=="0" exit /b 0
 pause
 exit /b %workbench_result%

@@ -44,8 +44,14 @@ for (const status of ['MISSING', 'INVALID', 'NO_EXECUTOR'] as const) {
     const ui = mount(t, { compact: true, state: state({ ...missing, text: status }), useOcr: true,
       canUseSubtitles: true, canSkipOcr: true })
     assert.equal(ui.sections().length, 1)
-    assert.match(ui.text(), status === 'NO_EXECUTOR' ? /请启动.*Worker/ : /请配置文本模型/)
+    assert.match(ui.text(), {
+      MISSING: /请配置文本模型/, INVALID: /请核对文本模型名称/, NO_EXECUTOR: /请启动.*Worker/,
+    }[status])
     assert.equal(ui.nodes().filter(node => node.type === 'a').length, 1, 'Compact guidance shows one priority path')
+    if (status !== 'NO_EXECUTOR') {
+      assert.match(ui.text(), /启动目录中的\s*\.env\.workbench/)
+      assert.equal(ui.nodes().find(node => node.type === 'a')?.props.href, 'https://github.com/Lshiii/LiveCut-AI#test-text-model')
+    }
     assert.equal(ui.button('使用已有字幕'), undefined)
     assert.equal(ui.button('仅使用转写'), undefined)
     assert.deepEqual(ui.emitted, [])
@@ -193,7 +199,7 @@ test('configuration and Worker setup guidance remains accessible as real documen
   const ui = mount(t, { state: state(missing), useOcr: true })
   const links = ui.nodes().filter(node => node.type === 'a')
   for (const [label, anchor, suffix] of [
-    ['查看文本模型配置', '#本地配置', '/blob/main/docs/38-文本请求自动恢复.md'],
+    ['查看文本模型配置', '#test-text-model', ''],
     ['查看语音转写配置', '#本地启动', ''],
     ['查看 Worker 启动方法', '#开发模式与计算-worker', ''],
     ['查看 Docker OCR 设置', '#docker-local-ocr', ''],

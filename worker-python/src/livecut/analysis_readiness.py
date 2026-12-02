@@ -14,6 +14,15 @@ def _key_state(key: str) -> str:
     return "CONFIGURED" if re.fullmatch(r"[!-~]+", key) else "INVALID"
 
 
+def _configured_text_model() -> str:
+    from .text_resilience import _MODEL
+
+    model = os.environ.get("LIVECUT_TEXT_MODEL", "qwen-plus")
+    if not _MODEL.fullmatch(model):
+        raise ValueError("Invalid text model identifier")
+    return model
+
+
 def _asr_state() -> str:
     from .asr import ASRError, _base_url
 
@@ -29,6 +38,7 @@ def _text_state() -> str:
     from .text_resilience import TextRecoveryError, TextRetryPolicy
 
     try:
+        _configured_text_model()
         endpoint = _configured_text_endpoint()
         TextRetryPolicy.from_env()
     except (TextRecoveryError, ValueError):

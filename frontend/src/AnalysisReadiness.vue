@@ -22,12 +22,14 @@ const labels = {
 const nextSteps = computed(() => {
   const fresh = props.state.status === 'fresh' ? checks.value : []
   const configuration = fresh.filter(check => check.status === 'MISSING' || check.status === 'INVALID')
-  const text = configuration.some(check => check.key === 'text')
+  const textConfig = configuration.find(check => check.key === 'text')
+  const text = !!textConfig
   const asr = configuration.some(check => check.key === 'asr')
   const ocr = configuration.some(check => check.key === 'ocr')
   const ocrWorker = fresh.some(check => check.key === 'ocr' && check.status === 'NO_EXECUTOR')
   const worker = fresh.some(check => check.status === 'NO_EXECUTOR')
-  return { text, asr, ocr, ocrWorker, worker, model: text || asr, available: text || asr || ocr || worker }
+  return { text, invalidText: textConfig?.status === 'INVALID', asr, ocr, ocrWorker, worker,
+    model: text || asr, available: text || asr || ocr || worker }
 })
 const needsOcrSetup = computed(() => nextSteps.value.ocr || nextSteps.value.ocrWorker)
 const canChooseSubtitle = computed(() => !props.compact && props.canUseSubtitles && nextSteps.value.asr)
@@ -35,12 +37,12 @@ const canTurnOffOcr = computed(() => !props.compact && props.canSkipOcr && needs
 const canTestText = computed(() => !props.compact && props.state.status === 'fresh'
   && checks.value.some(check => check.key === 'text' && check.status === 'CONFIGURED'))
 const configGuide = 'https://github.com/Lshiii/LiveCut-AI#本地启动'
-const textGuide = 'https://github.com/Lshiii/LiveCut-AI/blob/main/docs/38-文本请求自动恢复.md#本地配置'
-const textCheckGuide = 'https://github.com/Lshiii/LiveCut-AI#test-text-model'
+const textGuide = 'https://github.com/Lshiii/LiveCut-AI#test-text-model'
 const workerGuide = 'https://github.com/Lshiii/LiveCut-AI#开发模式与计算-worker'
 const dockerOcrGuide = 'https://github.com/Lshiii/LiveCut-AI#docker-local-ocr'
 const compactHint = computed(() => {
   if (nextSteps.value.worker) return '可先导入视频。开始分析前，请启动能处理所需阶段的 Worker。'
+  if (nextSteps.value.invalidText) return '可先导入视频。开始分析前，请核对文本模型名称、API 地址和接口类型。'
   if (nextSteps.value.text) return '可先导入视频。开始分析前，请配置文本模型。'
   if (nextSteps.value.asr) return '自动语音转写需要 DashScope。已有匹配的 SRT 或 WebVTT 时，可以在导入后选择已有字幕。'
   return '画面文字分析需要 OCR 依赖和文本模型。可按启动方式开启，或仅使用转写。'
@@ -55,6 +57,7 @@ function turnOffOcr() { if (canTurnOffOcr.value) emit('skip-ocr') }
     <h3>分析前检查</h3>
     <template v-if="compact">
       <p>{{ compactHint }}</p>
+      <p v-if="nextSteps.text && !nextSteps.worker">Docker 版请编辑启动目录中的 <code>.env.workbench</code>，再运行启动器。原生运行请更新 Worker 的环境配置并重启。</p>
       <a v-if="nextSteps.worker" :href="workerGuide" target="_blank" rel="noopener noreferrer">查看 Worker 启动方法</a>
       <a v-else-if="nextSteps.text" :href="textGuide" target="_blank" rel="noopener noreferrer">查看文本模型配置</a>
       <a v-else-if="nextSteps.asr" :href="configGuide" target="_blank" rel="noopener noreferrer">查看语音转写配置</a>
@@ -89,7 +92,7 @@ function turnOffOcr() { if (canTurnOffOcr.value) emit('skip-ocr') }
         </div>
       </div>
       <p v-else>此处检查 Worker 的本地配置。模型服务在分析时连接。</p>
-      <a v-if="canTestText" :href="textCheckGuide" target="_blank" rel="noopener noreferrer">测试文本模型连接</a>
+      <a v-if="canTestText" :href="textGuide" target="_blank" rel="noopener noreferrer">测试文本模型连接</a>
     </template>
   </section>
 </template>

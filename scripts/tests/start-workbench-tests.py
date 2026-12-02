@@ -418,6 +418,29 @@ class WindowsEntryTests(unittest.TestCase):
                 self.assertEqual(json.loads(self.record.read_text(encoding="utf-8")),
                                  {"args": ["--require-browser"], "auto_install": "false"})
 
+    def test_text_check_passes_only_its_constant_argument_without_pausing(self):
+        for argument in (" --check-text", ' "--check-text"'):
+            for expected in (0, 1, 2, 23):
+                with self.subTest(argument=argument, expected=expected):
+                    process = self.launch(status=expected, arg=argument)
+                    self.assertEqual(process.returncode, expected, process.stdout + process.stderr)
+                    self.assertEqual(json.loads(self.record.read_text(encoding="utf-8")),
+                                     {"args": ["--check-text"], "auto_install": "false"})
+                    self.assertEqual(process.stdout, b"")
+                    self.assertEqual(process.stderr, b"")
+
+    def test_text_check_dependency_failures_also_do_not_pause(self):
+        process = self.launch(path="", arg=" --check-text")
+        self.assertEqual(process.returncode, 1)
+        self.assertIn(b"Python 3.11 or newer", process.stderr)
+        self.assertEqual(process.stdout, b"")
+        (self.root / "infra/compose.workbench.yml").unlink()
+        process = self.launch(arg=" --check-text")
+        self.assertEqual(process.returncode, 1)
+        self.assertIn(b"Extract the entire LiveCut Workbench ZIP", process.stderr)
+        self.assertEqual(process.stdout, b"")
+        self.assertFalse(self.record.exists())
+
     def test_reports_missing_python_and_incomplete_extraction(self):
         process = self.launch(path="")
         self.assertEqual(process.returncode, 1, process.stdout + process.stderr)
@@ -454,18 +477,29 @@ class WindowsEntryTests(unittest.TestCase):
         environment = {"PYLAUNCHER_ALLOW_INSTALL": "1", "PYLAUNCHER_ALWAYS_INSTALL": "1",
                        "PYTHON_MANAGER_AUTOMATIC_INSTALL": "true"}
         for default, expected in (("3.0", 0), ("3.0", 23), ("3.10", 0), ("3.10", 23)):
-            with self.subTest(default=default, expected=expected):
-                process = self.launch(path=str(directory), status=expected,
-                                      extra_env=environment | {"PY_PYTHON3": default, "PY_PYTHON": default})
-                self.assertEqual(process.returncode, expected, process.stdout + process.stderr)
-                self.assertEqual(json.loads(self.record.read_text(encoding="utf-8")),
-                                 {"args": ["--require-browser"], "auto_install": "false"})
+            for argument in ("", " --check-text"):
+                with self.subTest(default=default, expected=expected, argument=argument):
+                    process = self.launch(path=str(directory), status=expected, arg=argument,
+                                          extra_env=environment | {"PY_PYTHON3": default, "PY_PYTHON": default})
+                    self.assertEqual(process.returncode, expected, process.stdout + process.stderr)
+                    self.assertEqual(json.loads(self.record.read_text(encoding="utf-8")),
+                                     {"args": ["--check-text" if argument else "--require-browser"],
+                                      "auto_install": "false"})
+                    if argument:
+                        self.assertEqual(process.stdout, b"")
+                        self.assertEqual(process.stderr, b"")
 
     def test_arguments_do_not_start_the_workbench(self):
-        process = self.launch(arg=" --check")
-        self.assertEqual(process.returncode, 2, process.stdout + process.stderr)
-        self.assertIn(b"for command-line options", process.stderr)
-        self.assertFalse(self.record.exists())
+        for argument in (" --check", " --CHECK-TEXT", " --check-text extra", " --check-text --check-text",
+                         " --check-text --no-browser", ' --check-text ""', ' ""', ' "--check-text --no-browser"',
+                         ' --check-text "extra & echo CLI_MUST_NOT_RUN"'):
+            with self.subTest(argument=argument):
+                process = self.launch(arg=argument)
+                self.assertEqual(process.returncode, 2, process.stdout + process.stderr)
+                self.assertIn(b"for command-line options", process.stderr)
+                self.assertNotIn(b"CLI_MUST_NOT_RUN", process.stdout)
+                self.assertEqual(process.stdout, b"")
+                self.assertFalse(self.record.exists())
 
 
 if __name__ == "__main__":
