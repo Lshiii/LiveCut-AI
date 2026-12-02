@@ -99,6 +99,7 @@ h3 { font-size: 1.3rem; }
 .button-secondary { border-color: #7e9b8a; color: #edf6ef; }
 .button-secondary:hover { border-color: var(--mint); background: #1c3126; }
 .hero-note { margin-top: 1rem; max-width: 30rem; color: var(--muted); }
+.hero-proof-links { display: flex; flex-wrap: wrap; column-gap: 1.15rem; margin-top: .45rem; }
 a.hero-proof-link {
   display: inline-flex;
   align-items: center;
@@ -228,6 +229,36 @@ a.hero-proof-link {
   font-variant-numeric: tabular-nums;
 }
 
+.focused-proof { border-bottom: 0; }
+.focused-layout {
+  display: grid;
+  grid-template-columns: minmax(0, .89fr) minmax(0, 1.11fr);
+  align-items: start;
+  gap: 1.6rem clamp(2rem, 5vw, 4.8rem);
+  padding-block: clamp(2.75rem, 5vw, 4.5rem);
+}
+.focused-context .timecode { white-space: nowrap; }
+.focused-frames { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(.45rem, 1.2vw, .875rem); }
+.focused-frames figure { overflow: hidden; border: 1px solid var(--line); border-radius: .55rem; background: #101b17; }
+.focused-frames img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; }
+.focused-frames figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .125rem .65rem;
+  padding: .45rem .7rem;
+  font-size: .9375rem;
+}
+.focused-frames .timecode { color: var(--muted); }
+.focused-outcome { display: grid; gap: .4rem; margin-top: .9rem; padding-block: .65rem; border-block: 1px solid var(--line); }
+.focused-outcome div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .05rem .9rem; }
+.focused-outcome dt, .focused-note { color: var(--muted); }
+.focused-outcome dd { font-weight: 600; }
+.focused-note { margin-top: .65rem; font-size: .9375rem; }
+.focused-links { display: flex; flex-wrap: wrap; gap: 0 1.15rem; margin-top: .3rem; }
+.focused-links a { display: inline-flex; align-items: center; min-height: 2.75rem; margin-top: 0; }
+
 .comparison-proof { border-bottom: 0; }
 .comparison-layout {
   display: grid;
@@ -349,7 +380,7 @@ a.hero-proof-link {
 .site-footer { justify-content: space-between; padding-block: .6rem; border-top: 1px solid var(--line); }
 
 @media (max-width: 54rem) {
-  .hero, .proof-layout, .run-options { grid-template-columns: minmax(0, 1fr); }
+  .hero, .focused-layout, .proof-layout, .run-options { grid-template-columns: minmax(0, 1fr); }
   .hero { gap: 1.55rem; }
   .sample-view { max-width: 42rem; }
   .proof-result { max-width: 39rem; }
@@ -366,5 +397,6 @@ a.hero-proof-link {
   .hero-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
   .sample-view figcaption { padding: .52rem .75rem; }
   .proof-times div { align-items: center; }
+  .focused-frames figcaption { padding-inline: .45rem; }
   .comparison-intro h2:lang(zh-CN) { font-size: clamp(1.35rem, 6.2vw, 1.8rem); }
 }

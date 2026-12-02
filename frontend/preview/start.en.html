@@ -45,13 +45,52 @@
             <a class="button button-primary" href="./?lang=en&amp;case=short">Try the browser demo</a>
             <a class="button button-secondary" href="./local.html?lang=en">Manually cut a local video</a>
           </div>
+          <div class="hero-proof-links">
+            <a class="hero-proof-link text-link" href="#focused-vision">See what the transcript search missed</a>
+            <a class="hero-proof-link text-link" href="#visual-comparison">Watch the two-candidate comparison</a>
+          </div>
           <p class="hero-note">The demo uses a synthetic video and fixed candidates. Add a missing sentence and render a 14-second MP4 yourself.</p>
-          <a class="hero-proof-link text-link" href="#visual-comparison">Watch the real vision comparison</a>
         </div>
         <figure class="sample-view">
           <img src="./social-preview.jpg" width="1200" height="630" alt="The browser demo flags a missing prerequisite on the left, displays the source video in the middle, and shows selectable transcript lines on the right." fetchpriority="high" />
           <figcaption><span class="timecode">00:13.500</span><span>Browser demo · Follow a citation to the source</span></figcaption>
         </figure>
+      </section>
+
+      <section class="proof focused-proof" id="focused-vision" aria-labelledby="focused-vision-title">
+        <div class="page-width focused-layout">
+          <div class="proof-context focused-context">
+            <h2 id="focused-vision-title">When transcript search misses the blue page</h2>
+            <p class="example-request">Find the actual blue webpage between <span class="timecode">01:29:42.000–01:29:51.500</span> in the original lecture.</p>
+            <p>The CS50 lecture runs <span class="timecode">2:03:31.625</span>. Transcript search found no candidate in the requested window. The agent built a short candidate along subtitle boundaries and checked two screenshots from the source.</p>
+            <ul class="comparison-budget" aria-label="Model requests and screenshots in the original test">
+              <li><span>Text requests</span><strong>2</strong></li>
+              <li><span>Vision request</span><strong>1</strong></li>
+              <li><span>Source frames</span><strong>2</strong></li>
+            </ul>
+          </div>
+          <div class="focused-evidence">
+            <div class="focused-frames" role="group" aria-label="Source frames sent for visual review">
+              <figure>
+                <img src="./visual-proof/focused-red.jpg" alt="The example webpage has a red background before the browser window narrows." width="640" height="360" loading="lazy" decoding="async" />
+                <figcaption><strong class="case-frame-red">Red webpage</strong><span class="timecode">01:29:45.000</span></figcaption>
+              </figure>
+              <figure>
+                <img src="./visual-proof/focused-blue.jpg" alt="The same webpage has a blue background after the browser window narrows." width="640" height="360" loading="lazy" decoding="async" />
+                <figcaption><strong class="case-frame-blue">Blue webpage</strong><span class="timecode">01:29:45.500</span></figcaption>
+              </figure>
+            </div>
+            <dl class="focused-outcome">
+              <div><dt>Selected source interval</dt><dd class="timecode">01:29:42.490–01:29:48.700</dd></div>
+              <div><dt>Export after human review and confirmation</dt><dd><strong>6.250-second</strong> MP4</dd></div>
+            </dl>
+            <p class="focused-note">The candidate relies on visual evidence and requires human review. The export test replayed the recorded responses with <strong>zero new model calls</strong>.</p>
+            <div class="focused-links">
+              <a class="text-link" href="https://video.cs50.io/zFZrkCIc2Oc?screen=HbCJtscq-U8&amp;start=5382.49&amp;end=5388.7">Watch this interval in the CS50 player</a>
+              <a class="text-link" href="https://github.com/Lshiii/LiveCut-AI/blob/main/docs/87-按需视觉粗剪公开复现.md">Verify the frames and export without an API key</a>
+            </div>
+          </div>
+        </div>
       </section>
 
       <section class="proof comparison-proof" id="visual-comparison" aria-labelledby="comparison-title">

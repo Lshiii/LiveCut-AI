@@ -31,6 +31,8 @@ jobs:
       lesson_sha256: ${{ steps.artifact.outputs.lesson_sha256 }}
       blue_poster_sha256: ${{ steps.artifact.outputs.blue_poster_sha256 }}
       editor_poster_sha256: ${{ steps.artifact.outputs.editor_poster_sha256 }}
+      focused_red_sha256: ${{ steps.artifact.outputs.focused_red_sha256 }}
+      focused_blue_sha256: ${{ steps.artifact.outputs.focused_blue_sha256 }}
     defaults:
       run:
         working-directory: frontend
@@ -88,16 +90,23 @@ jobs:
           from html.parser import HTMLParser
           from pathlib import Path
 
-          proof_sections = ("visual-comparison", "case-study")
+          proof_sections = ("focused-vision", "visual-comparison", "case-study")
           player = "https://video.cs50.io/zFZrkCIc2Oc"
+          course = "https://cs50.harvard.edu/web/weeks/0/"
+          license_url = "https://cs50.harvard.edu/web/license/"
           media_url = "https://cdn.cs50.net/web/2020/spring/lectures/0/lecture0-360p.mp4#t={},{}"
           player_url = player + "?screen=HbCJtscq-U8&start={}&end={}"
           blue_poster = "visual-proof/blue-page.jpg"
           editor_poster = "visual-proof/editor.jpg"
-          poster_digests = {
+          focused_red = "visual-proof/focused-red.jpg"
+          focused_blue = "visual-proof/focused-blue.jpg"
+          proof_image_digests = {
               # Exact public CS50 Week 0 frames used in the real paired review.
               blue_poster: "e9bfc99f382f6203bd37468cc229ec793c472f31454f4b6acda944691fa8c25f",  # f0002 at 01:29:45.333
               editor_poster: "cdeda08a0608b46d4105189b1b17b103e02ec3a1db16805dfa9665178573c513",  # f0004 at 01:29:56.625
+              # Original JPEG bytes from the focused review of the same source video.
+              focused_red: "ec80a5c209ffd99f10e6a57aa1a721c4a91e48306eb9682675689fc744405cd8",  # f0001 at 01:29:45.000
+              focused_blue: "354a672468816f18fd855e1d5f4a97e3ec3883f5c73c83fd60137957e0d3fd37",  # f0002 at 01:29:45.500
           }
 
           class ProofPage(HTMLParser):
@@ -105,6 +114,9 @@ jobs:
                   super().__init__(convert_charrefs=True)
                   self.sections, self.links, self.policies = [], [], []
                   self.references, self.evidence_text, self.posters = {}, {}, {}
+                  self.focus_images = []
+                  self.attribution = {course: [], license_url: []}
+                  self.attribution_link = None
                   self.evidence_tag = None
                   self.video_sources = None
 
@@ -134,9 +146,12 @@ jobs:
                       assert section and self.video_sources is not None, "Unexpected media source"
                       self.references[section].append(attrs["src"])
                       self.video_sources += 1
+                  if tag == "img" and section == "focused-vision":
+                      self.focus_images.append(attrs)
                   if tag == "a":
                       href = attrs.get("href", "")
                       self.links.append(href)
+                      self.attribution_link = href if href in self.attribution else None
                       if href.startswith(player + "?"):
                           assert section, "An official player link must be scoped to its proof"
                           self.references[section].append(href)
@@ -151,10 +166,14 @@ jobs:
                   if tag == "video":
                       assert self.video_sources == 1, "Each proof video must have one source"
                       self.video_sources = None
+                  if tag == "a":
+                      self.attribution_link = None
 
               def handle_data(self, data):
                   if self.evidence_tag:
                       self.evidence_text[self.sections[-1]][self.evidence_tag].append(data)
+                  if self.attribution_link:
+                      self.attribution[self.attribution_link].append(data)
 
               handle_startendtag = handle_starttag
 
@@ -165,7 +184,7 @@ jobs:
               assert not page.sections and page.video_sources is None, (name, "Unclosed section or video")
               assert tuple(page.references) == proof_sections, (name, "Missing or out-of-order proof sections")
               assert page.posters == {"visual-comparison": [f"./{blue_poster}", f"./{editor_poster}"],
-                                      "case-study": [None]}, (name, "Unexpected native proof videos or posters")
+                                      "case-study": [None], "focused-vision": []}, (name, "Unexpected native proof videos or posters")
               primary = ("5375.8", "5388.7")
               alternative = ("5396.12", "5399.68")
               retained = ("5391.67", "5396.12")
@@ -189,8 +208,16 @@ jobs:
                   assert page.references[section] == references, (name, section, "Unexpected clip or player link")
                   assert stamps_in(section, "ol") == stamps, (name, section, "Missing, repeated or out-of-order frame stamps")
               assert stamps_in("visual-comparison", "figcaption") == ("01:29:45.333", "01:29:56.625"), (name, "Missing poster timestamps")
-              assert {"https://cs50.harvard.edu/web/weeks/0/", "https://cs50.harvard.edu/web/license/"} <= set(page.links), (name, "Missing course attribution or license")
-              assert "Brian Yu" in html and "CC BY-NC-SA 4.0" in html, (name, "Missing attribution text")
+              assert "#focused-vision" in page.links, (name, "Missing focused review navigation")
+              assert page.references["focused-vision"] == [player_url.format("5382.49", "5388.7")], (name, "Unexpected focused source link")
+              assert stamps_in("focused-vision", "figcaption") == ("01:29:45.000", "01:29:45.500"), (name, "Missing focused frame timestamps")
+              assert [attrs.get("src") for attrs in page.focus_images] == [f"./{focused_red}", f"./{focused_blue}"], (name, "Unexpected focused frames")
+              colors = (r"\bred\b", r"\bblue\b") if name == "start.en.html" else ("红", "蓝")
+              for attrs, pattern in zip(page.focus_images, colors, strict=True):
+                  assert "srcset" not in attrs and attrs.get("loading") == "lazy", (name, "Focused frames must load from the known local files")
+                  assert re.search(pattern, attrs.get("alt", ""), re.IGNORECASE), (name, "Focused frames need descriptive alt text")
+              assert "Brian Yu" in " ".join(page.attribution[course]), (name, "Missing source author attribution")
+              assert "CC BY-NC-SA 4.0" in " ".join(page.attribution[license_url]), (name, "Missing course license attribution")
               assert len(page.policies) == 1, (name, "Expected one default-deny CSP")
               parts = [item.split() for item in page.policies[0].split(";") if item.strip()]
               csp = {item[0].lower(): item[1:] for item in parts}
@@ -203,10 +230,10 @@ jobs:
           worker = "local-offline-worker.js"
           required = {"index.html", "local.html", "start.html", "start.en.html", "docker-demo.compose.json",
                       "sitemap.xml", worker, "THIRD-PARTY-NOTICES.md", "sample/lesson.mp4", "social-preview.jpg",
-                      *poster_digests}
+                      *proof_image_digests}
           for name in required:
               assert (root / name).is_file() and (root / name).stat().st_size, name
-          for name, digest in poster_digests.items():
+          for name, digest in proof_image_digests.items():
               assert hashlib.sha256((root / name).read_bytes()).hexdigest() == digest, (name, "Unexpected source frame digest")
           for name in ("start.html", "start.en.html"):
               verify_proof_page((root / name).read_text(encoding="utf-8"), name)
@@ -241,6 +268,8 @@ jobs:
                   ("lesson_sha256", "sample/lesson.mp4"),
                   ("blue_poster_sha256", blue_poster),
                   ("editor_poster_sha256", editor_poster),
+                  ("focused_red_sha256", focused_red),
+                  ("focused_blue_sha256", focused_blue),
               )
               for key, name in expected:
                   print(f"{key}={hashlib.sha256((root / name).read_bytes()).hexdigest()}", file=output)
@@ -279,6 +308,8 @@ jobs:
           LESSON_SHA256: ${{ needs.build.outputs.lesson_sha256 }}
           BLUE_POSTER_SHA256: ${{ needs.build.outputs.blue_poster_sha256 }}
           EDITOR_POSTER_SHA256: ${{ needs.build.outputs.editor_poster_sha256 }}
+          FOCUSED_RED_SHA256: ${{ needs.build.outputs.focused_red_sha256 }}
+          FOCUSED_BLUE_SHA256: ${{ needs.build.outputs.focused_blue_sha256 }}
         run: |
           base="${PAGE_URL%/}/"
           for attempt in {1..8}; do
@@ -293,12 +324,15 @@ jobs:
                curl --fail --silent --show-error --compressed --max-time 8 "${base}sample/lesson.mp4?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/demo-lesson.mp4" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}visual-proof/blue-page.jpg?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/blue-page.jpg" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}visual-proof/editor.jpg?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/editor.jpg" &&
+               curl --fail --silent --show-error --compressed --max-time 8 "${base}visual-proof/focused-red.jpg?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/focused-red.jpg" &&
+               curl --fail --silent --show-error --compressed --max-time 8 "${base}visual-proof/focused-blue.jpg?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/focused-blue.jpg" &&
                printf '%s  %s\n' "$HTML_SHA256" "$RUNNER_TEMP/demo.html" "$LOCAL_HTML_SHA256" "$RUNNER_TEMP/local.html" \
                  "$START_HTML_SHA256" "$RUNNER_TEMP/start.html" "$START_EN_HTML_SHA256" "$RUNNER_TEMP/start.en.html" \
                  "$COMPOSE_SHA256" "$RUNNER_TEMP/docker-demo.compose.json" "$SITEMAP_SHA256" "$RUNNER_TEMP/sitemap.xml" \
                  "$OFFLINE_WORKER_SHA256" "$RUNNER_TEMP/local-offline-worker.js" \
                  "$IMAGE_SHA256" "$RUNNER_TEMP/demo-cover.jpg" "$LESSON_SHA256" "$RUNNER_TEMP/demo-lesson.mp4" \
-                 "$BLUE_POSTER_SHA256" "$RUNNER_TEMP/blue-page.jpg" "$EDITOR_POSTER_SHA256" "$RUNNER_TEMP/editor.jpg" | sha256sum --check; then
+                 "$BLUE_POSTER_SHA256" "$RUNNER_TEMP/blue-page.jpg" "$EDITOR_POSTER_SHA256" "$RUNNER_TEMP/editor.jpg" \
+                 "$FOCUSED_RED_SHA256" "$RUNNER_TEMP/focused-red.jpg" "$FOCUSED_BLUE_SHA256" "$RUNNER_TEMP/focused-blue.jpg" | sha256sum --check; then
               exit 0
             fi
             if [[ "$attempt" -lt 8 ]]; then sleep 4; fi

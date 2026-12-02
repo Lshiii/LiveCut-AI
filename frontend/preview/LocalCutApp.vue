@@ -68,6 +68,7 @@ const copy = {
     mp4Unavailable: '此浏览器不支持本地 MP4 编码，可以下载 OTIO 时间线。',
     mp4Rendering: '正在生成 MP4…', mp4Stopping: '正在取消 MP4 导出…',
     mp4Downloaded: '已发起 MP4 下载。', mp4Canceled: '已取消 MP4 导出。',
+    postExportLinks: '导出后的项目链接', postExportGithub: '查看 GitHub', postExportFeedback: '反馈问题',
     mp4DraftChanged: '素材或剪辑已更改，已停止之前的导出。',
     mp4VideoError: '当前浏览器无法解码原片或编码 H.264。可以下载 OTIO，在支持该格式的剪辑器中生成 MP4。',
     mp4AudioError: '当前浏览器无法处理此音频或编码 AAC。取消勾选「保留音频」可生成无声 MP4。',
@@ -128,6 +129,7 @@ const copy = {
     mp4Unavailable: 'This browser cannot encode MP4 locally. You can download an OTIO timeline.',
     mp4Rendering: 'Rendering MP4…', mp4Stopping: 'Canceling the MP4 export…',
     mp4Downloaded: 'MP4 download requested.', mp4Canceled: 'MP4 export canceled.',
+    postExportLinks: 'Project links after export', postExportGithub: 'View GitHub', postExportFeedback: 'Report a problem',
     mp4DraftChanged: 'The media or edit changed, so the previous export was stopped.',
     mp4VideoError: 'This browser cannot decode the source video or encode H.264. Download OTIO to render in a compatible editor.',
     mp4AudioError: 'This browser cannot process the audio or encode AAC. Uncheck Keep audio to render a silent MP4.',
@@ -952,6 +954,11 @@ onBeforeUnmount(() => {
               <p v-else-if="mp4Feedback" class="preview-handoff-status" :data-error="!!mp4Feedback.error" role="status">
                 {{ t[mp4Feedback.key] }}
               </p>
+              <div v-if="mp4Progress === null && mp4Feedback?.key === 'mp4Downloaded' && !mp4Feedback.error"
+                class="preview-post-export" role="group" :aria-label="t.postExportLinks">
+                <a class="preview-link" href="https://github.com/Lshiii/LiveCut-AI" target="_blank" rel="noopener noreferrer">{{ t.postExportGithub }}</a>
+                <a class="preview-link" href="https://github.com/Lshiii/LiveCut-AI/issues/new/choose" target="_blank" rel="noopener noreferrer">{{ t.postExportFeedback }}</a>
+              </div>
             </div>
             <div class="local-export">
               <label class="local-option"><input v-model="includeAudio" type="checkbox">{{ t.audio }}</label>

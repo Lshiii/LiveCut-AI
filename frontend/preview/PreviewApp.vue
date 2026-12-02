@@ -374,6 +374,12 @@ onBeforeUnmount(() => {
               <p v-else-if="mp4Feedback" class="preview-handoff-status" :data-error="!!mp4Feedback.error" role="status">
                 {{ t[mp4Feedback.key] }}
               </p>
+              <div v-if="mp4Progress === null && mp4Feedback?.key === 'mp4Downloaded' && !mp4Feedback.error"
+                class="preview-post-export" role="group" :aria-label="t.postExportLinks">
+                <a class="preview-link" href="https://github.com/Lshiii/LiveCut-AI" target="_blank" rel="noopener noreferrer">{{ t.postExportGithub }}</a>
+                <a class="preview-link" href="https://github.com/Lshiii/LiveCut-AI/issues/new/choose" target="_blank" rel="noopener noreferrer">{{ t.postExportFeedback }}</a>
+                <button type="button" class="preview-link" @click="shareDemo">{{ t.postExportShare }}</button>
+              </div>
             </div>
             <div class="preview-handoff-actions">
               <button type="button" class="preview-button preview-primary" :disabled="!total || !mp4Supported"

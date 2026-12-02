@@ -141,6 +141,8 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid 
 .preview-handoff-copy h3 { margin-bottom: 3px; color: var(--preview-ink); font-size: 13px; }
 .preview-handoff-status { margin-top: 3px; color: var(--preview-green); font-weight: 650; }
 .preview-handoff-status[data-error="true"] { color: #9c3830; }
+.preview-post-export { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 5px; }
+.preview-post-export button { padding: 0; border: 0; background: none; }
 .preview-handoff button[aria-busy="true"] { opacity: .65; cursor: wait; }
 .preview-handoff:focus-visible { outline: 2px solid var(--preview-green); outline-offset: 2px; }
 .preview-handoff-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }

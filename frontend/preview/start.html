@@ -45,13 +45,52 @@
             <a class="button button-primary" href="./?lang=zh-CN&amp;case=short">打开在线试剪</a>
             <a class="button button-secondary" href="./local.html?lang=zh-CN">手动剪本机视频</a>
           </div>
+          <div class="hero-proof-links">
+            <a class="hero-proof-link text-link" href="#focused-vision">看 Agent 怎样找到字幕漏掉的画面</a>
+            <a class="hero-proof-link text-link" href="#visual-comparison">回看双候选对照</a>
+          </div>
           <p class="hero-note">在线试剪使用固定候选和合成素材。补回漏掉的一句话，自己生成一段 14 秒 MP4。</p>
-          <a class="hero-proof-link text-link" href="#visual-comparison">回看真实画面对照</a>
         </div>
         <figure class="sample-view">
           <img src="./social-preview.jpg" width="1200" height="630" alt="在线试剪截图。左侧指出漏掉的前置条件，中间回看原片，右侧勾选原句。" fetchpriority="high" />
           <figcaption><span class="timecode">00:13.500</span><span>在线试剪 · 点击引用回到原片</span></figcaption>
         </figure>
+      </section>
+
+      <section class="proof focused-proof" id="focused-vision" aria-labelledby="focused-vision-title">
+        <div class="page-width focused-layout">
+          <div class="proof-context focused-context">
+            <h2 id="focused-vision-title">字幕没搜到，Agent 怎么找到蓝色网页？</h2>
+            <p class="example-request">在原片 <span class="timecode">01:29:42.000–01:29:51.500</span> 找到实际出现蓝色网页的画面。</p>
+            <p>原片是一节 <span class="timecode">2:03:31.625</span> 的 CS50 课程。转写检索在指定时段没有找到候选。Agent 沿原句边界补出一段，再从原片取两张图核对。</p>
+            <ul class="comparison-budget" aria-label="本次原始验收的模型请求和截图">
+              <li><span>文字请求</span><strong>2</strong></li>
+              <li><span>视觉请求</span><strong>1</strong></li>
+              <li><span>原片截图</span><strong>2</strong></li>
+            </ul>
+          </div>
+          <div class="focused-evidence">
+            <div class="focused-frames" role="group" aria-label="本次实际送检的原片截图">
+              <figure>
+                <img src="./visual-proof/focused-red.jpg" alt="缩窄前的浏览器窗口，示例网页背景为红色。" width="640" height="360" loading="lazy" decoding="async" />
+                <figcaption><strong class="case-frame-red">红色网页</strong><span class="timecode">01:29:45.000</span></figcaption>
+              </figure>
+              <figure>
+                <img src="./visual-proof/focused-blue.jpg" alt="缩窄后的浏览器窗口，同一个示例网页背景变为蓝色。" width="640" height="360" loading="lazy" decoding="async" />
+                <figcaption><strong class="case-frame-blue">蓝色网页</strong><span class="timecode">01:29:45.500</span></figcaption>
+              </figure>
+            </div>
+            <dl class="focused-outcome">
+              <div><dt>保留的原片区间</dt><dd class="timecode">01:29:42.490–01:29:48.700</dd></div>
+              <div><dt>人工选用并确认后导出</dt><dd><strong>6.250 秒</strong> MP4</dd></div>
+            </dl>
+            <p class="focused-note">这个选段靠截图支持，仍须人工核对。导出验收重放了已收到的模型响应，新增模型调用 <strong>0 次</strong>。</p>
+            <div class="focused-links">
+              <a class="text-link" href="https://video.cs50.io/zFZrkCIc2Oc?screen=HbCJtscq-U8&amp;start=5382.49&amp;end=5388.7">在 CS50 播放器回看选段</a>
+              <a class="text-link" href="https://github.com/Lshiii/LiveCut-AI/blob/main/docs/87-按需视觉粗剪公开复现.md">免密钥复现取帧和导出</a>
+            </div>
+          </div>
+        </div>
       </section>
 
       <section class="proof comparison-proof" id="visual-comparison" aria-labelledby="comparison-title">
