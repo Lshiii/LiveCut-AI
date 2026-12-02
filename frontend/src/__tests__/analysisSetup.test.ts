@@ -129,6 +129,9 @@ for (const status of ['MISSING', 'INVALID'] as const) {
 for (const status of ['MISSING', 'INVALID', 'NO_EXECUTOR'] as const) {
   test(`selected OCR with ${status} can be removed only by an explicit allowed action`, async t => {
     const ui = mount(t, { state: state({ ...configured, ocr: status }), useOcr: true })
+    assert.match(ui.text(), /\.env\.workbench|--env-file/)
+    assert.match(ui.text(), /LIVECUT_WORKBENCH_OCR=1/)
+    assert.match(ui.text(), /原生运行/)
     assert.equal(ui.button('仅使用转写'), undefined)
     await ui.update({ canSkipOcr: true })
     const action = ui.button('仅使用转写')
@@ -138,8 +141,22 @@ for (const status of ['MISSING', 'INVALID', 'NO_EXECUTOR'] as const) {
     assert.deepEqual(ui.emitted, ['skip-ocr'])
     await ui.update({ useOcr: false })
     assert.equal(ui.button('仅使用转写'), undefined)
+    assert.doesNotMatch(ui.text(), /LIVECUT_WORKBENCH_OCR|查看 Docker OCR 设置/)
   })
 }
+
+test('OCR-only compact guidance links to Docker setup while configured and unknown states remain advisory', async t => {
+  const ui = mount(t, { compact: true, useOcr: true, state: state({ ...configured, ocr: 'MISSING' }) })
+  const links = ui.nodes().filter(node => node.type === 'a')
+  assert.deepEqual(links.map(link => new URL(link.props.href).hash), ['#docker-local-ocr'])
+  for (const ocr of ['CONFIGURED', 'UNKNOWN'] as const) {
+    await ui.update({ state: state({ ...configured, ocr }) })
+    assert.equal(ui.sections().length, 0)
+    await ui.update({ compact: false })
+    assert.doesNotMatch(ui.text(), /LIVECUT_WORKBENCH_OCR|查看 Docker OCR 设置/)
+    await ui.update({ compact: true })
+  }
+})
 
 test('missing text does not pretend that subtitles or skipping OCR supplies a text model', t => {
   const ui = mount(t, { state: state({ ...configured, text: 'MISSING' }), useOcr: true,
@@ -175,14 +192,14 @@ test('late action handlers recheck freshness, selected mode and parent permissio
 test('configuration and Worker setup guidance remains accessible as real documentation links', t => {
   const ui = mount(t, { state: state(missing), useOcr: true })
   const links = ui.nodes().filter(node => node.type === 'a')
-  for (const label of ['查看模型配置', '查看 Worker 启动方法']) {
+  for (const [label, anchor] of [['查看模型配置', '#本地启动'], ['查看 Worker 启动方法', '#开发模式与计算-worker'], ['查看 Docker OCR 设置', '#docker-local-ocr']]) {
     const link = links.find(node => hostText(node).trim() === label)
     assert.ok(link, `Missing documentation link: ${label}`)
     const href = new URL(link.props.href)
     assert.equal(href.protocol, 'https:')
     assert.equal(href.hostname, 'github.com')
     assert.equal(href.pathname, '/Lshiii/LiveCut-AI')
-    assert.equal(decodeURIComponent(href.hash), label === '查看模型配置' ? '#本地启动' : '#开发模式与计算-worker')
+    assert.equal(decodeURIComponent(href.hash), anchor)
     if (link.props.target === '_blank') assert.match(link.props.rel, /noopener/)
   }
   assert.match(ui.text(), /Docker/)

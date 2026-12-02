@@ -179,6 +179,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Workbench: {url}")
         print(f"Text analysis: {status(states, 'text')}")
         print(f"Automatic transcription: {status(states, 'asr')}")
+        print(f"Screen-text analysis (OCR + text): {status(states, 'ocr')}")
         print("These states describe local configuration. Providers are contacted during analysis.", flush=True)
         if not args.no_browser:
             try:

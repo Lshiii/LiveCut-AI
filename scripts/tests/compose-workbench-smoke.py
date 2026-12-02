@@ -129,7 +129,7 @@ def check_packaged_ui(request, health):
     assert javascript and "javascript" in headers.get_content_type(), "Packaged entry asset is empty or misrouted"
 
 
-def check_startup(api, *, text="CONFIGURED"):
+def check_startup(api, *, text="CONFIGURED", ocr="MISSING"):
     def registered():
         snapshot = api("/api/executors")
         worker = next((row for row in snapshot.get("workers", []) if row["worker_id"] == WORKER_ID), None)
@@ -140,6 +140,7 @@ def check_startup(api, *, text="CONFIGURED"):
 
     readiness = wait_for(registered, "the analysis Worker to register and publish readiness")
     assert readiness["asr"] == "MISSING" and readiness["text"] == text, readiness
+    assert readiness["ocr"] == ocr, readiness
     return readiness
 
 

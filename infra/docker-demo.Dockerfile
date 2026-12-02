@@ -66,9 +66,18 @@ ENV HOME=/tmp
 EXPOSE 8080
 
 FROM runtime AS workbench
-RUN --mount=type=cache,target=/root/.cache/uv UV_CACHE_DIR=/root/.cache/uv UV_LINK_MODE=copy \
-    uv sync --locked --no-dev --extra source-import --python /usr/local/bin/python3.11
+ARG LIVECUT_WORKBENCH_OCR=0
+RUN --mount=type=cache,target=/root/.cache/uv \
+    export UV_CACHE_DIR=/root/.cache/uv UV_LINK_MODE=copy; \
+    case "$LIVECUT_WORKBENCH_OCR" in \
+        0) uv sync --locked --no-dev --extra source-import --python /usr/local/bin/python3.11 ;; \
+        1) uv sync --locked --no-dev --extra source-import --extra ocr --python /usr/local/bin/python3.11 ;; \
+        *) echo 'LIVECUT_WORKBENCH_OCR must be 0 or 1.' >&2; exit 1 ;; \
+    esac
 USER 10001:10001
+RUN if [ "$LIVECUT_WORKBENCH_OCR" = 1 ]; then \
+        /app/.venv/bin/python -c 'from livecut.ocr_cache import default_runtime_identity; default_runtime_identity()'; \
+    fi
 
 FROM runtime AS demo
 COPY scripts/demo-workbench.py ./scripts/

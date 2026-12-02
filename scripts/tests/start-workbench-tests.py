@@ -176,6 +176,7 @@ class LauncherTests(unittest.TestCase):
             self.assertIn("Workbench: " + url, output)
             self.assertIn("Text analysis: CONFIGURED", output)
             self.assertIn("Automatic transcription: MISSING", output)
+            self.assertIn("Screen-text analysis (OCR + text): MISSING", output)
             self.assertTrue(self.env_file.is_file())
             self.assertTrue(any(args[-5:] == ["up", "--build", "--wait", "--wait-timeout", "180"]
                                 for args in docker.commands))

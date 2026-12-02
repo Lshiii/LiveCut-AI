@@ -29,15 +29,17 @@ const nextSteps = computed(() => {
   const worker = fresh.some(check => check.status === 'NO_EXECUTOR')
   return { text, asr, ocr, ocrWorker, worker, model: text || asr, available: text || asr || ocr || worker }
 })
+const needsOcrSetup = computed(() => nextSteps.value.ocr || nextSteps.value.ocrWorker)
 const canChooseSubtitle = computed(() => !props.compact && props.canUseSubtitles && nextSteps.value.asr)
-const canTurnOffOcr = computed(() => !props.compact && props.canSkipOcr && (nextSteps.value.ocr || nextSteps.value.ocrWorker))
+const canTurnOffOcr = computed(() => !props.compact && props.canSkipOcr && needsOcrSetup.value)
 const configGuide = 'https://github.com/Lshiii/LiveCut-AI#本地启动'
 const workerGuide = 'https://github.com/Lshiii/LiveCut-AI#开发模式与计算-worker'
+const dockerOcrGuide = 'https://github.com/Lshiii/LiveCut-AI#docker-local-ocr'
 const compactHint = computed(() => {
   if (nextSteps.value.worker) return '可先导入视频。开始分析前，请启动能处理所需阶段的 Worker。'
   if (nextSteps.value.text) return '可先导入视频。开始分析前，请配置文本模型。'
   if (nextSteps.value.asr) return '自动语音转写需要 DashScope。已有匹配的 SRT 或 WebVTT 时，可以在导入后选择已有字幕。'
-  return '画面文字分析需要 OCR 依赖和文本模型，也可以仅使用转写。'
+  return '画面文字分析需要 OCR 依赖和文本模型。可按启动方式开启，或仅使用转写。'
 })
 function chooseSubtitle() { if (canChooseSubtitle.value) emit('use-subtitles') }
 function turnOffOcr() { if (canTurnOffOcr.value) emit('skip-ocr') }
@@ -49,8 +51,9 @@ function turnOffOcr() { if (canTurnOffOcr.value) emit('skip-ocr') }
     <h3>分析前检查</h3>
     <template v-if="compact">
       <p>{{ compactHint }}</p>
-      <a v-if="nextSteps.worker || !nextSteps.model" :href="workerGuide" target="_blank" rel="noopener noreferrer">查看 Worker 启动方法</a>
-      <a v-else :href="configGuide" target="_blank" rel="noopener noreferrer">查看模型配置</a>
+      <a v-if="nextSteps.worker" :href="workerGuide" target="_blank" rel="noopener noreferrer">查看 Worker 启动方法</a>
+      <a v-else-if="nextSteps.model" :href="configGuide" target="_blank" rel="noopener noreferrer">查看模型配置</a>
+      <a v-else :href="dockerOcrGuide" target="_blank" rel="noopener noreferrer">查看 Docker OCR 设置</a>
     </template>
     <p v-else-if="state.status === 'loading'">正在读取执行服务状态…</p>
     <p v-else-if="state.status === 'unavailable' || state.status === 'stale'">执行服务状态待核实，正在刷新。</p>
@@ -65,14 +68,18 @@ function turnOffOcr() { if (canTurnOffOcr.value) emit('skip-ocr') }
           <button v-if="canChooseSubtitle" type="button" class="secondary" @click="chooseSubtitle">使用已有字幕</button>
           <button v-if="canTurnOffOcr" type="button" class="secondary" @click="turnOffOcr">仅使用转写</button>
         </div>
-        <p v-if="nextSteps.worker">请启动能处理所需阶段的 Worker。Docker 可重新运行工作台启动命令。</p>
+        <p v-if="nextSteps.worker">请启动能处理所需阶段的 Worker。</p>
         <p v-if="nextSteps.text">默认文本模型使用 <code>DASHSCOPE_API_KEY</code>。独立文本服务请选择 <code>LIVECUT_TEXT_MODEL</code>，并配置 <code>LIVECUT_TEXT_API_KEY</code> 和 <code>LIVECUT_TEXT_BASE_URL</code>。</p>
         <p v-if="nextSteps.asr">自动语音转写需要 <span v-if="nextSteps.text">DashScope 凭证</span><code v-else>DASHSCOPE_API_KEY</code>。有匹配的 SRT 或 WebVTT 时，可以使用已有字幕。分析仍需要文本模型。</p>
-        <p v-if="nextSteps.ocr">画面文字分析需要同一个 Worker 具备文本模型配置和本地 OCR 依赖。可以按启动指南补齐依赖，或仅使用转写。</p>
+        <template v-if="needsOcrSetup">
+          <p>画面文字分析需要同一个 Worker 安装本地 OCR 依赖并配置文本模型。</p>
+          <p>使用 Docker 时，在 <code>.env.workbench</code> 或 <code>--env-file</code> 指定的文件中设置 <code>LIVECUT_WORKBENCH_OCR=1</code>，再运行原有启动命令。原生运行可按 Worker 启动方法安装 OCR 依赖。</p>
+        </template>
         <p v-if="nextSteps.model">Docker 请修改 <code>.env.workbench</code> 或 <code>--env-file</code> 指定的文件，再重新运行启动命令。原生运行请修改 Worker 的环境配置后重启。</p>
         <div class="readiness-links">
           <a v-if="nextSteps.model" :href="configGuide" target="_blank" rel="noopener noreferrer">查看模型配置</a>
-          <a v-if="nextSteps.worker || nextSteps.ocr" :href="workerGuide" target="_blank" rel="noopener noreferrer">查看 Worker 启动方法</a>
+          <a v-if="needsOcrSetup" :href="dockerOcrGuide" target="_blank" rel="noopener noreferrer">查看 Docker OCR 设置</a>
+          <a v-if="nextSteps.worker || needsOcrSetup" :href="workerGuide" target="_blank" rel="noopener noreferrer">查看 Worker 启动方法</a>
         </div>
       </div>
       <p v-else>此处检查 Worker 的本地配置。模型服务在分析时连接。</p>

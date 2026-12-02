@@ -36,13 +36,21 @@ To start with Compose directly, copy `infra/.env.workbench.example` to `.env.wor
 docker compose --env-file .env.workbench -f infra/compose.workbench.yml up --build --wait
 ```
 
-The Docker workbench supports resumable uploads for local MP4 files up to **2 GiB** by default. After closing the page, select the same original file to resume. The Docker setup supports clip analysis, optional vision, MP4 exports, and separate caption files. For local OCR and Chinese subtitle burn-in, use the native setup below. [Open the workbench](http://127.0.0.1:18181/) · [Export your first clip](#export-your-first-clip)
+The Docker workbench supports resumable uploads for local MP4 files up to **2 GiB** by default. After closing the page, select the same original file to resume. The Docker setup supports clip analysis, optional vision and local OCR, MP4 exports, and separate caption files. For Chinese subtitle burn-in, use the native setup below. [Open the workbench](http://127.0.0.1:18181/) · [Export your first clip](#export-your-first-clip)
 
 Use `docker compose --env-file .env.workbench -f infra/compose.workbench.yml logs -f` to see startup or job logs. The following command stops the stack and keeps your videos, jobs, and exports in Docker volumes for the next start.
 
 ```sh
 docker compose --env-file .env.workbench -f infra/compose.workbench.yml down
 ```
+
+### Docker local OCR
+
+1. Add `LIVECUT_WORKBENCH_OCR=1` to `.env.workbench` and rerun the startup command above. The first opt-in build installs the locked OCR packages in the local Docker image. Media, jobs and exports stay in the existing volumes.
+2. Configure the text provider, then look for `Screen-text analysis (OCR + text): CONFIGURED` in the launcher output. Under **分析选项** (analysis options), select **本地 OCR · 识别画面文字** (local OCR). OCR runs on the worker, and you can supply matching subtitles instead of asking a service to transcribe the audio.
+3. Once analysis finishes, choose whole-video rough cut and **Agent 按需看图** (on-demand vision). The agent can locate screen text using the published OCR for that video. Configure a vision provider for the final screenshot check. [Screen-text rough cut](37-按需求检索与剪辑方案.md#用画面文字定位粗剪候选)
+
+RapidOCR ships the default recognition weights in its locked package. The image verifies these files during the build, and the local worker can use them offline. [RapidOCR model licenses](https://rapidai.github.io/RapidOCRDocs/main/en/model_licenses/)
 
 ### Use existing subtitles
 

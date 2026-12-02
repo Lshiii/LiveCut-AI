@@ -152,10 +152,10 @@ const inputAnswerBinding = computed(() => answerSelection.value?.binding ?? pend
 const pendingCreatePayload = computed(() => pendingCreate.value ? parseIntentCreatePayload(JSON.parse(pendingCreate.value.input)) : null)
 const visualReadinessCopy = {
   idle: '',
-  checking: '正在检查视觉服务配置…',
-  enabled: '服务端已启用画面核验。',
-  disabled: '服务端尚未启用画面核验。可检查 Worker 的视觉模型配置，或选择仅用转写。',
-  unconfirmed: '暂时无法读取视觉配置。提交时会再次检查。',
+  checking: '正在检查服务端的视觉模型配置…',
+  enabled: '服务端已配置视觉模型。任务由在线且已配置同一视觉服务的 Worker 领取。',
+  disabled: '服务端尚未启用画面核验。请在 Java 和 Worker 配置同一视觉模型，Worker 还需要视觉服务地址和密钥。也可以选择仅用转写。',
+  unconfirmed: '暂时无法读取服务端的视觉配置。提交时会再次检查。',
 }
 const visualReadiness = ref<keyof typeof visualReadinessCopy>('idle')
 const showVisualReadiness = computed(() => aiRequestsAllowed.value && props.active !== false && intentView.value === 'compose'
@@ -403,7 +403,7 @@ function message(value: unknown) {
     CLIP_REVIEW_UNAVAILABLE: '当前服务无法使用独立复核模型。剪辑要求已保留，请检查复核模型配置。',
     CLIP_REVIEW_WORKER_OFFLINE: '没有支持双模型复核的剪辑执行器在线。要求已保留，启动新版执行器后可重试。',
     CLIP_ROUGH_CUT_UNAVAILABLE: '当前后端未提供整片粗剪。要求已保留，更新后端后可重试。',
-    CLIP_VISUAL_ROUGH_CUT_UNAVAILABLE: '当前服务未启用整片粗剪的画面核验。要求已保留，可检查配置或取消画面核验后再提交。',
+    CLIP_VISUAL_ROUGH_CUT_UNAVAILABLE: '当前服务未启用整片粗剪的画面核验。要求已保留，可检查 Java 和 Worker 的视觉服务配置，或选择仅用转写后再提交。',
     CLIP_SCREEN_SOURCE_INVALID: '已有的画面文字来源核验失败。要求已保留，可改用转写，或检查该分析的 OCR 产物后再提交。',
   }
   return messages[code] ?? `剪辑操作未完成：${code}`

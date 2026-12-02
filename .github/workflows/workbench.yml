@@ -15,6 +15,7 @@ on:
       - 'scripts/demo-workbench.py'
       - 'scripts/start-workbench.py'
       - 'scripts/tests/compose-workbench-smoke.py'
+      - 'scripts/tests/compose-workbench-ocr-smoke.py'
       - 'scripts/tests/start-workbench-tests.py'
       - 'worker-python/src/**'
       - 'pyproject.toml'
@@ -34,6 +35,7 @@ on:
       - 'scripts/demo-workbench.py'
       - 'scripts/start-workbench.py'
       - 'scripts/tests/compose-workbench-smoke.py'
+      - 'scripts/tests/compose-workbench-ocr-smoke.py'
       - 'scripts/tests/start-workbench-tests.py'
       - 'worker-python/src/**'
       - 'pyproject.toml'
@@ -120,6 +122,41 @@ jobs:
       - name: Remove the disposable CI workbench
         if: always()
         run: docker compose --env-file "$RUNNER_TEMP/livecut-workbench-ci.env" down --volumes
+  compose-workbench-ocr:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      COMPOSE_FILE: infra/compose.workbench.yml
+      COMPOSE_PROJECT_NAME: livecut-workbench-ocr-ci
+      LIVECUT_WORKBENCH_PORT: '18182'
+      LIVECUT_WORKBENCH_OCR: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare disposable local configuration
+        run: |
+          python3 scripts/start-workbench.py --init --env-file "$RUNNER_TEMP/livecut-workbench-ocr-ci.env"
+          cat >> "$RUNNER_TEMP/livecut-workbench-ocr-ci.env" <<'ENV'
+          LIVECUT_TEXT_API_STYLE=openai
+          LIVECUT_TEXT_BASE_URL=https://planner.invalid/v1
+          LIVECUT_TEXT_API_KEY=livecut-ci-placeholder-never-dispatched
+          ENV
+      - name: Build the OCR Workbench and exercise its real recognizer offline
+        run: python3 scripts/tests/compose-workbench-ocr-smoke.py --env-file "$RUNNER_TEMP/livecut-workbench-ocr-ci.env"
+      - name: Inspect the opt-in Workbench on failure
+        if: failure()
+        run: |
+          if [ -f "$RUNNER_TEMP/livecut-workbench-ocr-ci.env" ]; then
+            docker compose --env-file "$RUNNER_TEMP/livecut-workbench-ocr-ci.env" ps -a
+            docker compose --env-file "$RUNNER_TEMP/livecut-workbench-ocr-ci.env" logs --no-color
+          fi
+      - name: Remove the disposable OCR Workbench
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/livecut-workbench-ocr-ci.env" ]; then
+            docker compose --env-file "$RUNNER_TEMP/livecut-workbench-ocr-ci.env" down --volumes
+          fi
   package:
     runs-on: ubuntu-24.04
     timeout-minutes: 12

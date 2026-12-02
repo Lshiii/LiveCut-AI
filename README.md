@@ -228,13 +228,23 @@ cd LiveCut-AI
 docker compose --env-file .env.workbench -f infra/compose.workbench.yml up --build --wait
 ```
 
-工作台的本地 MP4 分片上传默认支持 **2 GiB**。可以暂停，关闭页面后重新选择同一个文件，继续上传缺失的分片。也可以从公开链接导入，再创建分析、核对候选和导出。视觉核验可按需配置。本地 OCR 和烧录中文字幕可以使用后面的原生开发环境。想用内置素材直接体验剪辑流程，可以打开免密钥 Docker 演示。 [打开工作台](http://127.0.0.1:18181/) · [分片上传与容量](docs/19-持久分片上传.md) · [内置素材演示](#用-docker-启动)
+工作台的本地 MP4 分片上传默认支持 **2 GiB**。可以暂停，关闭页面后重新选择同一个文件，继续上传缺失的分片。也可以从公开链接导入，再创建分析、核对候选和导出。本地 OCR 和视觉核验可按需启用。烧录中文字幕可使用后面的原生开发环境。想用内置素材直接体验剪辑流程，可以打开免密钥 Docker 演示。 [打开工作台](http://127.0.0.1:18181/) · [分片上传与容量](docs/19-持久分片上传.md) · [内置素材演示](#用-docker-启动)
 
 用 `docker compose --env-file .env.workbench -f infra/compose.workbench.yml logs -f` 查看日志。用下方命令停止服务时，Docker 卷会保留素材、任务和成片。下次在同一个仓库目录执行启动命令即可接着使用。
 
 ```sh
 docker compose --env-file .env.workbench -f infra/compose.workbench.yml down
 ```
+
+<a id="docker-local-ocr"></a>
+
+#### 在 Docker 工作台开启本地 OCR
+
+1. 在仓库根目录的 `.env.workbench` 中添加 `LIVECUT_WORKBENCH_OCR=1`，再运行上面的工作台启动命令。首次启用时，Docker 会构建带 OCR 依赖的本机镜像，已有素材、任务和成片继续保存在原卷中。
+2. 配好文本模型后，终端会显示 `Screen-text analysis (OCR + text): CONFIGURED`。在「新建分析 → 分析选项 → 画面证据」选择「本地 OCR · 识别画面文字」。OCR 在本机执行。已有同源字幕时可以选「已有字幕」跳过 ASR。
+3. 完成分析后，在「整片粗剪」选择「Agent 按需看图」，输入课件标题、界面文字或想核对的动作。按需看图还需配置视觉服务。选择画面文字与核对截图的流程见[用画面文字定位](docs/37-按需求检索与剪辑方案.md#用画面文字定位粗剪候选)。
+
+启用后的镜像使用锁定版本的 RapidOCR 和 ONNX Runtime，模型文件由 RapidOCR 软件包随附。构建时校验模型文件，OCR 执行时可离线读取它们。 [RapidOCR 模型及许可说明](https://rapidai.github.io/RapidOCRDocs/main/en/model_licenses/)
 
 #### 用已有 SRT 直接进入 AI 剪辑
 

@@ -69,6 +69,8 @@ services:
       context: ..
       dockerfile: infra/docker-demo.Dockerfile
       target: workbench
+      args:
+        LIVECUT_WORKBENCH_OCR: ${LIVECUT_WORKBENCH_OCR:-0}
     command: [java, -jar, /app/livecut-workbench.jar]
     environment:
       <<: [*worker-environment, *model-ids]
