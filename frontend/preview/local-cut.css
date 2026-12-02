@@ -5,6 +5,22 @@
   color: var(--preview-muted);
   font-size: 12px;
 }
+.local-ai-workbench {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 3px 16px;
+  margin-bottom: 12px;
+  padding: 9px 13px;
+  border: 1px solid var(--preview-line);
+  border-radius: 8px;
+  background: #f0f6f2;
+}
+.local-ai-workbench h2 { font-size: 14px; font-weight: 700; }
+.local-ai-workbench p { margin-top: 2px; color: var(--preview-muted); font-size: 12px; }
+.local-ai-links { display: flex; flex-wrap: wrap; gap: 0 14px; }
+.local-ai-links a { display: inline-flex; align-items: center; min-height: 36px; }
 .local-files {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

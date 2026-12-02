@@ -28,14 +28,15 @@ npm --prefix frontend run build:demo
 npm --prefix frontend run serve:demo -- --base /LiveCut-AI/
 ```
 
-打开终端打印的本机地址。内置合成示例是 `index.html`，本机剪辑页是 `local.html`，中英文项目导览是 `start.html` 和 `start.en.html`。构建输出在 `frontend/preview/dist`。Pages 工作流生成固定源码版本的 Docker Compose 启动文件，从独立目录验证启动和 MP4 导出，再发布这份文件和构建输出。分享图取自英文工作台在 **13.500 秒**的实际界面。
+打开终端打印的本机地址。内置合成示例是 `index.html`，本机剪辑页是 `local.html`，中英文项目导览是 `start.html` 和 `start.en.html`。构建输出在 `frontend/preview/dist`。Pages 工作流发布固定源码版本的示例 Compose 文件和完整工作台 ZIP。发布前会在独立目录验收示例导出，并验证完整工作台的无声视频上传、已有字幕和跨重启复用。分享图取自英文工作台在 **13.500 秒**的实际界面。
 
 项目导览中的两张预览图来自 Brian Yu 的 CS50 Web 第 0 周课程。取帧后以 640×360 JPEG 保留在 `public/visual-proof`。蓝色网页与编辑器截图分别取自原片 **01:29:45.333** 和 **01:29:56.625**，两张图均沿用课程的 CC BY-NC-SA 4.0 许可。 [原片及字幕](https://cs50.harvard.edu/web/weeks/0/) · [课程许可](https://cs50.harvard.edu/web/license/)
 
-本地需要验证导览页的 Docker 下载时，可在浏览器打包后从仓库根目录执行生成命令。生成步骤需要 Compose 命令行。
+本地需要验证导览页的 Docker 下载时，可在浏览器打包后从仓库根目录执行生成命令。生成步骤需要 Compose 命令行。将 `<commit-sha>` 替换为已推送到公开仓库的完整提交号。
 
 ```sh
 python scripts/make-public-demo-compose.py --output frontend/preview/dist/docker-demo.compose.json
+python scripts/make-public-workbench.py --revision <commit-sha> --output frontend/preview/dist/livecut-workbench.zip
 ```
 
 本机剪辑页支持 MP4、MOV 和 WebM，浏览器需能解码视频并读取时长。读取替换文件失败时，保留当前原片和选段。手动剪点可用原片播放位置或时间码，也可读取 UTF-8 SRT 或 WebVTT 按字幕选段。视频使用对象 URL，字幕在浏览器中解析。WebVTT 保存为纯文本 SRT，保留时间码和重叠区间。手动模式将原片字幕按保留区间裁切，字幕模式使用用户勾选的原句。成片 SRT 与 OTIO 共用剪辑后的时间轴。OTIO 用相对地址引用原片，可与原片放在同一目录。页面的内容安全策略禁用网络连接，视频元素只接受本地对象 URL。

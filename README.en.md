@@ -18,7 +18,7 @@ The demo uses a synthetic lesson and fixed candidates. The browser seeks to the 
 | --- | --- |
 | Cut a video you already have | Open an MP4, MOV, or WebM. Select subtitle cues or pick up a LiveCut OTIO timeline, then refine and export the cut. [Open the local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) |
 | See the full review and export workflow | Open the workbench with a built-in sample and a ready-to-review plan. [Run the Docker demo](#run-with-docker) |
-| Use AI to find moments in your own video | Start the Docker workbench and use resumable upload for a local MP4 up to 2 GiB. Transcribe it or supply an SRT or WebVTT file before describing the cut. [Set up the full workbench](docs/quickstart.en.md) |
+| Use AI to find moments in your own video | Unzip the launcher and start the full workbench with Docker. Upload an MP4 up to 2 GiB, then transcribe it or supply an SRT or WebVTT file. [Download workbench ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip) · [Setup guide](docs/quickstart.en.md#start-with-docker) |
 
 ## What you can do
 
@@ -129,7 +129,7 @@ The demo opens on your local machine and uses no model API keys.
 
 ### Use your own video
 
-The English quickstart covers Docker setup, MP4 upload, analysis, and your first export. It lists the exact Simplified Chinese labels used in the workbench. [Open the English quickstart](docs/quickstart.en.md)
+Start from the downloadable ZIP with Python and Docker Compose. The English quickstart covers model setup, MP4 upload, and the labels you will see through your first export. [Download workbench ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip) · [Open the English quickstart](docs/quickstart.en.md)
 
 Analysis uses a configured text model and can start from cloud transcription or matching UTF-8 SRT or WebVTT subtitles. Local silent screen recordings can also use the subtitle workflow. Their MP4 and OTIO exports have a picture track only. Vision and local OCR can be enabled in the Docker workbench. Public single-video link import supports YouTube, Bilibili, and Douyin. When a YouTube import yields one eligible public creator-supplied subtitle track, you can select it to skip speech transcription. [Use existing subtitles](docs/quickstart.en.md#use-existing-subtitles) · [Enable Docker OCR](docs/quickstart.en.md#docker-local-ocr) · [Link import details](docs/81-视频链接导入.md)
 

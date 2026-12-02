@@ -6,14 +6,11 @@ You can open the workbench before adding model keys. Analysis uses a text model 
 
 ## Start with Docker
 
-Install Git, Python 3.11 or newer, and Docker with Compose. Start your local Linux container engine. In Docker Desktop on Windows, use Linux containers. The first build downloads images and dependencies.
+Install Python 3.11 or newer and Docker with Compose. Start your local Linux container engine. In Docker Desktop on Windows, use Linux containers.
 
-```sh
-git clone https://github.com/Lshiii/LiveCut-AI.git
-cd LiveCut-AI
-```
+Download and extract the workbench ZIP to a folder you own. Open a terminal in the extracted folder containing `scripts/` and `infra/`. Docker builds the workbench locally from the source revision verified in CI. The first build downloads source, images, and dependencies. If you already have a checkout, run the same commands from its root. [Download workbench ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip) · [Build and verification runs](https://github.com/Lshiii/LiveCut-AI/actions/workflows/browser-demo.yml)
 
-From the repository root, check your Python version. If it reports 3.11 or newer, run the startup command for your operating system.
+Check your Python version. If it reports 3.11 or newer, run the startup command for your operating system.
 
 | System | Check the version | Start the workbench |
 | --- | --- | --- |
@@ -24,13 +21,13 @@ If `python` is missing or points to an older version on Windows, run `py -3.11 s
 
 The launcher creates `.env.workbench` if it is absent, with independent credentials for the application database account, the database administrator, and the worker. It starts the stack and opens the workbench at `http://127.0.0.1:18181/` once ready. Set `LIVECUT_WORKBENCH_PORT` in `.env.workbench` if that port is busy.
 
-Open `.env.workbench` at the repository root in a local text editor. Set `DASHSCOPE_API_KEY` for the default text model or automatic transcription. With matching SRT or WebVTT subtitles, you can configure a separate text provider and leave the DashScope key empty. Save the file and rerun the startup command for your operating system from the same directory. Its `Text analysis` and `Automatic transcription` statuses describe local configuration. Model requests run as part of the analysis task you create. [Environment variables](../infra/.env.workbench.example)
+Open `.env.workbench` in your launch directory with a local text editor. Set `DASHSCOPE_API_KEY` for the default text model or automatic transcription. With matching SRT or WebVTT subtitles, you can configure a separate text provider and leave the DashScope key empty. Save the file and rerun the startup command for your operating system from the same directory. Its `Text analysis` and `Automatic transcription` statuses describe local configuration. Model requests run as part of the analysis task you create. [Environment variables](../infra/.env.workbench.example)
 
 - `--init` prepares the configuration file without Docker.
 - `--check` reads the existing configuration and runs a read-only Docker and Compose preflight.
 - `--no-browser` starts the stack and prints the address. `--env-file PATH` selects a custom configuration file.
 
-To start with Compose directly, copy `infra/.env.workbench.example` to `.env.workbench` at the repository root. Set a separate random password for each database account and a separate random worker key, then run this command.
+To start with Compose directly, copy `infra/.env.workbench.example` to `.env.workbench` in your launch directory. Set a separate random password for each database account and a separate random worker key, then run this command.
 
 ```sh
 docker compose --env-file .env.workbench -f infra/compose.workbench.yml up --build --wait
@@ -38,7 +35,7 @@ docker compose --env-file .env.workbench -f infra/compose.workbench.yml up --bui
 
 The Docker workbench supports resumable uploads for local MP4 files up to **2 GiB** by default. After closing the page, select the same original file to resume. The Docker setup supports clip analysis, optional vision and local OCR, MP4 exports, and separate caption files. For Chinese subtitle burn-in, use the native setup below. [Open the workbench](http://127.0.0.1:18181/) · [Export your first clip](#export-your-first-clip)
 
-Use `docker compose --env-file .env.workbench -f infra/compose.workbench.yml logs -f` to see startup or job logs. The following command stops the stack and keeps your videos, jobs, and exports in Docker volumes for the next start.
+Use `docker compose --env-file .env.workbench -f infra/compose.workbench.yml logs -f` to see startup or job logs. The following command stops the stack and keeps your videos, jobs, and exports in Docker volumes for the next start. To update the launcher, replace the ZIP contents in the same directory and keep your `.env.workbench`. If you previously ran the workbench from a checkout, copy its `.env.workbench` to the extracted folder before launch to continue using your existing database and media.
 
 ```sh
 docker compose --env-file .env.workbench -f infra/compose.workbench.yml down

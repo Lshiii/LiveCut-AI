@@ -9,11 +9,13 @@ import subprocess
 import sys
 import tempfile
 import time
+from functools import partial
 from pathlib import Path, PurePosixPath
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
 from uuid import UUID, uuid4
 
+ROOT = Path(__file__).resolve().parents[2]
 APP_PORT = 8080
 STORAGE = PurePosixPath("/app/data/storage")
 WORKER_ID = "workbench-worker"
@@ -81,8 +83,9 @@ def cold_configuration(configured):
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
-def launcher(config, environment, port, *, check=False, text="CONFIGURED"):
-    args = [sys.executable, str(Path(__file__).resolve().parents[1] / "start-workbench.py"),
+def launcher(config, environment, port, *, check=False, text="CONFIGURED",
+             launcher_path=ROOT / "scripts" / "start-workbench.py"):
+    args = [sys.executable, str(launcher_path),
             "--env-file", str(config.resolve()), "--check" if check else "--no-browser"]
     lines = command(args, env=environment, timeout=90 if check else 650).decode("utf-8").splitlines()
     if check:
@@ -144,11 +147,19 @@ def check_startup(api, *, text="CONFIGURED", ocr="MISSING"):
     return readiness
 
 
-def service_topology(compose, port, *, text_configured=True):
-    services = ("mysql", "workbench", "worker", "source-import")
+def service_topology(compose, port, *, text_configured=True, source_revision=None):
+    app_services = ("workbench", "worker", "source-import")
+    services = ("mysql", *app_services)
     ids = {service: compose("ps", "-q", service).decode().strip() for service in services}
     assert all(ids.values()), "Every default service must be running"
     inspection = dict(zip(services, json.loads(command(["docker", "inspect", *ids.values()])), strict=True))
+    if source_revision is not None:
+        images = {service: inspection[service]["Image"] for service in app_services}
+        assert len(set(images.values())) == 1, f"Bundled services must share a single running image: {images}"
+        image = images["workbench"]
+        labels = json.loads(command(["docker", "image", "inspect", "--format", "{{json .Config.Labels}}", image])) or {}
+        revision = labels.get("org.opencontainers.image.revision")
+        assert revision == source_revision, f"Image {image} reported revision {revision!r}, expected {source_revision}"
     for service, metadata in inspection.items():
         bindings = metadata["HostConfig"]["PortBindings"]
         if service == "workbench":
@@ -250,14 +261,33 @@ def prepare_silent_stages(compose, api, asset, job):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--compose-file", default="infra/compose.workbench.yml",
+    parser.add_argument("--compose-file", type=Path,
                         help="Must be the standard workbench Compose file used by the launcher.")
+    parser.add_argument("--bundle-root", type=Path, help="Absolute path to an extracted standalone workbench bundle.")
+    parser.add_argument("--source-revision", help="Full Git SHA expected on the bundle's running image.")
     parser.add_argument("--env-file", required=True)
     parser.add_argument("--project", default="livecut-workbench-ci")
     parser.add_argument("--port", type=int, default=18181)
     args = parser.parse_args()
-    compose_file = Path(__file__).resolve().parents[2] / "infra" / "compose.workbench.yml"
-    if Path(args.compose_file).resolve() != compose_file:
+    if (args.bundle_root is None) != (args.source_revision is None):
+        parser.error("--bundle-root and --source-revision must be supplied together.")
+    root = ROOT
+    if args.bundle_root is not None:
+        if not args.bundle_root.is_absolute() or not args.bundle_root.is_dir():
+            parser.error("--bundle-root must be an existing absolute directory.")
+        if not re.fullmatch(r"[0-9a-f]{40}", args.source_revision):
+            parser.error("--source-revision must be a full lowercase Git SHA.")
+        root = args.bundle_root.resolve()
+    compose_file = root / "infra" / "compose.workbench.yml"
+    launcher_path = root / "scripts" / "start-workbench.py"
+    if args.bundle_root is not None:
+        for required in (compose_file, launcher_path, root / "infra" / ".env.workbench.example"):
+            if not required.is_file():
+                parser.error(f"The workbench bundle is missing {required.relative_to(root)}.")
+    requested_compose = args.compose_file
+    if requested_compose is None and args.bundle_root is None:
+        requested_compose = Path("infra/compose.workbench.yml")
+    if requested_compose is not None and requested_compose.resolve() != compose_file:
         parser.error("Launcher smoke requires infra/compose.workbench.yml.")
     env_file = Path(args.env_file).resolve()
     original_configuration = env_file.read_bytes()
@@ -269,32 +299,34 @@ def main():
     def compose(*arguments, capture=True, timeout=60):
         return command([*compose_args, *arguments], capture=capture, timeout=timeout, env=environment)
 
+    launch = partial(launcher, environment=environment, port=args.port, launcher_path=launcher_path)
+    inspect_services = partial(service_topology, compose, args.port, source_revision=args.source_revision)
     request, api = api_client(args.port)
     with tempfile.TemporaryDirectory(prefix="livecut-cold-workbench-") as directory:
         cold_file = Path(directory) / "cold.env"
         cold_file.write_bytes(cold_configuration(original_configuration))
         before_check = compose("ps", "--all", "-q")
-        launcher(cold_file, environment, args.port, check=True)
+        launch(cold_file, check=True)
         assert compose("ps", "--all", "-q") == before_check, "Launcher --check changed the disposable containers"
-        launcher(cold_file, environment, args.port, text="MISSING")
+        launch(cold_file, text="MISSING")
         cold_readiness = check_startup(api, text="MISSING")
         check_packaged_ui(request, api)
         assert api("/api/uploads/capabilities") == {"max_video_bytes": 2 * 1024 ** 3}
-        cold_ids, cold_volumes = service_topology(compose, args.port, text_configured=False)
+        cold_ids, cold_volumes = inspect_services(text_configured=False)
         cold_image = command(["docker", "inspect", "--format", "{{.Image}}", cold_ids["worker"]]).strip()
         assert not api("/api/videos")["items"] and not api("/api/jobs")["items"], "Cold startup must not seed synthetic jobs"
         assert env_file.read_bytes() == original_configuration, "Launcher changed the supplied configured env file"
         # A user reruns the launcher after editing the same settings file; the image build stays cached.
         cold_file.write_bytes(original_configuration)
-        launcher(cold_file, environment, args.port)
+        launch(cold_file)
         check_packaged_ui(request, api)
         readiness = check_startup(api)
-        old_ids, volumes = service_topology(compose, args.port)
+        old_ids, volumes = inspect_services()
         assert command(["docker", "inspect", "--format", "{{.Image}}", old_ids["worker"]]).strip() == cold_image
         assert cold_volumes == volumes and cold_ids["worker"] != old_ids["worker"]
-        configured_check = launcher(cold_file, environment, args.port, check=True)
+        configured_check = launch(cold_file, check=True)
         assert not any(line.startswith("Text analysis:") for line in configured_check), "--check must not start provider probes"
-        assert compose("ps", "--all", "-q") and service_topology(compose, args.port)[0] == old_ids
+        assert compose("ps", "--all", "-q") and inspect_services()[0] == old_ids
     assert not api("/api/videos")["items"] and not api("/api/jobs")["items"], "Expected clean isolated CI volumes"
     check_idle_source_import(compose, api)
 
@@ -322,7 +354,7 @@ def main():
     preserved = json.loads(command(["docker", "volume", "inspect", *volumes]))
     assert {item["Name"] for item in preserved} == set(volumes)
     compose("up", "--no-build", "--wait", "--wait-timeout", "150", capture=False, timeout=180)
-    new_ids, restored_volumes = service_topology(compose, args.port)
+    new_ids, restored_volumes = inspect_services()
     assert restored_volumes == volumes and all(new_ids[name] != old_ids[name] for name in old_ids)
     assert check_startup(api) == readiness
     check_packaged_ui(request, api)

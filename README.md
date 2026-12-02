@@ -18,7 +18,7 @@
 | --- | --- |
 | 剪一条本机视频 | 打开 MP4、MOV 或 WebM，按字幕选段或接续 LiveCut 导出的 OTIO，微调剪点后再导出。 [剪自己的视频](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN) |
 | 看完整的复核与导出流程 | 用 Docker 打开示例工作台，复核预置的候选并生成独立 MP4。 [启动 Docker 演示](#用-docker-启动) |
-| 用一句话粗剪自己的长视频 | 用 Docker 启动工作台，上传 MP4，选择自动转写或已有字幕。解析完成后点「生成一条粗剪」，填写想保留的内容。 [启动完整工作台](#用-docker-处理自己的视频) · [整片粗剪](docs/37-按需求检索与剪辑方案.md#整片粗剪) |
+| 用一句话粗剪自己的长视频 | 解压启动包，用 Docker 启动完整工作台。上传 MP4，选择自动转写或已有字幕，再点「生成一条粗剪」。 [下载完整工作台 ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip) · [启动和配置](#用-docker-处理自己的视频) |
 
 | 你想做的事 | 工作台怎么帮你 |
 | --- | --- |
@@ -200,14 +200,11 @@ uv run --frozen --no-sync python scripts/demo-workbench.py --jar $jar
 
 ### 用 Docker 处理自己的视频
 
-安装 Git、Python 3.11 或更新版本，以及带 Compose 的 Docker。启动本机的 Linux 容器引擎。Windows 上使用 Docker Desktop 的 Linux 容器模式。首次构建会下载镜像和依赖。
+安装 Python 3.11 或更新版本，以及带 Compose 的 Docker。启动本机的 Linux 容器引擎。Windows 上使用 Docker Desktop 的 Linux 容器模式。
 
-```sh
-git clone https://github.com/Lshiii/LiveCut-AI.git
-cd LiveCut-AI
-```
+下载 ZIP 并解压到自己的目录，在包含 `scripts/` 和 `infra/` 的目录打开终端。启动包使用 CI 验证过的源码提交，Docker 首次启动会下载源码、镜像和依赖，在本机构建服务。已克隆仓库的开发者可以在仓库根目录运行相同命令。 [下载完整工作台 ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip) · [验证记录](https://github.com/Lshiii/LiveCut-AI/actions/workflows/browser-demo.yml)
 
-在仓库根目录，按操作系统检查 Python 版本。显示 3.11 或更新版本后，运行对应的启动命令。
+按操作系统检查 Python 版本。显示 3.11 或更新版本后，运行对应的启动命令。
 
 | 系统 | 检查版本 | 启动工作台 |
 | --- | --- | --- |
@@ -218,13 +215,13 @@ cd LiveCut-AI
 
 启动器只在 `.env.workbench` 尚不存在时创建它，并分别生成数据库应用密码、数据库管理员密码和 Worker 口令。服务就绪后默认打开 `http://127.0.0.1:18181/`。可以先打开工作台，再配置分析所需的模型密钥。端口占用时，在 `.env.workbench` 中修改 `LIVECUT_WORKBENCH_PORT`。
 
-用本地文本编辑器打开仓库根目录的 `.env.workbench`。使用默认文本模型或自动语音转写时，填写 `DASHSCOPE_API_KEY`。有匹配的 SRT 或 WebVTT 时，可以只配置独立文本模型，然后在「转写来源」选「已有字幕」。保存文件后，在同一目录重跑上表中对应系统的启动命令。启动器显示的 `Text analysis` 和 `Automatic transcription` 来自本机配置。实际分析任务会按所选方式请求模型。 [环境变量示例](infra/.env.workbench.example)
+用本地文本编辑器打开启动目录的 `.env.workbench`。使用默认文本模型或自动语音转写时，填写 `DASHSCOPE_API_KEY`。有匹配的 SRT 或 WebVTT 时，可以只配置独立文本模型，然后在「转写来源」选「已有字幕」。保存文件后，在同一目录重跑上表中对应系统的启动命令。启动器显示的 `Text analysis` 和 `Automatic transcription` 来自本机配置。实际分析任务会按所选方式请求模型。 [环境变量示例](infra/.env.workbench.example)
 
 - `--init` 只准备配置文件，无需启动 Docker。
 - `--check` 读取已有配置并检查 Docker 和 Compose，不启动容器。
 - `--no-browser` 启动后在终端查看地址。`--env-file PATH` 使用指定配置文件。
 
-手动启动时，将 `infra/.env.workbench.example` 复制到仓库根目录下的 `.env.workbench`，为两个数据库账户和 Worker 分别设置随机口令，再运行下面的命令。
+手动启动时，将 `infra/.env.workbench.example` 复制到启动目录下的 `.env.workbench`，为两个数据库账户和 Worker 分别设置随机口令，再运行下面的命令。
 
 ```sh
 docker compose --env-file .env.workbench -f infra/compose.workbench.yml up --build --wait
@@ -232,7 +229,7 @@ docker compose --env-file .env.workbench -f infra/compose.workbench.yml up --bui
 
 工作台的本地 MP4 分片上传默认支持 **2 GiB**。可以暂停，关闭页面后重新选择同一个文件，继续上传缺失的分片。也可以从公开链接导入，再创建分析、核对候选和导出。本地 OCR 和视觉核验可按需启用。烧录中文字幕可使用后面的原生开发环境。想用内置素材直接体验剪辑流程，可以打开免密钥 Docker 演示。 [打开工作台](http://127.0.0.1:18181/) · [分片上传与容量](docs/19-持久分片上传.md) · [内置素材演示](#用-docker-启动)
 
-用 `docker compose --env-file .env.workbench -f infra/compose.workbench.yml logs -f` 查看日志。用下方命令停止服务时，Docker 卷会保留素材、任务和成片。下次在同一个仓库目录执行启动命令即可接着使用。
+用 `docker compose --env-file .env.workbench -f infra/compose.workbench.yml logs -f` 查看日志。用下方命令停止服务时，Docker 卷会保留素材、任务和成片。更新启动包时，在原目录替换包内文件并保留 `.env.workbench`。从源码启动切换到启动包时，把原有的 `.env.workbench` 复制到解压目录，继续使用原数据库密码和卷。
 
 ```sh
 docker compose --env-file .env.workbench -f infra/compose.workbench.yml down
@@ -242,7 +239,7 @@ docker compose --env-file .env.workbench -f infra/compose.workbench.yml down
 
 #### 在 Docker 工作台开启本地 OCR
 
-1. 在仓库根目录的 `.env.workbench` 中添加 `LIVECUT_WORKBENCH_OCR=1`，再运行上面的工作台启动命令。首次启用时，Docker 会构建带 OCR 依赖的本机镜像，已有素材、任务和成片继续保存在原卷中。
+1. 在启动目录的 `.env.workbench` 中添加 `LIVECUT_WORKBENCH_OCR=1`，再运行上面的工作台启动命令。首次启用时，Docker 会构建带 OCR 依赖的本机镜像，已有素材、任务和成片继续保存在原卷中。
 2. 配好文本模型后，终端会显示 `Screen-text analysis (OCR + text): CONFIGURED`。在「新建分析 → 分析选项 → 画面证据」选择「本地 OCR · 识别画面文字」。OCR 在本机执行。已有同源字幕时可以选「已有字幕」跳过 ASR。
 3. 完成分析后，在「整片粗剪」选择「Agent 按需看图」，输入课件标题、界面文字或想核对的动作。按需看图还需配置视觉服务。选择画面文字与核对截图的流程见[用画面文字定位](docs/37-按需求检索与剪辑方案.md#用画面文字定位粗剪候选)。
 
