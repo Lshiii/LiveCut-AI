@@ -141,6 +141,7 @@ With existing subtitles, a native worker can also run analysis and transcript-ba
 
 ## Implementation and verification
 
+- **Live-commerce replay.** Given a brief without timestamps, the agent used two text-model requests to find the fish and cooking-oil introductions in a **47-minute replay**. The **37.7-second** export preserves both product names and stated uses, ending before the price and bundle calculations. [Verification and source intervals](docs/85-剪辑候选离线对照评测.md#commerce-replay-evaluation)
 - **Reviewable evidence.** A clip retains source intervals and transcript citations. The [offline clip evaluation](docs/85-剪辑候选离线对照评测.md) checks required sentences, excluded passages, and review gaps under the same source and planning setup.
 - **Real media workflow.** On a 59-minute lecture, a human trimmed two of the seven candidate sentences. The two resulting retained intervals totaled 77.273 seconds in the plan. The rendered MP4 measured 77.281 seconds. [Original verification notes](docs/83-逐句粗剪与可编辑时间线.md) · [Editing walkthrough](README.md#paper-edit)
 - **Recoverable stages.** Spring Boot stores job state, leases, revisions, and model budgets in MySQL. Python workers retrieve evidence and render with FFmpeg. Kafka notifications are optional, and the database is the authoritative stage state. [Task dispatch](docs/80-Kafka阶段通知与可靠调度.md) · [Capacity-aware claims](docs/86-容量感知阶段领取.md)
