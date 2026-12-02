@@ -200,6 +200,23 @@ def test_local_rough_cut_keeps_long_source_checks_and_replays_legacy_prompt(tmp_
         assert calls[1]["response_format"] == {"type": "json_object"}
         assert result["constraints"]["exclude"] == ["促销口播"]
 
+    # The caller can supply exclusions independently of what the model inferred.
+    declared_path = tmp_path / "declared-empty"
+    expected = {"local_prompt_profile": "focused-v3", "declared_exclusions": ()}
+    declared, declared_calls = call(declared_path, [explicit_demand, proposal()], **expected)
+    assert declared == focused and declared_calls[1]["response_format"] == response_format
+    assert json.loads(declared_calls[0]["messages"][1]["content"])["declared_exclusions"] == []
+    assert call(declared_path, [], **expected) == (declared, [])
+    positive, positive_calls = call(tmp_path / "declared-exclusion", [demand(), proposal()],
+                                     local_prompt_profile="focused-v3", declared_exclusions=("促销口播",),
+                                     instruction=INSTRUCTION + "不要保留促销口播。")
+    assert positive["constraints"]["exclude"] == ["促销口播"]
+    assert positive_calls[1]["response_format"] == {"type": "json_object"}
+    with pytest.raises(SegmentationError, match="different inputs"):
+        call(declared_path, [], local_prompt_profile="focused-v3")
+    with pytest.raises(SegmentationError, match="Invalid explicit rough-cut exclusions"):
+        call(tmp_path / "legacy-with-declared", [], declared_exclusions=())
+
 
 def test_overlength_first_cut_is_repaired_before_publication(tmp_path):
     brief = "交代仓库发货，再说明玉米油到手价，不超过45秒。"

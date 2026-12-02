@@ -1183,7 +1183,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                     visual_scout: Callable[[int, int], dict | None] | None = None,
                     visual_comparison_tool: VisualComparisonTool | None = None,
                     screen_index: dict | None = None,
-                    local_prompt_profile: str | None = None) -> dict:
+                    local_prompt_profile: str | None = None,
+                    declared_exclusions: tuple[str, ...] | None = None) -> dict:
     items = _inputs(utterances, duration_ms)
     if (not isinstance(instruction, str) or not 1 <= len(instruction.strip()) <= 2000
             or any(not isinstance(v, str) or not _ID.fullmatch(v) for v in (request_id, job_id, video_id, model))
@@ -1248,11 +1249,19 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
             config["screen_index_hash"] = screen_index["index_hash"]
     if review_model is not None:
         config["review"] = {"mode": REVIEW_MODE, "model": review_model, "endpoint": review_endpoint}
-    legacy_fingerprint = hashlib.sha256(_json(config).encode()).hexdigest()
     local_rough = rough and not visual and endpoint.startswith("http://")
     profiles = ("legacy", "compact-v1", "compact-v2", "focused-v3")
     if local_prompt_profile is not None and (not local_rough or local_prompt_profile not in profiles):
         raise SegmentationError("INVALID_INPUT", "Invalid local rough-cut prompt profile")
+    if declared_exclusions is not None:
+        if (local_prompt_profile != "focused-v3" or not isinstance(declared_exclusions, tuple)
+                or len(declared_exclusions) > 8
+                or any(not isinstance(value, str) or not 1 <= len(value.strip()) <= 120 for value in declared_exclusions)
+                or len({value.strip() for value in declared_exclusions}) != len(declared_exclusions)):
+            raise SegmentationError("INVALID_INPUT", "Invalid explicit rough-cut exclusions")
+        declared_exclusions = tuple(value.strip() for value in declared_exclusions)
+        config["declared_exclusions"] = declared_exclusions
+    legacy_fingerprint = hashlib.sha256(_json(config).encode()).hexdigest()
     profile = local_prompt_profile or "legacy"
     fingerprints = {"legacy": legacy_fingerprint}
     if local_rough:
@@ -1401,6 +1410,9 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
             if rough:
                 goal_payload |= {"overview": {"duration_ms": duration_ms, "sections": topics},
                                  "explicit_max_duration_ms": explicit_cap}
+            if declared_exclusions is not None:
+                goal_payload["declared_exclusions"] = list(declared_exclusions)
+                goal_system += "\ndeclared_exclusions 是调用方明确给定的排除项，将其原样填入 constraints.exclude。"
 
             def parse_rough_goals(raw):
                 parsed = _goals(raw, overview_ids=frozenset(topic_by_id), allow_screen_queries=with_screen)
@@ -1409,6 +1421,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                     raise _InvalidOutput("ROUGH_CUT_DURATION_FROM_BRIEF")
                 if explicit_cap is not None:
                     parsed["constraints"]["max_duration_ms"] = explicit_cap
+                if declared_exclusions is not None:
+                    parsed["constraints"]["exclude"] = list(declared_exclusions)
                 return parsed
 
             demand = phase(0, goal_system, goal_payload, parse_rough_goals if rough else _goals)

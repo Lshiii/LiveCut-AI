@@ -159,6 +159,9 @@ def run(output: Path, *, source_revision: str | None = None, experimental_rough_
         started = time.perf_counter()
         # Omit the option for legacy so the pinned baseline keeps its exact default behavior.
         rough_cut_options = {} if profile == "legacy" else {"local_prompt_profile": profile}
+        if profile == "focused-v3":
+            # This authored fixture declares no excluded content; do not infer that list from model output.
+            rough_cut_options["declared_exclusions"] = ()
         print(f"Starting rough cut ({profile})", flush=True)
         with measured_client(observed) as client:
             plan = build_clip_plan(
@@ -191,6 +194,7 @@ def run(output: Path, *, source_revision: str | None = None, experimental_rough_
                             for label in ("已定位", "待核对", "未找到") if line.startswith(label + "「")]
         quality = {"passed": schema_gate and content_gate, "source_revision": source_revision,
                    "rough_cut_prompt": profile, "plan_response_schema_used": schema_used,
+                   "declared_exclusions_configured": "declared_exclusions" in rough_cut_options,
                    "plan_response_schema_sha256": schema_hash, "status": candidate["status"],
                    "selected_duration_ms": duration, "retained_cue_ids": retained,
                    "component_labels": component_labels, "calls": topic_metrics + plan_metrics}
@@ -225,6 +229,7 @@ def run(output: Path, *, source_revision: str | None = None, experimental_rough_
                                "total": topic_calls + plan_calls, "asr": 0, "visual": 0},
             "benchmark": {"source_revision": source_revision,
                           "rough_cut_prompt": profile,
+                          "declared_exclusions_configured": "declared_exclusions" in rough_cut_options,
                           "plan_response_schema_used": schema_used,
                           "plan_response_schema_sha256": schema_hash,
                           "wall_seconds": {"topic_analysis": topic_seconds, "rough_cut": plan_seconds,
