@@ -13,9 +13,17 @@ set "PYLAUNCHER_DRYRUN="
 set "PYTHON_MANAGER_AUTOMATIC_INSTALL=false"
 for %%I in (py.exe) do set "workbench_py=%%~$PATH:I"
 if not defined workbench_py goto direct_python
-"%workbench_py%" -3 -I -c "import sys; sys.exit(sys.version_info < (3, 11))" >nul 2>&1
+rem An explicit tag ignores older defaults in PY_PYTHON3 or py.ini.
+set "workbench_python_selector=-V:3"
+"%workbench_py%" %workbench_python_selector% -I -c "import sys; sys.exit(sys.version_info < (3, 11))" >nul 2>&1
+if not errorlevel 1 goto launch_py
+rem Older launchers may support only the original short selector.
+set "workbench_python_selector=-3"
+"%workbench_py%" %workbench_python_selector% -I -c "import sys; sys.exit(sys.version_info < (3, 11))" >nul 2>&1
 if errorlevel 1 goto direct_python
-"%workbench_py%" -3 -I -X utf8 "%~dp0scripts\start-workbench.py" --require-browser
+
+:launch_py
+"%workbench_py%" %workbench_python_selector% -I -X utf8 "%~dp0scripts\start-workbench.py" --require-browser
 set "workbench_result=%errorlevel%"
 goto done
 

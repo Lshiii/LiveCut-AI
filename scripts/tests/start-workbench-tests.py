@@ -403,9 +403,9 @@ class WindowsEntryTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-    def launch(self, *, path=None, status=0, arg=""):
+    def launch(self, *, path=None, status=0, arg="", extra_env=None):
         env = os.environ | {"PATH": str(Path(sys.executable).parent) if path is None else path,
-                            "LIVECUT_TEST_LAUNCHER_EXIT": str(status)}
+                            "LIVECUT_TEST_LAUNCHER_EXIT": str(status)} | (extra_env or {})
         cmd = Path(os.environ["SystemRoot"]) / "System32/cmd.exe"
         return subprocess.run(f'"{cmd}" /d /s /c ""{self.wrapper}"{arg}"', cwd=self.parent, env=env,
                               stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
@@ -427,6 +427,39 @@ class WindowsEntryTests(unittest.TestCase):
         self.assertEqual(process.returncode, 1, process.stdout + process.stderr)
         self.assertIn(b"Extract the entire LiveCut Workbench ZIP", process.stderr)
         self.assertFalse(self.record.exists())
+
+    def test_real_py_ignores_an_old_default_without_installing_or_using_direct_python(self):
+        py = shutil.which("py.exe")
+        if py is None:
+            self.skipTest("Official Windows Python launcher is not installed")
+        probe_env = os.environ | {"PYTHON_MANAGER_AUTOMATIC_INSTALL": "false"}
+        for variable in ("PY_PYTHON", "PY_PYTHON3", "PYTHON_MANAGER_DEFAULT", "PYLAUNCHER_ALLOW_INSTALL",
+                         "PYLAUNCHER_ALWAYS_INSTALL", "PYLAUNCHER_DRYRUN"):
+            probe_env.pop(variable, None)
+        try:
+            probe = subprocess.run([py, "-V:3", "-I", "-c", "import sys; sys.exit(sys.version_info < (3, 11))"],
+                                   env=probe_env, stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            self.skipTest("Python launcher cannot select an installed Python 3.11+ with an explicit tag")
+        if probe.returncode != 0:
+            self.skipTest("Python launcher needs explicit-tag support and a registered Python 3.11+ for this probe")
+        directory = Path(py).parent
+        direct = directory / "python.exe"
+        windows_alias = Path(os.environ["LOCALAPPDATA"]) / "Microsoft/WindowsApps/python.exe"
+        if direct.is_file() and direct != windows_alias:
+            self.skipTest("A separate direct Python in the launcher directory would mask this branch")
+        # No Python 3.0 is supported. The short -3 selector would consult this
+        # default and fail; an explicit installed 3.* tag must ignore it. Keep
+        # the actual py.exe and only the entry's rejected Store alias on PATH.
+        environment = {"PYLAUNCHER_ALLOW_INSTALL": "1", "PYLAUNCHER_ALWAYS_INSTALL": "1",
+                       "PYTHON_MANAGER_AUTOMATIC_INSTALL": "true"}
+        for default, expected in (("3.0", 0), ("3.0", 23), ("3.10", 0), ("3.10", 23)):
+            with self.subTest(default=default, expected=expected):
+                process = self.launch(path=str(directory), status=expected,
+                                      extra_env=environment | {"PY_PYTHON3": default, "PY_PYTHON": default})
+                self.assertEqual(process.returncode, expected, process.stdout + process.stderr)
+                self.assertEqual(json.loads(self.record.read_text(encoding="utf-8")),
+                                 {"args": ["--require-browser"], "auto_install": "false"})
 
     def test_arguments_do_not_start_the_workbench(self):
         process = self.launch(arg=" --check")
