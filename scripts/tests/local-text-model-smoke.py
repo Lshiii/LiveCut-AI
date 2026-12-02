@@ -167,6 +167,10 @@ def run(output: Path, *, source_revision: str | None = None) -> dict:
         ]
         if (candidate["status"] != "FOUND" or not set(REQUIRED_CUES).issubset(retained)
                 or not 0 < duration <= MAX_CLIP_DURATION_MS):
+            component_labels = [label for line in candidate["reason"].splitlines()
+                                for label in ("已定位", "待核对", "未找到") if line.startswith(label + "「")]
+            print(json.dumps({"component_labels": component_labels,
+                              "calls": topic_metrics + plan_metrics}, ensure_ascii=False), flush=True)
             raise ValueError(
                 f"Expected both schema cues in a candidate under 20 seconds, got {candidate['status']} "
                 f"with {duration} ms and retained cue IDs {retained}"

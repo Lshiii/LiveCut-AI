@@ -138,12 +138,12 @@ def test_legacy_local_checkpoint_keeps_its_prompt_and_wire_identity(tmp_path, mo
     assert (result["provenance"]["prompt_version"], result["provenance"]["config_hash"]) == (PROMPT_VERSION, fingerprint)
 
 
-@pytest.mark.parametrize("checkpoint", ["intent", "topics"])
-@pytest.mark.parametrize(("first_attempt", "existing_checkpoint", "expected"), [
-    (1, False, "compact-v1"), (2, False, "legacy"), (1, True, "legacy"),
+@pytest.mark.parametrize(("checkpoint", "latest"), [("intent", "compact-v2"), ("topics", "compact-v1")])
+@pytest.mark.parametrize(("first_attempt", "existing_checkpoint"), [
+    (1, False), (2, False), (1, True),
 ])
 def test_local_prompt_profile_is_frozen_across_worker_attempts(
-        tmp_path, monkeypatch, checkpoint, first_attempt, existing_checkpoint, expected):
+        tmp_path, monkeypatch, checkpoint, latest, first_attempt, existing_checkpoint):
     monkeypatch.setenv("LIVECUT_TEXT_API_STYLE", "local-openai")
 
     def context(attempt):
@@ -155,6 +155,7 @@ def test_local_prompt_profile_is_frozen_across_worker_attempts(
         stage_state = initial.directory / checkpoint / "state.json"
         stage_state.parent.mkdir(parents=True)
         stage_state.write_text("{}", encoding="utf-8")
+    expected = "legacy" if first_attempt > 1 or existing_checkpoint else latest
     assert _local_prompt_profile(initial, checkpoint) == expected
     assert _local_prompt_profile(context(first_attempt + 1), checkpoint) == expected
     marker, = tmp_path.glob(f"jobs/*/stages/*/text-prompt-profiles/{checkpoint}.json")
@@ -162,6 +163,25 @@ def test_local_prompt_profile_is_frozen_across_worker_attempts(
     marker.write_text('{"version":1,"profile":"unknown"}', encoding="utf-8")
     with pytest.raises(WorkerError, match="INVALID_LOCAL_PROMPT_PROFILE"):
         _local_prompt_profile(context(first_attempt + 1), checkpoint)
+
+
+@pytest.mark.parametrize(("checkpoint", "profile", "accepted"), [
+    ("intent", "compact-v1", True), ("topics", "compact-v2", False),
+])
+def test_local_prompt_version_is_validated_per_checkpoint(tmp_path, monkeypatch, checkpoint, profile, accepted):
+    from livecut.text_circuit import atomic_state, stage_state_directory
+
+    monkeypatch.setenv("LIVECUT_TEXT_API_STYLE", "local-openai")
+    lease = Lease.parse(claim(stage_type="SEGMENT", attempt=2, run_token="token-2"))
+    context = StageContext(lease, tmp_path, tmp_path / lease.attempt_key, LeaseGuard(lease, threading.Event()))
+    marker = stage_state_directory(context, "text-prompt-profiles") / f"{checkpoint}.json"
+    atomic_state(marker, {"version": 1, "profile": profile}, create_only=True)
+    if accepted:
+        assert _local_prompt_profile(context, checkpoint) == profile
+        assert json.loads(marker.read_text(encoding="utf-8")) == {"version": 1, "profile": profile}
+    else:
+        with pytest.raises(WorkerError, match="INVALID_LOCAL_PROMPT_PROFILE"):
+            _local_prompt_profile(context, checkpoint)
 
 
 @pytest.mark.parametrize("mask", range(1 << 5))

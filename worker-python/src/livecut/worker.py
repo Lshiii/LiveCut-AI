@@ -379,14 +379,15 @@ def _local_prompt_profile(context: StageContext, checkpoint: str) -> str | None:
         raise WorkerError("INVALID_LOCAL_PROMPT_PROFILE")
     from .text_circuit import atomic_state, read_state, stage_state_directory
 
+    profiles = ("legacy", "compact-v1", "compact-v2") if checkpoint == "intent" else ("legacy", "compact-v1")
     context.guard.check()
     try:
         path = stage_state_directory(context, "text-prompt-profiles") / f"{checkpoint}.json"
         try:
             state = read_state(path)
         except FileNotFoundError:
-            profile = "legacy" if context.lease.attempt > 1 else "compact-v1"
-            if profile == "compact-v1":
+            profile = "legacy" if context.lease.attempt > 1 else profiles[-1]
+            if profile != "legacy":
                 try:
                     _native_path(context.directory / checkpoint / "state.json").lstat()
                 except FileNotFoundError:
@@ -401,7 +402,7 @@ def _local_prompt_profile(context: StageContext, checkpoint: str) -> str | None:
             state = read_state(path)
         if (not isinstance(state, dict) or set(state) != {"version", "profile"}
                 or type(state["version"]) is not int or state["version"] != 1
-                or state["profile"] not in ("legacy", "compact-v1")):
+                or state["profile"] not in profiles):
             raise ValueError
     except (OSError, ValueError) as error:
         raise WorkerError("INVALID_LOCAL_PROMPT_PROFILE") from error

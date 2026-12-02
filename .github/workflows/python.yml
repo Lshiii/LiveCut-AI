@@ -137,8 +137,9 @@ jobs:
             run_model baseline "$assets/baseline/worker-python/src" "$BASELINE_LOCAL_MODEL_SHA"
           fi
       - uses: actions/upload-artifact@v7.0.2
+        if: ${{ !cancelled() }}
         with:
           name: local-text-model-result
           path: ${{ runner.temp }}/local-model/result/
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 5

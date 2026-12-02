@@ -151,6 +151,14 @@ def test_local_rough_cut_keeps_long_source_checks_and_replays_legacy_prompt(tmp_
     old_phase = json.loads((old_path / "intent" / "phase-1-input.json").read_text(encoding="utf-8"))
     assert old_phase["system"] == old_system
     assert call(new_path, []) == (new, [])
+    v1_path = tmp_path / "compact-v1"
+    _, v1_calls = call(v1_path, [demand(), proposal()], local_prompt_profile="compact-v1")
+    v1_system = v1_calls[1]["messages"][0]["content"]
+    assert "人工确认是常规步骤" not in v1_system
+    assert "人工确认是常规步骤" in new_system
+    assert call(v1_path, []) == (new, [])
+    v1_phase = json.loads((v1_path / "intent" / "phase-1-input.json").read_text(encoding="utf-8"))
+    assert v1_phase["system"] == v1_system
     with pytest.raises(SegmentationError, match="different inputs"):
         call(old_path, [], local_prompt_profile="compact-v1")
 
