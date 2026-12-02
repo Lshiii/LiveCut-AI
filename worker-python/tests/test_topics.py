@@ -1,5 +1,6 @@
 """Synthetic Provider protocol tests, not measured topic recognition accuracy."""
 import copy
+import hashlib
 import json
 import threading
 
@@ -7,10 +8,24 @@ import httpx
 import pytest
 from livecut.contracts import ContractValidationError
 from livecut.model_budget import BudgetTransport
-from livecut.segmentation import SegmentationError
+from livecut.segmentation import SegmentationError, _json
 from livecut.topic_contracts import validate_topic_result
-from livecut.topics import _parse, discover_topics
-from livecut.worker import Lease, LeaseGuard, StageContext, sha256
+from livecut.topics import (
+    LOCAL_PROMPT_VERSION,
+    LOCAL_SYSTEM,
+    PROMPT_VERSION,
+    SYSTEM,
+    _parse,
+    discover_topics,
+)
+from livecut.worker import (
+    Lease,
+    LeaseGuard,
+    StageContext,
+    WorkerError,
+    _local_prompt_profile,
+    sha256,
+)
 from test_worker import claim
 
 
@@ -58,6 +73,95 @@ def test_topics_use_source_boundaries_and_preserve_different_discussion_points(t
     assert all("end_utterance_id" not in row
                for row in json.loads(saved["output"]["choices"][0]["message"]["content"])["topics"])
     validate_topic_result(result)
+
+
+def test_local_compact_prompt_keeps_full_coverage_and_explicit_continuation(tmp_path, monkeypatch):
+    monkeypatch.setenv("LIVECUT_TEXT_API_STYLE", "local-openai")
+    monkeypatch.setenv("LIVECUT_TEXT_BASE_URL", "http://127.0.0.1:11434/v1")
+    source = utterances()
+    source[2]["text"] = "前面的规则也适用于数据库暂时不可用的情况。"
+    source[3]["text"] = "接下来独立演示热点缓存的并发重建。"
+    replies = [
+        {"topics": [topic("u0")]},
+        {"topics": [topic("u2", title="延续前一问题", continues=True), topic("u3", title="并发重建")]},
+    ]
+    requests = []
+
+    def provider(request):
+        requests.append(json.loads(request.content)["messages"])
+        return httpx.Response(200, json=raw(replies[len(requests) - 1])["output"])
+
+    with httpx.Client(transport=httpx.MockTransport(provider), trust_env=False) as client:
+        options = {"client": client, "window_ms": 2000, "job_id": "j", "video_id": "v"}
+        result = discover_topics(source, 4000, tmp_path, **options)
+        assert discover_topics(source, 4000, tmp_path, **options) == result
+    assert len(requests) == 2
+    assert all(messages[0] == {"role": "system", "content": LOCAL_SYSTEM} for messages in requests)
+    assert len(LOCAL_SYSTEM.encode()) < len(SYSTEM.encode())
+    assert json.loads(requests[1][1]["content"])["previous_topic"]["title"] == "缓存穿透"
+    assert [segment["audio_evidence_utterance_ids"] for segment in result["segments"]] == [["u0", "u1", "u2"], ["u3"]]
+    assert [segment["title"] for segment in result["segments"]] == ["缓存穿透", "并发重建"]
+    assert result["provenance"]["prompt_version"] == LOCAL_PROMPT_VERSION
+    state = json.loads((tmp_path / "topics/state.json").read_text(encoding="utf-8"))
+    assert state["config_hash"] == result["provenance"]["config_hash"]
+
+
+def test_legacy_local_checkpoint_keeps_its_prompt_and_wire_identity(tmp_path, monkeypatch):
+    monkeypatch.setenv("LIVECUT_TEXT_API_STYLE", "local-openai")
+    endpoint = "http://127.0.0.1:11434/v1/chat/completions"
+    source = utterances()
+    # This identity matches the existing local route before compact prompts.
+    config = {"prompt_version": "topic-chapters-v3", "utterances": source, "observations": [],
+              "duration_ms": 4000, "window_ms": 600000, "context_ms": 30000, "model": "qwen-plus",
+              "asr_model_id": "paraformer-v2", "endpoint": endpoint, "job_id": "j",
+              "video_id": "v", "generation": 1}
+    fingerprint = hashlib.sha256(_json(config).encode()).hexdigest()
+    directory = tmp_path / "topics"
+    directory.mkdir()
+    (directory / "state.json").write_text(_json(
+        {"config_hash": fingerprint, "calls": [], "completed_windows": []}), encoding="utf-8")
+    visits = []
+
+    def provider(request):
+        visits.append(json.loads(request.content)["messages"][0]["content"])
+        return httpx.Response(200, json=raw({"topics": [topic("u0")]})["output"])
+
+    with httpx.Client(transport=httpx.MockTransport(provider), trust_env=False) as client:
+        options = {"client": client, "base_url": endpoint, "job_id": "j", "video_id": "v"}
+        result = discover_topics(source, 4000, tmp_path, **options)
+        assert discover_topics(source, 4000, tmp_path, **options) == result
+        with pytest.raises(SegmentationError, match="checkpoint belongs to different inputs"):
+            discover_topics(source, 4000, tmp_path, **options, local_prompt_profile="compact-v1")
+    assert visits == [SYSTEM]
+    assert hashlib.sha256(visits[0].encode()).hexdigest() == (
+        "1c6cea4ce21348004f9175d369e71c5feee7a7b8f96c9d96e3a07e9a58bafd5b")
+    assert (result["provenance"]["prompt_version"], result["provenance"]["config_hash"]) == (PROMPT_VERSION, fingerprint)
+
+
+@pytest.mark.parametrize("checkpoint", ["intent", "topics"])
+@pytest.mark.parametrize(("first_attempt", "existing_checkpoint", "expected"), [
+    (1, False, "compact-v1"), (2, False, "legacy"), (1, True, "legacy"),
+])
+def test_local_prompt_profile_is_frozen_across_worker_attempts(
+        tmp_path, monkeypatch, checkpoint, first_attempt, existing_checkpoint, expected):
+    monkeypatch.setenv("LIVECUT_TEXT_API_STYLE", "local-openai")
+
+    def context(attempt):
+        lease = Lease.parse(claim(stage_type="SEGMENT", attempt=attempt, run_token=f"token-{attempt}"))
+        return StageContext(lease, tmp_path, tmp_path / lease.attempt_key, LeaseGuard(lease, threading.Event()))
+
+    initial = context(first_attempt)
+    if existing_checkpoint:
+        stage_state = initial.directory / checkpoint / "state.json"
+        stage_state.parent.mkdir(parents=True)
+        stage_state.write_text("{}", encoding="utf-8")
+    assert _local_prompt_profile(initial, checkpoint) == expected
+    assert _local_prompt_profile(context(first_attempt + 1), checkpoint) == expected
+    marker, = tmp_path.glob(f"jobs/*/stages/*/text-prompt-profiles/{checkpoint}.json")
+    assert json.loads(marker.read_text(encoding="utf-8")) == {"version": 1, "profile": expected}
+    marker.write_text('{"version":1,"profile":"unknown"}', encoding="utf-8")
+    with pytest.raises(WorkerError, match="INVALID_LOCAL_PROMPT_PROFILE"):
+        _local_prompt_profile(context(first_attempt + 1), checkpoint)
 
 
 @pytest.mark.parametrize("mask", range(1 << 5))
@@ -484,7 +588,14 @@ def test_uncertain_repair_never_repeats_the_initial_or_repair_provider_request(t
 
 
 @pytest.mark.parametrize("needs_repair", [False, True])
-def test_topic_requests_replay_verified_durable_budget_across_worker_attempts(tmp_path, needs_repair):
+@pytest.mark.parametrize("profile", [None, "legacy", "compact-v1"])
+def test_topic_requests_replay_verified_durable_budget_across_worker_attempts(tmp_path, monkeypatch, needs_repair, profile):
+    if profile is None:
+        monkeypatch.setenv("LIVECUT_TEXT_API_STYLE", "dashscope")
+    else:
+        monkeypatch.setenv("LIVECUT_TEXT_API_STYLE", "local-openai")
+        monkeypatch.setenv("LIVECUT_TEXT_BASE_URL", "http://127.0.0.1:11434/v1")
+
     class Ledger:
         def __init__(self):
             self.calls, self.events = {}, []
@@ -515,9 +626,14 @@ def test_topic_requests_replay_verified_durable_budget_across_worker_attempts(tm
         lease = Lease.parse(claim(stage_type="SEGMENT", attempt=attempt, run_token=f"token-{attempt}"))
         ctx = StageContext(lease, tmp_path, tmp_path / f"attempt-{attempt}",
                            LeaseGuard(lease, threading.Event()))
-        with httpx.Client(transport=BudgetTransport(ledger, ctx, inner=httpx.MockTransport(provider))) as client:
+        # Pre-upgrade attempts used the legacy prompt but had no stage marker.
+        selected = "legacy" if attempt == 1 and profile == "legacy" else _local_prompt_profile(ctx, "topics")
+        assert selected == profile
+        with httpx.Client(transport=BudgetTransport(ledger, ctx, inner=httpx.MockTransport(provider)),
+                          trust_env=False) as client:
             results.append(discover_topics(utterances(), 4000, ctx.directory, client=client,
-                api_key="synthetic-secret-not-for-ledger", job_id=lease.job_id, video_id=lease.video_id))
+                api_key="synthetic-secret-not-for-ledger", job_id=lease.job_id, video_id=lease.video_id,
+                local_prompt_profile=selected))
     expected_calls = 2 if needs_repair else 1
     assert results[0] == results[1] and len(external) == len(ledger.calls) == expected_calls
     assert ledger.events == ["reserve", "DISPATCHING", "provider", "SUCCEEDED"] * expected_calls + ["reserve"] * expected_calls

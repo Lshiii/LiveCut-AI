@@ -9,6 +9,10 @@ on:
         description: Run the real local-model smoke with the synthetic lesson
         type: boolean
         default: false
+      compare_local_model:
+        description: Compare with the original local-model implementation on the same CPU runner
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -19,7 +23,7 @@ concurrency:
 
 jobs:
   test:
-    if: github.event_name != 'workflow_dispatch' || !inputs.local_model
+    if: github.event_name != 'workflow_dispatch' || (!inputs.local_model && !inputs.compare_local_model)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -60,14 +64,16 @@ jobs:
           PY
 
   local-model:
-    if: github.event_name == 'workflow_dispatch' && inputs.local_model
+    if: github.event_name == 'workflow_dispatch' && (inputs.local_model || inputs.compare_local_model)
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     env:
       UV_PYTHON_DOWNLOADS: never
       LIVECUT_TEXT_API_STYLE: local-openai
       LIVECUT_TEXT_BASE_URL: http://127.0.0.1:18727/v1
       LIVECUT_TEXT_MODEL: livecut-qwen3-4b
+      COMPARE_LOCAL_MODEL: ${{ inputs.compare_local_model }}
+      BASELINE_LOCAL_MODEL_SHA: 730d2cb5e881af10e0b7b1800732ef76e015ad82
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -98,24 +104,38 @@ jobs:
           assets="$RUNNER_TEMP/local-model"
           llama="$(find "$assets/runtime" -type f -name llama-server -print -quit)"
           test -x "$llama"
-          LD_LIBRARY_PATH="$(dirname "$llama")" "$llama" --model "$assets/model.gguf" \
-            --alias "$LIVECUT_TEXT_MODEL" --host 127.0.0.1 --port 18727 --threads 4 --ctx-size 8192 \
-            --parallel 1 --n-gpu-layers 0 >"$assets/server.log" 2>&1 &
-          server=$!
-          finish() {
-            result=$?
-            kill "$server" 2>/dev/null || true
-            wait "$server" 2>/dev/null || true
-            if [ "$result" -ne 0 ]; then tail -n 50 "$assets/server.log"; fi
-          }
-          trap finish EXIT
-          for attempt in {1..60}; do
-            if curl --noproxy '*' --fail --silent http://127.0.0.1:18727/health >/dev/null; then break; fi
-            kill -0 "$server"
-            sleep 1
-          done
-          curl --noproxy '*' --fail --silent http://127.0.0.1:18727/health >/dev/null
-          uv run --frozen --no-sync python scripts/tests/local-text-model-smoke.py --output-dir "$assets/result"
+          run_model() (
+            label="$1"
+            worker_source="$2"
+            revision="$3"
+            export PYTHONPATH="$worker_source"
+            uv run --frozen --no-sync python -c 'import livecut,sys; from pathlib import Path; assert Path(livecut.__file__).resolve().is_relative_to(Path(sys.argv[1]).resolve())' "$worker_source"
+            LD_LIBRARY_PATH="$(dirname "$llama")" "$llama" --model "$assets/model.gguf" \
+              --alias "$LIVECUT_TEXT_MODEL" --host 127.0.0.1 --port 18727 --threads 4 --ctx-size 8192 \
+              --parallel 1 --n-gpu-layers 0 --seed 1234 >"$assets/$label-server.log" 2>&1 &
+            server=$!
+            finish() {
+              result=$?
+              kill "$server" 2>/dev/null || true
+              wait "$server" 2>/dev/null || true
+              if [ "$result" -ne 0 ]; then tail -n 50 "$assets/$label-server.log"; fi
+            }
+            trap finish EXIT
+            for attempt in {1..60}; do
+              if curl --noproxy '*' --fail --silent http://127.0.0.1:18727/health >/dev/null; then break; fi
+              kill -0 "$server"
+              sleep 1
+            done
+            curl --noproxy '*' --fail --silent http://127.0.0.1:18727/health >/dev/null
+            uv run --frozen --no-sync python scripts/tests/local-text-model-smoke.py \
+              --source-revision "$revision" --output-dir "$assets/result/$label"
+          )
+          run_model current "$GITHUB_WORKSPACE/worker-python/src" "$GITHUB_SHA"
+          if [ "$COMPARE_LOCAL_MODEL" = true ]; then
+            git fetch --no-tags --depth=1 origin "$BASELINE_LOCAL_MODEL_SHA"
+            git worktree add --detach "$assets/baseline" "$BASELINE_LOCAL_MODEL_SHA"
+            run_model baseline "$assets/baseline/worker-python/src" "$BASELINE_LOCAL_MODEL_SHA"
+          fi
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: local-text-model-result

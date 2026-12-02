@@ -4,11 +4,14 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
+import httpx
 from livecut.intent import ROUGH_CUT_POLICY, build_clip_plan
 from livecut.media import MediaError, export_composed_clip, probe_media
 from livecut.segmentation import LOCAL_TEXT_STYLE, SegmentationError, _configured_text_endpoint
@@ -55,7 +58,56 @@ def count_model_calls(state: Path, minimum: int, maximum: int) -> int:
     return len(calls)
 
 
-def run(output: Path) -> dict:
+def measured_client(observations: list[dict]) -> httpx.Client:
+    started: dict[int, float] = {}
+
+    def before(request: httpx.Request) -> None:
+        started[id(request)] = time.perf_counter()
+
+    def after(response: httpx.Response) -> None:
+        response.read()
+        observations.append({"http_status": response.status_code,
+                             "wall_seconds": round(time.perf_counter() - started.pop(id(response.request)), 6)})
+
+    return httpx.Client(timeout=300, trust_env=False, follow_redirects=False,
+                        event_hooks={"request": [before], "response": [after]})
+
+
+def call_telemetry(stage: str, state: Path, observations: list[dict]) -> list[dict]:
+    calls = json.loads(state.read_text(encoding="utf-8"))["calls"]
+    if len(calls) != len(observations):
+        raise ValueError("Measured HTTP requests do not match the fresh stage ledger")
+    result = []
+    for call, observed in zip(calls, observations, strict=True):
+        window, attempt = call["window_index"], call["attempt"]
+        if (type(window) is not int or window < 0 or type(attempt) is not int or attempt not in {0, 1}
+                or call["http_status"] != observed["http_status"]):
+            raise ValueError("Measured request identity does not match the stage ledger")
+        usage = call.get("usage", {})
+        if not isinstance(usage, dict):
+            raise ValueError("Local model usage must be an object")
+        tokens = {name: usage.get(name) for name in ("prompt_tokens", "completion_tokens")}
+        if any(value is not None and (type(value) is not int or not 0 <= value <= 2**53 - 1)
+               for value in tokens.values()):
+            raise ValueError("Local model token counts must be bounded nonnegative integers")
+        feedback = call.get("validation_feedback")
+        rule = call.get("validation_rule", feedback.get("rule") if isinstance(feedback, dict) else None)
+        if rule is not None and (not isinstance(rule, str) or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", rule)):
+            raise ValueError("The smoke ledger contains an unsafe validation rule")
+        phase = "topic_window" if stage == "topic_analysis" else {0: "goals", 1: "plan"}.get(window, "unknown")
+        result.append({"stage": stage, "phase": phase, "window_index": window, "attempt": attempt,
+                       **observed, **tokens, "validation_rule": rule})
+    return result
+
+
+def token_totals(calls: list[dict]) -> dict:
+    return {name: sum(call[name] for call in calls) if all(call[name] is not None for call in calls) else None
+            for name in ("prompt_tokens", "completion_tokens")}
+
+
+def run(output: Path, *, source_revision: str | None = None) -> dict:
+    if source_revision is not None and not re.fullmatch(r"[0-9a-f]{40}", source_revision):
+        raise ValueError("--source-revision must be a full lowercase Git commit SHA")
     model = os.environ.get("LIVECUT_TEXT_MODEL")
     if os.environ.get("LIVECUT_TEXT_API_STYLE") != LOCAL_TEXT_STYLE or not model:
         raise ValueError("Set the explicit local-openai style, base URL and text model")
@@ -64,7 +116,7 @@ def run(output: Path) -> dict:
     if any(output.iterdir()):
         raise ValueError("The proof output directory must be empty")
 
-    source = ROOT / SOURCE
+    source = Path(os.environ.get("LIVECUT_SMOKE_SOURCE_ROOT", str(ROOT))) / SOURCE
     if sha256(source) != SOURCE_SHA256:
         raise ValueError("The source MP4 no longer matches the synthetic lesson")
     media = probe_media(source)
@@ -81,20 +133,31 @@ def run(output: Path) -> dict:
 
     with tempfile.TemporaryDirectory(prefix="livecut-local-model-") as temp:
         work = Path(temp)
+        pipeline_started = time.perf_counter()
         common = {"model": model, "base_url": endpoint, "job_id": "demo-job", "video_id": "demo-lesson"}
-        analysis = discover_topics(utterances, SOURCE_DURATION_MS, work, **common,
-                                   asr_model_id="authored-demo-cues", max_calls=TOPIC_MAX_CALLS)
+        observed = []
+        started = time.perf_counter()
+        with measured_client(observed) as client:
+            analysis = discover_topics(utterances, SOURCE_DURATION_MS, work, **common,
+                                       asr_model_id="authored-demo-cues", max_calls=TOPIC_MAX_CALLS, client=client)
+        topic_seconds = round(time.perf_counter() - started, 6)
         hints = [{key: segment[key] for key in TOPIC_HINT_FIELDS} for segment in analysis["segments"]]
         if not hints:
             raise ValueError("Topic analysis returned no validated sections")
         topic_calls = count_model_calls(work / "topics" / "state.json", 1, TOPIC_MAX_CALLS)
+        topic_metrics = call_telemetry("topic_analysis", work / "topics" / "state.json", observed)
         print(f"Topic analysis validated {len(hints)} sections in {topic_calls} model requests", flush=True)
-        plan = build_clip_plan(
-            utterances, SOURCE_DURATION_MS, INSTRUCTION, work, **common,
-            request_id="demo-rough-cut", source_hash=SOURCE_SHA256, transcript_hash=transcript_sha256,
-            output_policy=ROUGH_CUT_POLICY, topic_hints=hints, max_calls=PLAN_MAX_CALLS,
-        )
+        observed = []
+        started = time.perf_counter()
+        with measured_client(observed) as client:
+            plan = build_clip_plan(
+                utterances, SOURCE_DURATION_MS, INSTRUCTION, work, **common,
+                request_id="demo-rough-cut", source_hash=SOURCE_SHA256, transcript_hash=transcript_sha256,
+                output_policy=ROUGH_CUT_POLICY, topic_hints=hints, max_calls=PLAN_MAX_CALLS, client=client,
+            )
+        plan_seconds = round(time.perf_counter() - started, 6)
         plan_calls = count_model_calls(work / "intent" / "state.json", 2, PLAN_MAX_CALLS)
+        plan_metrics = call_telemetry("rough_cut", work / "intent" / "state.json", observed)
         candidate, = plan["outputs"]
         parts = [{key: part[key] for key in PART_FIELDS} for part in candidate["parts"]]
         duration = sum(part["end_ms"] - part["start_ms"] for part in parts)
@@ -109,6 +172,7 @@ def run(output: Path) -> dict:
                 f"with {duration} ms and retained cue IDs {retained}"
             )
 
+        started = time.perf_counter()
         clip = export_composed_clip(source, work / "schema-reuse.mp4",
                                     [{k: p[k] for k in ("start_ms", "end_ms")} for p in parts])
         if clip.video_codec != "h264" or clip.audio_codec is not None or not 0 < clip.duration_ms <= MAX_CLIP_DURATION_MS:
@@ -118,6 +182,7 @@ def run(output: Path) -> dict:
              "-map", "0:v:0", "-f", "null", "-"],
             check=True, stdout=subprocess.DEVNULL, timeout=60,
         )
+        export_seconds = round(time.perf_counter() - started, 6)
         proof = {
             "mode": "real_loopback_text_model",
             "model": model,
@@ -125,6 +190,14 @@ def run(output: Path) -> dict:
             "transcript": {"origin": "authored_demo_english_cues", "count": len(CUES), "sha256": transcript_sha256},
             "model_requests": {"topic_analysis": topic_calls, "rough_cut": plan_calls,
                                "total": topic_calls + plan_calls, "asr": 0, "visual": 0},
+            "benchmark": {"source_revision": source_revision,
+                          "wall_seconds": {"topic_analysis": topic_seconds, "rough_cut": plan_seconds,
+                                           "export_and_decode": export_seconds,
+                                           "pipeline": round(time.perf_counter() - pipeline_started, 6)},
+                          "calls": topic_metrics + plan_metrics,
+                          "tokens": {"topic_analysis": token_totals(topic_metrics),
+                                     "rough_cut": token_totals(plan_metrics),
+                                     "total": token_totals(topic_metrics + plan_metrics)}},
             "topic_sections": [{key: hint[key] for key in TOPIC_HINT_FIELDS if key not in {"title", "summary"}}
                                for hint in hints],
             "rough_cut": {"policy": ROUGH_CUT_POLICY, "status": candidate["status"],
@@ -142,9 +215,10 @@ def run(output: Path) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, required=True, help="Empty directory for the MP4 and proof JSON")
+    parser.add_argument("--source-revision", help="Optional full source SHA labeling the imported implementation")
     args = parser.parse_args()
     try:
-        proof = run(args.output_dir)
+        proof = run(args.output_dir, source_revision=args.source_revision)
     except (SegmentationError, MediaError) as error:
         parser.exit(1, f"Local model smoke failed ({error.code}): {error}\n")
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:

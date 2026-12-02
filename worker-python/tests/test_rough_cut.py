@@ -120,6 +120,41 @@ def test_two_hour_rough_cut_surveys_late_hits_and_verified_sections_with_two_cal
         run(tmp_path, [], **params(utterances=source, topic_hints=changed))
 
 
+def test_local_rough_cut_keeps_long_source_checks_and_replays_legacy_prompt(tmp_path, monkeypatch):
+    monkeypatch.setenv("LIVECUT_TEXT_API_STYLE", "local-openai")
+    monkeypatch.setenv("LIVECUT_TEXT_BASE_URL", "http://127.0.0.1:11434/v1")
+    old_path, new_path = tmp_path / "previous", tmp_path / "compact"
+
+    def call(path, replies, **options):
+        requests = []
+
+        def provider(request):
+            assert "Authorization" not in request.headers
+            requests.append(json.loads(request.content))
+            assert len(requests) <= len(replies)
+            return httpx.Response(200, json=raw(replies[len(requests) - 1]))
+
+        with httpx.Client(transport=httpx.MockTransport(provider), trust_env=False) as client:
+            return build_clip_plan(**arguments(path, client=client, **params(**options))), requests
+
+    old, legacy_calls = call(old_path, [demand(), proposal()], local_prompt_profile="legacy")
+    new, compact_calls = call(new_path, [demand(), proposal()])
+    assert old == new
+    assert len(legacy_calls) == len(compact_calls) == 2
+    old_system, new_system = (calls[1]["messages"][0]["content"] for calls in (legacy_calls, compact_calls))
+    assert len(new_system) < len(old_system)
+    assert "duration_budget.maximum_ms" in new_system
+    assert "只有需要更短的一套时加 shorter_outputs" in new_system
+    assert compact_calls[1]["messages"][1] == legacy_calls[1]["messages"][1]
+    accepted, replay_calls = call(old_path, [])
+    assert accepted == old and not replay_calls
+    old_phase = json.loads((old_path / "intent" / "phase-1-input.json").read_text(encoding="utf-8"))
+    assert old_phase["system"] == old_system
+    assert call(new_path, []) == (new, [])
+    with pytest.raises(SegmentationError, match="different inputs"):
+        call(old_path, [], local_prompt_profile="compact-v1")
+
+
 def test_overlength_first_cut_is_repaired_before_publication(tmp_path):
     brief = "交代仓库发货，再说明玉米油到手价，不超过45秒。"
     too_long = proposal()

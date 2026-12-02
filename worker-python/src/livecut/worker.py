@@ -44,7 +44,7 @@ from .kafka_wakeup import KafkaWakeup
 from .media import _require_aligned_timeline, extract_audio, probe_media
 from .ocr import ocr_model_id
 from .ocr_cache import cached_observe_video_ocr
-from .segmentation import discover_products
+from .segmentation import LOCAL_TEXT_STYLE, discover_products
 from .srt_transcript import (
     SILENT_SRT_PROTOCOL,
     UPLOADED_SRT_CUES,
@@ -369,6 +369,44 @@ class StageContext:
         if sha256(path, guard=self.guard.check) != artifact["sha256"]:
             raise WorkerError("ARTIFACT_HASH_MISMATCH")
         return path
+
+
+def _local_prompt_profile(context: StageContext, checkpoint: str) -> str | None:
+    """Freeze the prompt before dispatch, across attempts of the same local text stage."""
+    if os.environ.get("LIVECUT_TEXT_API_STYLE") != LOCAL_TEXT_STYLE:
+        return None
+    if checkpoint not in ("intent", "topics"):
+        raise WorkerError("INVALID_LOCAL_PROMPT_PROFILE")
+    from .text_circuit import atomic_state, read_state, stage_state_directory
+
+    context.guard.check()
+    try:
+        path = stage_state_directory(context, "text-prompt-profiles") / f"{checkpoint}.json"
+        try:
+            state = read_state(path)
+        except FileNotFoundError:
+            profile = "legacy" if context.lease.attempt > 1 else "compact-v1"
+            if profile == "compact-v1":
+                try:
+                    _native_path(context.directory / checkpoint / "state.json").lstat()
+                except FileNotFoundError:
+                    pass
+                else:
+                    profile = "legacy"
+            context.guard.check()
+            try:
+                atomic_state(path, {"version": 1, "profile": profile}, create_only=True)
+            except FileExistsError:
+                pass
+            state = read_state(path)
+        if (not isinstance(state, dict) or set(state) != {"version", "profile"}
+                or type(state["version"]) is not int or state["version"] != 1
+                or state["profile"] not in ("legacy", "compact-v1")):
+            raise ValueError
+    except (OSError, ValueError) as error:
+        raise WorkerError("INVALID_LOCAL_PROMPT_PROFILE") from error
+    context.guard.check()
+    return state["profile"]
 
 
 class StageExecutor(Protocol):
@@ -1700,6 +1738,8 @@ class AnalysisStageExecutor:
         options = {}
         if with_vision or lease.required_worker_protocol == 10:
             options["topic_hints"] = config["topic_hints"]
+        if lease.required_worker_protocol == 10 and (profile := _local_prompt_profile(context, "intent")):
+            options["local_prompt_profile"] = profile
         if with_vision:
             options["visual_tool"] = check_candidate
         if with_guidance:
@@ -1909,14 +1949,15 @@ class AnalysisStageExecutor:
                 from .text_resilience import ResilientTextTransport
 
                 client.livecut_resumable_text = isinstance(text_transport, ResilientTextTransport)
-                if config.get("analysis_mode", "commerce") == "topics":
+                if topics:
+                    profile = _local_prompt_profile(context, "topics")
                     discover_topics(
                         transcript, media["duration_ms"], _native_path(directory), client=client,
                         model=config.get("text_model", "qwen-plus"), video_id=lease.video_id,
                         job_id=lease.job_id, asr_model_id=config.get("asr_model", "paraformer-v2"),
                         analysis_generation=lease.generation,
                         max_calls=config.get("max_text_calls", 12), visual_observations=observations,
-                        base_url=os.environ.get("LIVECUT_TEXT_BASE_URL"))
+                        base_url=os.environ.get("LIVECUT_TEXT_BASE_URL"), local_prompt_profile=profile)
                 elif config.get("analysis_mode", "commerce") == "commerce":
                     discover_products(
                         transcript, media["duration_ms"], _native_path(directory), client=client,
