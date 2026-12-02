@@ -57,7 +57,7 @@ function turnOffOcr() { if (canTurnOffOcr.value) emit('skip-ocr') }
     <h3>分析前检查</h3>
     <template v-if="compact">
       <p>{{ compactHint }}</p>
-      <p v-if="nextSteps.text && !nextSteps.worker">Docker 版请编辑启动目录中的 <code>.env.workbench</code>，再运行启动器。原生运行请更新 Worker 的环境配置并重启。</p>
+      <p v-if="nextSteps.text && !nextSteps.worker">Docker 版可在启动目录运行启动器的 <code>--configure-text</code>，再重启工作台。原生运行请更新 Worker 的环境配置并重启。</p>
       <a v-if="nextSteps.worker" :href="workerGuide" target="_blank" rel="noopener noreferrer">查看 Worker 启动方法</a>
       <a v-else-if="nextSteps.text" :href="textGuide" target="_blank" rel="noopener noreferrer">查看文本模型配置</a>
       <a v-else-if="nextSteps.asr" :href="configGuide" target="_blank" rel="noopener noreferrer">查看语音转写配置</a>
@@ -83,7 +83,7 @@ function turnOffOcr() { if (canTurnOffOcr.value) emit('skip-ocr') }
           <p>画面文字分析需要同一个 Worker 安装本地 OCR 依赖并配置文本模型。</p>
           <p>使用 Docker 时，在 <code>.env.workbench</code> 或 <code>--env-file</code> 指定的文件中设置 <code>LIVECUT_WORKBENCH_OCR=1</code>，再运行原有启动命令。原生运行可按 Worker 启动方法安装 OCR 依赖。</p>
         </template>
-        <p v-if="nextSteps.model">Docker 请修改 <code>.env.workbench</code> 或 <code>--env-file</code> 指定的文件，再重新运行启动命令。原生运行请修改 Worker 的环境配置后重启。</p>
+        <p v-if="nextSteps.model"><template v-if="nextSteps.text">Docker 版可用启动器的 <code>--configure-text</code>，也可手动</template><template v-else>Docker 版请</template>修改 <code>.env.workbench</code> 或 <code>--env-file</code> 指定的文件后重启。原生运行请更新 Worker 的环境配置并重启。</p>
         <div class="readiness-links">
           <a v-if="nextSteps.text" :href="textGuide" target="_blank" rel="noopener noreferrer">查看文本模型配置</a>
           <a v-if="nextSteps.asr" :href="configGuide" target="_blank" rel="noopener noreferrer">查看语音转写配置</a>

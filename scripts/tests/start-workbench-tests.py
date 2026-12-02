@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import warnings
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -29,11 +30,12 @@ SECRET_MARKER = "test-secret-that-must-not-be-printed"
 
 class DockerCommands:
     def __init__(self, port="127.0.0.1:18181", *, engine="linux", context="unix:///var/run/docker.sock",
-                 config_ok=True, text_result=None, text_returncode=0, text_error=None):
+                 config_ok=True, config_json=None, text_result=None, text_returncode=0, text_error=None):
         self.port = port
         self.engine = engine
         self.context = context
         self.config_ok = config_ok
+        self.config_json = config_json
         self.text_result = text_result
         self.text_returncode = text_returncode
         self.text_error = text_error
@@ -57,6 +59,10 @@ class DockerCommands:
             output = self.engine + "\n"
         elif args[-2:] == ["config", "--quiet"]:
             output = "" if self.config_ok else SECRET_MARKER
+            code = int(not self.config_ok)
+        elif args[-3:] == ["config", "--format", "json"]:
+            output = self.config_json(args, kwargs) if callable(self.config_json) else self.config_json
+            output = output if isinstance(output, str) else json.dumps(output)
             code = int(not self.config_ok)
         elif args[-3:] == ["port", "workbench", "8080"]:
             output = self.port + "\n"
@@ -124,6 +130,20 @@ class LauncherTests(unittest.TestCase):
             result = launcher.main(["--env-file", str(self.env_file), *args])
         return result, stdout.getvalue() + stderr.getvalue(), opened.call_args_list
 
+    def configure(self, answers, *, key=SECRET_MARKER, docker=None, env=None):
+        with (patch("builtins.input", side_effect=answers),
+              patch("getpass.getpass", side_effect=key if isinstance(key, BaseException) or callable(key) else None,
+                    return_value=key) as secure):
+            result = self.invoke("--configure-text", docker=docker, env=env)
+        return (*result, secure.call_count)
+
+    @staticmethod
+    def configured_worker(style, base, model, key=SECRET_MARKER):
+        return {"services": {"worker": {"environment": {
+            "LIVECUT_TEXT_API_STYLE": style, "LIVECUT_TEXT_BASE_URL": base,
+            "LIVECUT_TEXT_MODEL": model, "LIVECUT_TEXT_API_KEY": key.replace("$", "$$"),
+        }}, "workbench": {"environment": {"LIVECUT_TEXT_MODEL": model}}}}
+
     def test_init_is_exclusive_and_does_not_report_generated_credentials(self):
         status, output, opened = self.invoke("--init")
         self.assertEqual(status, 0, output)
@@ -161,6 +181,184 @@ class LauncherTests(unittest.TestCase):
         self.assertFalse(any("up" in args for args in docker.commands))
         self.assertFalse(any("exec" in args for args in docker.commands))
         self.assertEqual(opened, [])
+
+    def test_configure_text_initializes_missing_settings_and_validates_once_without_starting(self):
+        staged = []
+
+        def render(args, options):
+            candidate = Path(args[args.index("--env-file") + 1])
+            self.assertNotEqual(candidate, self.env_file)
+            self.assertEqual(candidate.parent, self.env_file.parent)
+            self.assertTrue(self.env_file.is_file(), "Initialization precedes staged Compose validation")
+            original = self.env_file.read_bytes()
+            self.assertNotIn(SECRET_MARKER.encode(), original, "The new key is not published before validation")
+            self.assertIn(SECRET_MARKER.encode(), candidate.read_bytes())
+            staged.append(candidate)
+            self.assertTrue(options["capture_output"])
+            self.assertTrue(options["check"])
+            self.assertLessEqual(options["timeout"], 12)
+            return self.configured_worker("dashscope", "", "qwen-plus")
+
+        docker = DockerCommands(config_json=render)
+        status, output, opened, prompted = self.configure(["1", ""], docker=docker)
+        self.assertEqual(status, 0, output)
+        self.assertEqual(prompted, 1)
+        self.assertEqual(opened, [])
+        self.assertEqual(len(docker.commands), 1)
+        self.assertEqual(docker.commands[0][-3:], ["config", "--format", "json"])
+        self.assertTrue(all(path == SCRIPTS.parent for path in docker.directories))
+        updated = self.env_file.read_bytes()
+        self.assertEqual(updated.count(launcher.TEXT_CONFIG_BEGIN.encode()), 1)
+        self.assertEqual(updated.count(launcher.TEXT_CONFIG_END.encode()), 1)
+        self.assertIn(b"DASHSCOPE_API_KEY=\n", updated, "Text-only setup does not opt into paid automatic transcription")
+        self.assertNotIn(SECRET_MARKER, output)
+        self.assertIn("--check-text", output)
+        self.assertTrue(all(not candidate.exists() for candidate in staged))
+
+    def test_configure_text_preserves_other_bytes_and_atomically_replaces_only_its_managed_block(self):
+        self.assertEqual(self.invoke("--init")[0], 0)
+        original = self.env_file.read_bytes() + "# 保留其他配置\r\nUNRELATED='original value'\r\n".encode()
+        self.env_file.write_bytes(original)
+        secret = SECRET_MARKER + "$literal"
+        staged = []
+
+        def render(args, _options):
+            self.assertEqual(self.env_file.read_bytes(), original)
+            candidate = Path(args[args.index("--env-file") + 1])
+            staged.append(candidate)
+            self.assertTrue(candidate.read_bytes().startswith(original))
+            self.assertIn(b"$$literal", candidate.read_bytes())
+            return self.configured_worker("openai", "https://api.deepseek.com", "deepseek-flash", secret)
+
+        docker = DockerCommands(config_json=render)
+        with patch.object(os, "replace", wraps=os.replace) as replace:
+            status, output, opened, _ = self.configure(["2", ""], key=secret, docker=docker)
+        self.assertEqual(status, 0, output)
+        self.assertEqual(opened, [])
+        self.assertEqual(replace.call_count, 1)
+        self.assertEqual(Path(replace.call_args.args[0]), staged[0])
+        self.assertEqual(Path(replace.call_args.args[1]), self.env_file)
+        self.assertNotIn(secret, output)
+        self.assertNotIn(SECRET_MARKER, output)
+        first = self.env_file.read_bytes()
+        suffix = b"# another local setting after the managed block\r\nKEEP_AFTER=yes\r\n"
+        self.env_file.write_bytes(first + suffix)
+        docker = DockerCommands(config_json=self.configured_worker("openai", "https://provider.example/v1", "custom-model"))
+        status, output, _, _ = self.configure(["3", "https://provider.example/v1", "custom-model"], docker=docker)
+        self.assertEqual(status, 0, output)
+        updated = self.env_file.read_bytes()
+        self.assertTrue(updated.startswith(original))
+        self.assertTrue(updated.endswith(suffix))
+        self.assertEqual(updated.count(launcher.TEXT_CONFIG_BEGIN.encode()), 1)
+        self.assertEqual(updated.count(launcher.TEXT_CONFIG_END.encode()), 1)
+        self.assertNotIn(b"$$literal", updated)
+        self.assertTrue(all(not candidate.exists() for candidate in staged))
+
+    def test_configure_text_rejects_unsafe_input_before_initializing_or_contacting_docker(self):
+        cases = [
+            (["4"], SECRET_MARKER), (["1", "bad model"], SECRET_MARKER),
+            (["3", "http://provider.example/v1"], SECRET_MARKER),
+            (["3", "https://user:password@provider.example/v1"], SECRET_MARKER),
+            (["3", f"https://provider.example/v1?key={SECRET_MARKER}"], SECRET_MARKER),
+            (["3", "https://provider.example:bad/v1"], SECRET_MARKER),
+            (["3", "https://provider.example/v1", ""], SECRET_MARKER),
+            (["2", ""], ""), (["2", ""], "key with spaces"),
+            (["2", ""], SECRET_MARKER + "\nINJECTED=yes"), (["2", ""], SECRET_MARKER + "\x00"),
+        ]
+        for answers, key in cases:
+            with self.subTest(answers=answers[:1], key_length=len(key)):
+                status, output, opened, _ = self.configure(answers, key=key)
+                self.assertEqual(status, 1, output)
+                self.assertFalse(self.env_file.exists())
+                self.assertNotIn(SECRET_MARKER, output)
+                self.assertEqual(opened, [])
+
+    def test_configure_text_cancel_and_insecure_getpass_leave_existing_settings_untouched(self):
+        import getpass
+
+        def insecure_getpass(_prompt):
+            warnings.warn(SECRET_MARKER, getpass.GetPassWarning)
+            self.fail("An insecure getpass fallback must not continue to echo-enabled input")
+
+        for existing in (False, True):
+            if existing:
+                self.assertEqual(self.invoke("--init")[0], 0)
+            original = self.env_file.read_bytes() if existing else None
+            for answers, key, expected in [
+                ([EOFError()], SECRET_MARKER, 1), (["2", EOFError()], SECRET_MARKER, 1),
+                ([KeyboardInterrupt()], SECRET_MARKER, 130),
+                (["2", ""], EOFError(), 1), (["2", ""], KeyboardInterrupt(), 130),
+                (["2", ""], getpass.GetPassWarning(SECRET_MARKER), 1),
+                (["2", ""], insecure_getpass, 1),
+            ]:
+                with self.subTest(existing=existing, expected=expected, failure=type(key).__name__):
+                    status, output, opened, _ = self.configure(answers, key=key)
+                    self.assertEqual(status, expected, output)
+                    self.assertEqual(self.env_file.read_bytes() if self.env_file.exists() else None, original)
+                    self.assertNotIn(SECRET_MARKER, output)
+                    self.assertEqual(opened, [])
+
+    def test_configure_text_does_not_rewrite_an_edited_or_unreadable_existing_managed_block(self):
+        self.assertEqual(self.invoke("--init")[0], 0)
+        prefix = self.env_file.read_bytes()
+        begin, end = launcher.TEXT_CONFIG_BEGIN, launcher.TEXT_CONFIG_END
+        for broken in [f"{begin}\n", f"{end}\n{begin}\n", f"{begin}\n{begin}\n{end}\n",
+                       f"{begin}\nUNRELATED=do-not-delete\n{end}\n"]:
+            original = prefix + broken.encode()
+            self.env_file.write_bytes(original)
+            status, output, opened, _ = self.configure(["2", ""])
+            self.assertEqual(status, 1, output)
+            self.assertEqual(self.env_file.read_bytes(), original)
+            self.assertNotIn(SECRET_MARKER, output)
+            self.assertEqual(opened, [])
+        self.env_file.write_bytes(prefix + b"\xff")
+        status, output, _, _ = self.configure(["2", ""])
+        self.assertEqual(status, 1, output)
+        self.assertEqual(self.env_file.read_bytes(), prefix + b"\xff")
+        self.assertNotIn(SECRET_MARKER, output)
+
+    def test_configure_text_rejects_compose_errors_and_effective_worker_mismatches_without_publishing(self):
+        self.assertEqual(self.invoke("--init")[0], 0)
+        original = self.env_file.read_bytes()
+        valid = self.configured_worker("openai", "https://api.deepseek.com", "deepseek-flash")
+        mismatch = self.configured_worker("openai", "https://api.deepseek.com", "overridden-by-shell")
+        for payload, succeeds in [(valid, False), (mismatch, True), ({}, True), ([], True),
+                                  (SECRET_MARKER, True), (json.dumps(valid) + "\n" + json.dumps(valid), True)]:
+            with self.subTest(payload_type=type(payload).__name__, succeeds=succeeds):
+                docker = DockerCommands(config_ok=succeeds, config_json=payload)
+                status, output, opened, _ = self.configure(["2", ""], docker=docker)
+                self.assertEqual(status, 1, output)
+                self.assertEqual(self.env_file.read_bytes(), original)
+                self.assertNotIn(SECRET_MARKER, output)
+                self.assertEqual(opened, [])
+                self.assertEqual(len(docker.commands), 1)
+                self.assertFalse(Path(docker.commands[0][docker.commands[0].index("--env-file") + 1]).exists())
+
+    def test_configure_text_does_not_overwrite_a_concurrent_local_edit(self):
+        self.assertEqual(self.invoke("--init")[0], 0)
+        original = self.env_file.read_bytes()
+        changed = original + b"# concurrent editor change\n"
+
+        def render(_args, _options):
+            self.env_file.write_bytes(changed)
+            return self.configured_worker("openai", "https://api.deepseek.com", "deepseek-flash")
+
+        status, output, _, _ = self.configure(["2", ""], docker=DockerCommands(config_json=render))
+        self.assertEqual(status, 1, output)
+        self.assertEqual(self.env_file.read_bytes(), changed)
+        self.assertNotIn(SECRET_MARKER, output)
+
+    def test_configure_text_atomic_replace_failure_is_redacted_and_preserves_the_original(self):
+        self.assertEqual(self.invoke("--init")[0], 0)
+        original = self.env_file.read_bytes()
+        docker = DockerCommands(config_json=self.configured_worker("openai", "https://api.deepseek.com", "deepseek-flash"))
+        with patch.object(os, "replace", side_effect=OSError(SECRET_MARKER)):
+            status, output, opened, _ = self.configure(["2", ""], docker=docker)
+        self.assertEqual(status, 1, output)
+        self.assertEqual(self.env_file.read_bytes(), original)
+        self.assertNotIn(SECRET_MARKER, output)
+        self.assertEqual(opened, [])
+        self.assertFalse(Path(docker.commands[0][docker.commands[0].index("--env-file") + 1]).exists())
 
     def test_text_check_requires_existing_settings_without_initializing_or_starting(self):
         status, output, opened = self.invoke("--check-text")
@@ -293,7 +491,7 @@ class LauncherTests(unittest.TestCase):
                 self.assertEqual(opened, [])
 
     def test_text_check_is_mutually_exclusive_with_initialization_and_static_check(self):
-        for operation in ("--init", "--check"):
+        for operation in ("--init", "--check", "--configure-text"):
             with self.subTest(operation=operation), self.assertRaises(SystemExit) as caught:
                 self.invoke("--check-text", operation)
             self.assertEqual(caught.exception.code, 2)
@@ -418,27 +616,30 @@ class WindowsEntryTests(unittest.TestCase):
                 self.assertEqual(json.loads(self.record.read_text(encoding="utf-8")),
                                  {"args": ["--require-browser"], "auto_install": "false"})
 
-    def test_text_check_passes_only_its_constant_argument_without_pausing(self):
-        for argument in (" --check-text", ' "--check-text"'):
-            for expected in (0, 1, 2, 23):
-                with self.subTest(argument=argument, expected=expected):
-                    process = self.launch(status=expected, arg=argument)
-                    self.assertEqual(process.returncode, expected, process.stdout + process.stderr)
-                    self.assertEqual(json.loads(self.record.read_text(encoding="utf-8")),
-                                     {"args": ["--check-text"], "auto_install": "false"})
-                    self.assertEqual(process.stdout, b"")
-                    self.assertEqual(process.stderr, b"")
+    def test_terminal_operations_pass_only_their_constant_argument_without_pausing(self):
+        for option in ("--check-text", "--init", "--configure-text"):
+            for argument in (f" {option}", f' "{option}"'):
+                for expected in (0, 1, 2, 23):
+                    with self.subTest(argument=argument, expected=expected):
+                        process = self.launch(status=expected, arg=argument)
+                        self.assertEqual(process.returncode, expected, process.stdout + process.stderr)
+                        self.assertEqual(json.loads(self.record.read_text(encoding="utf-8")),
+                                         {"args": [option], "auto_install": "false"})
+                        self.assertEqual(process.stdout, b"")
+                        self.assertEqual(process.stderr, b"")
 
-    def test_text_check_dependency_failures_also_do_not_pause(self):
-        process = self.launch(path="", arg=" --check-text")
-        self.assertEqual(process.returncode, 1)
-        self.assertIn(b"Python 3.11 or newer", process.stderr)
-        self.assertEqual(process.stdout, b"")
+    def test_terminal_operation_dependency_failures_also_do_not_pause(self):
+        for option in ("--check-text", "--init", "--configure-text"):
+            process = self.launch(path="", arg=f" {option}")
+            self.assertEqual(process.returncode, 1)
+            self.assertIn(b"Python 3.11 or newer", process.stderr)
+            self.assertEqual(process.stdout, b"")
         (self.root / "infra/compose.workbench.yml").unlink()
-        process = self.launch(arg=" --check-text")
-        self.assertEqual(process.returncode, 1)
-        self.assertIn(b"Extract the entire LiveCut Workbench ZIP", process.stderr)
-        self.assertEqual(process.stdout, b"")
+        for option in ("--check-text", "--init", "--configure-text"):
+            process = self.launch(arg=f" {option}")
+            self.assertEqual(process.returncode, 1)
+            self.assertIn(b"Extract the entire LiveCut Workbench ZIP", process.stderr)
+            self.assertEqual(process.stdout, b"")
         self.assertFalse(self.record.exists())
 
     def test_reports_missing_python_and_incomplete_extraction(self):
@@ -477,13 +678,13 @@ class WindowsEntryTests(unittest.TestCase):
         environment = {"PYLAUNCHER_ALLOW_INSTALL": "1", "PYLAUNCHER_ALWAYS_INSTALL": "1",
                        "PYTHON_MANAGER_AUTOMATIC_INSTALL": "true"}
         for default, expected in (("3.0", 0), ("3.0", 23), ("3.10", 0), ("3.10", 23)):
-            for argument in ("", " --check-text"):
+            for argument in ("", " --check-text", " --init", " --configure-text"):
                 with self.subTest(default=default, expected=expected, argument=argument):
                     process = self.launch(path=str(directory), status=expected, arg=argument,
                                           extra_env=environment | {"PY_PYTHON3": default, "PY_PYTHON": default})
                     self.assertEqual(process.returncode, expected, process.stdout + process.stderr)
                     self.assertEqual(json.loads(self.record.read_text(encoding="utf-8")),
-                                     {"args": ["--check-text" if argument else "--require-browser"],
+                                     {"args": [argument.strip() if argument else "--require-browser"],
                                       "auto_install": "false"})
                     if argument:
                         self.assertEqual(process.stdout, b"")
@@ -492,7 +693,10 @@ class WindowsEntryTests(unittest.TestCase):
     def test_arguments_do_not_start_the_workbench(self):
         for argument in (" --check", " --CHECK-TEXT", " --check-text extra", " --check-text --check-text",
                          " --check-text --no-browser", ' --check-text ""', ' ""', ' "--check-text --no-browser"',
-                         ' --check-text "extra & echo CLI_MUST_NOT_RUN"'):
+                         ' --check-text "extra & echo CLI_MUST_NOT_RUN"', " --INIT", " --CONFIGURE-TEXT",
+                         " --init extra", " --configure-text extra", " --configure-text --check-text",
+                         " --init --configure-text", ' --init ""', ' --configure-text ""',
+                         ' --configure-text "extra & echo CLI_MUST_NOT_RUN"'):
             with self.subTest(argument=argument):
                 process = self.launch(arg=argument)
                 self.assertEqual(process.returncode, 2, process.stdout + process.stderr)

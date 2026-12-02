@@ -208,28 +208,31 @@ uv run --frozen --no-sync python scripts/demo-workbench.py --jar $jar
 
 安装 Python 3.11 或更新版本，以及带 Compose 的 Docker。启动本机的 Linux 容器引擎。Windows 上使用 Docker Desktop 的 Linux 容器模式。
 
-下载 ZIP 并解压到自己的目录。Windows 上双击解压目录中的 **`Start-Workbench.cmd`**，启动器会在检查通过、服务就绪后打开浏览器。启动包使用 CI 验证过的源码提交，Docker 首次启动会下载源码、镜像和依赖，在本机构建服务。已克隆仓库的开发者也可以使用下面的终端命令。 [下载完整工作台 ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip) · [SHA-256 校验值](https://lshiii.github.io/LiveCut-AI/livecut-workbench.sha256) · [验证记录](https://github.com/Lshiii/LiveCut-AI/actions/workflows/browser-demo.yml)
+下载 ZIP 并解压到自己的目录，在包含 `scripts/` 和 `infra/` 的解压目录打开终端。先配置文本模型，再启动工作台。启动包使用 CI 验证过的源码提交；只有启动步骤才会下载源码、镜像和依赖，在本机构建服务。已克隆仓库也可从仓库根目录运行相同命令。 [下载完整工作台 ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip) · [SHA-256 校验值](https://lshiii.github.io/LiveCut-AI/livecut-workbench.sha256) · [验证记录](https://github.com/Lshiii/LiveCut-AI/actions/workflows/browser-demo.yml)
 
 如需核对下载，在解压前用 PowerShell 进入下载目录并运行 `Get-FileHash .\livecut-workbench.zip -Algorithm SHA256`，将结果与校验文件中的摘要比较。
 
-也可以在包含 `scripts/` 和 `infra/` 的目录打开终端。按操作系统检查 Python 版本，显示 3.11 或更新版本后，运行对应的启动命令。
+按操作系统依次运行：
 
-| 系统 | 检查版本 | 启动工作台 |
+| 系统 | ① 配置文本模型 | ② 启动工作台 |
 | --- | --- | --- |
-| Windows PowerShell | `python --version` | `python scripts/start-workbench.py` |
-| macOS 或 Linux | `python3 --version` | `python3 scripts/start-workbench.py` |
+| Windows PowerShell | `.\Start-Workbench.cmd --configure-text` | `.\Start-Workbench.cmd` |
+| macOS 或 Linux | `python3 scripts/start-workbench.py --configure-text` | `python3 scripts/start-workbench.py` |
 
-如果 Windows 上的 `python` 命令不可用或指向旧版本，已安装 Python 3.11 和 `py` 启动器时，可运行 `py -3.11 scripts/start-workbench.py`。
+Windows 入口会选择已安装的 Python 3.11+；也可用 `py -3.11 scripts/start-workbench.py` 运行脚本及上述选项。macOS 或 Linux 可先用 `python3 --version` 核对版本。
 
-启动器只在 `.env.workbench` 尚不存在时创建它，并分别生成数据库应用密码、数据库管理员密码和 Worker 口令。服务就绪后默认打开 `http://127.0.0.1:18181/`。如果系统未能打开浏览器，双击启动的窗口会保留工作台地址供手动打开。可以先打开工作台，再配置分析所需的模型密钥。端口占用时，在 `.env.workbench` 中修改 `LIVECUT_WORKBENCH_PORT`。
+`--configure-text` 会在 `.env.workbench` 尚不存在时创建它，并分别生成数据库应用密码、数据库管理员密码和 Worker 口令。向导提供百炼 **qwen-plus**、DeepSeek **deepseek-flash** 和自定义 **HTTPS OpenAI 兼容服务**三个选项，密钥输入不回显。它把文本服务设置写入同一 `.env.workbench` 的专用注释块，并用 Docker Compose 校验配置；不会构建镜像、启动服务或请求模型供应商。
 
-用本地文本编辑器打开启动目录的 `.env.workbench`。使用默认文本模型或自动语音转写时，填写 `DASHSCOPE_API_KEY`。有匹配的 SRT 或 WebVTT 时，可以只配置独立文本模型，然后在「转写来源」选「已有字幕」。保存文件后，再次双击 `Start-Workbench.cmd`，或在同一目录重跑上表中对应系统的启动命令，让 Worker 加载新配置。 [环境变量示例](infra/.env.workbench.example) · [检查文本模型](#test-text-model)
+文本模型和自动语音转写分别配置：向导不会替你设置 ASR 密钥。使用匹配的 SRT 或 WebVTT 时，选择「已有字幕」即可跳过 ASR；需要自动转写时，再用本地编辑器填写 `.env.workbench` 的 `DASHSCOPE_API_KEY`。 [环境变量示例](infra/.env.workbench.example) · [检查文本模型](#test-text-model)
 
-- `--init` 只准备配置文件，无需启动 Docker。
+最后双击 `Start-Workbench.cmd`，或运行表中的启动命令。服务就绪后默认打开 `http://127.0.0.1:18181/`。如果系统未能打开浏览器，启动窗口会保留地址供手动打开。可以先不配模型打开工作台；创建分析前再完成配置。修改设置后重跑启动命令，让运行中的 Worker 加载新配置。端口占用时，在 `.env.workbench` 中修改 `LIVECUT_WORKBENCH_PORT`。
+
 - `--check` 读取已有配置并检查 Docker 和 Compose，不启动容器。
 - `--no-browser` 启动后在终端查看地址。`--env-file PATH` 使用指定配置文件。
 
-手动启动时，将 `infra/.env.workbench.example` 复制到启动目录下的 `.env.workbench`，为两个数据库账户和 Worker 分别设置随机口令，再运行下面的命令。
+偏好手工编辑时，Windows 可先运行 `.\Start-Workbench.cmd --init`，macOS 或 Linux 运行 `python3 scripts/start-workbench.py --init`，再用本地编辑器打开 `.env.workbench`。`--init` 无需 Docker，只在文件不存在时生成配置，不覆盖已有设置。
+
+已有 `.env.workbench` 时，也可直接运行下面的 Compose 命令。完全手工配置时，才需要复制 `infra/.env.workbench.example` 并为两个数据库账户和 Worker 分别设置随机口令。
 
 ```sh
 docker compose --env-file .env.workbench -f infra/compose.workbench.yml up --build --wait
@@ -247,7 +250,7 @@ docker compose --env-file .env.workbench -f infra/compose.workbench.yml down
 
 #### 检查文本模型连接
 
-默认的百炼文本模型使用 `LIVECUT_TEXT_MODEL=qwen-plus` 和 `DASHSCOPE_API_KEY`。使用 DeepSeek 时，在 `.env.workbench` 中更新模型并设置下面几个字段，把占位符换成自己的 DeepSeek API Key。保存后，重新运行工作台启动命令，让运行中的 Worker 使用新设置。 [DeepSeek 官方模型与 API 地址](https://api-docs.deepseek.com/quick_start/pricing/)
+也可以不用向导，直接编辑 `.env.workbench`；已运行过向导时，请编辑专用文本配置块中的对应值，避免被旧设置覆盖。未设置独立文本密钥时，默认百炼模型 `qwen-plus` 可使用 `DASHSCOPE_API_KEY`。手动切换到 DeepSeek 时，设置以下字段，将占位符换成自己的 API Key。保存后重新启动工作台，让 Worker 加载新设置。 [DeepSeek 官方模型与 API 地址](https://api-docs.deepseek.com/quick_start/pricing/)
 
 ```dotenv
 LIVECUT_TEXT_API_STYLE=openai

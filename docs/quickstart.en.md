@@ -8,28 +8,31 @@ You can open the workbench before adding model keys. Analysis uses a text model 
 
 Install Python 3.11 or newer and Docker with Compose. Start your local Linux container engine. In Docker Desktop on Windows, use Linux containers.
 
-Download and extract the workbench ZIP to a folder you own. On Windows, double-click **`Start-Workbench.cmd`** in the extracted folder. It opens the browser after the startup checks pass and the services are ready. Docker builds the workbench locally from the source revision verified in CI. The first build downloads source, images, and dependencies. If you already have a checkout, you can use the terminal commands below from its root. [Download workbench ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip) · [SHA-256 checksum](https://lshiii.github.io/LiveCut-AI/livecut-workbench.sha256) · [Build and verification runs](https://github.com/Lshiii/LiveCut-AI/actions/workflows/browser-demo.yml)
+Download and extract the workbench ZIP to a folder you own. Open a terminal in the extracted folder containing `scripts/` and `infra/`. Configure a text model, then start the workbench. Only startup downloads source, images, and dependencies to build from the revision verified in CI. If you already have a checkout, run the same commands from its root. [Download workbench ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip) · [SHA-256 checksum](https://lshiii.github.io/LiveCut-AI/livecut-workbench.sha256) · [Build and verification runs](https://github.com/Lshiii/LiveCut-AI/actions/workflows/browser-demo.yml)
 
 To verify the ZIP before extracting it, compare the output of `Get-FileHash .\livecut-workbench.zip -Algorithm SHA256` in PowerShell with the checksum file. On Linux, save both files in the same directory and run `sha256sum --check livecut-workbench.sha256`.
 
-To use a terminal instead, open one in the extracted folder containing `scripts/` and `infra/`. Check your Python version. If it reports 3.11 or newer, run the startup command for your operating system.
+Run these steps in order:
 
-| System | Check the version | Start the workbench |
+| System | 1. Configure the text model | 2. Start the workbench |
 | --- | --- | --- |
-| Windows PowerShell | `python --version` | `python scripts/start-workbench.py` |
-| macOS or Linux | `python3 --version` | `python3 scripts/start-workbench.py` |
+| Windows PowerShell | `.\Start-Workbench.cmd --configure-text` | `.\Start-Workbench.cmd` |
+| macOS or Linux | `python3 scripts/start-workbench.py --configure-text` | `python3 scripts/start-workbench.py` |
 
-If `python` is missing or points to an older version on Windows, run `py -3.11 scripts/start-workbench.py` if both Python 3.11 and the `py` launcher are installed.
+The Windows entry selects an installed Python 3.11+ runtime. You can also use `py -3.11 scripts/start-workbench.py` with the options above. On macOS or Linux, check `python3 --version` first.
 
-The launcher creates `.env.workbench` if it is absent, with independent credentials for the application database account, the database administrator, and the worker. It starts the stack and opens the workbench at `http://127.0.0.1:18181/` once ready. If Windows cannot open your browser, the launch window keeps the address visible to open manually. Set `LIVECUT_WORKBENCH_PORT` in `.env.workbench` if that port is busy.
+`--configure-text` creates `.env.workbench` if it is absent, with independent credentials for the application database account, the database administrator, and the worker. It offers **DashScope qwen-plus**, **DeepSeek deepseek-flash**, or a custom **HTTPS OpenAI-compatible service**. API-key input is hidden. The wizard saves text-provider settings in a dedicated comment block in the same `.env.workbench` and validates the configuration with Docker Compose. It does not build images, start services, or send provider requests.
 
-Open `.env.workbench` in your launch directory with a local text editor. Set `DASHSCOPE_API_KEY` for the default text model or automatic transcription. With matching SRT or WebVTT subtitles, you can configure a separate text provider and leave the DashScope key empty. Save the file, then double-click `Start-Workbench.cmd` again or rerun the startup command from the same directory to apply your settings to the worker. [Environment variables](../infra/.env.workbench.example) · [Test your text model](#test-text-model)
+Text generation and speech transcription are separate settings: the wizard does not configure an ASR key. Matching SRT or WebVTT subtitles let you choose **已有字幕** (existing subtitles) and skip ASR. To transcribe audio automatically, edit `.env.workbench` and set `DASHSCOPE_API_KEY` separately. [Environment variables](../infra/.env.workbench.example) · [Test your text model](#test-text-model)
 
-- `--init` prepares the configuration file without Docker.
+Finally, double-click `Start-Workbench.cmd` on Windows or run the startup command in the table. Once ready, it opens `http://127.0.0.1:18181/`. If the browser cannot open, the launch window keeps the address visible. You can open the workbench before configuring a model; complete the settings before analysis. Rerun the launcher after changing settings so the worker loads them. Set `LIVECUT_WORKBENCH_PORT` in `.env.workbench` if that port is busy.
+
 - `--check` reads the existing configuration and runs a read-only Docker and Compose preflight.
 - `--no-browser` starts the stack and prints the address. `--env-file PATH` selects a custom configuration file.
 
-To start with Compose directly, copy `infra/.env.workbench.example` to `.env.workbench` in your launch directory. Set a separate random password for each database account and a separate random worker key, then run this command.
+For manual configuration, first run `.\Start-Workbench.cmd --init` on Windows or `python3 scripts/start-workbench.py --init` on macOS or Linux, then open `.env.workbench` in a local text editor. `--init` needs no Docker and only creates a missing file; existing settings are preserved.
+
+With `.env.workbench` prepared, you can also start directly with the Compose command below. For fully manual configuration, copy `infra/.env.workbench.example` and set separate random credentials for both database accounts and the worker.
 
 ```sh
 docker compose --env-file .env.workbench -f infra/compose.workbench.yml up --build --wait
@@ -54,7 +57,7 @@ docker compose --env-file .env.workbench -f infra/compose.workbench.yml down
 
 ### Test your text model
 
-The default DashScope setup uses `LIVECUT_TEXT_MODEL=qwen-plus` and `DASHSCOPE_API_KEY`. To use DeepSeek, update the model in `.env.workbench` and set these fields with your own DeepSeek API key in place of the placeholder. Save the file and rerun the workbench startup command to apply the settings to the running worker. [DeepSeek models and API base URL](https://api-docs.deepseek.com/quick_start/pricing/)
+You can also configure `.env.workbench` manually. If you used the wizard, edit the values in its dedicated text-provider block so earlier settings do not get overridden. Without a separate text key, the default DashScope model `qwen-plus` can use `DASHSCOPE_API_KEY`. For a manual switch to DeepSeek, set the fields below, replacing the placeholder with your own API key. Save and rerun the launcher to apply them to the worker. [DeepSeek models and API base URL](https://api-docs.deepseek.com/quick_start/pricing/)
 
 ```dotenv
 LIVECUT_TEXT_API_STYLE=openai

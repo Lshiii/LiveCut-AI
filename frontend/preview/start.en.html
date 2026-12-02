@@ -280,8 +280,8 @@
         <div class="run-options">
           <article id="own-video-ai" tabindex="-1" aria-labelledby="own-video-ai-title">
             <h3 id="own-video-ai-title">Use AI to cut your own video</h3>
-            <p>Install Docker with Compose and Python 3.11+, then download and extract the full workbench. On Windows, double-click <code>Start-Workbench.cmd</code> to open the browser once the services are ready. For other systems, follow the terminal setup guide.</p>
-            <p>Set a text-model key in your local settings, import an MP4, and describe what to keep. Matching SRT or WebVTT subtitles let you skip speech transcription. On-demand frame verification needs a vision model.</p>
+            <p>Install Docker with Compose and Python 3.11+, then download and extract the full workbench. Follow the steps below to configure a text model before starting. The launcher opens your browser once the services are ready.</p>
+            <p>Import an MP4 and describe what to keep. Matching SRT or WebVTT subtitles let you skip speech transcription. Automatic transcription and on-demand frame verification need separate ASR and vision settings.</p>
             <div class="run-option-actions">
               <a class="button button-secondary" href="./livecut-workbench.zip" download>Download full workbench ZIP</a>
               <a class="text-link" href="./livecut-workbench.sha256">SHA-256 checksum</a>
@@ -289,7 +289,11 @@
             </div>
             <section id="first-agent-cut" class="first-agent-cut" aria-labelledby="first-agent-cut-title" tabindex="-1">
               <h4 id="first-agent-cut-title">Run an agent rough cut on this sample</h4>
-              <p>Set up the text model in <code>.env.workbench</code> in the launch directory and rerun the launcher. You can <a href="https://github.com/Lshiii/LiveCut-AI/blob/main/docs/quickstart.en.md#test-text-model">test the connection before creating an analysis</a>.</p>
+              <ol>
+                <li>Open a terminal in the extracted folder. On Windows, run <code>.\Start-Workbench.cmd --configure-text</code>; on macOS or Linux, run <code>python3 scripts/start-workbench.py --configure-text</code>. The wizard creates a missing <code>.env.workbench</code>. Choose DashScope qwen-plus, DeepSeek deepseek-flash, or a custom HTTPS OpenAI-compatible service. Key input is hidden. It validates settings with Compose before saving, without building, starting services, or requesting a model.</li>
+                <li>Double-click <code>Start-Workbench.cmd</code>, or run <code>python3 scripts/start-workbench.py</code>, and wait for the workbench to become ready.</li>
+                <li>Optional: explicitly <a href="https://github.com/Lshiii/LiveCut-AI/blob/main/docs/quickstart.en.md#test-text-model">test the text-model connection</a> before creating an analysis. This sends at most one check request to your configured text model.</li>
+              </ol>
               <p>On the start screen or in the media library, click <strong>导入样片与字幕</strong> (import sample and subtitles) to upload the 25-second silent lesson and select its matching SRT. If it is already in the library, click <strong>选用内置样片</strong> (use built-in sample) to open it and continue any existing analysis. For a new analysis, check <strong>已有字幕</strong> (existing subtitles) and click <strong>创建分析任务</strong> (create analysis). The speech transcription budget is zero.</p>
               <div class="run-option-actions">
                 <a class="text-link" href="./sample/lesson.mp4" download="lesson.mp4">Download sample MP4</a>

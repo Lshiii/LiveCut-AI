@@ -2,13 +2,13 @@
 setlocal EnableExtensions DisableDelayedExpansion
 
 set "workbench_arguments=--require-browser"
-set "workbench_check_text="
 if "%~1"=="" goto no_arguments
-if not "%~1"=="--check-text" goto command_options
 if not "%~2"=="" goto command_options
 if not "%2"=="" goto command_options
-set "workbench_arguments=--check-text"
-set "workbench_check_text=1"
+if "%~1"=="--init" set "workbench_arguments=--init"
+if "%~1"=="--configure-text" set "workbench_arguments=--configure-text"
+if "%~1"=="--check-text" set "workbench_arguments=--check-text"
+if "%workbench_arguments%"=="--require-browser" goto command_options
 goto prerequisites
 
 :no_arguments
@@ -65,7 +65,7 @@ echo Use scripts\start-workbench.py for command-line options. 1>&2
 exit /b 2
 
 :done
-if defined workbench_check_text exit /b %workbench_result%
+if not "%workbench_arguments%"=="--require-browser" exit /b %workbench_result%
 if "%workbench_result%"=="0" exit /b 0
 pause
 exit /b %workbench_result%

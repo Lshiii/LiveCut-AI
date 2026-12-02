@@ -1,6 +1,7 @@
 """Initialize and start the full LiveCut workbench with local Docker Compose."""
 
 import argparse
+import getpass
 import http.client
 import json
 import os
@@ -9,8 +10,10 @@ import secrets
 import subprocess
 import sys
 import tempfile
+import warnings
 import webbrowser
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 ENV_TEMPLATE = ROOT / "infra" / ".env.workbench.example"
@@ -21,6 +24,9 @@ LOOPBACK = "127.0.0.1"
 READINESS_STATES = {"CONFIGURED", "MISSING", "INVALID", "UNKNOWN"}
 MAX_RESPONSE_BYTES = 1024 * 1024
 TEXT_CHECK_TIMEOUT = 30
+TEXT_CONFIG_BEGIN = "# BEGIN LiveCut text provider (managed by --configure-text)"
+TEXT_CONFIG_END = "# END LiveCut text provider"
+TEXT_CONFIG_FIELDS = ("LIVECUT_TEXT_API_STYLE", "LIVECUT_TEXT_BASE_URL", "LIVECUT_TEXT_MODEL", "LIVECUT_TEXT_API_KEY")
 TEXT_CHECK_HINTS = {
     "READY": "The running Worker can use its configured text model.",
     "MISSING_CONFIG": "Add the text provider settings to the existing settings file.",
@@ -85,6 +91,107 @@ def probe(command: list[str], message: str) -> str:
     except (OSError, subprocess.SubprocessError) as error:
         raise LaunchError(message) from error
     return result.stdout.strip()
+
+
+def prompt_text_settings() -> dict[str, str]:
+    print("Choose a text provider:")
+    print("  1. DashScope (qwen-plus)")
+    print("  2. DeepSeek (deepseek-flash)")
+    print("  3. OpenAI-compatible HTTPS endpoint")
+    try:
+        choice = input("Provider [1/2/3]: ").strip()
+        if choice == "1":
+            style, base_url, default_model = "dashscope", "", "qwen-plus"
+        elif choice == "2":
+            style, base_url, default_model = "openai", "https://api.deepseek.com", "deepseek-flash"
+        elif choice == "3":
+            style, default_model = "openai", ""
+            base_url = input("Provider HTTPS base URL: ").strip()
+            try:
+                endpoint = urlsplit(base_url)
+                if (endpoint.scheme != "https" or not endpoint.hostname or endpoint.username is not None
+                        or endpoint.port == 0 or not re.fullmatch(r"[!-~]+", base_url)
+                        or any(char in base_url for char in "?#\\")):
+                    raise ValueError
+            except ValueError as error:
+                raise LaunchError("Enter an HTTPS provider URL with a valid port and no credentials, query or fragment.") from error
+        else:
+            raise LaunchError("Choose provider 1, 2 or 3.")
+        prompt = f"Model ID [{default_model}]: " if default_model else "Model ID: "
+        model = input(prompt).strip() or default_model
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}", model):
+            raise LaunchError("Enter a model ID with 1–128 supported characters (letters, digits, underscore, dot, colon or hyphen).")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            key = getpass.getpass("Text API key (hidden): ")
+        if not re.fullmatch(r"[!-~]+", key):
+            raise LaunchError("Enter a nonempty API key without spaces or control characters.")
+    except (EOFError, getpass.GetPassWarning) as error:
+        raise LaunchError("Open an interactive terminal that can hide API key input, then try --configure-text again.") from error
+    return dict(zip(TEXT_CONFIG_FIELDS, (style, base_url, model, key)))
+
+
+def render_text_settings(original: bytes, values: dict[str, str]) -> bytes:
+    encoding = "utf-8-sig" if original.startswith(b"\xef\xbb\xbf") else "utf-8"
+    text = original.decode(encoding)
+    newline = "\r\n" if "\r\n" in text else "\n"
+    lines = text.splitlines(keepends=True)
+    begins = [index for index, line in enumerate(lines) if line.rstrip("\r\n") == TEXT_CONFIG_BEGIN]
+    ends = [index for index, line in enumerate(lines) if line.rstrip("\r\n") == TEXT_CONFIG_END]
+    block = [TEXT_CONFIG_BEGIN]
+    for field, value in values.items():
+        # Compose expands dollar signs inside double-quoted dotenv entries.
+        quoted = json.dumps(value).replace("$", "$$")
+        block.append(f"{field}={quoted}")
+    block.append(TEXT_CONFIG_END)
+    rendered = newline.join(block) + newline
+    if not begins and not ends:
+        separator = newline if text and not text.endswith("\n") else ""
+        return (text + separator + rendered).encode(encoding)
+    if len(begins) == len(ends) == 1 and begins[0] < ends[0]:
+        begin, end = begins[0], ends[0]
+        fields = [line.partition("=")[0] for line in lines[begin + 1:end]]
+        if len(fields) == len(TEXT_CONFIG_FIELDS) and set(fields) == set(TEXT_CONFIG_FIELDS):
+            return ("".join(lines[:begin]) + rendered + "".join(lines[end + 1:])).encode(encoding)
+    raise LaunchError("The managed text-provider block was edited. Resolve its markers or edit the provider settings manually.")
+
+
+def configure_text(settings: Path) -> None:
+    values = prompt_text_settings()
+    initialize(settings)
+    target = settings.resolve(strict=True)
+    original = target.read_bytes()
+    candidate = render_text_settings(original, values)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".env.workbench-", delete=False) as stream:
+            temporary = Path(stream.name)
+            if os.name == "posix":
+                os.fchmod(stream.fileno(), 0o600)
+            stream.write(candidate)
+        invalid = "Docker Compose could not validate the text configuration. Check that Compose is installed and the settings file is valid."
+        rendered = probe(["docker", "compose", "--env-file", str(temporary), "-f", str(COMPOSE_FILE),
+                          "config", "--format", "json"], invalid)
+        try:
+            config = json.loads(rendered)
+            environment = config["services"]["worker"]["environment"]
+            if not isinstance(environment, dict):
+                raise TypeError
+        except (KeyError, ValueError, TypeError, RecursionError) as error:
+            raise LaunchError(invalid) from error
+        # The rendered Compose file escapes dollar signs so it could be loaded again.
+        if any(environment.get(field) != value.replace("$", "$$") for field, value in values.items()):
+            raise LaunchError("The text settings were overridden by the current terminal or later settings. "
+                              "Clear the override and try again.")
+        if target.read_bytes() != original or settings.resolve(strict=True) != target:
+            raise LaunchError("The settings file changed during validation. Run --configure-text again.")
+        os.replace(temporary, target)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+    print(f"Text provider saved in {settings}.")
+    print("Run the launcher to apply it. After startup, use --check-text to test the connection.")
+    print("Speech transcription uses a separate setting.")
 
 
 def is_local_engine(endpoint: str) -> bool:
@@ -223,6 +330,8 @@ def main(argv: list[str] | None = None) -> int:
     operations.add_argument("--check", action="store_true", help="Check Docker and the existing settings file.")
     operations.add_argument("--check-text", action="store_true",
                             help="Explicitly test the running Worker's text provider (at most one request; no startup).")
+    operations.add_argument("--configure-text", action="store_true",
+                            help="Set up a hosted text provider interactively without starting services.")
     parser.add_argument("--env-file", type=Path, default=DEFAULT_ENV_FILE,
                         help="Settings file (defaults to .env.workbench in the repository root).")
     browser = parser.add_mutually_exclusive_group()
@@ -232,6 +341,9 @@ def main(argv: list[str] | None = None) -> int:
     settings = args.env_file.absolute()
     compose = ["docker", "compose", "--env-file", str(settings), "-f", str(COMPOSE_FILE)]
     try:
+        if args.configure_text:
+            configure_text(settings)
+            return 0
         if args.check or args.check_text:
             if not settings.is_file():
                 raise LaunchError("The settings file is missing. Create it with --init first.")
@@ -261,6 +373,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Text analysis: {status(states, 'text')}")
         print(f"Automatic transcription: {status(states, 'asr')}")
         print(f"Screen-text analysis (OCR + text): {status(states, 'ocr')}")
+        if status(states, "text") in {"MISSING", "INVALID"}:
+            print("Run the launcher with --configure-text to set up text analysis.")
         print("These states describe local configuration. Providers are contacted during analysis.", flush=True)
         if not args.no_browser:
             try:
@@ -275,7 +389,7 @@ def main(argv: list[str] | None = None) -> int:
     except LaunchError as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
-    except OSError:
+    except (OSError, UnicodeError):
         print("Error: Could not access the Workbench settings file.", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
