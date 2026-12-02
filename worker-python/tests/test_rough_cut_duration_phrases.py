@@ -2,6 +2,7 @@ from copy import deepcopy
 
 import pytest
 from livecut.intent import (
+    ROUGH_CUT_CONTIGUOUS_VERSION,
     ROUGH_CUT_DURATION_VERSION,
     ROUGH_CUT_POLICY,
     ROUGH_CUT_VERSION,
@@ -79,3 +80,53 @@ def test_soft_length_does_not_create_a_hard_constraint(tmp_path):
     assert "max_duration_ms" not in result["constraints"]
     assert result["provenance"]["prompt_version"] == ROUGH_CUT_DURATION_VERSION
     validate_clip_plan(result, source())
+
+
+@pytest.mark.parametrize("brief", ["保留缓存清理的步骤和结果，6秒以内。", "保留缓存清理的步骤和结果。"])
+def test_automatic_montage_joins_only_touching_selected_cues(tmp_path, brief):
+    utterances = [
+        {"utterance_id": f"u{i}", "start_ms": start_ms, "end_ms": i * 1_000,
+         "source_chunk_id": "audio", "text": f"缓存清理流程的步骤和结果 {i}。"}
+        for i, start_ms in enumerate([0, 1000, 2001, 3000, 4000, 5000], 1)
+    ]
+    utterances.extend(
+        {"utterance_id": f"u{i}", "start_ms": (i - 1) * 1000, "end_ms": i * 1000,
+         "source_chunk_id": "audio", "text": f"一段无关内容{i}。"}
+        for i in range(7, 26)
+    )
+    constraints = demand()["constraints"]
+    constraints["exclude"] = ["跳过第四句"]
+    goals = [
+        {"goal_id": "explain", "description": "缓存清理的步骤", "queries": ["缓存清理"]},
+        {"goal_id": "result", "description": "缓存清理的结果", "queries": ["缓存清理"]},
+    ]
+    explanation = output("explain", [("u1", "u1"), ("u3", "u3")], ["u1", "u3"], title="步骤")
+    explanation["excluded"] = [{"utterance_id": "u4", "reason": "跳过第四句"}]
+    results = output("result", [("u2", "u2"), ("u5", "u5"), ("u6", "u6")], ["u2", "u5", "u6"], title="结果")
+    responses = [{"goals": goals, "constraints": constraints}, {"outputs": [explanation, results]}]
+    kwargs = {**settings(brief), "utterances": utterances, "duration_ms": 25_000}
+    old, old_calls = run(tmp_path / "protocol28", deepcopy(responses), again=True, **kwargs)
+    new, new_calls = run(tmp_path / "protocol29", deepcopy(responses), again=True,
+                         join_touching_parts=True, **kwargs)
+
+    assert len(old_calls) == len(new_calls) == 2
+    assert old["provenance"]["prompt_version"] == ROUGH_CUT_DURATION_VERSION
+    assert new["provenance"]["prompt_version"] == ROUGH_CUT_CONTIGUOUS_VERSION
+    assert new["constraints"] == old["constraints"]
+    old_output, = old["outputs"]
+    new_output, = new["outputs"]
+    parts = new_output["parts"]
+    assert len(old_output["parts"]) == 5
+    assert [(part["start_ms"], part["end_ms"]) for part in parts] == [(0, 2000), (2001, 3000), (4000, 6000)]
+    assert [(part["start_utterance_id"], part["end_utterance_id"]) for part in parts] == [
+        ("u1", "u2"), ("u3", "u3"), ("u5", "u6"),
+    ]
+    assert new_output["status"] == old_output["status"] == "FOUND"
+    assert new_output["excluded"] == old_output["excluded"] == explanation["excluded"]
+    assert new_output["evidence_utterance_ids"] == old_output["evidence_utterance_ids"] == ["u1", "u2", "u3", "u5", "u6"]
+
+    edited = deepcopy(new)
+    edited["outputs"][0]["parts"] = old_output["parts"]
+    validate_clip_plan(edited, utterances, allow_enabled=True)
+    with pytest.raises(SegmentationError, match="ROUGH_CUT_CONTIGUOUS_PARTS"):
+        validate_clip_plan(edited, utterances)

@@ -256,6 +256,9 @@ class ClipRequestIntegrationTests {
         var durationPhrasesCapability=send("GET","/api/clip-capabilities/whole-video-rough-cut-duration-phrases",null,null,false);
         assertEquals(200,durationPhrasesCapability.statusCode());
         assertEquals(JSON.valueToTree(Map.of("whole_video_rough_cut_duration_phrases_supported",true,"worker_protocol",28)),JSON.readTree(durationPhrasesCapability.body()));
+        var contiguousCapability=send("GET","/api/clip-capabilities/whole-video-rough-cut-contiguous",null,null,false);
+        assertEquals(200,contiguousCapability.statusCode());
+        assertEquals(JSON.valueToTree(Map.of("whole_video_rough_cut_contiguous_supported",true,"worker_protocol",29)),JSON.readTree(contiguousCapability.body()));
 
         String path="/api/jobs/"+f.job()+"/clip-requests", key="rough-"+UUID.randomUUID();
         var body=JSON.createObjectNode().put("instruction","提炼核心解释，不超过 2 秒")
@@ -272,7 +275,7 @@ class ClipRequestIntegrationTests {
         var staleProtocol=send("POST",path,body.deepCopy().put("required_worker_protocol",27),key,false);
         assertEquals(200,staleProtocol.statusCode());
         assertEquals(requestId,JSON.readTree(staleProtocol.body()).path("id").asText());
-        assertEquals(28,jdbc.queryForObject("SELECT required_worker_protocol FROM job_stage WHERE id=?",Integer.class,created.path("stage").path("id").asText()));
+        assertEquals(29,jdbc.queryForObject("SELECT required_worker_protocol FROM job_stage WHERE id=?",Integer.class,created.path("stage").path("id").asText()));
         clips.cancel(requestId);
         assertEquals("INVALID_CLIP_REQUEST",failure(()->clips.resume(requestId,new ClipRequestModels.ResumeRequest(1),UUID.randomUUID().toString())));
         var resumed=clips.resume(requestId,new ClipRequestModels.ResumeRequest(2),UUID.randomUUID().toString());
@@ -282,11 +285,11 @@ class ClipRequestIntegrationTests {
         String older="rough-old-"+UUID.randomUUID(),worker="rough-new-"+UUID.randomUUID();
         String oldSession=UUID.randomUUID().toString(),session=UUID.randomUUID().toString();
         ownWorkers.addAll(List.of(older,worker));
-        capacity.register(new WorkerModels.Registration(older,oldSession,List.of("SEGMENT"),1,f.job(),List.of(1,27)));
+        capacity.register(new WorkerModels.Registration(older,oldSession,List.of("SEGMENT"),1,f.job(),List.of(1,28)));
         assertEquals("WORKER_PROTOCOL_MISMATCH",failure(()->jobs.claim(new ClaimRequest(resumed.stage().id(),older,UUID.randomUUID().toString(),f.job(),oldSession))));
-        capacity.register(new WorkerModels.Registration(worker,session,List.of("SEGMENT"),1,f.job(),List.of(1,28)));
+        capacity.register(new WorkerModels.Registration(worker,session,List.of("SEGMENT"),1,f.job(),List.of(1,28,29)));
         var lease=jobs.claim(new ClaimRequest(resumed.stage().id(),worker,UUID.randomUUID().toString(),f.job(),session));
-        assertEquals(28,lease.requiredWorkerProtocol());
+        assertEquals(29,lease.requiredWorkerProtocol());
         var frozen=JSON.valueToTree(lease.config()).path("clip_request");
         assertEquals("whole_video_rough_cut_v1",frozen.path("output_policy").asText());
         assertEquals(JSON.valueToTree(List.of(Map.of("segment_id","topic-1","title","缓存","summary","合成缓存示例",
@@ -296,31 +299,48 @@ class ClipRequestIntegrationTests {
             plan.putArray("goals").addObject().put("goal_id","montage").put("description","核心解释");
             ((tools.jackson.databind.node.ArrayNode)plan.path("outputs")).remove(1);
             ((ObjectNode)plan.at("/outputs/0")).put("goal_id","montage");
-            ((ObjectNode)plan.path("provenance")).put("prompt_version","rough-cut-clips-v2");
+            ((ObjectNode)plan.path("provenance")).put("prompt_version","rough-cut-clips-v3");
         };
         var excessive=publishPlan(f,resumed,lease,plan->{single.accept(plan);((ObjectNode)plan.path("constraints")).put("max_duration_ms",1999);});
         assertEquals("INVALID_CLIP_PLAN",failure(()->jobs.complete(lease.stageId(),excessive)));
-        var legacyPrompt=publishPlan(f,resumed,lease,plan->{single.accept(plan);((ObjectNode)plan.path("provenance")).put("prompt_version","rough-cut-clips-v1");});
+        var legacyPrompt=publishPlan(f,resumed,lease,plan->{single.accept(plan);((ObjectNode)plan.path("provenance")).put("prompt_version","rough-cut-clips-v2");});
         assertEquals("INVALID_CLIP_PLAN",failure(()->jobs.complete(lease.stageId(),legacyPrompt)));
+        java.util.function.Consumer<ObjectNode> split=output->{
+            output.putArray("parts").addObject().put("start_utterance_id","u1").put("end_utterance_id","u1").put("start_ms",0).put("end_ms",1000);
+            ((tools.jackson.databind.node.ArrayNode)output.path("parts")).addObject().put("start_utterance_id","u2").put("end_utterance_id","u2").put("start_ms",1000).put("end_ms",2000);
+            output.putArray("excluded");
+            output.putArray("evidence_utterance_ids").add("u1").add("u2");
+        };
+        var splitPublication=publishPlan(f,resumed,lease,plan->{
+            single.accept(plan);split.accept((ObjectNode)plan.at("/outputs/0"));
+            ((ObjectNode)plan.path("constraints")).put("max_duration_ms",2000);
+        });
+        assertEquals("INVALID_CLIP_PLAN",failure(()->jobs.complete(lease.stageId(),splitPublication)));
         var bounded=publishPlan(f,resumed,lease,plan->{single.accept(plan);((ObjectNode)plan.path("constraints")).put("max_duration_ms",2000);});
         assertEquals("ACCEPTED",jobs.complete(lease.stageId(),bounded).outcome());
-        assertEquals("rough-cut-clips-v2",JSON.readTree(send("GET","/api/clip-requests/"+resumed.id(),null,null,false).body()).at("/plan/provenance/prompt_version").asText());
-        assertEquals("rough-cut-clips-v2",clips.list(f.job()).items().stream().filter(value->value.id().equals(resumed.id())).findFirst().orElseThrow().plan().path("provenance").path("prompt_version").asText());
-        var selected=select(clips.get(resumed.id()));
+        assertEquals("rough-cut-clips-v3",JSON.readTree(send("GET","/api/clip-requests/"+resumed.id(),null,null,false).body()).at("/plan/provenance/prompt_version").asText());
+        assertEquals("rough-cut-clips-v3",clips.list(f.job()).items().stream().filter(value->value.id().equals(resumed.id())).findFirst().orElseThrow().plan().path("provenance").path("prompt_version").asText());
+        var ready=clips.get(resumed.id());
+        var edited=ready.plan().path("outputs").deepCopy();
+        var output=(ObjectNode)edited.get(0);
+        split.accept(output);
+        output.put("enabled",true);
+        var selected=clips.save(ready.id(),edit(ready,edited));
+        assertEquals(2,selected.plan().at("/outputs/0/parts").size());
         clips.confirm(selected.id(),confirmation(selected));
         assertEquals(1,exports.createClipRequest(selected.id(),exportInput(selected)).clips().size());
     }
 
-    @Test void uncappedTranscriptRoughCutAlsoFreezesTheNewDurationPhrasesProtocol() throws Exception {
+    @Test void uncappedTranscriptRoughCutAlsoFreezesTheContiguousProtocol() throws Exception {
         var f=fixture();String key="uncapped-rough-"+UUID.randomUUID();
         var input=new ClipRequestModels.CreateRequest("保留完整的核心解释",2,null,null,ClipOutputPolicy.WHOLE_VIDEO);
         var request=clips.create(f.job(),input,key);
-        assertEquals(28,jdbc.queryForObject("SELECT required_worker_protocol FROM job_stage WHERE id=?",Integer.class,request.stage().id()));
+        assertEquals(29,jdbc.queryForObject("SELECT required_worker_protocol FROM job_stage WHERE id=?",Integer.class,request.stage().id()));
         assertEquals(request.id(),clips.create(f.job(),input,key).id());
         assertEquals(0,request.budget().textCallsReserved());
     }
 
-    @ParameterizedTest @CsvSource({"10","20","21","22","23","24","25","26","27","28"})
+    @ParameterizedTest @CsvSource({"10","20","21","22","23","24","25","26","27","28","29"})
     void transcriptRoughCutReplaysAndResumesItsFrozenProtocolWithoutResettingUnknownCalls(int protocol)throws Exception{
         var f=fixture();String key="context-"+UUID.randomUUID();
         var input=new ClipRequestModels.CreateRequest("保留完整解释，不超过 2 秒",2,null,null,ClipOutputPolicy.WHOLE_VIDEO);
@@ -331,24 +351,11 @@ class ClipRequestIntegrationTests {
             String.valueOf(owner.get("transcript_hash")),String.valueOf(owner.get("text_model_id")),
             TextExecutionPolicy.serialize(TextExecutionPolicy.storedFallbacks(owner.get("text_fallback_models_json"))))
             +"\n"+ClipOutputPolicy.WHOLE_VIDEO+"\n"+sha(ClipRequestService.canonicalJson(source.path("topic_hints")).getBytes(StandardCharsets.UTF_8));
-        String legacyHash=sha(legacyInput.getBytes(StandardCharsets.UTF_8)),contextHash=sha((legacyInput+"\nrough-cut-context=20").getBytes(StandardCharsets.UTF_8)),bridgeHash=sha((legacyInput+"\nrough-cut-context=21").getBytes(StandardCharsets.UTF_8)),durationHash=sha((legacyInput+"\nrough-cut-context=22").getBytes(StandardCharsets.UTF_8)),sharedHash=sha((legacyInput+"\nrough-cut-context=23").getBytes(StandardCharsets.UTF_8));
-        assertNotEquals(legacyHash,contextHash);
-        assertNotEquals(contextHash,bridgeHash);
-        assertNotEquals(bridgeHash,durationHash);
-        assertNotEquals(durationHash,sharedHash);
-        String optionsHash=sha((legacyInput+"\nrough-cut-context=24").getBytes(StandardCharsets.UTF_8));
-        assertNotEquals(sharedHash,optionsHash);
-        String repairHash=sha((legacyInput+"\nrough-cut-context=25").getBytes(StandardCharsets.UTF_8));
-        assertNotEquals(optionsHash,repairHash);
-        String openingHash=sha((legacyInput+"\nrough-cut-context=26").getBytes(StandardCharsets.UTF_8));
-        assertNotEquals(repairHash,openingHash);
-        String exclusionsHash=sha((legacyInput+"\nrough-cut-context=27").getBytes(StandardCharsets.UTF_8));
-        assertNotEquals(openingHash,exclusionsHash);
-        String durationPhrasesHash=sha((legacyInput+"\nrough-cut-context=28").getBytes(StandardCharsets.UTF_8));
-        assertNotEquals(exclusionsHash,durationPhrasesHash);
-        assertEquals(durationPhrasesHash,jdbc.queryForObject("SELECT input_hash FROM job_stage WHERE id=?",String.class,request.stage().id()));
-        String frozenHash=protocol==10?legacyHash:protocol==20?contextHash:protocol==21?bridgeHash:protocol==22?durationHash:protocol==23?sharedHash:protocol==24?optionsHash:protocol==25?repairHash:protocol==26?openingHash:protocol==27?exclusionsHash:durationPhrasesHash;
-        if(protocol!=28)jdbc.update("UPDATE job_stage SET required_worker_protocol=?,input_hash=? WHERE id=?",protocol,frozenHash,request.stage().id());
+        String contiguousHash=sha((legacyInput+"\nrough-cut-context=29").getBytes(StandardCharsets.UTF_8));
+        assertEquals(contiguousHash,jdbc.queryForObject("SELECT input_hash FROM job_stage WHERE id=?",String.class,request.stage().id()));
+        String contextInput=legacyInput+"\nrough-cut-context=";
+        String frozenHash=sha((protocol==10?legacyInput:contextInput+protocol).getBytes(StandardCharsets.UTF_8));
+        if(protocol!=29)jdbc.update("UPDATE job_stage SET required_worker_protocol=?,input_hash=? WHERE id=?",protocol,frozenHash,request.stage().id());
         assertEquals(request.id(),clips.create(f.job(),input,key).id());
         assertEquals(protocol,jdbc.queryForObject("SELECT required_worker_protocol FROM job_stage WHERE id=?",Integer.class,request.stage().id()));
         assertEquals(frozenHash,jdbc.queryForObject("SELECT input_hash FROM job_stage WHERE id=?",String.class,request.stage().id()));
@@ -357,13 +364,15 @@ class ClipRequestIntegrationTests {
         String worker="context-"+UUID.randomUUID(),session=UUID.randomUUID().toString(),older="context-other-"+UUID.randomUUID(),otherSession=UUID.randomUUID().toString();
         ownWorkers.addAll(List.of(worker,older));
         capacity.register(new WorkerModels.Registration(worker,session,List.of("SEGMENT"),1,f.job(),List.of(protocol)));
-        capacity.register(new WorkerModels.Registration(older,otherSession,List.of("SEGMENT"),1,f.job(),List.of(10,20,21,22,23,24,25,26,27,28).stream().filter(value->value!=protocol).toList()));
+        capacity.register(new WorkerModels.Registration(older,otherSession,List.of("SEGMENT"),1,f.job(),List.of(10,20,21,22,23,24,25,26,27,28,29).stream().filter(value->value!=protocol).toList()));
         assertTrue(jobs.ready("SEGMENT",10,f.job(),older,otherSession).isEmpty());
         assertEquals(request.stage().id(),jobs.ready("SEGMENT",10,f.job(),worker,session).getFirst().id());
         assertEquals("WORKER_PROTOCOL_MISMATCH",failure(()->jobs.claim(new ClaimRequest(request.stage().id(),older,UUID.randomUUID().toString(),f.job(),otherSession))));
         String claimKey=UUID.randomUUID().toString();var claimInput=new ClaimRequest(request.stage().id(),worker,claimKey,f.job(),session);
         if(protocol!=10){
-            jdbc.update("UPDATE job_stage SET input_hash=? WHERE id=?",protocol==28?exclusionsHash:protocol==27?openingHash:protocol==26?repairHash:protocol==25?optionsHash:protocol==24?sharedHash:protocol==20?legacyHash:contextHash,request.stage().id());
+            String staleHash=sha((protocol==20?legacyInput:contextInput+(protocol-1)).getBytes(StandardCharsets.UTF_8));
+            assertNotEquals(staleHash,frozenHash);
+            jdbc.update("UPDATE job_stage SET input_hash=? WHERE id=?",staleHash,request.stage().id());
             assertEquals("CLIP_STAGE_UNAVAILABLE",failure(()->jobs.claim(claimInput)));
             assertEquals(0,jdbc.queryForObject("SELECT attempt FROM job_stage WHERE id=?",Integer.class,request.stage().id()));
             jdbc.update("UPDATE job_stage SET input_hash=? WHERE id=?",frozenHash,request.stage().id());
@@ -390,9 +399,9 @@ class ClipRequestIntegrationTests {
             plan.putArray("goals").addObject().put("goal_id","montage").put("description","完整解释");
             ((tools.jackson.databind.node.ArrayNode)plan.path("outputs")).remove(1);
             ((ObjectNode)plan.at("/outputs/0")).put("goal_id","montage");
-            ((ObjectNode)plan.path("provenance")).put("prompt_version",protocol==28?"rough-cut-clips-v2":"rough-cut-clips-v1");
+            ((ObjectNode)plan.path("provenance")).put("prompt_version",ClipOutputPolicy.transcriptPrompt(protocol));
         };
-        var wrongVersion=publishPlan(f,resumed,next,plan->{single.accept(plan);((ObjectNode)plan.path("provenance")).put("prompt_version",protocol==28?"rough-cut-clips-v1":"rough-cut-clips-v2");});
+        var wrongVersion=publishPlan(f,resumed,next,plan->{single.accept(plan);((ObjectNode)plan.path("provenance")).put("prompt_version",protocol==29?"rough-cut-clips-v2":"rough-cut-clips-v3");});
         assertEquals("INVALID_CLIP_PLAN",failure(()->jobs.complete(next.stageId(),wrongVersion)));
         var completion=publishPlan(f,resumed,next,single);
         if(protocol!=10){

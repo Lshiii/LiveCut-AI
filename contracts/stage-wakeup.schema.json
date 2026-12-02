@@ -13,7 +13,7 @@
     "stage_id": {"type": "string", "format": "uuid"},
     "job_id": {"type": "string", "format": "uuid"},
     "stage_type": {"enum": ["MEDIA", "ASR", "SEGMENT", "TIMELINE", "EXPORT_CLIP", "CAPTION_PROOFREAD", "ANCHOR_CLIP", "AGENT_VISUAL", "AGENT_VISUAL_FOCUS", "AGENT_EVIDENCE", "VISUAL_ROUGH_CUT"]},
-    "required_worker_protocol": {"enum": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28]},
+    "required_worker_protocol": {"enum": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]},
     "reason": {"enum": ["READY", "CAPACITY_RELEASED"]},
     "occurred_at": {"type": "string", "format": "date-time"}
   },
@@ -30,7 +30,7 @@
       "then": {"properties": {"stage_type": {"enum": ["MEDIA", "ASR"]}}}
     },
     {
-      "if": {"properties": {"required_worker_protocol": {"enum": [20, 21, 22, 23, 24, 25, 26, 27, 28]}}},
+      "if": {"properties": {"required_worker_protocol": {"enum": [20, 21, 22, 23, 24, 25, 26, 27, 28, 29]}}},
       "then": {"properties": {"stage_type": {"const": "SEGMENT"}}}
     }
   ]

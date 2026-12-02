@@ -54,6 +54,7 @@ public final class ClipPlanValidator {
         if(roughCut&&!goals.contains("montage"))throw bad("A rough cut must use the single montage goal");
         String ordinaryPrompt = visualRoughCut ? ClipVisualReview.PROMPT : roughCut ? ClipOutputPolicy.transcriptPrompt(request.get(ClipOutputPolicy.STAGE_PROTOCOL)) : montage ? ClipOutputPolicy.MONTAGE_PROMPT : "intent-clips-v1";
         equal(provenance,"prompt_version",anchored?AnswerClipSource.prompt(answer.source()):ordinaryPrompt);String mode=text(provenance,"retrieval_mode",64);
+        boolean mergeTouchingParts = initial && ClipOutputPolicy.ROUGH_CUT_CONTIGUOUS_PROMPT.equals(ordinaryPrompt);
         if(!(anchored?Set.of("anchor_context"):Set.of("bm25","bm25_dense_rrf")).contains(mode))throw bad("Invalid retrieval mode");hash(text(provenance,"index_hash",64));
         Set<String> outputIds=new HashSet<>(),seenGoals=new HashSet<>();
         for(JsonNode output:array(plan,"outputs",1,6)){
@@ -63,16 +64,20 @@ public final class ClipPlanValidator {
             text(output,"title",120);String state=text(output,"status",20);text(output,"reason",1000);
             if(!Set.of("FOUND","NOT_FOUND","NEEDS_REVIEW").contains(state)||!output.path("enabled").isBoolean())throw bad("Invalid output status");
             if((initial&&output.path("enabled").booleanValue())||(!state.equals("FOUND")&&output.path("enabled").booleanValue()))throw bad("Unverified output cannot be selected");
-            JsonNode parts=array(output,"parts",0,12);Set<String> included=new HashSet<>();int previous=-1;long plannedDuration=0;
+            JsonNode parts=array(output,"parts",0,12);Set<String> included=new HashSet<>();int previous=-1;long previousEndMs=-1,plannedDuration=0;
             for(JsonNode part:parts){
                 fields(part,Set.of("start_utterance_id","end_utterance_id","start_ms","end_ms"));
                 String first=id(part,"start_utterance_id"),last=id(part,"end_utterance_id");
                 if(!order.containsKey(first)||!order.containsKey(last))throw bad("Unknown source utterance");
                 int start=order.get(first),end=order.get(last);
-                if(start>end||start<=previous)throw bad("Output parts must be chronological and disjoint");previous=end;
-                if(number(part,"start_ms")!=number(byId.get(first),"start_ms")||number(part,"end_ms")!=number(byId.get(last),"end_ms"))throw bad("Part time must equal source ASR boundaries");
+                if(start>end||start<=previous)throw bad("Output parts must be chronological and disjoint");
+                long startMs=number(part,"start_ms"),endMs=number(part,"end_ms");
+                if(startMs!=number(byId.get(first),"start_ms")||endMs!=number(byId.get(last),"end_ms"))throw bad("Part time must equal source ASR boundaries");
+                if(mergeTouchingParts&&start==previous+1&&startMs==previousEndMs)
+                    throw bad("Consecutive automatic rough-cut parts with the same cut point must be joined");
+                previous=end;previousEndMs=endMs;
                 if(initial&&hasMaxDuration){
-                    plannedDuration+=part.path("end_ms").asLong()-part.path("start_ms").asLong();
+                    plannedDuration+=endMs-startMs;
                     if(plannedDuration>maxDuration)throw bad("Automatic rough cut exceeds the requested duration limit");
                 }
                 for(int i=start;i<=end;i++)included.add(utterances.get(i).path("utterance_id").asText());

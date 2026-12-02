@@ -72,6 +72,7 @@ PROMPT_VERSION = "intent-clips-v1"
 MONTAGE_VERSION = "montage-clips-v1"
 ROUGH_CUT_VERSION = "rough-cut-clips-v1"
 ROUGH_CUT_DURATION_VERSION = "rough-cut-clips-v2"
+ROUGH_CUT_CONTIGUOUS_VERSION = "rough-cut-clips-v3"
 ROUGH_CUT_POLICY = "whole_video_rough_cut_v1"
 VISUAL_ROUGH_CUT_VERSION = "rough-cut-visual-v1"
 VISUAL_ROUGH_CUT_POLICY = "whole_video_visual_rough_cut_v1"
@@ -510,13 +511,17 @@ def _rows(value: object, goals: list[dict], items: list[dict], *, timed: bool,
     return [by_goal[g["goal_id"]] for g in goals]
 
 
-def _merge_intervals(intervals):
+def _merge_intervals(intervals, *, touching_source: list[dict] | None = None):
     merged: list[tuple[int, int]] = []
     for first, last in sorted(intervals):
-        if merged and first <= merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(merged[-1][1], last))
-        else:
-            merged.append((first, last))
+        if merged:
+            previous_start, previous_end = merged[-1]
+            touching = (touching_source is not None and first == previous_end + 1
+                        and touching_source[previous_end]["end_ms"] == touching_source[first]["start_ms"])
+            if first <= previous_end or touching:
+                merged[-1] = (previous_start, max(previous_end, last))
+                continue
+        merged.append((first, last))
     return merged
 
 
@@ -525,12 +530,14 @@ def _source_parts(intervals, items):
              "start_ms": items[first]["start_ms"], "end_ms": items[last]["end_ms"]} for first, last in intervals]
 
 
-def _montage_output(rows: list[dict], items: list[dict], instruction: str, *, order: dict[str, int] | None = None) -> dict:
+def _montage_output(rows: list[dict], items: list[dict], instruction: str, *, order: dict[str, int] | None = None,
+                    join_touching_parts: bool = False) -> dict:
     """Compile checked component selections into one source-ordered edit."""
     if order is None:
         order = {u["utterance_id"]: i for i, u in enumerate(items)}
-    merged = _merge_intervals((order[p["start_utterance_id"]], order[p["end_utterance_id"]])
-                              for row in rows for p in row["parts"])
+    intervals = ((order[p["start_utterance_id"]], order[p["end_utterance_id"]])
+                 for row in rows for p in row["parts"])
+    merged = _merge_intervals(intervals, touching_source=items if join_touching_parts else None)
     excluded = {ex["utterance_id"]: ex for row in rows for ex in row["excluded"]}
     evidence = {uid for row in rows for uid in row["evidence_utterance_ids"]}
     if len(merged) > 12 or len(excluded) > 100 or len(evidence) > 200:
@@ -591,7 +598,7 @@ def _shorter_rough_rows(value, goals, rows, items, visible, *, compare_union=Fal
 
 
 def _bounded_rough_cut(rows, shorter, goals, items, instruction, maximum, soft_shares, *,
-                       allow_visual_partial=False, prefer_shorter_union=False):
+                       allow_visual_partial=False, prefer_shorter_union=False, join_touching_parts=False):
     """Choose complete model-proposed options under the exact union budget without cutting inside them."""
     variants, omitted = [], {}
     for row, goal in zip(rows, goals, strict=True):
@@ -614,7 +621,7 @@ def _bounded_rough_cut(rows, shorter, goals, items, instruction, maximum, soft_s
         selected = list(combination)
         dropped = sum(row is omitted.get(row["goal_id"]) for row in selected)
         try:
-            combined = _montage_output(selected, items, instruction, order=order)
+            combined = _montage_output(selected, items, instruction, order=order, join_touching_parts=join_touching_parts)
         except _InvalidOutput as error:
             if not dropped:
                 first_invalid = first_invalid or error
@@ -1204,13 +1211,15 @@ def validate_clip_plan(plan: dict, utterances: list[dict], *, expected: dict | N
                      provenance_fields | {"visual_review"}, provenance_fields | {"visual_review", "visual_comparison"})
                 or not isinstance(provenance["text_model_id"], str) or not _ID.fullmatch(provenance["text_model_id"])
                 or provenance["prompt_version"] not in {PROMPT_VERSION, MONTAGE_VERSION, ROUGH_CUT_VERSION,
-                                                       ROUGH_CUT_DURATION_VERSION, VISUAL_ROUGH_CUT_VERSION,
+                                                       ROUGH_CUT_DURATION_VERSION, ROUGH_CUT_CONTIGUOUS_VERSION,
+                                                       VISUAL_ROUGH_CUT_VERSION,
                                                        "anchor-clips-v1", "anchor-clips-v2"}
                 or provenance["retrieval_mode"] not in ({"anchor_context"} if provenance["prompt_version"] in {"anchor-clips-v1", "anchor-clips-v2"} else {"bm25", "bm25_dense_rrf"})
                 or not isinstance(provenance["index_hash"], str) or not _HASH.fullmatch(provenance["index_hash"])):
             raise _InvalidOutput("PROVENANCE")
         visual = provenance["prompt_version"] == VISUAL_ROUGH_CUT_VERSION
-        compound_duration = provenance["prompt_version"] == ROUGH_CUT_DURATION_VERSION
+        join_touching_parts = provenance["prompt_version"] == ROUGH_CUT_CONTIGUOUS_VERSION
+        compound_duration = join_touching_parts or provenance["prompt_version"] == ROUGH_CUT_DURATION_VERSION
         rough = visual or compound_duration or provenance["prompt_version"] == ROUGH_CUT_VERSION
         if visual != ("visual_review" in provenance):
             raise _InvalidOutput("ROUGH_CUT_VISUAL_MODE")
@@ -1251,6 +1260,9 @@ def validate_clip_plan(plan: dict, utterances: list[dict], *, expected: dict | N
                 raise _InvalidOutput("ROUGH_CUT_DURATION_FROM_BRIEF")
             if not allow_enabled:
                 _check_rough_cut_duration(normalized[0], cap)
+                parts = normalized[0]["parts"]
+                if join_touching_parts and any(left["end_ms"] == right["start_ms"] for left, right in zip(parts, parts[1:])):
+                    raise _InvalidOutput("ROUGH_CUT_CONTIGUOUS_PARTS")
         if "component_candidates" in plan:
             _validate_components(plan, items, not allow_enabled)
         if "independent_review" in provenance:
@@ -1322,7 +1334,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                     plan_duration_together: bool = False, offer_shared_duration_ranges: bool = False,
                     select_duration_option: bool = False, focus_duration_repair: bool = False,
                     offer_opening_context: bool = False, preserve_duration_exclusions: bool = False,
-                    parse_compound_duration: bool = False) -> dict:
+                    parse_compound_duration: bool = False, join_touching_parts: bool = False) -> dict:
     items = _inputs(utterances, duration_ms)
     if (not isinstance(instruction, str) or not 1 <= len(instruction.strip()) <= 2000
             or any(not isinstance(v, str) or not _ID.fullmatch(v) for v in (request_id, job_id, video_id, model))
@@ -1355,6 +1367,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
             or type(offer_opening_context) is not bool or offer_opening_context and not focus_duration_repair
             or type(preserve_duration_exclusions) is not bool or preserve_duration_exclusions and not offer_opening_context
             or type(parse_compound_duration) is not bool or parse_compound_duration and not preserve_duration_exclusions
+            or type(join_touching_parts) is not bool or join_touching_parts and not parse_compound_duration
             or visual_tool is not None and (not visual or not callable(visual_tool)) or visual and max_calls < 3
             or type(visual_guidance_version) is not int or visual_guidance_version not in (2, 3, 4, 5, 6, 7, 8)
             or guided and not visual
@@ -1385,7 +1398,9 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
             raise SegmentationError("INVALID_CLIP_REVIEW_CONFIGURATION", "Invalid review endpoint")
         component_candidates_enabled = False
     version = VISUAL_ROUGH_CUT_VERSION if visual else ROUGH_CUT_VERSION if rough else MONTAGE_VERSION if montage else PROMPT_VERSION
-    if parse_compound_duration:
+    if join_touching_parts:
+        version = ROUGH_CUT_CONTIGUOUS_VERSION
+    elif parse_compound_duration:
         version = ROUGH_CUT_DURATION_VERSION
     config = {"prompt_version": version, "utterances": items, "duration_ms": duration_ms,
               "instruction": instruction, "request_id": request_id, "job_id": job_id, "video_id": video_id,
@@ -1757,7 +1772,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                             if preserve_exclusions_plan:
                                 # Only a complete, source-validated, globally non-conflicting
                                 # primary selection may contribute durable negative evidence.
-                                checked = _montage_output(rows, items, instruction)
+                                checked = _montage_output(rows, items, instruction, join_touching_parts=join_touching_parts)
                                 if frozen_excluded is None:
                                     frozen_excluded = checked["excluded"]
                                 current_excluded = {entry["utterance_id"]: entry
@@ -1773,9 +1788,10 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                                              for gid, row in alternate.items()}
                             compiled, rows = _bounded_rough_cut(rows, alternate, demand["goals"], items, instruction,
                                                                explicit_cap, soft_shares, allow_visual_partial=check is not None,
-                                                               prefer_shorter_union=joint_duration_plan)
+                                                               prefer_shorter_union=joint_duration_plan,
+                                                               join_touching_parts=join_touching_parts)
                         else:
-                            compiled = _montage_output(rows, items, instruction)
+                            compiled = _montage_output(rows, items, instruction, join_touching_parts=join_touching_parts)
                         if rough:
                             compiled["title"] = _rough_cut_title(rows)
                         if component_candidates_enabled:

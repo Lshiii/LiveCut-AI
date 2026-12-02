@@ -10,6 +10,7 @@ final class ClipOutputPolicy {
     static final String WHOLE_VIDEO = "whole_video_rough_cut_v1";
     static final String ROUGH_CUT_PROMPT = "rough-cut-clips-v1";
     static final String ROUGH_CUT_DURATION_PHRASES_PROMPT = "rough-cut-clips-v2";
+    static final String ROUGH_CUT_CONTIGUOUS_PROMPT = "rough-cut-clips-v3";
     static final String STAGE_PROTOCOL = "frozen_transcript_rough_cut_protocol";
     static final int ROUGH_CUT_PROTOCOL = 10;
     static final int ROUGH_CUT_CONTEXT_PROTOCOL = 20;
@@ -21,6 +22,7 @@ final class ClipOutputPolicy {
     static final int ROUGH_CUT_OPENING_PROTOCOL = 26;
     static final int ROUGH_CUT_EXCLUSIONS_PROTOCOL = 27;
     static final int ROUGH_CUT_DURATION_PHRASES_PROTOCOL = 28;
+    static final int ROUGH_CUT_CONTIGUOUS_PROTOCOL = 29;
 
     private static final Pattern JOIN = Pattern.compile(
         "(?:剪辑?|拼接?|合并)(?:到|在|成)一起|(?:合成|拼成|拼接成|合并成|剪成)(?:一条|一个)(?:视频|短片|成片)?");
@@ -50,7 +52,7 @@ final class ClipOutputPolicy {
 
     static int requiredProtocol(String policy, AnswerClipSource.Frozen answer) {
         if (ClipVisualReview.POLICY.equals(policy)) return ClipVisualReview.FOCUS_PROTOCOL;
-        if (WHOLE_VIDEO.equals(policy)) return ROUGH_CUT_DURATION_PHRASES_PROTOCOL;
+        if (WHOLE_VIDEO.equals(policy)) return ROUGH_CUT_CONTIGUOUS_PROTOCOL;
         return SINGLE_MONTAGE.equals(policy) ? MONTAGE_PROTOCOL : AnswerClipSource.requiredProtocol(answer);
     }
 
@@ -59,12 +61,16 @@ final class ClipOutputPolicy {
     }
 
     static boolean transcriptContextProtocol(int protocol) {
-        return protocol == ROUGH_CUT_CONTEXT_PROTOCOL || protocol == ROUGH_CUT_BRIDGE_PROTOCOL || protocol == ROUGH_CUT_DURATION_PROTOCOL || protocol == ROUGH_CUT_SHARED_PROTOCOL || protocol == ROUGH_CUT_OPTIONS_PROTOCOL || protocol == ROUGH_CUT_REPAIR_PROTOCOL || protocol == ROUGH_CUT_OPENING_PROTOCOL || protocol == ROUGH_CUT_EXCLUSIONS_PROTOCOL || protocol == ROUGH_CUT_DURATION_PHRASES_PROTOCOL;
+        return protocol >= ROUGH_CUT_CONTEXT_PROTOCOL && protocol <= ROUGH_CUT_CONTIGUOUS_PROTOCOL;
     }
 
     static String transcriptPrompt(Object protocol) {
-        return protocol instanceof Number value && value.intValue() == ROUGH_CUT_DURATION_PHRASES_PROTOCOL
-            ? ROUGH_CUT_DURATION_PHRASES_PROMPT : ROUGH_CUT_PROMPT;
+        if (!(protocol instanceof Number value)) return ROUGH_CUT_PROMPT;
+        return switch (value.intValue()) {
+            case ROUGH_CUT_CONTIGUOUS_PROTOCOL -> ROUGH_CUT_CONTIGUOUS_PROMPT;
+            case ROUGH_CUT_DURATION_PHRASES_PROTOCOL -> ROUGH_CUT_DURATION_PHRASES_PROMPT;
+            default -> ROUGH_CUT_PROMPT;
+        };
     }
 
     private ClipOutputPolicy() {}

@@ -19,7 +19,8 @@ from test_worker_presence import PresenceClient, worker
                                            (10, 20, 21, 22, 23, 24), (10, 20, 21, 22, 23, 24, 25),
                                            (10, 20, 21, 22, 23, 24, 25, 26),
                                            (10, 20, 21, 22, 23, 24, 25, 26, 27),
-                                           (10, 20, 21, 22, 23, 24, 25, 26, 27, 28)])
+                                           (10, 20, 21, 22, 23, 24, 25, 26, 27, 28),
+                                           (10, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29)])
 def test_context_bootstrap_advertises_only_exact_supported_versions(new_protocols):
     paths = []
     def receive(request):
@@ -38,7 +39,8 @@ def test_context_bootstrap_advertises_only_exact_supported_versions(new_protocol
                   "/api/clip-capabilities/whole-video-rough-cut-repair": ("whole_video_rough_cut_repair_supported", 25),
                   "/api/clip-capabilities/whole-video-rough-cut-opening": ("whole_video_rough_cut_opening_supported", 26),
                   "/api/clip-capabilities/whole-video-rough-cut-exclusions": ("whole_video_rough_cut_exclusions_supported", 27),
-                  "/api/clip-capabilities/whole-video-rough-cut-duration-phrases": ("whole_video_rough_cut_duration_phrases_supported", 28)}
+                  "/api/clip-capabilities/whole-video-rough-cut-duration-phrases": ("whole_video_rough_cut_duration_phrases_supported", 28),
+                  "/api/clip-capabilities/whole-video-rough-cut-contiguous": ("whole_video_rough_cut_contiguous_supported", 29)}
         entry = routes.get(request.url.path)
         if entry and entry[1] in (2, *new_protocols):
             return httpx.Response(200, json={entry[0]: True, "worker_protocol": entry[1]})
@@ -55,6 +57,7 @@ def test_context_bootstrap_advertises_only_exact_supported_versions(new_protocol
     assert ("/api/clip-capabilities/whole-video-rough-cut-opening" in paths) == (25 in new_protocols)
     assert ("/api/clip-capabilities/whole-video-rough-cut-exclusions" in paths) == (26 in new_protocols)
     assert ("/api/clip-capabilities/whole-video-rough-cut-duration-phrases" in paths) == (27 in new_protocols)
+    assert ("/api/clip-capabilities/whole-video-rough-cut-contiguous" in paths) == (28 in new_protocols)
 
 
 @pytest.mark.parametrize("status,body,accepted", [
@@ -66,8 +69,8 @@ def test_context_bootstrap_advertises_only_exact_supported_versions(new_protocol
     (200, {"whole_video_rough_cut_exclusions_supported": True, "worker_protocol": True}, False),
     (200, {"whole_video_rough_cut_exclusions_supported": True, "worker_protocol": 27, "extra": True}, False),
 ])
-@pytest.mark.parametrize("protocol", [27, 28])
-def test_exclusions_and_duration_phrases_require_exact_negotiated_support(status, body, accepted, protocol):
+@pytest.mark.parametrize("protocol", [27, 28, 29])
+def test_rough_cut_capabilities_require_exact_negotiated_support(status, body, accepted, protocol):
     fields = {"speech-lookup": ("speech_lookup_supported", 2),
               "whole-video-rough-cut": ("whole_video_rough_cut_supported", 10),
               "whole-video-rough-cut-context": ("whole_video_rough_cut_context_supported", 20),
@@ -81,15 +84,18 @@ def test_exclusions_and_duration_phrases_require_exact_negotiated_support(status
     capability = "whole-video-rough-cut-exclusions"
     predecessor = "whole-video-rough-cut-opening"
     expected = (1, 2, 10, 20, 21, 22, 23, 24, 25, 26)
-    if protocol == 28:
-        fields[capability] = ("whole_video_rough_cut_exclusions_supported", 27)
-        predecessor = capability
-        capability = "whole-video-rough-cut-duration-phrases"
-        body = {key.replace("exclusions_supported", "duration_phrases_supported"): value
-                for key, value in body.items()}
-        if type(body.get("worker_protocol")) is int and body["worker_protocol"] == 27:
-            body["worker_protocol"] = 28
-        expected = (*expected, 27)
+    suffix = "exclusions"
+    for version, next_suffix in ((27, "duration-phrases"), (28, "contiguous")):
+        if protocol > version:
+            fields[capability] = (f"whole_video_rough_cut_{suffix.replace('-', '_')}_supported", version)
+            predecessor = capability
+            suffix = next_suffix
+            capability = f"whole-video-rough-cut-{suffix}"
+            expected = (*expected, version)
+    body = {key.replace("exclusions_supported", f"{suffix.replace('-', '_')}_supported"): value
+            for key, value in body.items()}
+    if type(body.get("worker_protocol")) is int and body["worker_protocol"] == 27:
+        body["worker_protocol"] = protocol
 
     def receive(request):
         name = request.url.path.rsplit("/", 1)[-1]
@@ -110,10 +116,10 @@ def test_exclusions_and_duration_phrases_require_exact_negotiated_support(status
     assert probes[-2:] == [predecessor, capability]
 
 
-@pytest.mark.parametrize("last,missing", [(27, 26), (28, 27)])
+@pytest.mark.parametrize("last,missing", [(27, 26), (28, 27), (29, 28)])
 def test_rough_cut_registration_cannot_omit_its_predecessor(tmp_path, last, missing):
     client = ProtocolClient()
-    client.worker_protocol_versions = lambda: tuple(value for value in (1, 10, *range(20, last + 1)) if value != missing)
+    client.worker_protocol_versions = lambda: tuple(value for value in (1, 2, 10, *range(20, last + 1)) if value != missing)
     runner = worker(tmp_path, client, [])
     with pytest.raises(WorkerClientError, match="INVALID_WORKER_PROTOCOL_CAPABILITY"):
         with runner._registered("SEGMENT"):
