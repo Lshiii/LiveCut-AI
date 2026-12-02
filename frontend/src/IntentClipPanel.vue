@@ -221,7 +221,17 @@ const reviewNames = { SUPPORTED: '复核支持', DISPUTED: '双模型有分歧',
 const selectedOutputs = computed(() => snapshot.value ? effectiveIntentSelection(snapshot.value, outputs.value,
   planDirty.value || saveNeedsCheck.value || planRevisionConflict.value) : [])
 const selectedCount = computed(() => selectedOutputs.value.length)
-const selectedDuration = computed(() => selectedOutputs.value.reduce((sum, output) => sum + duration(output), 0))
+const selectedDuration = computed(() => {
+  let total = 0
+  for (const output of selectedOutputs.value) {
+    const estimate = duration(output)
+    if (estimate === null) return null
+    total += estimate
+  }
+  return total
+})
+const overInitialDurationLimit = computed(() => snapshot.value?.output_policy && outputs.value.length === 1
+  ? durationOverInitialLimit(outputs.value[0]!) : null)
 const manuallySelected = computed(() => new Set(manualReviewSelectedIds(snapshot.value, planDirty.value || saveNeedsCheck.value || planRevisionConflict.value)))
 const confirmedTimelines = computed(() => {
   const value = snapshot.value
@@ -1190,7 +1200,16 @@ async function locateTime(start: number) {
   catch { error.value = '暂时无法定位原句，请等待视频加载后重试。' }
 }
 function goal(output: IntentOutput) { return snapshot.value?.plan?.goals.find(value => value.goal_id === output.goal_id)?.description ?? output.title }
-function duration(output: IntentOutput) { return output.parts.reduce((sum, part) => sum + Math.max(0, part.end_ms - part.start_ms), 0) }
+function duration(output: IntentOutput): number | null {
+  const parts = partsForPreview(output)
+  return parts ? parts.reduce((sum, part) => sum + part.end_ms - part.start_ms, 0) : null
+}
+function durationOverInitialLimit(output: IntentOutput): number | null {
+  const limit = snapshot.value?.plan?.constraints.max_duration_ms
+  const estimate = duration(output)
+  return typeof limit === 'number' && Number.isSafeInteger(limit) && limit > 0 && estimate !== null && estimate > limit
+    ? estimate - limit : null
+}
 function date(value: string) { return new Date(value).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) }
 function unload(event: BeforeUnloadEvent) { if (dirty.value || pending.value) { event.preventDefault(); event.returnValue = '' } }
 function pauseMedia() { stopSequencePreview(); sourcePlayer.value?.pause(); exportPlayer.value?.pause() }
@@ -1398,7 +1417,7 @@ onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose()
               <div v-if="preparingSequence || sequenceState" class="intent-sequence-preview"><div class="intent-sequence-heading"><strong>{{ sequenceDescription?.title }}</strong><button class="text-button" @click="stopSequencePreview('区间预览已停止。')">停止预览</button></div><p role="status">{{ preparingSequence ? '正在准备原视频…' : sequenceDescription?.partIndex !== undefined ? `正在回看保留第 ${sequenceDescription.partIndex + 1} 段` : `正在回看第 ${(sequenceState?.part_index ?? 0) + 1} / ${sequenceState?.part_count ?? 1} 段` }}</p><template v-if="sequenceState"><progress :value="sequenceState.played_ms" :max="sequenceState.total_ms" aria-label="目标区间预览进度" :aria-valuetext="`${topicTime(sequenceState.played_ms)} / ${topicTime(sequenceState.total_ms)}`"></progress><span class="intent-sequence-time">{{ topicTime(sequenceState.played_ms) }} / {{ topicTime(sequenceState.total_ms) }} · 当前 {{ topicTime(sequenceState.start_ms) }} → {{ topicTime(sequenceState.end_ms) }}</span></template><small>浏览器按原视频区间回看，正式拼接以导出文件为准。</small></div>
               <p v-if="sequenceFeedback" class="intent-sequence-feedback" role="status">{{ sequenceFeedback }}</p>
               <p class="help">点击候选原句可定位回看；多段内容按所列顺序拼接。</p>
-              <details class="intent-original-details"><summary>本次剪辑要求</summary><p class="intent-original">{{ snapshot.instruction }}</p></details>
+              <details v-if="!snapshot.plan || !snapshot.output_policy" class="intent-original-details"><summary>本次剪辑要求</summary><p class="intent-original">{{ snapshot.instruction }}</p></details>
               </details>
               <details v-if="snapshot.source_answer" :key="snapshot.id" class="intent-answer-anchor intent-source-citations">
                 <summary>已绑定的回答原句 · {{ snapshot.source_answer.citations.length }} 句</summary>
@@ -1450,7 +1469,7 @@ onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose()
               <span class="intent-output-status" :data-status="output.status">{{ names[output.status] }}</span>
             </div>
             <p v-if="output.parts.length || snapshot.plan.constraints.max_duration_ms" class="intent-output-meta">
-              <template v-if="output.parts.length">{{ output.parts.length }} 段 · 预计 {{ topicTime(duration(output)) }}<span v-if="manuallySelected.has(output.output_id)"> · 人工已选用</span></template>
+              <template v-if="output.parts.length">{{ output.parts.length }} 段 · {{ duration(output) === null ? '时长待核对' : `预计 ${topicTime(duration(output)!)}` }}<span v-if="manuallySelected.has(output.output_id)"> · 人工已选用</span></template>
               <span v-if="snapshot.plan.constraints.max_duration_ms">{{ output.parts.length ? ' · ' : '' }}初稿时长上限 {{ topicTime(snapshot.plan.constraints.max_duration_ms) }}</span>
             </p>
             <template v-for="verdict in [verdictByOutput.get(output.output_id)]" :key="output.output_id">
@@ -1462,7 +1481,13 @@ onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose()
                 </div>
               </details>
             </template>
-            <details class="intent-reason-details" :open="output.status !== 'FOUND'"><summary>{{ output.title.trim() !== goal(output) ? '完整要求与选段说明' : '选段说明' }}</summary><p v-if="output.title.trim() !== goal(output)" class="intent-original">{{ goal(output) }}</p><p class="intent-reason">{{ output.reason }}</p></details>
+            <details class="intent-reason-details" :open="!!snapshot.output_policy || output.status !== 'FOUND'">
+              <summary>{{ snapshot.output_policy ? '剪辑要求与选段说明' : output.title.trim() !== goal(output) ? '完整要求与选段说明' : '选段说明' }}</summary>
+              <p v-if="snapshot.output_policy || output.title.trim() !== goal(output)" class="intent-original">{{ snapshot.output_policy ? snapshot.instruction : goal(output) }}</p>
+              <p class="intent-reason">{{ output.reason }}</p>
+            </details>
+            <details v-if="output.evidence_utterance_ids.length" class="intent-evidence"><summary>依据原句 {{ output.evidence_utterance_ids.length }} 条</summary><button v-for="id in output.evidence_utterance_ids" :key="id" @click="locate(id)"><span>{{ topicTime(sourceTime(id)) }}</span>{{ sourceText(id) }}</button></details>
+            <details v-if="output.excluded.length" class="intent-excluded"><summary>排除内容 {{ output.excluded.length }} 条</summary><div v-for="(excluded, excludeIndex) in output.excluded" :key="excluded.utterance_id"><button class="text-button" @click="locate(excluded.utterance_id)">{{ topicTime(sourceTime(excluded.utterance_id)) }} {{ sourceText(excluded.utterance_id) }}</button><small>{{ excluded.reason }}</small><button class="text-button" :disabled="pending || manualReviewProtected" @click="unexclude(output, excludeIndex)">取消排除</button></div></details>
             <div v-if="output.parts.length" class="intent-edit-tools">
               <button v-if="snapshot.output_policy" type="button" class="primary"
                 :disabled="!canPreviewSequence(output)" @click="previewSequence(output)">{{ sequenceSelected(output) ? '停止预览' : output.status === 'NEEDS_REVIEW' ? '回看待核对候选' : '预览粗剪样片' }}</button>
@@ -1492,8 +1517,6 @@ onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose()
               <button class="text-button intent-remove" :disabled="pending || manualReviewProtected" @click="removePart(output, partIndex)">移除此段</button>
             </div>
             <button v-if="output.status !== 'NOT_FOUND' && output.parts.length < 12" class="text-button" :disabled="pending || manualReviewProtected" @click="addPart(output)">＋ 增加保留区间</button>
-            <details v-if="output.evidence_utterance_ids.length" class="intent-evidence"><summary>依据原句 {{ output.evidence_utterance_ids.length }} 条</summary><button v-for="id in output.evidence_utterance_ids" :key="id" @click="locate(id)"><span>{{ topicTime(sourceTime(id)) }}</span>{{ sourceText(id) }}</button></details>
-            <details v-if="output.excluded.length" class="intent-excluded"><summary>排除内容 {{ output.excluded.length }} 条</summary><div v-for="(excluded, excludeIndex) in output.excluded" :key="excluded.utterance_id"><button class="text-button" @click="locate(excluded.utterance_id)">{{ topicTime(sourceTime(excluded.utterance_id)) }} {{ sourceText(excluded.utterance_id) }}</button><small>{{ excluded.reason }}</small><button class="text-button" :disabled="pending || manualReviewProtected" @click="unexclude(output, excludeIndex)">取消排除</button></div></details>
             <label class="intent-title-label">成片标题<input v-model="output.title" maxlength="120" :disabled="pending || manualReviewProtected" :aria-label="`剪辑标题 ${index + 1}`"></label>
             <ProductReplacementPanel v-if="snapshot.plan?.component_candidates && output.status === 'FOUND'"
               :key="`${snapshot.id}:${snapshot.revision}:${snapshot.plan_hash}:${output.output_id}`"
@@ -1545,8 +1568,9 @@ onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose()
       </div>
       <footer v-if="snapshot?.plan" v-show="intentView === 'review' || (intentView === 'deliveries' && fineCutOutput)" class="intent-save-row">
         <p v-if="validation" class="intent-validation" role="status">{{ validation }}</p>
+        <p v-if="intentView === 'review' && overInitialDurationLimit !== null" class="intent-warning intent-duration-warning" role="status">当前区间比初稿时长上限长 {{ topicTime(overInitialDurationLimit) }}。确认前请核对成片要求。</p>
         <div class="intent-save-controls"><div class="intent-selection-summary">
-          <strong>已选 {{ selectedCount }} / {{ outputs.length }} 个目标<span v-if="selectedCount"> · 合计 {{ topicTime(selectedDuration) }}</span></strong>
+          <strong>已选 {{ selectedCount }} / {{ outputs.length }} 个目标<span v-if="selectedCount"> · {{ selectedDuration === null ? '时长待核对' : `合计 ${topicTime(selectedDuration)}` }}</span></strong>
           <small>{{ planRevisionConflict ? '草稿基于旧版本，请先核对。' : saveNeedsCheck ? '上次保存结果待核对。' : planDirty ? '本页有修改，保存后可确认所选目标。' : pendingCreate ? '有一笔新要求待核对。' : hasUnsubmittedInput ? '剪辑要求页有待处理的输入。' : manualReviewEditor?.needsCheck ? '请先核对原人工选用结果。' : !selectedCount ? '请勾选要导出的目标。' : confirmed ? `r${snapshot.revision} 已确认。人工精剪可微调剪点并交付 OTIO，MP4 使用已确认区间。` : '确认后可生成 MP4 或下载剪辑时间线。' }}</small>
         </div><div class="actions">
           <button v-if="!planDirty && hasUnsubmittedInput" class="text-button" :disabled="pending" @click="setView('compose')">处理剪辑要求</button>
