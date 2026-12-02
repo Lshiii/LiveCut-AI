@@ -131,7 +131,9 @@ jobs:
           from pathlib import Path
           from zipfile import ZipFile
 
-          proof_sections = ("whole-course-cut", "focused-vision", "visual-comparison", "case-study")
+          proof_sections = ("whole-course-cut", "commerce-replay", "focused-vision", "visual-comparison", "case-study")
+          commerce_sources = [f"https://www.bilibili.com/video/BV1fN4y1L7Ct/?t={second}" for second in (499, 1287)]
+          commerce_record = "https://github.com/Lshiii/LiveCut-AI/blob/main/docs/85-剪辑候选离线对照评测.md#commerce-replay-evaluation"
           player = "https://video.cs50.io/zFZrkCIc2Oc"
           course = "https://cs50.harvard.edu/web/weeks/0/"
           license_url = "https://cs50.harvard.edu/web/license/"
@@ -169,6 +171,11 @@ jobs:
                   self.focused_outcome, self.focused_outcome_tag = [], None
                   self.whole_course_steps, self.whole_course_text = [], []
                   self.whole_course_summaries = 0
+                  self.commerce_ids, self.commerce_hero_jumps = 0, 0
+                  self.commerce_steps, self.commerce_links, self.commerce_text, self.commerce_metrics = [], [], [], []
+                  self.commerce_summaries, self.commerce_lists = 0, 0
+                  self.commerce_step = self.commerce_metric = False
+                  self.hero_level = None
                   self.first_cut_links, self.first_cut_count, self.first_cut_level = [], 0, None
                   self.attribution = {course: [], license_url: []}
                   self.attribution_link = None
@@ -179,8 +186,14 @@ jobs:
                   attrs = dict(attributes)
                   assert tag not in {"script", "iframe"}, "Landing pages must not contain scripts or iframes"
                   section = self.sections[-1] if self.sections else None
+                  if attrs.get("id") == "commerce-replay":
+                      self.commerce_ids += 1
+                      assert tag == "section" and attrs.get("aria-labelledby") == "commerce-replay-title", "Label the commerce proof section"
                   if tag == "section":
                       section_id = attrs.get("id")
+                      if "hero" in attrs.get("class", "").split():
+                          assert self.hero_level is None, "Nested hero section"
+                          self.hero_level = len(self.sections) + 1
                       if section_id in proof_sections:
                           assert section is None and section_id not in self.references, section_id
                           section = section_id
@@ -198,6 +211,20 @@ jobs:
                           self.whole_course_steps.append((attrs.get("id"), "open" in attrs))
                       if tag == "summary":
                           self.whole_course_summaries += 1
+                  if section == "commerce-replay":
+                      assert tag not in {"img", "audio", "video", "source", "embed", "object"}, "Commerce proof links to the original replay without embedding media"
+                      if tag == "details":
+                          assert not self.commerce_step, "Nested commerce source disclosure"
+                          self.commerce_steps.append((attrs.get("id"), "open" in attrs))
+                          self.commerce_step = True
+                      if tag == "summary":
+                          self.commerce_summaries += 1
+                      if tag == "ol":
+                          assert self.commerce_step and "case-frames" in attrs.get("class", "").split(), "Keep both replay links in the source list"
+                          self.commerce_lists += 1
+                      if tag == "strong":
+                          self.commerce_metrics.append([])
+                          self.commerce_metric = True
                   if section == "focused-vision":
                       if tag == "details":
                           step = attrs.get("data-step")
@@ -235,6 +262,13 @@ jobs:
                   if tag == "a":
                       href = attrs.get("href", "")
                       self.links.append(href)
+                      if href == "#commerce-replay" and self.hero_level is not None and "hero-proof-link" in attrs.get("class", "").split():
+                          self.commerce_hero_jumps += 1
+                      if section == "commerce-replay":
+                          self.commerce_links.append(href)
+                          if href in commerce_sources:
+                              assert self.commerce_step and self.evidence_tag == "ol", "Keep replay links in the source list"
+                              self.references[section].append(href)
                       if self.first_cut_level is not None and ("download" in attrs or href.startswith("./sample/")):
                           self.first_cut_links.append((href, attrs.get("download")))
                       self.attribution_link = href if href in self.attribution else None
@@ -246,6 +280,8 @@ jobs:
 
               def handle_endtag(self, tag):
                   if tag == "section":
+                      if self.hero_level == len(self.sections):
+                          self.hero_level = None
                       if self.first_cut_level == len(self.sections):
                           self.first_cut_level = None
                       self.sections.pop()
@@ -256,6 +292,9 @@ jobs:
                       self.video_sources = None
                   if tag == "details":
                       self.focused_step = None
+                      self.commerce_step = False
+                  if tag == "strong":
+                      self.commerce_metric = False
                   if tag == self.focused_label_tag:
                       self.focused_label_tag = self.focused_label_id = None
                   if tag == self.focused_outcome_tag:
@@ -266,6 +305,10 @@ jobs:
               def handle_data(self, data):
                   if self.sections and self.sections[-1] == "whole-course-cut":
                       self.whole_course_text.append(data)
+                  if self.sections and self.sections[-1] == "commerce-replay":
+                      self.commerce_text.append(data)
+                      if self.commerce_metric:
+                          self.commerce_metrics[-1].append(data)
                   if self.evidence_tag:
                       self.evidence_text[self.sections[-1]][self.evidence_tag].append(data)
                   if self.attribution_link:
@@ -283,7 +326,7 @@ jobs:
               page.close()
               assert not page.sections and page.video_sources is None and page.focused_step is None, (name, "Unclosed section, step or video")
               assert tuple(page.references) == proof_sections, (name, "Missing or out-of-order proof sections")
-              assert page.posters == {"whole-course-cut": [], "visual-comparison": [f"./{blue_poster}", f"./{editor_poster}"],
+              assert page.posters == {"whole-course-cut": [], "commerce-replay": [], "visual-comparison": [f"./{blue_poster}", f"./{editor_poster}"],
                                       "case-study": [None], "focused-vision": [f"./{focused_blue}"]}, (name, "Unexpected native proof videos or posters")
               primary = ("5375.8", "5388.7")
               alternative = ("5396.12", "5399.68")
@@ -314,6 +357,15 @@ jobs:
               assert stamps_in("visual-comparison", "figcaption") == ("01:29:45.333", "01:29:56.625"), (name, "Missing poster timestamps")
               assert "#focused-vision" in page.links, (name, "Missing focused review navigation")
               lang = "en" if name == "start.en.html" else "zh-CN"
+              assert page.commerce_ids == page.commerce_hero_jumps == page.links.count("#commerce-replay") == 1, (name, "Expected one commerce proof and one hero jump")
+              assert page.commerce_steps == [("commerce-replay-sources", True)] and page.commerce_summaries == page.commerce_lists == 1, (name, "Open the single commerce source list by default")
+              assert page.references["commerce-replay"] == commerce_sources, (name, "Preserve both exact original Bilibili start positions")
+              assert page.commerce_links == [*commerce_sources, commerce_record, "#first-agent-cut"], (name, "Keep the commerce record and sample quickstart in this proof")
+              assert ["".join(metric).strip() for metric in page.commerce_metrics] == ["46:59.901", "2", "37.700 seconds" if lang == "en" else "37.700 秒"], (name, "Preserve the actual commerce source, request count and rendered duration")
+              commerce_text = " ".join(" ".join(page.commerce_text).split())
+              assert re.search(r"(?<![\d.])45\s*(?:秒|seconds\b)", commerce_text), (name, "Preserve the tested 45-second cap")
+              assert all(re.search(rf"(?<!\d){value}(?!\d)", commerce_text) for value in ("442", "32", "4/4")) and "H.264/AAC" in commerce_text, (name, "Preserve commerce source and coverage provenance")
+              assert tuple(re.findall(r"\b\d{2}:\d{2}\.\d{3}\b", " ".join(page.evidence_text["commerce-replay"]["ol"]))) == ("08:19.680", "08:32.010", "21:27.060", "21:52.420"), (name, "Preserve the exact retained commerce source ranges")
               assert "#whole-course-cut" in page.links and f"./?lang={lang}&case=short" in page.links, (name, "Missing long-video proof or browser trial navigation")
               bridge_anchor = "whole-course-bridge-run-en" if lang == "en" else "whole-course-bridge-run"
               assert f"https://github.com/Lshiii/LiveCut-AI/blob/main/docs/37-按需求检索与剪辑方案.md#{bridge_anchor}" in page.links, (name, "Missing the latest complete rough-cut record")

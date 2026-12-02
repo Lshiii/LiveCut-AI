@@ -422,5 +422,6 @@ a.hero-proof-link {
   .sample-view figcaption { padding: .52rem .75rem; }
   .proof-times div { align-items: center; }
   .focused-frames figcaption { padding-inline: .45rem; }
+  #commerce-replay .case-frames { grid-template-columns: minmax(0, 1fr); }
   .comparison-intro h2:lang(zh-CN) { font-size: clamp(1.35rem, 6.2vw, 1.8rem); }
 }
