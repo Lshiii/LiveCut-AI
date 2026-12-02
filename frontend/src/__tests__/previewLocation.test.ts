@@ -42,6 +42,25 @@ test('custom keeps and an explicit empty selection round-trip in fixture order',
   assert.equal(previewShareUrl(root, { locale: 'en', caseId: 'complete', lineIds: [] }), empty)
 })
 
+test('a screen search edit shares only the supported mode and selected fixture interval', () => {
+  const fresh = readPreviewLocation(root + '?mode=screen', 'en-US')
+  assert.deepEqual(fresh, { locale: 'en', caseId: 'short', screenMode: true, lineIds: [] })
+  assert.equal(previewShareUrl(root, fresh), root + '?lang=en&case=short&mode=screen')
+  const incoming = root + '?lang=en&mode=screen&keep=same-schema&query=private#fragment'
+  const selected = readPreviewLocation(incoming, 'zh-CN')
+  assert.deepEqual(selected, {
+    locale: 'en', caseId: 'short', screenMode: true, lineIds: ['same-schema'],
+  })
+  const share = previewShareUrl(incoming, selected)
+  assert.equal(share, root + '?lang=en&case=short&mode=screen&keep=same-schema')
+  assert.deepEqual(readPreviewLocation(share, 'zh-CN'), selected)
+  for (const mode of ['screen&mode=screen', 'screen&mode=other', 'unknown', '']) {
+    assert.deepEqual(readPreviewLocation(root + '?mode=' + mode, 'en'), {
+      locale: 'en', caseId: 'short', lineIds: short,
+    })
+  }
+})
+
 test('malformed IDs, repeated IDs or keep keys fall back to the selected preset', () => {
   for (const query of [
     'keep', 'keep=cache-hit,private', 'keep=cache-hit,cache-hit', 'keep=cache-hit,', 'keep=,',
@@ -75,6 +94,7 @@ test('edit replaces history, switching locale keeps the cut, and navigation and 
     hostRenderer.render(h({ setup() { state = usePreviewLocation(); return () => null } }), host)
     await flushHost()
     assert.deepEqual(state.lineIds.value, short)
+    assert.deepEqual(readPreviewLocation(state.otherModeUrl.value, 'en-US').lineIds, short)
     const edited = new Set<DemoLineId>(['new-schema', 'cache-hit'])
     state.selectLines(edited)
     assert.equal(href, root + '?lang=en&case=short&keep=cache-hit%2Cnew-schema')
@@ -107,6 +127,20 @@ test('edit replaces history, switching locale keeps the cut, and navigation and 
     state.resetCase()
     assert.equal(state.shareUrl.value, root + '?lang=zh-CN&case=short')
     assert.deepEqual(operations, ['replace', 'push', 'push', 'replace', 'replace', 'push'])
+
+    href = root + '?lang=en&case=short&mode=screen&keep=same-schema'
+    events.dispatchEvent(new Event('popstate'))
+    assert.equal(state.screenMode.value, true)
+    state.selectLocale('zh-CN')
+    assert.equal(href, root + '?lang=zh-CN&case=short&mode=screen&keep=same-schema')
+    state.selectCase('complete')
+    assert.equal(href, root + '?lang=zh-CN&case=complete&mode=screen')
+    assert.deepEqual(state.lineIds.value, [])
+    state.resetCase()
+    assert.equal(href, root + '?lang=zh-CN&case=short&mode=screen')
+    state.selectLines(new Set(['same-schema']))
+    assert.equal(href, root + '?lang=zh-CN&case=short&mode=screen&keep=same-schema')
+    assert.equal(state.otherModeUrl.value, root + '?lang=zh-CN&case=short&keep=same-schema')
   } finally {
     hostRenderer.render(null, host)
     for (const [key, descriptor] of oldGlobals) {

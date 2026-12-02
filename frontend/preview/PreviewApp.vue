@@ -6,12 +6,13 @@ import { SequencePreview, type SequencePreviewPart, type SequencePreviewState } 
 import { topicTime } from '../src/topics'
 import { demoCandidates, demoDurationMs, demoLines, demoPoster, demoVideo, type DemoCandidate, type DemoLineId } from './demoFixture'
 import { loadVerifiedDemoVideo, prepareDemoHandoff } from './demoHandoff'
+import { searchDemoScreenText } from './demoScreenText'
 import { previewCopy } from './previewCopy'
 import { downloadBlob, useMp4Export } from './useMp4Export'
 import { usePreviewLocation } from './previewLocation'
 import './preview.css'
 
-const { locale, caseId, lineIds, shareUrl, selectLocale, selectCase, selectLines, resetCase } = usePreviewLocation()
+const { locale, caseId, lineIds, screenMode, shareUrl, otherModeUrl, selectLocale, selectCase, selectLines, resetCase } = usePreviewLocation()
 const t = computed(() => previewCopy[locale.value])
 const candidate = computed(() => demoCandidates.find(item => item.id === caseId.value)!)
 const kept = computed(() => new Set(lineIds.value))
@@ -20,20 +21,26 @@ const sourceMs = ref(0), aspect = ref(0), ready = ref(false)
 const mediaError = ref<'unavailable' | 'failedSource' | 'failedCut' | null>(null)
 const sourcePlaying = ref(false)
 const sequence = shallowRef<SequencePreviewState | null>(null)
-type Feedback = { type: 'finished' | 'resetDone' | 'copied' } | { type: 'opened'; candidate: DemoCandidate } | { type: 'lineChanged'; number: number; enabled: boolean }
+type Feedback = { type: 'finished' | 'resetDone' | 'copied' } | { type: 'opened'; candidate: DemoCandidate }
+  | { type: 'lineChanged'; number: number; enabled: boolean } | { type: 'screenKept'; text: string }
 const feedback = shallowRef<Feedback | null>(null)
 const feedbackMessage = computed(() => {
   const event = feedback.value
   if (!event) return ''
   if (event.type === 'opened') return t.value.opened(event.candidate.title[locale.value])
   if (event.type === 'lineChanged') return t.value.lineChanged(event.number, event.enabled)
+  if (event.type === 'screenKept') return t.value.screenKept(event.text)
   return t.value[event.type]
 })
 const manualShare = ref(false)
 const shareField = ref<HTMLInputElement | null>(null)
 const shareButton = ref<HTMLButtonElement | null>(null)
 const evidenceArea = ref<HTMLElement | null>(null)
+const screenArea = ref<HTMLElement | null>(null)
 const exportArea = ref<HTMLElement | null>(null)
+type ScreenHits = ReturnType<typeof searchDemoScreenText>
+const screenQuery = ref('')
+const screenHits = shallowRef<ScreenHits | null>(null)
 let shareAttempt = 0
 const handoffStatus = ref<'handoffPreparing' | 'handoffStarted' | 'handoffFailed' | null>(null)
 let handoffJob: AbortController | null = null
@@ -180,10 +187,26 @@ function changeLine(id: DemoLineId, enabled: boolean) {
   const number = demoLines.findIndex(line => line.id === id) + 1
   feedback.value = { type: 'lineChanged', number, enabled }
 }
+function findScreenText() {
+  const query = screenQuery.value.trim()
+  screenHits.value = query ? searchDemoScreenText(query) : null
+}
+function useScreenExample() {
+  screenQuery.value = 'Version gate'
+  findScreenText()
+}
+function keepScreenScene(hit: ScreenHits[number]) {
+  if (!ready.value || !screenMode.value || !screenHits.value?.includes(hit)) return
+  selectLines(new Set([hit.lineId]))
+  seekSource(hit.timestampMs)
+  feedback.value = { type: 'screenKept', text: hit.text.split('\n', 1)[0] ?? hit.text }
+}
 function resetDemo() {
   const previousCase = caseId.value
   resetCase()
   if (caseId.value === previousCase) resetPreview()
+  screenQuery.value = ''
+  screenHits.value = null
   feedback.value = { type: 'resetDone' }
 }
 async function shareDemo() {
@@ -221,14 +244,14 @@ watch(shareUrl, () => {
   shareAttempt++
   if (feedback.value?.type === 'copied') feedback.value = null
 }, { flush: 'sync' })
-watch(locale, value => {
+watch([locale, screenMode], ([value, withScreen]) => {
   document.documentElement.lang = value
-  document.title = 'LiveCut AI · ' + previewCopy[value].demo
+  document.title = 'LiveCut AI · ' + (withScreen ? previewCopy[value].screenLink : previewCopy[value].demo)
 }, { immediate: true })
 async function downloadTimeline() {
   if (handoffJob || !parts.value.length) return
   const selection = parts.value.map(part => ({ start_ms: part.start_ms, end_ms: part.end_ms }))
-  const title = candidate.value.title[locale.value]
+  const title = screenMode.value ? t.value.screenTimelineTitle : candidate.value.title[locale.value]
   const job = new AbortController()
   handoffJob = job
   handoffStatus.value = 'handoffPreparing'
@@ -280,11 +303,13 @@ onBeforeUnmount(() => {
       <header class="preview-intro">
         <div>
           <p class="preview-kicker">{{ t.sample(demoDurationMs / 1000) }}</p>
-          <h1>{{ t.heading }}</h1>
-          <p class="preview-description">{{ t.introduction }}</p>
+          <h1>{{ screenMode ? t.screenHeading : t.heading }}</h1>
+          <p class="preview-description">{{ screenMode ? t.screenIntroduction : t.introduction }}</p>
         </div>
         <div class="preview-intro-actions">
-          <a class="preview-button preview-primary preview-link" href="#preview-evidence" @click="focusSection($event, evidenceArea)">{{ t.reviewLink }}</a>
+          <a v-if="screenMode" class="preview-button preview-primary preview-link" href="#preview-screen-search" @click="focusSection($event, screenArea)">{{ t.screenLink }}</a>
+          <a v-else class="preview-button preview-primary preview-link" href="#preview-evidence" @click="focusSection($event, evidenceArea)">{{ t.reviewLink }}</a>
+          <a class="preview-button preview-link" :href="otherModeUrl">{{ screenMode ? t.transcriptLink : t.screenLink }}</a>
           <a class="preview-button preview-link" href="#preview-export" @click="focusSection($event, exportArea)">{{ t.exportLink }}</a>
           <button ref="shareButton" type="button" class="preview-button" @click="shareDemo">{{ t.share }}</button>
           <button type="button" class="preview-button" @click="resetDemo">{{ t.reset }}</button>
@@ -299,7 +324,33 @@ onBeforeUnmount(() => {
       </div>
       <p class="preview-share-notice" role="status" aria-live="polite" :class="{ 'preview-screen-reader': feedback?.type !== 'copied' }">{{ feedbackMessage }}</p>
 
-      <div class="preview-workbench">
+      <div class="preview-workbench" :class="{ 'preview-screen-mode': screenMode }">
+        <section v-if="screenMode" id="preview-screen-search" ref="screenArea" class="preview-panel preview-review preview-screen-search"
+          aria-labelledby="preview-screen-heading" tabindex="-1">
+          <header class="preview-panel-heading"><h2 id="preview-screen-heading">{{ t.screenLink }}</h2></header>
+          <div class="preview-screen-body">
+            <form role="search" aria-labelledby="preview-screen-heading" class="preview-screen-form" @submit.prevent="findScreenText">
+              <label for="preview-screen-query">{{ t.screenLabel }}</label>
+              <input id="preview-screen-query" v-model="screenQuery" type="search" maxlength="96" autocomplete="off" spellcheck="false"
+                aria-describedby="preview-screen-index-note" @input="screenHits = null">
+              <button type="submit" class="preview-button preview-primary" :disabled="!screenQuery.trim()">{{ t.screenSearch }}</button>
+            </form>
+            <button type="button" class="preview-screen-example" @click="useScreenExample">{{ t.screenExample }}</button>
+            <p id="preview-screen-index-note" class="preview-screen-note">{{ t.screenIndexNote }}</p>
+            <p class="preview-screen-result-status" role="status">{{ screenHits ? (screenHits.length ? t.screenCount(screenHits.length) : t.screenEmpty) : '' }}</p>
+            <ul v-if="screenHits?.length" class="preview-screen-results">
+              <li v-for="hit in screenHits" :key="`${hit.timestampMs}:${hit.text}`">
+                <strong>{{ hit.text }}</strong>
+                <button type="button" class="preview-screen-locate" :aria-label="t.screenLocate(topicTime(hit.timestampMs))"
+                  :disabled="!ready" @click="seekSource(hit.timestampMs)">
+                  <time>{{ topicTime(hit.timestampMs) }}</time>
+                </button>
+                <button type="button" class="preview-button preview-screen-keep" :aria-pressed="kept.size === 1 && kept.has(hit.lineId)"
+                  :disabled="!ready" @click="keepScreenScene(hit)">{{ t.screenKeepOnly }}</button>
+              </li>
+            </ul>
+          </div>
+        </section>
         <section class="preview-panel preview-watch" aria-labelledby="preview-watch-heading">
           <header class="preview-panel-heading"><h2 id="preview-watch-heading">{{ t.monitor }}</h2><span class="preview-current-mode">{{ sequence ? t.playCut : t.source }}</span></header>
           <div class="preview-monitor">
@@ -315,7 +366,7 @@ onBeforeUnmount(() => {
           <div v-if="mediaError" class="preview-media-error" role="alert">{{ t[mediaError] }} <button class="preview-button" type="button" @click="tryAgain">{{ t.reload }}</button></div>
         </section>
 
-        <section class="preview-panel preview-review" aria-labelledby="preview-review-heading">
+        <section v-if="!screenMode" class="preview-panel preview-review" aria-labelledby="preview-review-heading">
           <header class="preview-panel-heading"><h2 id="preview-review-heading">{{ t.candidates }}</h2><span class="preview-panel-count">{{ t.candidateCount(demoCandidates.length) }}</span></header>
           <div class="preview-candidate-list" role="group" :aria-label="t.chooseCandidate">
             <button v-for="item in demoCandidates" :key="item.id" type="button" class="preview-candidate"
@@ -353,11 +404,11 @@ onBeforeUnmount(() => {
         </section>
 
         <section class="preview-panel preview-timeline" aria-labelledby="preview-cut-heading">
-          <header class="preview-panel-heading"><h2 id="preview-cut-heading">{{ t.timeline }}</h2><span class="preview-panel-count">{{ touched ? t.edited : t.draft }}</span></header>
+          <header class="preview-panel-heading"><h2 id="preview-cut-heading">{{ t.timeline }}</h2><span v-if="!screenMode" class="preview-panel-count">{{ touched ? t.edited : t.draft }}</span></header>
           <div class="preview-timeline-body">
             <CutScrubber v-if="total" :key="draftTimeline" :parts="parts" :position-ms="positionMs" :disabled="!ready" :locale="locale"
               :video-url="demoVideo" :source-aspect="aspect" @seek="seekCut" />
-            <p v-else class="preview-empty">{{ t.empty }}</p>
+            <p v-else class="preview-empty">{{ screenMode ? t.screenTimelineEmpty : t.empty }}</p>
           </div>
           <div id="preview-export" ref="exportArea" class="preview-handoff" role="group" aria-labelledby="preview-export-heading" tabindex="-1">
             <div class="preview-handoff-copy">
@@ -397,7 +448,7 @@ onBeforeUnmount(() => {
       </div>
 
       <footer class="preview-footer">
-        <p>{{ t.footer }}</p>
+        <p>{{ screenMode ? t.screenFooter : t.footer }}</p>
         <div class="preview-footer-links">
           <a class="preview-link" :href="t.overviewUrl">{{ t.overview }}</a>
           <a class="preview-link" :href="t.dockerUrl">{{ t.docker }}</a>

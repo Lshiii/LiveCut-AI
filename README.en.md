@@ -1,12 +1,14 @@
 # LiveCut AI
 
-[**Try in your browser**](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [See a real vision run](https://lshiii.github.io/LiveCut-AI/start.en.html#focused-vision) · [Edit your own video](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) · [Docker demo](#run-with-docker) · [简体中文](README.md)
+[**Try in your browser**](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [Search the screen](https://lshiii.github.io/LiveCut-AI/?lang=en&mode=screen) · [See a real vision run](https://lshiii.github.io/LiveCut-AI/start.en.html#focused-vision) · [Edit your own video](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) · [Docker demo](#run-with-docker) · [简体中文](README.md)
 
 **Find the part of a long video you want to keep, check the quoted evidence, and export the cut.**
 
 In a **2-hour, 3-minute** CS50 lecture, transcript retrieval found no eligible cut in the requested window. LiveCut proposed a short interval from the source timestamps. The agent used two text requests and **one vision request** with two screenshots to verify that the webpage turned blue. Human review and confirmation produced a **6.250-second** MP4. [Inspect the two source frames](https://lshiii.github.io/LiveCut-AI/start.en.html#focused-vision) · [Verify the media without an API key](docs/87-按需视觉粗剪公开复现.md#local-verification) · [Compare two candidates](https://lshiii.github.io/LiveCut-AI/start.en.html#visual-comparison)
 
 **Try it on a sample.** Open the citation at **00:13.500**, keep the missing prerequisite, and watch the cut grow from **9 to 14 seconds**. Click **Render MP4** to download your edit. [Open the interactive demo](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short)
+
+**Find words that never appear in the transcript.** Search for `Version gate`, jump to the source frame at **00:17.500**, and keep just that scene to render a **5-second** MP4. The demo uses precomputed OCR from the sample. Search and rendering both run in the browser. [Search on-screen text](https://lshiii.github.io/LiveCut-AI/?lang=en&mode=screen)
 
 [![Seek to the missing prerequisite, add it to the cut, and download a 14-second MP4](docs/images/readme/browser-demo-en.gif)](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short)
 

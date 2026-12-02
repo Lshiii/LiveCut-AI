@@ -2,9 +2,15 @@
 
 试用页共用工作台的成片时间轴、区间映射和连续预览逻辑。候选、复核和台词来自固定合成样例。保留或移除原句会更新当前链接，刷新或在另一个浏览器打开可以恢复同一套时间区间。完整工作台的 FFmpeg 导出见[免模型密钥演示](../../README.md#用-docker-启动)。
 
-分享链接带上语言和示例候选。修改过的版本还会带上当前保留的原句标识。切换语言会保留编辑，点 **重置演示** 会打开默认的 9 秒版本。[默认候选](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [补齐条件后的 14 秒版本](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short&keep=stale-while-refresh%2Cbackground%2Csame-schema)
+分享链接带上语言和示例候选。修改过的版本还会带上当前保留的原句标识。切换语言会保留编辑。点 **重置演示** 会恢复当前模式的默认时间轴，原句模式为 9 秒，画面文字模式从空白开始。[默认候选](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [补齐条件后的 14 秒版本](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short&keep=stale-while-refresh%2Cbackground%2Csame-schema)
 
 在时间轴下点击 **生成 MP4**，浏览器会下载并校验固定样片，再用当前保留区间生成 `livecut-demo.mp4`。样片没有音轨，成片沿用样片画面中的字幕。浏览器缺少 H.264 编码支持时，可以下载时间线 ZIP。
+
+## 搜索画面文字 / Search on-screen text
+
+进入画面文字模式搜索 `Version gate`，在 **00:17.500** 处回看画面上的标题。选择只保留这一段后，成片会使用原片 **00:13.500–00:18.500** 的区间。搜索使用预先识别的样片画面文字，时间戳指向对应原片帧。保留区间和模式会写入分享链接，输入的搜索词保留在当前页面。[打开画面文字模式](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&mode=screen)
+
+Search for `Version gate` in the sample's precomputed OCR results, then jump to the frame at **00:17.500**. Keeping that scene selects **00:13.500–00:18.500** for export. The share link reproduces the selected interval and view. Search terms stay in the current page. [Try the screen search](https://lshiii.github.io/LiveCut-AI/?lang=en&mode=screen)
 
 ## 下载可编辑时间线 / Download an editable timeline
 

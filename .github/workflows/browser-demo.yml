@@ -209,6 +209,8 @@ jobs:
                   assert stamps_in(section, "ol") == stamps, (name, section, "Missing, repeated or out-of-order frame stamps")
               assert stamps_in("visual-comparison", "figcaption") == ("01:29:45.333", "01:29:56.625"), (name, "Missing poster timestamps")
               assert "#focused-vision" in page.links, (name, "Missing focused review navigation")
+              lang = "en" if name == "start.en.html" else "zh-CN"
+              assert f"./?lang={lang}&mode=screen" in page.links, (name, "Missing sample screen search")
               assert page.references["focused-vision"] == [player_url.format("5382.49", "5388.7")], (name, "Unexpected focused source link")
               assert stamps_in("focused-vision", "figcaption") == ("01:29:45.000", "01:29:45.500"), (name, "Missing focused frame timestamps")
               assert [attrs.get("src") for attrs in page.focus_images] == [f"./{focused_red}", f"./{focused_blue}"], (name, "Unexpected focused frames")
