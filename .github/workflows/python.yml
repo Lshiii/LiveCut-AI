@@ -13,6 +13,10 @@ on:
         description: Compare the experimental rough-cut prompt with the released prompt on the same CPU runner
         type: boolean
         default: false
+      local_workbench:
+        description: Run the real model through Java, MySQL and the production Worker (select alone)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -23,7 +27,7 @@ concurrency:
 
 jobs:
   test:
-    if: github.event_name != 'workflow_dispatch' || (!inputs.local_model && !inputs.compare_local_model)
+    if: github.event_name != 'workflow_dispatch' || (!inputs.local_model && !inputs.compare_local_model && !inputs.local_workbench)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -64,7 +68,7 @@ jobs:
           PY
 
   local-model:
-    if: github.event_name == 'workflow_dispatch' && (inputs.local_model || inputs.compare_local_model)
+    if: github.event_name == 'workflow_dispatch' && (inputs.local_model || inputs.compare_local_model || inputs.local_workbench)
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
@@ -73,11 +77,17 @@ jobs:
       LIVECUT_TEXT_BASE_URL: http://127.0.0.1:18727/v1
       LIVECUT_TEXT_MODEL: livecut-qwen3-4b
       COMPARE_LOCAL_MODEL: ${{ inputs.compare_local_model }}
+      LOCAL_WORKBENCH: ${{ inputs.local_workbench }}
       BASELINE_LOCAL_MODEL_SHA: 48941d6a1cc6e0289482d0e1d91b07367fca5323
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+      - name: Require an explicit production Workbench route
+        if: inputs.local_workbench && (inputs.local_model || inputs.compare_local_model)
+        run: |
+          echo '::error::Select local_workbench alone; the direct and comparison routes are separate experiments.'
+          exit 1
       - uses: actions/setup-python@v7.1.0
         with:
           python-version: '3.11'
@@ -86,6 +96,50 @@ jobs:
           version: '0.13.5'
       - run: uv sync --locked --no-dev --python 3.11
       - run: bash .github/scripts/install-ffmpeg.sh
+      - uses: actions/setup-java@v6.1.0
+        if: inputs.local_workbench
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: backend-java/pom.xml
+      - name: Build the native API and start isolated MySQL
+        if: inputs.local_workbench
+        shell: bash
+        run: |
+          chmod +x backend-java/mvnw
+          (cd backend-java && ./mvnw --batch-mode --no-transfer-progress -DskipTests package)
+          assets="$RUNNER_TEMP/local-model"
+          mkdir -p "$assets/storage"
+          db_password="$(openssl rand -hex 24)"
+          root_password="$(openssl rand -hex 24)"
+          worker_key="$(openssl rand -hex 24)"
+          for value in "$db_password" "$root_password" "$worker_key"; do echo "::add-mask::$value"; done
+          echo "LIVECUT_WORKER_API_KEY=$worker_key" >> "$GITHUB_ENV"
+          docker run --detach --name livecut-local-model-db --publish 127.0.0.1:13306:3306 \
+            --env MYSQL_DATABASE=livecut_local --env MYSQL_USER=livecut \
+            --env "MYSQL_PASSWORD=$db_password" --env "MYSQL_ROOT_PASSWORD=$root_password" \
+            mysql:8.4.13@sha256:76f0358884cb92d9a086d24e5671c38048d3fef40f2588703d73eb55392d6b69
+          for attempt in {1..90}; do
+            if docker exec --env "MYSQL_PWD=$db_password" livecut-local-model-db \
+              mysql --protocol=TCP --host=127.0.0.1 --user=livecut livecut_local --execute='SELECT 1' >/dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          docker exec --env "MYSQL_PWD=$db_password" livecut-local-model-db \
+            mysql --protocol=TCP --host=127.0.0.1 --user=livecut livecut_local --execute='SELECT 1' >/dev/null
+          export LIVECUT_DB_URL='jdbc:mysql://127.0.0.1:13306/livecut_local?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC'
+          export LIVECUT_DB_USER=livecut LIVECUT_DB_PASSWORD="$db_password" LIVECUT_WORKER_API_KEY="$worker_key"
+          export LIVECUT_STORAGE_ROOT="$assets/storage" LIVECUT_API_PORT=18080 SERVER_ADDRESS=127.0.0.1
+          export LIVECUT_JOB_SCAN_ENABLED=false LIVECUT_DISPATCH_MODE=poll
+          java -jar backend-java/target/livecut-backend-0.0.1-SNAPSHOT.jar >"$assets/workbench.log" 2>&1 &
+          api=$!
+          echo "$api" > "$assets/workbench.pid"
+          for attempt in {1..90}; do
+            if curl --noproxy '*' --fail --silent http://127.0.0.1:18080/actuator/health >/dev/null; then break; fi
+            kill -0 "$api"
+            sleep 1
+          done
+          curl --noproxy '*' --fail --silent http://127.0.0.1:18080/actuator/health >/dev/null
       - name: Verify the pinned llama.cpp runtime and quantized Qwen weights
         run: |
           assets="$RUNNER_TEMP/local-model"
@@ -129,8 +183,16 @@ jobs:
               sleep 1
             done
             curl --noproxy '*' --fail --silent http://127.0.0.1:18727/health >/dev/null
-            uv run --frozen --no-sync python scripts/tests/local-text-model-smoke.py \
-              --source-revision "$revision" --output-dir "$assets/result/$label" "$@"
+            if [ "$LOCAL_WORKBENCH" = true ]; then
+              unset LIVECUT_TEXT_MAX_ATTEMPTS LIVECUT_TEXT_ATTEMPT_TIMEOUT_SECONDS \
+                LIVECUT_TEXT_TOTAL_TIMEOUT_SECONDS LIVECUT_TEXT_RETRY_BACKOFF_SECONDS
+              uv run --frozen --no-sync python scripts/tests/local-model-workbench-smoke.py \
+                --base-url http://127.0.0.1:18080 --storage-root "$assets/storage" \
+                --source-revision "$revision" --output-dir "$assets/result/workbench"
+            else
+              uv run --frozen --no-sync python scripts/tests/local-text-model-smoke.py \
+                --source-revision "$revision" --output-dir "$assets/result/$label" "$@"
+            fi
           )
           if [ "$COMPARE_LOCAL_MODEL" = true ]; then
             git fetch --no-tags --depth=1 origin "$BASELINE_LOCAL_MODEL_SHA"
@@ -153,6 +215,16 @@ jobs:
           else
             run_model current "$GITHUB_WORKSPACE/worker-python/src" "$GITHUB_SHA"
           fi
+      - name: Stop the isolated native Workbench
+        if: always() && inputs.local_workbench
+        shell: bash
+        run: |
+          pid_file="$RUNNER_TEMP/local-model/workbench.pid"
+          if [ -f "$pid_file" ]; then
+            api="$(cat "$pid_file")"
+            if [[ "$api" =~ ^[1-9][0-9]*$ ]]; then kill "$api" 2>/dev/null || true; fi
+          fi
+          docker rm --force livecut-local-model-db >/dev/null 2>&1 || true
       - uses: actions/upload-artifact@v7.0.2
         if: ${{ !cancelled() }}
         with:

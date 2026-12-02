@@ -55,14 +55,14 @@ class Ledger:
         return {"outcome": "EXISTING", "call": dict(self.calls[rid])}
 
 
-def setup(tmp_path, handler, *, ledger=None, policy=None, context=None, progress=None, **kwargs):
+def setup(tmp_path, handler, *, ledger=None, policy=TextRetryPolicy(backoff_seconds=0),
+          context=None, progress=None, **kwargs):
     ledger = ledger or Ledger()
     if context is None:
         lease = Lease.parse(claim(stage_type="SEGMENT"))
         context = StageContext(lease, tmp_path, tmp_path / "attempt", LeaseGuard(lease, threading.Event()))
     budget = BudgetTransport(ledger, context, inner=httpx.MockTransport(handler))
-    outer = ResilientTextTransport(budget, context,
-        policy=policy or TextRetryPolicy(backoff_seconds=0), progress=progress, **kwargs)
+    outer = ResilientTextTransport(budget, context, policy=policy, progress=progress, **kwargs)
     return httpx.Client(transport=outer, trust_env=False), ledger, context
 
 
@@ -247,6 +247,87 @@ def test_local_auth_failure_never_dispatches_the_configured_cloud_backup(tmp_pat
         _request(client, endpoint=endpoint, key=None, model=BODY["model"], messages=BODY["messages"],
                  directory=tmp_path, state={"calls": []}, window_index=0, attempt=0, max_calls=1)
     assert hits == [httpx.URL(endpoint)] and len(ledger.calls) == 1
+
+
+@pytest.mark.parametrize(("attempt", "total", "local_pair", "remote_pair"), [
+    (None, None, (300, 600), (90, 240)),
+    ("150", None, (150, 240), (150, 240)),
+    (None, "180", (90, 180), (90, 180)),
+    ("280", "700", (280, 700), (280, 700)),
+])
+def test_only_verified_loopback_requests_use_new_timeout_defaults(tmp_path, monkeypatch, attempt, total,
+                                                                  local_pair, remote_pair):
+    monkeypatch.setenv("LIVECUT_TEXT_API_STYLE", "local-openai")
+    for name, value in (("ATTEMPT_TIMEOUT_SECONDS", attempt), ("TOTAL_TIMEOUT_SECONDS", total)):
+        key = "LIVECUT_TEXT_" + name
+        if value is None:
+            monkeypatch.delenv(key, raising=False)
+        else:
+            monkeypatch.setenv(key, value)
+    endpoint = "http://127.0.0.1:11434/v1/chat/completions"
+    progress = []
+    client, _, _ = setup(tmp_path, lambda req: httpx.Response(200, json={"choices": []}),
+                         policy=None, progress=progress.append)
+    with client:
+        client.post(URL, json=BODY).raise_for_status()
+        client.send(httpx.Request("POST", endpoint, json=BODY,
+                                 extensions={LOCAL_TEXT_REQUEST: endpoint})).raise_for_status()
+    policies = [json.loads(path.read_bytes())["policy"]
+                for path in tmp_path.glob("jobs/*/stages/*/text-retry-policies/*.json")]
+    pairs = {policy["profiles"][0]["api_style"]: (policy["attempt_timeout_seconds"], policy["total_timeout_seconds"])
+             for policy in policies}
+    assert pairs == {"openai": remote_pair, "local-openai": local_pair}
+    assert [item["timeout_seconds"] for item in progress if item["state"] == "REQUESTING"] == [remote_pair[0], local_pair[0]]
+
+
+@pytest.mark.parametrize("paid_success", [True, False])
+def test_local_timeout_default_upgrade_reuses_the_frozen_age_and_paid_ordinals(tmp_path, monkeypatch, paid_success):
+    clock = [1000.0]
+    monkeypatch.setattr("livecut.text_resilience.time.time", lambda: clock[0])
+    monkeypatch.setenv("LIVECUT_TEXT_API_STYLE", "local-openai")
+    monkeypatch.setenv("LIVECUT_TEXT_RETRY_BACKOFF_SECONDS", "0")
+    monkeypatch.setenv("LIVECUT_TEXT_MAX_ATTEMPTS", "3")
+    monkeypatch.delenv("LIVECUT_TEXT_ATTEMPT_TIMEOUT_SECONDS", raising=False)
+    monkeypatch.delenv("LIVECUT_TEXT_TOTAL_TIMEOUT_SECONDS", raising=False)
+    endpoint = "http://127.0.0.1:11434/v1/chat/completions"
+
+    def send(client):
+        return client.send(httpx.Request("POST", endpoint, json=BODY, extensions={LOCAL_TEXT_REQUEST: endpoint}))
+
+    hits = []
+
+    def provider(request):
+        hits.append(request)
+        if paid_success and len(hits) == 2:
+            return httpx.Response(200, json={"choices": ["paid success"]})
+        raise httpx.ReadTimeout("provider outcome unknown", request=request)
+
+    ledger = Ledger(limit=2 if paid_success else 1)
+    client, _, context = setup(tmp_path, provider, ledger=ledger)
+    with client:
+        if paid_success:
+            assert send(client).json() == {"choices": ["paid success"]}
+        else:
+            with pytest.raises(WorkerClientError, match="MODEL_BUDGET_EXHAUSTED"):
+                send(client)
+    policy_path, = tmp_path.glob("jobs/*/stages/*/text-retry-policies/*.json")
+    frozen = policy_path.read_bytes()
+    before = set(ledger.calls)
+    assert json.loads(frozen)["policy"]["total_timeout_seconds"] == 240
+    clock[0] += 241
+    ledger.limit = 24
+    progress = []
+    resumed, _, _ = setup(tmp_path, provider, policy=None, ledger=ledger, progress=progress.append,
+                          context=replace(context, directory=tmp_path / "after-upgrade"))
+    with resumed:
+        if paid_success:
+            assert send(resumed).json() == {"choices": ["paid success"]}
+        else:
+            with pytest.raises(TextRecoveryError, match="TEXT_RETRY_DEADLINE_EXCEEDED"):
+                send(resumed)
+    assert policy_path.read_bytes() == frozen
+    assert len(hits) == len(before) and set(ledger.calls) == before
+    assert all(value["timeout_seconds"] == 90 and value["elapsed_seconds"] >= 241 for value in progress)
 
 
 def test_dashscope_backup_reencodes_messages_without_leaking_primary_headers(tmp_path, monkeypatch):

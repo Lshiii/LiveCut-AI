@@ -35,6 +35,8 @@ from .text_circuit import (
 )
 
 _ACTIVE_DEADLINE: ContextVar[tuple[float, Callable] | None] = ContextVar("text_deadline", default=None)
+_ATTEMPT_TIMEOUT_ENV = "LIVECUT_TEXT_ATTEMPT_TIMEOUT_SECONDS"
+_TOTAL_TIMEOUT_ENV = "LIVECUT_TEXT_TOTAL_TIMEOUT_SECONDS"
 _TRANSIENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout,
               httpx.WriteTimeout, httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError)
 _SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
@@ -221,11 +223,11 @@ class TextRetryPolicy:
             raise TextRecoveryError("INVALID_TEXT_RETRY_CONFIGURATION")
 
     @classmethod
-    def from_env(cls):
+    def from_env(cls, *, local_defaults: bool = False):
         try:
             return cls(int(os.environ.get("LIVECUT_TEXT_MAX_ATTEMPTS", "3")),
-                float(os.environ.get("LIVECUT_TEXT_ATTEMPT_TIMEOUT_SECONDS", "90")),
-                float(os.environ.get("LIVECUT_TEXT_TOTAL_TIMEOUT_SECONDS", "240")),
+                float(os.environ.get(_ATTEMPT_TIMEOUT_ENV, "300" if local_defaults else "90")),
+                float(os.environ.get(_TOTAL_TIMEOUT_ENV, "600" if local_defaults else "240")),
                 float(os.environ.get("LIVECUT_TEXT_RETRY_BACKOFF_SECONDS", "1")))
         except ValueError:
             raise TextRecoveryError("INVALID_TEXT_RETRY_CONFIGURATION") from None
@@ -308,7 +310,7 @@ class ResilientTextTransport(httpx.BaseTransport):
     def __init__(self, inner, context, *, policy=None, progress=None, sleep=time.sleep,
                  monotonic=time.monotonic, circuit_policy=None):
         self.inner, self.context = inner, context
-        self.policy = policy or TextRetryPolicy.from_env()
+        self.policy = policy
         self.progress, self.sleep, self.monotonic = progress, sleep, monotonic
         visual_agent = getattr(context.lease, "stage_type", None) in {"AGENT_VISUAL", "AGENT_VISUAL_FOCUS", "AGENT_EVIDENCE"}
         local_text = os.environ.get("LIVECUT_TEXT_API_STYLE") == LOCAL_TEXT_STYLE
@@ -319,7 +321,6 @@ class ResilientTextTransport(httpx.BaseTransport):
         self.trace = {"schema_version": 1, "job_id": context.lease.job_id,
                       "stage_id": context.lease.stage_id, "calls": []}
         self._logical_hash = None
-        self._current_timeout = self.policy.attempt_timeout_seconds
 
     def close(self):
         self.inner.close()
@@ -400,7 +401,7 @@ class ResilientTextTransport(httpx.BaseTransport):
                 response.close()
         return probe.extensions.get(LOOKUP_FOUND) is True
 
-    def _freeze(self, logical_hash, base, keys, request):
+    def _freeze(self, logical_hash, base, keys, request, *, accept_old_local_defaults=False):
         self.context.guard.check()
         try:
             directory = stage_state_directory(self.context, "text-retry-policies")
@@ -432,7 +433,9 @@ class ResilientTextTransport(httpx.BaseTransport):
                 expected.update(version=2, circuit=self.circuit.policy.public())
             actual = {k: v for k, v in value.items()
                       if k not in {"route_profile_indices", "probe_profile_indices"}}
-            if actual != expected:
+            # Reuse the original time and paid retry identities after a local default upgrade.
+            old_defaults = {**expected, "attempt_timeout_seconds": 90.0, "total_timeout_seconds": 240.0}
+            if actual != expected and not (accept_old_local_defaults and actual == old_defaults):
                 raise TextRecoveryError("TEXT_RETRY_POLICY_CONFLICT")
             started_at = frozen["started_at_ms"]
         except (OSError, ValueError, TypeError, UnicodeError):
@@ -444,7 +447,7 @@ class ResilientTextTransport(httpx.BaseTransport):
 
     def _emit(self, state, number, profile, started, *, code=None, delay=0):
         from .worker import _write
-        value = {"state": state, "attempt_number": number, "max_attempts": self.policy.max_attempts,
+        value = {"state": state, "attempt_number": number, "max_attempts": self._max_attempts,
                  "provider": profile.name, "model_id": profile.model,
                  "timeout_seconds": max(1, math.ceil(self._current_timeout)),
                  "elapsed_seconds": min(1800, max(0, int(self.monotonic() - started))),
@@ -514,15 +517,23 @@ class ResilientTextTransport(httpx.BaseTransport):
         health_keys = [profile_key(p, credential) for p, credential in zip(profiles, credentials)]
         logical_hash = _digest({"endpoint": str(request.url), "body": primary_body})
         self._logical_hash = logical_hash
-        policy = {"version": 1, "max_attempts": self.policy.max_attempts,
-                  "attempt_timeout_seconds": float(self.policy.attempt_timeout_seconds),
-                  "total_timeout_seconds": float(self.policy.total_timeout_seconds),
-                  "backoff_seconds": float(self.policy.backoff_seconds),
+        # An explicit timeout keeps the prior defaults for any omitted companion value.
+        local_defaults = (local and self.policy is None
+                          and _ATTEMPT_TIMEOUT_ENV not in os.environ and _TOTAL_TIMEOUT_ENV not in os.environ)
+        configured = self.policy or TextRetryPolicy.from_env(local_defaults=local_defaults)
+        policy = {"version": 1, "max_attempts": configured.max_attempts,
+                  "attempt_timeout_seconds": float(configured.attempt_timeout_seconds),
+                  "total_timeout_seconds": float(configured.total_timeout_seconds),
+                  "backoff_seconds": float(configured.backoff_seconds),
                   "profiles": [p.public() for p in profiles]}
-        policy, prior_elapsed = self._freeze(logical_hash, policy, health_keys, request)
+        policy, prior_elapsed = self._freeze(logical_hash, policy, health_keys, request,
+                                             accept_old_local_defaults=local_defaults)
         policy_hash = _digest(policy)
+        self._max_attempts = policy["max_attempts"]
+        attempt_timeout = policy["attempt_timeout_seconds"]
+        self._current_timeout = attempt_timeout
         started = self.monotonic() - prior_elapsed
-        total_deadline = min(started + self.policy.total_timeout_seconds,
+        total_deadline = min(started + policy["total_timeout_seconds"],
                              self.monotonic() + self.context.guard.remaining_seconds())
         route = policy.get("route_profile_indices", list(range(len(profiles))))
         probes = policy.get("probe_profile_indices", [])
@@ -534,11 +545,11 @@ class ResilientTextTransport(httpx.BaseTransport):
         restricted_code = None
         if profile_index:
             self._emit("SWITCHING_PROVIDER", 1, profile, started, code="PROVIDER_CIRCUIT_OPEN")
-        for slot in range(self.policy.max_attempts):
+        for slot in range(self._max_attempts):
             self.context.guard.check()
             remaining = total_deadline - self.monotonic()
             expired = remaining <= 0
-            timeout = min(self.policy.attempt_timeout_seconds, self.context.guard.remaining_seconds())
+            timeout = min(attempt_timeout, self.context.guard.remaining_seconds())
             if not expired:
                 timeout = min(timeout, remaining)
             self._current_timeout = timeout
@@ -609,7 +620,7 @@ class ResilientTextTransport(httpx.BaseTransport):
             finally:
                 if response is not None:
                     response.close()
-            if slot + 1 >= self.policy.max_attempts:
+            if slot + 1 >= self._max_attempts:
                 break
             # With one backup, give the primary one transient retry. Auth failures
             # skip directly to the next provider. Two backups receive one slot each.
@@ -620,7 +631,7 @@ class ResilientTextTransport(httpx.BaseTransport):
                 profile_index = route[route_position]
                 profile = profiles[profile_index]
                 self._emit("SWITCHING_PROVIDER", slot + 2, profile, started, code=last_code)
-            delay = min(30, max(retry_after, self.policy.backoff_seconds * (2 ** slot)))
+            delay = min(30, max(retry_after, policy["backoff_seconds"] * (2 ** slot)))
             if expired or restricted_code is not None:
                 continue
             if self.monotonic() + delay >= total_deadline:
@@ -629,5 +640,5 @@ class ResilientTextTransport(httpx.BaseTransport):
             self._emit("RETRY_WAIT", slot + 1, profile, started, code=last_code, delay=delay)
             self._wait(delay)
         terminal = restricted_code or ("TEXT_RETRY_DEADLINE_EXCEEDED" if expired else "TEXT_RETRIES_EXHAUSTED")
-        self._emit("EXHAUSTED", self.policy.max_attempts, profile, started, code=terminal)
+        self._emit("EXHAUSTED", self._max_attempts, profile, started, code=terminal)
         raise TextRecoveryError(terminal)
