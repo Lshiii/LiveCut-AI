@@ -8,6 +8,7 @@ from livecut.rough_cut_duration_repair import (
     MAX_DURATION_REPAIR_CHARS,
     build_duration_repair_request,
     deduplicate_shared_repair_citations,
+    source_trim_combinations,
 )
 from livecut.segmentation import SegmentationError, _json
 
@@ -149,6 +150,39 @@ def review_row(goal, start, end, evidence):
     return {"goal_id": goal, "title": "Select evidence", "status": "FOUND", "reason": "Provides the requested fact.",
             "parts": [{"start_utterance_id": start, "end_utterance_id": end}],
             "excluded": [], "evidence_utterance_ids": evidence}
+
+
+def test_trim_options_keep_goal_owned_subranges_and_count_shared_cues_once(case):
+    goals = case["goals"]
+    rows = [review_row("a", "u0", "u2", ["u0"]), review_row("b", "u1", "u3", ["u1"])]
+    original = deepcopy(rows)
+    options = source_trim_combinations(goals, rows, case["items"], case["order"], 1800, [900, 900])
+
+    assert rows == original
+    assert options[0] == option(("a", "u0", "u1"), ("b", "u1", "u1"), duration=1800)
+    assert len(options) == 3
+    for candidate in options:
+        assert candidate["duration_ms"] <= 1800
+        first, second = candidate["ranges"]
+        assert first["start_utterance_id"] in {"u0", "u1", "u2"}
+        assert first["end_utterance_id"] in {"u0", "u1", "u2"}
+        assert second["start_utterance_id"] in {"u1", "u2", "u3"}
+        assert second["end_utterance_id"] in {"u1", "u2", "u3"}
+    rows[1]["status"] = "NEEDS_REVIEW"
+    assert source_trim_combinations(goals, rows, case["items"], case["order"], 1800, [900, 900]) == []
+
+
+def test_trim_candidates_cannot_remove_a_repeated_search_term_spoken_in_the_initial_range(case):
+    items, order = case["items"], case["order"]
+    items[0]["text"] = "In Sass, define the variable with a dollar sign."
+    items[1]["text"] = "Assign a color value."
+    items[2]["text"] = "Use the variable in a list style."
+    items[3]["text"] = "Repeat the same use for another list."
+    goals = [{"goal_id": "a", "queries": ["Sass variable", "Sass declaration"]}]
+    rows = [review_row("a", "u0", "u3", ["u0", "u1", "u2", "u3"])]
+
+    options = source_trim_combinations(goals, rows, items, order, 2800, [2100])
+    assert options == [option(("a", "u0", "u2"), duration=2800), option(("a", "u0", "u1"), duration=1800)]
 
 
 @pytest.fixture

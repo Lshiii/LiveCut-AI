@@ -28,6 +28,7 @@ from .clip_rough_cut_protocol import (
     ROUGH_CUT_PROTOCOL,
     ROUGH_CUT_REPAIR_PROTOCOL,
     ROUGH_CUT_SHARED_PROTOCOL,
+    ROUGH_CUT_SOURCE_TRIM_PROTOCOL,
 )
 from .clip_vision_provider import (
     VISUAL_ROUGH_CUT_COMPARISON_PROTOCOL,
@@ -266,6 +267,10 @@ class WorkerClient:
                 "/api/clip-capabilities/whole-video-rough-cut-contiguous",
                 "whole_video_rough_cut_contiguous_supported", ROUGH_CUT_CONTIGUOUS_PROTOCOL):
             versions = (*versions, ROUGH_CUT_CONTIGUOUS_PROTOCOL)
+        if ROUGH_CUT_CONTIGUOUS_PROTOCOL in versions and self._context_capability(
+                "/api/clip-capabilities/whole-video-rough-cut-source-trim",
+                "whole_video_rough_cut_source_trim_supported", ROUGH_CUT_SOURCE_TRIM_PROTOCOL):
+            versions = (*versions, ROUGH_CUT_SOURCE_TRIM_PROTOCOL)
         return versions
 
     def visual_rough_cut_supported(self) -> bool:

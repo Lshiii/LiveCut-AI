@@ -42,9 +42,11 @@ from .montage_candidates import component_candidates
 from .rough_cut_duration_limit import rough_cut_max_duration_v2
 from .rough_cut_duration_repair import (
     DURATION_REPAIR_SYSTEM,
+    SOURCE_TRIM_SYSTEM,
     build_duration_repair_request,
     deduplicate_shared_repair_citations,
     retain_duration_exclusions,
+    source_trim_combinations,
 )
 from .rough_cut_openings import ROUGH_SENTENCE_END, opening_context_combination
 from .rough_cut_options import expand_rough_cut_option
@@ -73,6 +75,7 @@ MONTAGE_VERSION = "montage-clips-v1"
 ROUGH_CUT_VERSION = "rough-cut-clips-v1"
 ROUGH_CUT_DURATION_VERSION = "rough-cut-clips-v2"
 ROUGH_CUT_CONTIGUOUS_VERSION = "rough-cut-clips-v3"
+ROUGH_CUT_SOURCE_TRIM_VERSION = "rough-cut-clips-v4"
 ROUGH_CUT_POLICY = "whole_video_rough_cut_v1"
 VISUAL_ROUGH_CUT_VERSION = "rough-cut-visual-v1"
 VISUAL_ROUGH_CUT_POLICY = "whole_video_visual_rough_cut_v1"
@@ -254,10 +257,12 @@ _VISUAL_SPEECH_CUES = re.compile(
 
 class _InvalidOutput(SegmentationError):
     def __init__(self, rule: str, *, duration_check: dict | None = None,
-                 duration_fallback: tuple[dict, tuple[int, ...]] | None = None) -> None:
+                 duration_fallback: tuple[dict, tuple[int, ...]] | None = None,
+                 duration_rows: list[dict] | None = None) -> None:
         self.rule = rule
         self.duration_check = duration_check
         self.duration_fallback = duration_fallback
+        self.duration_rows = duration_rows
         super().__init__("INVALID_MODEL_OUTPUT", "Clip output failed fixed validation: " + rule)
 
 
@@ -571,7 +576,8 @@ def _check_rough_cut_duration(output: dict, maximum: int | None, *, rows: list[d
                       "goals": [{"goal_number": number, "selected_duration_ms": _duration_ms(row), "soft_share_ms": share,
                                  "selected_intervals_ms": [[part["start_ms"], part["end_ms"]] for part in row["parts"]]}
                                 for number, (row, share) in enumerate(zip(rows, soft_shares, strict=True), 1)]}
-        raise _InvalidOutput("ROUGH_CUT_DURATION_LIMIT", duration_check=detail, duration_fallback=duration_fallback)
+        raise _InvalidOutput("ROUGH_CUT_DURATION_LIMIT", duration_check=detail, duration_fallback=duration_fallback,
+                             duration_rows=rows)
 
 
 def _shorter_rough_rows(value, goals, rows, items, visible, *, compare_union=False):
@@ -1212,13 +1218,13 @@ def validate_clip_plan(plan: dict, utterances: list[dict], *, expected: dict | N
                 or not isinstance(provenance["text_model_id"], str) or not _ID.fullmatch(provenance["text_model_id"])
                 or provenance["prompt_version"] not in {PROMPT_VERSION, MONTAGE_VERSION, ROUGH_CUT_VERSION,
                                                        ROUGH_CUT_DURATION_VERSION, ROUGH_CUT_CONTIGUOUS_VERSION,
-                                                       VISUAL_ROUGH_CUT_VERSION,
+                                                       ROUGH_CUT_SOURCE_TRIM_VERSION, VISUAL_ROUGH_CUT_VERSION,
                                                        "anchor-clips-v1", "anchor-clips-v2"}
                 or provenance["retrieval_mode"] not in ({"anchor_context"} if provenance["prompt_version"] in {"anchor-clips-v1", "anchor-clips-v2"} else {"bm25", "bm25_dense_rrf"})
                 or not isinstance(provenance["index_hash"], str) or not _HASH.fullmatch(provenance["index_hash"])):
             raise _InvalidOutput("PROVENANCE")
         visual = provenance["prompt_version"] == VISUAL_ROUGH_CUT_VERSION
-        join_touching_parts = provenance["prompt_version"] == ROUGH_CUT_CONTIGUOUS_VERSION
+        join_touching_parts = provenance["prompt_version"] in {ROUGH_CUT_CONTIGUOUS_VERSION, ROUGH_CUT_SOURCE_TRIM_VERSION}
         compound_duration = join_touching_parts or provenance["prompt_version"] == ROUGH_CUT_DURATION_VERSION
         rough = visual or compound_duration or provenance["prompt_version"] == ROUGH_CUT_VERSION
         if visual != ("visual_review" in provenance):
@@ -1334,7 +1340,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                     plan_duration_together: bool = False, offer_shared_duration_ranges: bool = False,
                     select_duration_option: bool = False, focus_duration_repair: bool = False,
                     offer_opening_context: bool = False, preserve_duration_exclusions: bool = False,
-                    parse_compound_duration: bool = False, join_touching_parts: bool = False) -> dict:
+                    parse_compound_duration: bool = False, join_touching_parts: bool = False,
+                    trim_duration_source: bool = False) -> dict:
     items = _inputs(utterances, duration_ms)
     if (not isinstance(instruction, str) or not 1 <= len(instruction.strip()) <= 2000
             or any(not isinstance(v, str) or not _ID.fullmatch(v) for v in (request_id, job_id, video_id, model))
@@ -1368,6 +1375,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
             or type(preserve_duration_exclusions) is not bool or preserve_duration_exclusions and not offer_opening_context
             or type(parse_compound_duration) is not bool or parse_compound_duration and not preserve_duration_exclusions
             or type(join_touching_parts) is not bool or join_touching_parts and not parse_compound_duration
+            or type(trim_duration_source) is not bool or trim_duration_source and not join_touching_parts
             or visual_tool is not None and (not visual or not callable(visual_tool)) or visual and max_calls < 3
             or type(visual_guidance_version) is not int or visual_guidance_version not in (2, 3, 4, 5, 6, 7, 8)
             or guided and not visual
@@ -1398,7 +1406,9 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
             raise SegmentationError("INVALID_CLIP_REVIEW_CONFIGURATION", "Invalid review endpoint")
         component_candidates_enabled = False
     version = VISUAL_ROUGH_CUT_VERSION if visual else ROUGH_CUT_VERSION if rough else MONTAGE_VERSION if montage else PROMPT_VERSION
-    if join_touching_parts:
+    if trim_duration_source:
+        version = ROUGH_CUT_SOURCE_TRIM_VERSION
+    elif join_touching_parts:
         version = ROUGH_CUT_CONTIGUOUS_VERSION
     elif parse_compound_duration:
         version = ROUGH_CUT_DURATION_VERSION
@@ -1553,14 +1563,14 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                                 return recover(fallback[1], fallback[2])
                             raise
                         if duration_repair is not None and exc.duration_check is not None:
-                            focused = duration_repair(exc.duration_check)
+                            focused = duration_repair(exc)
                             if focused is not None:
-                                repair_payload, parse_attempt = focused
-                                messages = [{"role": "system", "content": DURATION_REPAIR_SYSTEM},
+                                repair_system, repair_payload, parse_attempt = focused
+                                messages = [{"role": "system", "content": repair_system},
                                             {"role": "user", "content": _json(repair_payload)}]
                                 local_response_schema = None
                                 _save(directory / "phase-1-repair-input.json",
-                                      {"system": DURATION_REPAIR_SYSTEM, "payload": repair_payload})
+                                      {"system": repair_system, "payload": repair_payload})
                                 continue
                         # Reflect only a fixed rule and verified numeric durations, never model-generated text or IDs.
                         repair = {"repair": "仅一次结构修复，重新输出完整JSON", "validation_rule": exc.rule}
@@ -1863,11 +1873,23 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                 if opening_context is not None:
                     plan_system += _OPENING_CONTEXT_SELECTION
 
-                def prepare_duration_repair(duration_check):
+                def prepare_duration_repair(error):
+                    blocked = frozenset(entry["utterance_id"] for entry in frozen_excluded or [])
+                    system = DURATION_REPAIR_SYSTEM
                     eligible, repair_payload = build_duration_repair_request(
                         instruction, demand["goals"], demand["constraints"], timing_options, option_visible,
-                        items, order, explicit_cap, duration_check=duration_check,
-                        blocked_utterance_ids=frozenset(entry["utterance_id"] for entry in frozen_excluded or []))
+                        items, order, explicit_cap, duration_check=error.duration_check, blocked_utterance_ids=blocked)
+                    if not eligible and trim_duration_source and error.duration_rows is not None:
+                        system = SOURCE_TRIM_SYSTEM
+                        trims = source_trim_combinations(demand["goals"], error.duration_rows, items, order,
+                                                         explicit_cap, soft_shares)
+                        trim_options = {}
+                        for candidate in trims:
+                            digest = hashlib.sha256(_json([fingerprint, "source_trim", candidate]).encode()).hexdigest()
+                            trim_options[f"trim-{digest[:12]}"] = candidate
+                        eligible, repair_payload = build_duration_repair_request(
+                            instruction, demand["goals"], demand["constraints"], trim_options, option_visible,
+                            items, order, explicit_cap, duration_check=error.duration_check, blocked_utterance_ids=blocked)
                     if not eligible:
                         return None
                     sent = {row["utterance_id"] for row in repair_payload["utterances"]}
@@ -1876,13 +1898,14 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                     def parse_repair(raw):
                         return parse_plan(raw, offered_options=eligible, source_visible=repair_visible)
 
-                    return repair_payload, parse_repair
+                    return system, repair_payload, parse_repair
 
                 plan_schema = (_local_rough_response_schema(demand["goals"], capped=explicit_cap is not None,
                                                            option_ids=tuple(timing_options))
                                if profile == "focused-v3" and not demand["constraints"]["exclude"] else None)
                 outputs = phase(1, plan_system, payload, parse_plan, local_response_schema=plan_schema,
-                                duration_repair=prepare_duration_repair if focused_duration_repair and timing_options else None)
+                                duration_repair=prepare_duration_repair
+                                if focused_duration_repair and (timing_options or trim_duration_source) else None)
                 if requested_check is not None and visual_rows is not None:
                     candidate = requested_check[0]
                     fitted = next(row for row in visual_rows if row["goal_id"] == candidate["goal_id"])

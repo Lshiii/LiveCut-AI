@@ -1,7 +1,10 @@
 """Build a bounded, source-exact option review for an over-duration plan."""
 
-from itertools import islice
+from collections import Counter
+from itertools import islice, product
 
+from .intent_retrieval import terms
+from .rough_cut_openings import ROUGH_SENTENCE_END
 from .segmentation import _json
 
 MAX_DURATION_REPAIR_CHARS = 12_000
@@ -14,6 +17,17 @@ DURATION_REPAIR_SYSTEM = """初案超过用户的时长上限。现在只核对 
 只输出一个 JSON 对象。选中时照抄该组 combination_id。outputs 为每个目标写一项 goal_id、title、status、reason、excluded、evidence_utterance_ids。status 写 FOUND，逐个目标至少引用本组给该目标的一条直接证据。excluded 只可列出实际收到且未被该组保留的原句，键为 utterance_id 和 reason。
 例如 {"combination_id":"复制实际编号","outputs":[{"goal_id":"已给目标","title":"片段名称","status":"FOUND","reason":"解释如何覆盖要求","excluded":[],"evidence_utterance_ids":["范围内实际原句ID"]}]}。
 所有候选都不足时输出 {"combination_id":null}，也可以加简短的 reason。不要生成 parts、shorter_outputs 或新的候选区间。"""
+
+SOURCE_TRIM_SYSTEM = DURATION_REPAIR_SYSTEM + """
+这些组合来自每个目标原先选中的区间，首尾和成片时长已由程序核算。分别独立核对每个组合，不能用其他组合的原句、常识或暗示补足本组合缺失的定义、条件、操作与结果。逐项引用对应原句。若多组都讲全，优先选各段可独立理解、收在完整句末、只保留一次完整示例的组合。"""
+
+
+def _union_duration(intervals):
+    covered_until = duration = 0
+    for start, end in sorted(intervals):
+        duration += max(0, end - max(covered_until, start))
+        covered_until = max(covered_until, end)
+    return duration
 
 
 def _timed_option(option_id, option, goals, visible, items, order, maximum):
@@ -45,11 +59,7 @@ def _timed_option(option_id, option, goals, visible, items, order, maximum):
         original_rows.update(zip(ids, rows, strict=True))
         intervals.append((rows[0]["start_ms"], rows[-1]["end_ms"]))
 
-    covered_until = actual_duration = 0
-    for start, end in sorted(intervals):
-        actual_duration += max(0, end - max(covered_until, start))
-        covered_until = max(covered_until, end)
-    if duration != actual_duration:
+    if duration != _union_duration(intervals):
         return None
     return {"combination_id": option_id, "duration_ms": duration,
             "ranges": [by_goal[gid] for gid in goals]}, original_rows
@@ -93,6 +103,77 @@ def build_duration_repair_request(
             option_rows = combined_rows
             payload = candidate
     return (eligible, payload) if eligible else ({}, {})
+
+
+def _trim_pool(bounds, items, share_ms):
+    """Offer a small pool of head or tail trims near the initial per-goal share."""
+    examples = {}
+    for first, last in bounds:
+        whole = items[last]["end_ms"] - items[first]["start_ms"]
+        target = min(share_ms, whole * 3 // 4)
+        if target <= 0:
+            continue
+        prefixes = []
+        suffixes = []
+        complete_end = bool(ROUGH_SENTENCE_END.search(items[last]["text"]))
+        for index in range(first, last):
+            if ROUGH_SENTENCE_END.search(items[index]["text"]):
+                prefixes.append((first, index, items[index]["end_ms"] - items[first]["start_ms"]))
+                if complete_end:
+                    suffixes.append((index + 1, last, items[last]["end_ms"] - items[index + 1]["start_ms"]))
+        for choices in (prefixes, suffixes):
+            before = max((span for span in choices if span[2] <= target), key=lambda span: span[2], default=None)
+            after = min((span for span in choices if span[2] > target), key=lambda span: span[2], default=None)
+            for span in (before, after):
+                if span is not None:
+                    examples[span] = None
+    if examples:
+        return tuple(islice(examples, 4))
+    return tuple((first, last, items[last]["end_ms"] - items[first]["start_ms"])
+                 for first, last in islice(bounds, 4))
+
+
+def _grounded_trim_pool(goal, bounds, items, share):
+    pool = _trim_pool(bounds, items, share)
+    counts = Counter(token for query in goal["queries"] for token in set(terms(query))
+                     if len(token) >= 3 or len(token) == 2 and not token.isascii())
+    repeated = {token for token, count in counts.items() if count >= 2}
+    if not repeated:
+        return pool
+
+    # Keep recurring search terms that are actually spoken in the verified overflow.
+    # This prevents shortening past a named subject even if later cues refer to it.
+    def cue_terms(first, last):
+        return repeated.intersection(token for i in range(first, last + 1) for token in terms(items[i]["text"]))
+
+    landmarks = set().union(*(cue_terms(first, last) for first, last in bounds))
+    return tuple(span for span in pool if landmarks <= cue_terms(span[0], span[1]))
+
+
+def source_trim_combinations(goals, rows, items, order, maximum, soft_shares):
+    """Enumerate source-subset options with exact union durations before contacting the model."""
+    pools = []
+    for goal, row, share in zip(goals, rows, soft_shares, strict=True):
+        if row["status"] != "FOUND" or not row["parts"]:
+            return []
+        bounds = [(order[part["start_utterance_id"]], order[part["end_utterance_id"]]) for part in row["parts"]]
+        pools.append(_grounded_trim_pool(goal, bounds, items, share))
+    if not pools:
+        return []
+
+    # A larger share of the verified overflow keeps more original context.
+    # The model still checks the meaning and can reject all three options.
+    candidates = []
+    for spans in product(*pools):
+        duration = _union_duration((items[first]["start_ms"], items[last]["end_ms"]) for first, last, _ in spans)
+        if duration <= maximum:
+            candidates.append((duration, spans))
+    candidates.sort(key=lambda candidate: -candidate[0])
+    return [{"duration_ms": duration, "ranges": [
+        {"goal_id": row["goal_id"], "start_utterance_id": items[first]["utterance_id"],
+         "end_utterance_id": items[last]["utterance_id"]}
+        for row, (first, last, _) in zip(rows, spans, strict=True)
+    ]} for duration, spans in candidates[:_MAX_OPTIONS]]
 
 
 def retain_duration_exclusions(rows: list[dict], excluded: list[dict], order: dict[str, int]) -> list[dict]:

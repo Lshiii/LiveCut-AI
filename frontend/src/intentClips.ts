@@ -223,7 +223,7 @@ export function parseIntentSnapshot(raw: unknown, jobId: string, requestId?: str
       || (plan.constraints.max_duration_ms !== undefined && (!wholeVideo || !integer(plan.constraints.max_duration_ms, 1) || plan.constraints.max_duration_ms > 1800000))
       || !row(plan.provenance) || !text(plan.provenance.text_model_id, 200) || !text(plan.provenance.prompt_version, 200)
       || (sourceAnswer ? plan.provenance.prompt_version !== (sourceAnswer.schema_version === '1.1' ? 'anchor-clips-v2' : 'anchor-clips-v1') || plan.provenance.retrieval_mode !== 'anchor_context'
-        : !(visualRoughCut ? ['rough-cut-visual-v1'] : wholeVideo ? ['rough-cut-clips-v1', 'rough-cut-clips-v2', 'rough-cut-clips-v3'] : ['intent-clips-v1', 'montage-clips-v1']).includes(plan.provenance.prompt_version)
+        : !(visualRoughCut ? ['rough-cut-visual-v1'] : wholeVideo ? ['rough-cut-clips-v1', 'rough-cut-clips-v2', 'rough-cut-clips-v3', 'rough-cut-clips-v4'] : ['intent-clips-v1', 'montage-clips-v1']).includes(plan.provenance.prompt_version)
           || !['bm25', 'bm25_dense_rrf'].includes(plan.provenance.retrieval_mode as string))
       || ((wholeVideo || plan.provenance.prompt_version === 'montage-clips-v1') && plan.goals.length !== 1)
       || !digest(plan.provenance.index_hash) || !Array.isArray(plan.outputs)) invalid()

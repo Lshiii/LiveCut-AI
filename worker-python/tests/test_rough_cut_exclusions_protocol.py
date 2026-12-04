@@ -8,7 +8,7 @@ from livecut.worker import AnalysisStageExecutor, Lease, LeaseGuard, StageContex
 from test_worker import claim
 
 
-@pytest.mark.parametrize("protocol", [10, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29])
+@pytest.mark.parametrize("protocol", [10, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30])
 def test_executor_enables_exclusion_preservation_only_for_its_frozen_protocol(tmp_path, monkeypatch, protocol):
     source = tmp_path / "videos/video.mp4"
     source.parent.mkdir()
@@ -35,7 +35,7 @@ def test_executor_enables_exclusion_preservation_only_for_its_frozen_protocol(tm
     flags = {"stitch_chapter_context": 20, "extend_chapter_context": 21, "plan_duration_together": 22,
              "offer_shared_duration_ranges": 23, "select_duration_option": 24,
              "focus_duration_repair": 25, "offer_opening_context": 26, "preserve_duration_exclusions": 27,
-             "parse_compound_duration": 28, "join_touching_parts": 29}
+             "parse_compound_duration": 28, "join_touching_parts": 29, "trim_duration_source": 30}
 
     def plan(_transcript, _duration, _brief, output_dir, **options):
         assert _transcript == [] and _duration == 20000

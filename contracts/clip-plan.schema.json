@@ -35,7 +35,7 @@
       "type": "object", "additionalProperties": false, "required": ["text_model_id", "prompt_version", "retrieval_mode", "index_hash"],
       "properties": {
         "text_model_id": {"type": "string", "minLength": 1, "maxLength": 128},
-        "prompt_version": {"enum": ["intent-clips-v1", "montage-clips-v1", "rough-cut-clips-v1", "rough-cut-clips-v2", "rough-cut-clips-v3", "rough-cut-visual-v1", "anchor-clips-v1", "anchor-clips-v2"]},
+        "prompt_version": {"enum": ["intent-clips-v1", "montage-clips-v1", "rough-cut-clips-v1", "rough-cut-clips-v2", "rough-cut-clips-v3", "rough-cut-clips-v4", "rough-cut-visual-v1", "anchor-clips-v1", "anchor-clips-v2"]},
         "retrieval_mode": {"enum": ["bm25", "bm25_dense_rrf", "anchor_context"]},
         "index_hash": {"$ref": "#/$defs/hash"},
         "independent_review": {"$ref": "#/$defs/independentReview"},
@@ -44,7 +44,7 @@
       },
       "allOf": [
         {"if": {"properties": {"prompt_version": {"enum": ["anchor-clips-v1", "anchor-clips-v2"]}}}, "then": {"properties": {"retrieval_mode": {"const": "anchor_context"}}}},
-        {"if": {"properties": {"prompt_version": {"enum": ["intent-clips-v1", "montage-clips-v1", "rough-cut-clips-v1", "rough-cut-clips-v2", "rough-cut-clips-v3", "rough-cut-visual-v1"]}}}, "then": {"properties": {"retrieval_mode": {"enum": ["bm25", "bm25_dense_rrf"]}}}}
+        {"if": {"properties": {"prompt_version": {"enum": ["intent-clips-v1", "montage-clips-v1", "rough-cut-clips-v1", "rough-cut-clips-v2", "rough-cut-clips-v3", "rough-cut-clips-v4", "rough-cut-visual-v1"]}}}, "then": {"properties": {"retrieval_mode": {"enum": ["bm25", "bm25_dense_rrf"]}}}}
       ]
     }
   },
@@ -73,7 +73,7 @@
       "then": {"properties": {"goals": {"maxItems": 1}, "outputs": {"maxItems": 1}}}
     },
     {
-      "if": {"properties": {"provenance": {"properties": {"prompt_version": {"enum": ["rough-cut-clips-v1", "rough-cut-clips-v2", "rough-cut-clips-v3", "rough-cut-visual-v1"]}}}}},
+      "if": {"properties": {"provenance": {"properties": {"prompt_version": {"enum": ["rough-cut-clips-v1", "rough-cut-clips-v2", "rough-cut-clips-v3", "rough-cut-clips-v4", "rough-cut-visual-v1"]}}}}},
       "then": {"properties": {
         "goals": {"maxItems": 1, "items": {"properties": {"goal_id": {"const": "montage"}}}},
         "outputs": {"maxItems": 1, "items": {"properties": {"goal_id": {"const": "montage"}}}},

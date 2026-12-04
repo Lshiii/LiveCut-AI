@@ -5,8 +5,9 @@ import json
 
 import httpx
 import pytest
-from livecut.intent import build_clip_plan, validate_clip_plan
-from livecut.segmentation import SegmentationError
+from livecut.intent import ROUGH_CUT_SOURCE_TRIM_VERSION, build_clip_plan, validate_clip_plan
+from livecut.rough_cut_duration_repair import MAX_DURATION_REPAIR_CHARS, SOURCE_TRIM_SYSTEM
+from livecut.segmentation import SegmentationError, _json
 from test_intent import arguments, raw, run
 from test_rough_cut import demand, params, phase_payload, proposal, transcript
 
@@ -65,7 +66,8 @@ def test_same_response_shorter_choices_cannot_erase_valid_primary_exclusions(tmp
     validate_clip_plan(result, transcript())
 
 
-def test_focused_repair_filters_excluded_options_and_restores_absent_original_metadata(tmp_path, monkeypatch):
+@pytest.mark.parametrize("source_trim", [False, True])
+def test_focused_repair_filters_excluded_options_and_restores_absent_original_metadata(tmp_path, monkeypatch, source_trim):
     monkeypatch.setattr("livecut.intent._compact_rough_cut_combinations", lambda *a, **k: [hint("u362"), hint("u360")])
     monkeypatch.setattr("livecut.intent.shared_anchor_combinations", lambda *a, **k: [])
     monkeypatch.setattr("livecut.intent.opening_context_combination", lambda *a, **k: None)
@@ -87,7 +89,8 @@ def test_focused_repair_filters_excluded_options_and_restores_absent_original_me
         return httpx.Response(200, json=raw({"combination_id": option["combination_id"], "outputs": selected}))
 
     with httpx.Client(transport=httpx.MockTransport(provider)) as client:
-        args = arguments(tmp_path, client=client, **settings())
+        args = arguments(tmp_path, client=client, **settings(parse_compound_duration=source_trim,
+                                                            join_touching_parts=source_trim, trim_duration_source=source_trim))
         result = build_clip_plan(**args)
         assert build_clip_plan(**args) == result
     output, = result["outputs"]
@@ -109,6 +112,83 @@ def test_generic_repair_cannot_restore_an_excluded_id_and_returns_verified_parti
     assert state["calls"][-1]["validation_rule"] == "MONTAGE_EXCLUSION_CONFLICT"
     assert state["duration_recovery"]["attempt"] == 0
     assert not (tmp_path / "intent/phase-1-repair-input.json").exists()
+
+
+@pytest.mark.parametrize("scenario", [
+    "selected", "unknown_option", "hand_written_parts", "wrong_citation", "declined", "budget",
+])
+def test_source_trim_reuses_only_each_goals_accepted_overflow_ranges(tmp_path, monkeypatch, scenario):
+    monkeypatch.setattr("livecut.intent._compact_rough_cut_combinations", lambda *a, **k: [hint("u362")])
+    monkeypatch.setattr("livecut.intent.shared_anchor_combinations", lambda *a, **k: [])
+    monkeypatch.setattr("livecut.intent.opening_context_combination", lambda *a, **k: None)
+    first = initial()
+    # Even visible cues between two original parts are unavailable to the trimmer.
+    first["outputs"][1]["parts"] = [{"start_utterance_id": uid, "end_utterance_id": uid}
+                                    for uid in ("u360", "u363")]
+    calls, retained = [], set()
+
+    def provider(request):
+        body = json.loads(request.content)
+        calls.append(body)
+        if len(calls) < 3:
+            return httpx.Response(200, json=raw(demand() if len(calls) == 1 else first))
+        assert len(calls) == 3 and scenario != "budget"
+        messages = body["input"]["messages"]
+        assert len(messages) == 2 and messages[0]["content"] == SOURCE_TRIM_SYSTEM
+        payload = phase_payload(body)
+        assert len(_json(payload)) <= MAX_DURATION_REPAIR_CHARS
+        assert payload["maximum_ms"] == 45_000
+        assert payload["previous_duration_check"]["combined_duration_ms"] == 50_000
+        assert 1 <= len(payload["options"]) <= 3
+        for option in payload["options"]:
+            assert option["combination_id"].startswith("trim-") and option["duration_ms"] <= 45_000
+            price, shipping = option["ranges"]
+            assert price["goal_id"] == "price" and set(price["utterance_ids"]) <= {"u684", "u685", "u686"}
+            assert shipping["goal_id"] == "shipping" and shipping["utterance_ids"] in (["u360"], ["u363"])
+        assert {row["utterance_id"] for row in payload["utterances"]} == {
+            uid for option in payload["options"] for span in option["ranges"] for uid in span["utterance_ids"]
+        }
+        chosen = payload["options"][0]
+        selected = proposal()["outputs"]
+        for row, span in zip(selected, chosen["ranges"], strict=True):
+            del row["parts"]
+            row["evidence_utterance_ids"] = span["utterance_ids"]
+            retained.update(span["utterance_ids"])
+        reply = {"combination_id": chosen["combination_id"], "outputs": selected}
+        if scenario == "unknown_option":
+            reply["combination_id"] = "trim-foreign"
+        if scenario == "hand_written_parts":
+            selected[1]["parts"] = first["outputs"][1]["parts"]
+        if scenario == "wrong_citation":
+            selected[1]["evidence_utterance_ids"] = ["u362"]
+        if scenario == "declined":
+            reply = {"combination_id": None}
+        return httpx.Response(200, json=raw(reply))
+
+    with httpx.Client(transport=httpx.MockTransport(provider)) as client:
+        args = arguments(tmp_path, client=client, **settings(
+            parse_compound_duration=True, join_touching_parts=True, trim_duration_source=True,
+            max_calls=2 if scenario == "budget" else 3))
+        result = build_clip_plan(**args)
+        assert build_clip_plan(**args) == result
+    assert len(calls) == (2 if scenario == "budget" else 3)
+    output, = result["outputs"]
+    assert result["provenance"]["prompt_version"] == ROUGH_CUT_SOURCE_TRIM_VERSION
+    assert output["excluded"] == [EXCLUDED]
+    if scenario == "selected":
+        assert output["status"] == "FOUND"
+        assert covered(output) == retained
+    else:
+        assert output["status"] == "NEEDS_REVIEW"
+        state = json.loads((tmp_path / "intent/state.json").read_text())
+        assert state["duration_recovery"]["attempt"] == 0
+        expected = {
+            "unknown_option": "ROUGH_CUT_OPTION_REFERENCE", "hand_written_parts": "ROUGH_CUT_OPTION_STRUCTURE",
+            "wrong_citation": "EVIDENCE_REFERENCE", "declined": "ROUGH_CUT_REPAIR_DECLINED",
+            "budget": "ROUGH_CUT_DURATION_LIMIT",
+        }
+        assert state["calls"][-1]["validation_rule"] == expected[scenario]
+    validate_clip_plan(result, transcript())
 
 
 @pytest.mark.parametrize("tamper", [None, "reason", "missing", "uncertain"])

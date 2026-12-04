@@ -64,6 +64,10 @@ public class ClipRequestController {
     public java.util.Map<String,Object> wholeVideoRoughCutContiguousCapability(){
         return java.util.Map.of("whole_video_rough_cut_contiguous_supported",true,"worker_protocol",ClipOutputPolicy.ROUGH_CUT_CONTIGUOUS_PROTOCOL);
     }
+    @GetMapping("/api/clip-capabilities/whole-video-rough-cut-source-trim")
+    public java.util.Map<String,Object> wholeVideoRoughCutSourceTrimCapability(){
+        return java.util.Map.of("whole_video_rough_cut_source_trim_supported",true,"worker_protocol",ClipOutputPolicy.ROUGH_CUT_SOURCE_TRIM_PROTOCOL);
+    }
     @GetMapping("/api/clip-capabilities/independent-review")
     public java.util.Map<String,Object> independentReviewCapability(){
         return java.util.Map.of("independent_review_supported",requests.independentReviewConfigured(),"worker_protocol",ClipIndependentReview.PROTOCOL);

@@ -20,7 +20,8 @@ from test_worker_presence import PresenceClient, worker
                                            (10, 20, 21, 22, 23, 24, 25, 26),
                                            (10, 20, 21, 22, 23, 24, 25, 26, 27),
                                            (10, 20, 21, 22, 23, 24, 25, 26, 27, 28),
-                                           (10, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29)])
+                                           (10, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29),
+                                           (10, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30)])
 def test_context_bootstrap_advertises_only_exact_supported_versions(new_protocols):
     paths = []
     def receive(request):
@@ -40,7 +41,8 @@ def test_context_bootstrap_advertises_only_exact_supported_versions(new_protocol
                   "/api/clip-capabilities/whole-video-rough-cut-opening": ("whole_video_rough_cut_opening_supported", 26),
                   "/api/clip-capabilities/whole-video-rough-cut-exclusions": ("whole_video_rough_cut_exclusions_supported", 27),
                   "/api/clip-capabilities/whole-video-rough-cut-duration-phrases": ("whole_video_rough_cut_duration_phrases_supported", 28),
-                  "/api/clip-capabilities/whole-video-rough-cut-contiguous": ("whole_video_rough_cut_contiguous_supported", 29)}
+                  "/api/clip-capabilities/whole-video-rough-cut-contiguous": ("whole_video_rough_cut_contiguous_supported", 29),
+                  "/api/clip-capabilities/whole-video-rough-cut-source-trim": ("whole_video_rough_cut_source_trim_supported", 30)}
         entry = routes.get(request.url.path)
         if entry and entry[1] in (2, *new_protocols):
             return httpx.Response(200, json={entry[0]: True, "worker_protocol": entry[1]})
@@ -58,6 +60,7 @@ def test_context_bootstrap_advertises_only_exact_supported_versions(new_protocol
     assert ("/api/clip-capabilities/whole-video-rough-cut-exclusions" in paths) == (26 in new_protocols)
     assert ("/api/clip-capabilities/whole-video-rough-cut-duration-phrases" in paths) == (27 in new_protocols)
     assert ("/api/clip-capabilities/whole-video-rough-cut-contiguous" in paths) == (28 in new_protocols)
+    assert ("/api/clip-capabilities/whole-video-rough-cut-source-trim" in paths) == (29 in new_protocols)
 
 
 @pytest.mark.parametrize("status,body,accepted", [
@@ -69,7 +72,7 @@ def test_context_bootstrap_advertises_only_exact_supported_versions(new_protocol
     (200, {"whole_video_rough_cut_exclusions_supported": True, "worker_protocol": True}, False),
     (200, {"whole_video_rough_cut_exclusions_supported": True, "worker_protocol": 27, "extra": True}, False),
 ])
-@pytest.mark.parametrize("protocol", [27, 28, 29])
+@pytest.mark.parametrize("protocol", [27, 28, 29, 30])
 def test_rough_cut_capabilities_require_exact_negotiated_support(status, body, accepted, protocol):
     fields = {"speech-lookup": ("speech_lookup_supported", 2),
               "whole-video-rough-cut": ("whole_video_rough_cut_supported", 10),
@@ -85,7 +88,7 @@ def test_rough_cut_capabilities_require_exact_negotiated_support(status, body, a
     predecessor = "whole-video-rough-cut-opening"
     expected = (1, 2, 10, 20, 21, 22, 23, 24, 25, 26)
     suffix = "exclusions"
-    for version, next_suffix in ((27, "duration-phrases"), (28, "contiguous")):
+    for version, next_suffix in ((27, "duration-phrases"), (28, "contiguous"), (29, "source-trim")):
         if protocol > version:
             fields[capability] = (f"whole_video_rough_cut_{suffix.replace('-', '_')}_supported", version)
             predecessor = capability
@@ -116,7 +119,7 @@ def test_rough_cut_capabilities_require_exact_negotiated_support(status, body, a
     assert probes[-2:] == [predecessor, capability]
 
 
-@pytest.mark.parametrize("last,missing", [(27, 26), (28, 27), (29, 28)])
+@pytest.mark.parametrize("last,missing", [(27, 26), (28, 27), (29, 28), (30, 29)])
 def test_rough_cut_registration_cannot_omit_its_predecessor(tmp_path, last, missing):
     client = ProtocolClient()
     client.worker_protocol_versions = lambda: tuple(value for value in (1, 2, 10, *range(20, last + 1)) if value != missing)

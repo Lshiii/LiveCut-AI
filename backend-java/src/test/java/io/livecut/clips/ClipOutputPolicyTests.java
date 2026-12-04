@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ClipOutputPolicyTests {
     @Test void newTranscriptRoughCutsUseContiguousProtocolWithoutTreatingOtherProtocolsAsLegacy() {
-        assertEquals(29, ClipOutputPolicy.requiredProtocol(ClipOutputPolicy.WHOLE_VIDEO, null));
+        assertEquals(30, ClipOutputPolicy.requiredProtocol(ClipOutputPolicy.WHOLE_VIDEO, null));
         assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(10));
         assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(20));
         assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(21));
@@ -17,10 +17,11 @@ class ClipOutputPolicyTests {
         assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(27));
         assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(28));
         assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(29));
-        for (int protocol : new int[]{1,7,9,11,19,30})
+        assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(30));
+        for (int protocol : new int[]{1,7,9,11,19,31})
             assertFalse(ClipOutputPolicy.transcriptRoughCutProtocol(protocol));
         assertFalse(ClipOutputPolicy.transcriptContextProtocol(10));
-        for (int protocol : new int[]{20,21,22,23,24,25,26,27,28,29}) assertTrue(ClipOutputPolicy.transcriptContextProtocol(protocol));
+        for (int protocol : new int[]{20,21,22,23,24,25,26,27,28,29,30}) assertTrue(ClipOutputPolicy.transcriptContextProtocol(protocol));
         assertEquals(7, ClipOutputPolicy.requiredProtocol(ClipOutputPolicy.SINGLE_MONTAGE, null));
     }
 
@@ -30,6 +31,7 @@ class ClipOutputPolicyTests {
             assertEquals("rough-cut-clips-v1", ClipOutputPolicy.transcriptPrompt(protocol));
         assertEquals("rough-cut-clips-v2", ClipOutputPolicy.transcriptPrompt(28));
         assertEquals("rough-cut-clips-v3", ClipOutputPolicy.transcriptPrompt(29));
+        assertEquals("rough-cut-clips-v4", ClipOutputPolicy.transcriptPrompt(30));
     }
 
     @Test void onlyExplicitInstructionsToCombineUseOneOutput() {
