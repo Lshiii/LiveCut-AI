@@ -11,6 +11,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import io.livecut.jobs.InternalWorkerAuthFilter;
 import io.livecut.jobs.JobException;
+import io.livecut.storage.OssObjects;
 import io.livecut.video.*;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.*;
@@ -49,6 +50,7 @@ class SourceImportIntegrationTests {
         SourceImportSubtitleController.class})
     static class WebOnly {
         @Bean InternalWorkerAuthFilter auth(ObjectMapper json){return new InternalWorkerAuthFilter(KEY,json);}
+        @Bean OssObjects ossObjects(){return new OssObjects("local", "", "", "", "livecut", "", "", "");}
     }
     @BeforeAll void database(){
         String url=System.getenv("LIVECUT_DB_URL");
