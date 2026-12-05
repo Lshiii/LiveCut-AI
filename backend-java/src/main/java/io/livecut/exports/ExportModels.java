@@ -92,5 +92,9 @@ public final class ExportModels {
         public Manifest(String schemaVersion,String dataKind,String exportId,String jobId,String videoId,int generation,long approvedRevision,String sourceVideoSha256,String snapshotHash,String profile,String status,long stateVersion,Instant createdAt,Instant updatedAt,List<ManifestClip> clips){this(schemaVersion,dataKind,exportId,jobId,videoId,generation,approvedRevision,sourceVideoSha256,snapshotHash,profile,status,stateVersion,createdAt,updatedAt,clips,null,null);}
     }
     /** Internal streaming reference; never expose local paths as JSON. */
-    public record Content(Path path, long sizeBytes, String hash, String filename) {}
+    public record Content(Path path, long sizeBytes, String hash, String filename, String objectKey) {
+        public Content(Path path, long sizeBytes, String hash, String filename) {
+            this(path, sizeBytes, hash, filename, null);
+        }
+    }
 }

@@ -19,6 +19,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
+import io.livecut.storage.OssObjects;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -30,14 +31,20 @@ public class VideoStorage {
     private final Path root;
     private final Path videos;
     private final long maxSizeBytes;
+    private final OssObjects oss;
 
     public record StoredVideo(String id, String originalFilename, String contentHash, String sourceKey, long sizeBytes) {}
 
     public VideoStorage(Path root, long maxSizeBytes) {
+        this(root, maxSizeBytes, null);
+    }
+
+    public VideoStorage(Path root, long maxSizeBytes, OssObjects oss) {
         if (root == null || maxSizeBytes <= 0 || maxSizeBytes > HARD_LIMIT) {
             throw new IllegalArgumentException("Storage root and a size limit of 1..1073741824 bytes are required");
         }
         this.maxSizeBytes = maxSizeBytes;
+        this.oss = oss;
         try {
             Files.createDirectories(root.toAbsolutePath().normalize());
             this.root = root.toRealPath();
@@ -88,8 +95,10 @@ public class VideoStorage {
             try (FileChannel channel = FileChannel.open(temporary, StandardOpenOption.WRITE)) { channel.force(true); }
             Path target = resolve(sourceKey);
             if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) { throw storageError(); }
+            String hash = HexFormat.of().formatHex(digest.digest());
+            putRemote(sourceKey, temporary, hash);
             Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE);
-            return new StoredVideo(id, filename, HexFormat.of().formatHex(digest.digest()), sourceKey, size);
+            return new StoredVideo(id, filename, hash, sourceKey, size);
         } catch (IOException exception) {
             throw storageError();
         } finally {
@@ -97,6 +106,15 @@ public class VideoStorage {
                 try { Files.deleteIfExists(temporary); } catch (IOException ignored) { /* no other files are touched */ }
             }
         }
+    }
+
+    public boolean remoteEnabled() { return oss != null && oss.enabled(); }
+
+    /** The caller owns a fully validated immutable upload spool and publishes DB metadata only after this succeeds. */
+    public void putRemote(String sourceKey, Path candidate, String contentHash) {
+        if (!remoteEnabled()) return;
+        resolve(sourceKey);
+        oss.put(sourceKey, candidate, "video/mp4", contentHash);
     }
 
     /** Only database-owned UUID keys resolve; a valid but absent file may resolve. */

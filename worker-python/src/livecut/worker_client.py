@@ -90,13 +90,15 @@ class WorkerClient:
         finally:
             self._request_state.policy = previous
 
-    def _request(self, method: str, path: str, **kwargs: object) -> dict:
+    def _request(self, method: str, path: str, *, request_ceiling: float | None = None,
+                 **kwargs: object) -> dict:
         started = time.monotonic()
-        timeout = kwargs.get("timeout", self._timeout_seconds)
+        ceiling = self._timeout_seconds if request_ceiling is None else request_ceiling
+        timeout = kwargs.get("timeout", ceiling)
         if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0:
             raise WorkerClientError("INVALID_WORKER_CONFIGURATION")
         extensions = dict(kwargs.pop("extensions", {}) or {})
-        deadlines = [started + min(timeout, self._timeout_seconds)]
+        deadlines = [started + min(timeout, ceiling)]
         guards = []
         policy = getattr(self._request_state, "policy", None)
         if policy is not None:
@@ -115,7 +117,7 @@ class WorkerClient:
         remaining = deadline - started
         # The httpcore connection-pool wait uses HTTPX's timeout extension,
         # not the bounded socket backend, so clamp that wait as well.
-        kwargs["timeout"] = max(0.0, min(timeout, self._timeout_seconds, remaining))
+        kwargs["timeout"] = max(0.0, min(timeout, ceiling, remaining))
 
         def guard() -> None:
             for check in guards:
@@ -178,6 +180,32 @@ class WorkerClient:
         if snapshot.get("id") != expected:
             raise WorkerClientError("INVALID_JAVA_RESPONSE")
         return snapshot
+
+    @contextmanager
+    def source_bytes(self, video_id: str, *, guard: Callable[[], None]):
+        """Stream the registered original through Java without OSS credentials."""
+        path = "/api/videos/" + self._job_id(video_id) + "/content"
+        try:
+            guard()
+            # No JSON deadline extension: it would buffer this large response.
+            # Each socket wait is still bounded and the caller checks its lease
+            # before every write and before publishing the verified cache file.
+            with self._client.stream("GET", self._base_url + path,
+                                     headers={"Accept-Encoding": "identity"}) as response:
+                guard()
+                if response.status_code != 200:
+                    missing = response.status_code == 404
+                    raise WorkerClientError("MISSING_ARTIFACT" if missing else "SOURCE_DOWNLOAD_FAILED",
+                                            retryable=response.status_code in {408, 429}
+                                            or response.status_code >= 500)
+                length = response.headers.get("content-length", "")
+                if (not re.fullmatch(r"[1-9][0-9]{0,11}", length) or int(length) > 8 * 1024**3
+                        or response.headers.get("content-type", "").lower() != "video/mp4"
+                        or response.headers.get("content-encoding", "identity").lower() != "identity"):
+                    raise WorkerClientError("INVALID_SOURCE_DOWNLOAD")
+                yield int(length), response.iter_raw()
+        except httpx.RequestError:
+            raise WorkerClientError("SOURCE_DOWNLOAD_FAILED", retryable=True) from None
 
     def ready(self, *, stage_type: str | None = None, limit: int = 10,
               job_id: str | None = None, worker_id: str | None = None, session_id: str | None = None) -> dict:
@@ -484,6 +512,17 @@ class WorkerClient:
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", stage_id):
             raise WorkerClientError("INVALID_STAGE_ID")
         return self._request("POST", f"/internal/stages/{stage_id}/{action}", json=payload)
+
+    def prepare_export(self, stage_id: str, payload: dict) -> dict:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", stage_id):
+            raise WorkerClientError("INVALID_STAGE_ID")
+        # Only this operation waits for a Java-to-OSS file transfer; the
+        # scoped worker/lease guards still apply throughout the request.
+        result = self._request("POST", f"/internal/stages/{stage_id}/prepare-export",
+                               request_ceiling=180.0, json=payload)
+        if result.get("outcome") not in {"ACCEPTED", "ALREADY_APPLIED"}:
+            raise WorkerClientError("INVALID_JAVA_RESPONSE", retryable=True)
+        return result
 
     def reserve_call(self, payload: dict) -> dict:
         return self._request("POST", "/internal/model-calls/reserve", json=payload)

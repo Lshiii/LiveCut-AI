@@ -357,6 +357,55 @@ class StageContext:
     guard: LeaseGuard
     provider_input_hash: str | None = None
     render_progress: Callable[[dict], None] | None = None
+    source_client: WorkerClient | None = None
+
+    def source_path(self, *, verify: bool = True) -> Path:
+        lease, guard = self.lease, self.guard.check
+        if self.source_client is None:
+            path = shared_path(self.storage_root, lease.source_key, must_exist=True)
+        else:
+            path = shared_path(self.storage_root, lease.source_key)
+            if not _native_path(path).is_file():
+                self._refill_source(path)
+                return path
+        if verify and sha256(path, guard=guard) != lease.source_hash:
+            raise WorkerError("SOURCE_HASH_MISMATCH")
+        return path
+
+    def _refill_source(self, path: Path) -> None:
+        guard = self.guard.check
+        guard()
+        target = _native_path(path)
+        temporary: Path | None = None
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with self.source_client.source_bytes(self.lease.video_id, guard=guard) as (length, blocks):
+                digest, size = hashlib.sha256(), 0
+                with tempfile.NamedTemporaryFile("wb", dir=target.parent, prefix=".source-", delete=False) as out:
+                    temporary = Path(out.name)
+                    for block in blocks:
+                        guard()
+                        size += len(block)
+                        if size > length:
+                            raise WorkerError("INVALID_SOURCE_DOWNLOAD")
+                        out.write(block)
+                        digest.update(block)
+                    if size != length or digest.hexdigest() != self.lease.source_hash:
+                        raise WorkerError("SOURCE_HASH_MISMATCH")
+                    out.flush()
+                    os.fsync(out.fileno())
+            guard()
+            try:
+                os.link(temporary, target)
+            except FileExistsError:
+                # Another executor may have refilled the same immutable source.
+                if sha256(path, guard=guard) != self.lease.source_hash:
+                    raise WorkerError("SOURCE_HASH_MISMATCH") from None
+        except OSError:
+            raise WorkerError("SOURCE_CACHE_UNAVAILABLE", retryable=True) from None
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
 
     def artifact(self, kind: str, path: Path) -> dict:
         resolved = path.resolve()
@@ -1165,6 +1214,8 @@ class StageWorker:
         epoch = self._presence_epoch
         guard = LeaseGuard(lease, self.stop, presence_check=lambda: self._check_presence(epoch))
         context = StageContext(lease, self.storage_root, directory, guard)
+        if os.environ.get("LIVECUT_STORAGE_MODE", "local").strip().lower() == "oss":
+            context.source_client = self.client
 
         def render_progress(value):
             guard.check()
@@ -1234,6 +1285,10 @@ class StageWorker:
             _write(manifest_path, manifest, guard=guard.check)
             payload = {**lease.credentials, "manifest_key": lease.attempt_key + "/manifest.json",
                        "manifest_hash": sha256(manifest_path, guard=guard.check)}
+            if lease.stage_type == "EXPORT_CLIP" and lease.config.get("oss_export_preparation") is True:
+                with self._client_scope(guard=guard.check):
+                    self.client.prepare_export(lease.stage_id, payload)
+                guard.check()
             callback = {"action": "complete", "stage_id": lease.stage_id, "payload": payload}
         except Exception as exc:
             code = getattr(exc, "code", "WORKER_EXECUTION_FAILED")
@@ -1868,12 +1923,8 @@ class AnalysisStageExecutor:
         if "preparation_reuse" in config and self.asr_reuse_source is not None:
             raise WorkerError("PREPARATION_REUSE_CONFLICT")
         preparation_copy = lease.stage_type in {"MEDIA", "ASR"} and "preparation_reuse" in config
-        if not preparation_copy:
-            # Preparation-copy stages perform the same source verification in
-            # their link-rejecting, guard-aware stream; hash a large MP4 once.
-            source = shared_path(context.storage_root, lease.source_key, must_exist=True)
-            if sha256(source, guard=context.guard.check) != lease.source_hash:
-                raise WorkerError("SOURCE_HASH_MISMATCH")
+        # Preparation-copy stages verify the source while copying it.
+        source = context.source_path(verify=not preparation_copy)
         if "agent_turn" in config and "clip_request" in config:
             raise WorkerError("INVALID_AGENT_INPUT")
         if lease.stage_type == "ANCHOR_CLIP":

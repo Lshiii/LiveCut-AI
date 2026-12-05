@@ -15,6 +15,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadFactory;
@@ -24,6 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
+import io.livecut.storage.OssObjects;
 import io.livecut.video.VideoApiException;
 import io.livecut.video.VideoAsset;
 import io.livecut.video.VideoAssetResponse;
@@ -77,6 +79,7 @@ public class UploadService {
     private final AtomicBoolean closed = new AtomicBoolean();
     private final ExecutorService mergeWorkers;
     private final ScheduledExecutorService scanner;
+    private final ScheduledThreadPoolExecutor remoteHeartbeats;
 
     public UploadService(JdbcTemplate jdbc, PlatformTransactionManager manager, UploadStorage storage,
                          VideoRepository videos,
@@ -109,11 +112,17 @@ public class UploadService {
         mergeWorkers = new ThreadPoolExecutor(mergeSlots, mergeSlots, 0, TimeUnit.MILLISECONDS,
                 new SynchronousQueue<>(), threads("livecut-upload-merge"), new ThreadPoolExecutor.AbortPolicy());
         scanner = Executors.newSingleThreadScheduledExecutor(threads("livecut-upload-scan"));
+        remoteHeartbeats = new ScheduledThreadPoolExecutor(mergeSlots, threads("livecut-upload-oss-lease"));
+        remoteHeartbeats.setRemoveOnCancelPolicy(true);
     }
 
     public UploadModels.Capabilities capabilities() {
         long partLimit = (long) chunkSize * maxParts;
-        return new UploadModels.Capabilities(Math.min(maxVideoBytes, Math.min(partLimit, maxReservedBytes / RESERVATION_MULTIPLIER)));
+        return new UploadModels.Capabilities(Math.min(sourceLimit(), Math.min(partLimit, maxReservedBytes / RESERVATION_MULTIPLIER)));
+    }
+
+    private long sourceLimit() {
+        return storage.remoteEnabled() ? Math.min(maxVideoBytes, OssObjects.MAX_OBJECT_BYTES) : maxVideoBytes;
     }
 
     @PostConstruct void start() {
@@ -143,7 +152,7 @@ public class UploadService {
                 if (!session.requestHash().equals(requestHash)) throw conflict("IDEMPOTENCY_CONFLICT", "This key belongs to different upload input");
                 return snapshot(expireIfNeeded(session));
             }
-            if (size > maxVideoBytes) throw new VideoApiException(HttpStatus.PAYLOAD_TOO_LARGE,
+            if (size > sourceLimit()) throw new VideoApiException(HttpStatus.PAYLOAD_TOO_LARGE,
                     "VIDEO_TOO_LARGE", "Video exceeds the configured resumable upload size limit");
             long count = (size + chunkSize - 1) / chunkSize;
             if (count > maxParts) throw bad("UPLOAD_TOO_MANY_PARTS", "File requires more than the supported part count");
@@ -314,8 +323,18 @@ public class UploadService {
             });
             if (work == null) return;
             Merge currentWork = work;
-            Runnable guard = new LeaseGuard(id, work.token());
+            LeaseGuard guard = new LeaseGuard(id, work.token());
             prepared = storage.prepare(work.session().source(), work.parts(), guard);
+            if (storage.remoteEnabled()) {
+                // OSS can take longer than the local merge lease. Keep renewal
+                // on a separate thread while holding the file guard, and still
+                // recheck ownership inside the final publication transaction.
+                guard.renew();
+                var heartbeat = remoteHeartbeats.scheduleWithFixedDelay(guard::renew,
+                        guard.intervalNanos, guard.intervalNanos, TimeUnit.NANOSECONDS);
+                try { storage.putRemote(prepared); }
+                finally { heartbeat.cancel(false); }
+            }
             UploadStorage.Prepared ready = prepared;
             tx.executeWithoutResult(status -> {
                 capacityLock();
@@ -360,13 +379,16 @@ public class UploadService {
             if (closed.get() || Thread.currentThread().isInterrupted()) throw new LostLease();
             long clock = System.nanoTime();
             if (clock < nextCheck) return;
+            renew();
+            nextCheck = clock + intervalNanos;
+        }
+        private void renew() {
             tx.executeWithoutResult(status -> {
                 capacityLock();
                 Session current = session(id, true);
                 requireLease(current, token);
                 jdbc.update("UPDATE upload_session SET merge_lease_until=?,updated_at=CURRENT_TIMESTAMP(6) WHERE id=?", Timestamp.from(now().plusSeconds(leaseSeconds)), id);
             });
-            nextCheck = clock + intervalNanos;
         }
     }
 
@@ -478,7 +500,7 @@ public class UploadService {
 
     @PreDestroy public void close() {
         if (!closed.compareAndSet(false, true)) return;
-        scanner.shutdownNow(); mergeWorkers.shutdownNow();
+        scanner.shutdownNow(); remoteHeartbeats.shutdownNow(); mergeWorkers.shutdownNow();
         try { mergeWorkers.awaitTermination(3, TimeUnit.SECONDS); }
         catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
     }

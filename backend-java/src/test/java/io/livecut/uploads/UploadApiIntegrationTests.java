@@ -21,6 +21,7 @@ import java.nio.file.WatchKey;
 import java.nio.file.WatchService;
 import java.security.MessageDigest;
 import java.time.Duration;
+import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
@@ -492,6 +493,32 @@ class UploadApiIntegrationTests {
     }
 
     @Test
+    void slowOssPutRenewsLeaseWithoutPublishingTheSourceEarly() throws Exception {
+        context.close();
+        try {
+            startContextWithLease(CHUNK, 4096, 2);
+            byte[] bytes = mp4(81);
+            String id = newUpload(bytes);
+            uploadAll(id, bytes);
+            FAULTS.holdRemotePut(id);
+            assertEquals(202, request("POST", "/api/uploads/" + id + "/complete", null, null).statusCode());
+            assertTrue(FAULTS.prepareEntered.await(3, TimeUnit.SECONDS), "Merge did not reach the OSS transfer");
+            String leaseQuery = "SELECT merge_lease_until FROM upload_session WHERE id=?";
+            var originalLease = jdbc().queryForObject(leaseQuery, Timestamp.class, id).toInstant();
+            await(() -> jdbc().queryForObject(leaseQuery, Timestamp.class, id).toInstant()
+                    .isAfter(originalLease.plusSeconds(2)), 7000);
+            assertEquals("MERGING", get(id).path("status").asText());
+            assertEquals(0, sourceCount(id));
+            FAULTS.prepareRelease.countDown();
+            awaitCompleted(id);
+            assertEquals(1, jdbc().queryForObject("SELECT merge_attempt FROM upload_session WHERE id=?", Integer.class, id));
+        } finally {
+            FAULTS.prepareRelease.countDown();
+            restart();
+        }
+    }
+
+    @Test
     void anExpiredMergeCannotPublishAndTheNextAttemptRecoversItsImmutableParts() throws Exception {
         byte[] bytes = mp4(81);
         String id = newUpload(bytes);
@@ -593,13 +620,17 @@ class UploadApiIntegrationTests {
         startContext(CHUNK, 4096);
     }
     private void startContext(int chunk, long reserved, String... extra) {
+        startContextWithLease(chunk, reserved, 30, extra);
+    }
+
+    private void startContextWithLease(int chunk, long reserved, int leaseSeconds, String... extra) {
         // Command-line properties override application.properties and the local
         // development environment, keeping the port, quota and files isolated.
         var args = new ArrayList<>(List.of(
                 "--server.port=0", "--server.address=127.0.0.1", "--livecut.storage.root=" + storageRoot,
                 "--livecut.uploads.chunk-size=" + chunk, "--livecut.uploads.scan-enabled=false",
                 "--livecut.uploads.max-active=8", "--livecut.uploads.max-reserved-bytes=" + reserved,
-                "--livecut.uploads.lease-seconds=30", "--livecut.uploads.ttl-seconds=86400",
+                "--livecut.uploads.lease-seconds=" + leaseSeconds, "--livecut.uploads.ttl-seconds=86400",
                 "--livecut.jobs.scan-enabled=false", "--livecut.workers.require-registration=false", "--spring.main.banner-mode=off",
                 "--logging.level.root=WARN"));
         args.addAll(List.of(extra));
@@ -801,18 +832,29 @@ class UploadApiIntegrationTests {
 
     static class ControlledStorage extends UploadStorage {
         ControlledStorage(VideoConfiguration.StorageProperties properties, VideoStorage videos) { super(properties, videos); }
+        @Override public boolean remoteEnabled() { return FAULTS.blockRemotePut.get() || super.remoteEnabled(); }
+        @Override public void putRemote(Prepared prepared) {
+            if (prepared.source().uploadId().equals(FAULTS.target) && FAULTS.blockRemotePut.get()) {
+                holdPublicationGate();
+                return;
+            }
+            super.putRemote(prepared);
+        }
         @Override
         public Prepared prepare(UploadModels.Source source, List<UploadModels.Part> parts, Runnable guard) {
             if (source.uploadId().equals(FAULTS.target) && FAULTS.blockPreparation.compareAndSet(true, false)) {
-                FAULTS.prepareEntered.countDown();
-                try {
-                    if (!FAULTS.prepareRelease.await(15, TimeUnit.SECONDS)) throw new IllegalStateException("Test preparation gate timed out");
-                } catch (InterruptedException failure) {
-                    Thread.currentThread().interrupt();
-                    throw new IllegalStateException("Test preparation was interrupted", failure);
-                }
+                holdPublicationGate();
             }
             return super.prepare(source, parts, guard);
+        }
+        private static void holdPublicationGate() {
+            FAULTS.prepareEntered.countDown();
+            try {
+                if (!FAULTS.prepareRelease.await(15, TimeUnit.SECONDS)) throw new IllegalStateException("Test preparation gate timed out");
+            } catch (InterruptedException failure) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Test preparation was interrupted", failure);
+            }
         }
         @Override
         public void publish(Prepared prepared) {
@@ -848,6 +890,7 @@ class UploadApiIntegrationTests {
         volatile CountDownLatch prepareRelease = new CountDownLatch(0);
         volatile CountDownLatch published = new CountDownLatch(0);
         final AtomicBoolean blockPreparation = new AtomicBoolean();
+        final AtomicBoolean blockRemotePut = new AtomicBoolean();
         final AtomicBoolean failPublication = new AtomicBoolean();
         final AtomicBoolean failCommitAcknowledgement = new AtomicBoolean();
         final AtomicBoolean commitFailureDelivered = new AtomicBoolean();
@@ -855,12 +898,16 @@ class UploadApiIntegrationTests {
         void reset() {
             prepareRelease.countDown();
             target = null;
-            blockPreparation.set(false); failPublication.set(false); failCommitAcknowledgement.set(false);
+            blockPreparation.set(false); blockRemotePut.set(false); failPublication.set(false); failCommitAcknowledgement.set(false);
             commitFailureDelivered.set(false); failCurrentCommit.remove();
         }
         void holdPreparation(String id) {
             target = id; prepareEntered = new CountDownLatch(1); prepareRelease = new CountDownLatch(1);
             blockPreparation.set(true);
+        }
+        void holdRemotePut(String id) {
+            target = id; prepareEntered = new CountDownLatch(1); prepareRelease = new CountDownLatch(1);
+            blockRemotePut.set(true);
         }
         void failAfterPublish(String id) { target = id; published = new CountDownLatch(1); failPublication.set(true); }
         void loseCommitAcknowledgement(String id) { target = id; failCommitAcknowledgement.set(true); }

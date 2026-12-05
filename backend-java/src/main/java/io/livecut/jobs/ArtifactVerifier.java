@@ -156,8 +156,21 @@ public class ArtifactVerifier {
 
     public VerifiedManifest verifyExportManifest(String key, String expectedHash, ManifestIdentity expected,
                                                   ExportIdentity export) {
+        return verifyExportManifest(key, expectedHash, expected, export, null, 0);
+    }
+
+    /** The published remote clip keeps its manifest reference; other artifacts stay on the shared volume. */
+    public VerifiedManifest verifyRemoteExportManifest(String key, String expectedHash, ManifestIdentity expected,
+                                                        ExportIdentity export, String clipHash, long clipBytes) {
+        requireHash(clipHash);
+        if (clipBytes <= 0) throw invalidManifest();
+        return verifyExportManifest(key, expectedHash, expected, export, clipHash, clipBytes);
+    }
+
+    private VerifiedManifest verifyExportManifest(String key, String expectedHash, ManifestIdentity expected,
+                                                  ExportIdentity export, String clipHash, long clipBytes) {
         if (expected == null || !"EXPORT_CLIP".equals(expected.stageType()) || export == null) { throw invalidReference(); }
-        VerifiedManifest verified = verifyManifest(key, expectedHash, expected, export);
+        VerifiedManifest verified = verifyManifest(key, expectedHash, expected, export, null, clipHash, clipBytes);
         VerifiedArtifact clip = verified.artifacts().stream().filter(item -> item.kind().equals("clip")).findFirst().orElseThrow(ArtifactVerifier::invalidManifest);
         if (clip.sizeBytes() <= 0) { throw invalidManifest(); }
         VerifiedArtifact info = verified.artifacts().stream().filter(item -> item.kind().equals("media_info")).findFirst().orElseThrow(ArtifactVerifier::invalidManifest);
@@ -198,6 +211,11 @@ public class ArtifactVerifier {
 
     private VerifiedManifest verifyManifest(String key,String expectedHash,ManifestIdentity expected,
                                              ExportIdentity export,String specialKind) {
+        return verifyManifest(key, expectedHash, expected, export, specialKind, null, 0);
+    }
+
+    private VerifiedManifest verifyManifest(String key, String expectedHash, ManifestIdentity expected,
+                                             ExportIdentity export, String specialKind, String clipHash, long clipBytes) {
         if (expected == null || !expected.attemptPrefix().concat("manifest.json").equals(key)) { throw invalidReference(); }
         byte[] bytes = verifiedBytes(key, expectedHash, expected.attemptPrefix(), MAX_MANIFEST_BYTES);
         JsonNode manifest;
@@ -266,7 +284,14 @@ public class ArtifactVerifier {
             if ("clip_visual_frame".equals(kind)&&!clipFrame)throw invalidManifest();
             if (!kind.matches("[a-z][a-z0-9_]{0,63}") || !kinds.add(kind)&&!repeatedVisual&&!clipFrame || !keys.add(artifactKey)
                     || artifactKey.equals(key)) { throw invalidManifest(); }
-            long size = verifyFile(artifactKey, artifactHash, expected.attemptPrefix(), repeatedVisual||clipFrame?1024*1024:Long.MAX_VALUE);
+            long size;
+            if (clipHash != null && "clip".equals(kind)) {
+                validateArtifactKey(artifactKey, expected.attemptPrefix());
+                if (!clipHash.equals(artifactHash)) throw hashMismatch();
+                size = clipBytes;
+            } else {
+                size = verifyFile(artifactKey, artifactHash, expected.attemptPrefix(), repeatedVisual||clipFrame?1024*1024:Long.MAX_VALUE);
+            }
             verified.add(new VerifiedArtifact(kind, artifactKey, artifactHash, size));
         }
         if (!kinds.containsAll(specialKind==null?REQUIRED_KINDS.get(expected.stageType()):Set.of(specialKind))) { throw invalidManifest(); }
@@ -364,12 +389,16 @@ public class ArtifactVerifier {
         catch (IOException failure) { throw unreadable(); }
     }
 
-    private Path confinedFile(String key, String prefix) {
+    private static void validateArtifactKey(String key, String prefix) {
         if (key == null || key.length() > 512 || !key.matches("[A-Za-z0-9_./-]+")
                 || prefix == null || !key.startsWith(prefix) || key.length() == prefix.length()) { throw invalidReference(); }
         for (String part : key.split("/", -1)) {
             if (part.isEmpty() || part.equals(".") || part.equals("..")) { throw invalidReference(); }
         }
+    }
+
+    private Path confinedFile(String key, String prefix) {
+        validateArtifactKey(key, prefix);
         try {
             Path root = configuredRoot.toRealPath();
             Path lexical = root.resolve(key).normalize();

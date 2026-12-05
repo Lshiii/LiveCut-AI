@@ -7,7 +7,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
+import io.livecut.storage.OssObjects;
+import io.livecut.storage.OssVideoDelivery;
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.HttpHeaders;
@@ -30,12 +33,19 @@ import org.springframework.web.multipart.MultipartFile;
 public class VideoController {
     private final VideoService service;
     private final VideoStorage storage;
+    private final OssObjects oss;
 
     public record VideoPage(List<VideoAssetResponse> items, int limit, int offset) {}
 
     public VideoController(VideoService service, VideoStorage storage) {
+        this(service, storage, null);
+    }
+
+    @Autowired
+    public VideoController(VideoService service, VideoStorage storage, OssObjects oss) {
         this.service = service;
         this.storage = storage;
+        this.oss = oss;
     }
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -59,9 +69,20 @@ public class VideoController {
                                             HttpServletRequest request) {
         VideoAsset asset = service.get(id);
         Path path = storage.resolve(asset.sourceKey());
+        String disposition = "original".equals(download)
+                ? ContentDisposition.attachment().filename(SourceMediaFilename.portable(asset.originalFilename(), asset.contentHash()), StandardCharsets.UTF_8).build().toString()
+                : "inline; filename=\"" + asset.id() + ".mp4\"";
+        if (!Files.isRegularFile(path) && oss != null && oss.enabled()) {
+            try {
+                return OssVideoDelivery.response(oss, asset.sourceKey(), asset.sizeBytes(), asset.contentHash(), disposition, request);
+            } catch (VideoApiException failure) {
+                if (failure.getStatus() == HttpStatus.NOT_FOUND) throw missingContent();
+                throw failure;
+            }
+        }
         try {
             if (!Files.isRegularFile(path)) {
-                throw new VideoApiException(HttpStatus.NOT_FOUND, "VIDEO_CONTENT_NOT_FOUND", "Video content is unavailable");
+                throw missingContent();
             }
             if (Files.size(path) != asset.sizeBytes()) {
                 throw new VideoApiException(HttpStatus.CONFLICT, "CONTENT_INTEGRITY_ERROR", "Stored video content no longer matches its registration");
@@ -69,9 +90,6 @@ public class VideoController {
         } catch (IOException exception) {
             throw new VideoApiException(HttpStatus.INTERNAL_SERVER_ERROR, "STORAGE_ERROR", "Video storage is unavailable");
         }
-        String disposition = "original".equals(download)
-                ? ContentDisposition.attachment().filename(SourceMediaFilename.portable(asset.originalFilename(), asset.contentHash()), StandardCharsets.UTF_8).build().toString()
-                : "inline; filename=\"" + asset.id() + ".mp4\"";
         ResponseEntity.BodyBuilder response = ResponseEntity.ok()
                 .contentType(MediaType.parseMediaType("video/mp4"))
                 .header(HttpHeaders.ACCEPT_RANGES, "bytes")
@@ -96,6 +114,10 @@ public class VideoController {
         // Spring MVC requires a non-InputStreamResource and initial 200 status
         // for its transparent single/multipart Range handling.
         return response.body(resource);
+    }
+
+    private static VideoApiException missingContent() {
+        return new VideoApiException(HttpStatus.NOT_FOUND, "VIDEO_CONTENT_NOT_FOUND", "Video content is unavailable");
     }
 
     private static int pagination(String value, boolean isLimit) {

@@ -100,7 +100,7 @@ public class CaptionRenderService {
         if(((Number)row.get("attempt")).intValue()>=maxAttempts)throw error(HttpStatus.CONFLICT,"ATTEMPTS_EXHAUSTED","Render attempts are exhausted");
         exports.retry(id,String.valueOf(owner.get("derived_clip_id")));jdbc.update("UPDATE caption_render SET media_json=NULL WHERE id=?",id);return snapshot(lock(id));});}
     public ExportModels.Content content(String value){String id=id(value);return tx.execute(status->{var owner=lock(id);if(!"SUCCEEDED".equals(owner.get("status")))throw error(HttpStatus.CONFLICT,"EXPORT_CONTENT_NOT_READY","The captioned video has not completed successfully");
-        var file=exports.content(id,String.valueOf(owner.get("derived_clip_id")));return new ExportModels.Content(file.path(),file.sizeBytes(),file.hash(),id+"-captioned.mp4");});}
+        var file=exports.playback(id,String.valueOf(owner.get("derived_clip_id")));return new ExportModels.Content(file.path(),file.sizeBytes(),file.hash(),id+"-captioned.mp4",file.objectKey());});}
     private Map<String,Object> source(String export,String clip){
         exports.get(export);var owner=jdbc.queryForMap("SELECT * FROM export_job WHERE id=?",export);
         if(!"CLEAN".equals(owner.get("render_mode"))||jdbc.queryForObject("SELECT COUNT(*) FROM export_clip WHERE id=? AND export_id=?",Integer.class,clip,export)!=1)throw error(HttpStatus.CONFLICT,"CAPTION_RENDER_SOURCE_UNAVAILABLE","Select an original clean export clip");return owner;

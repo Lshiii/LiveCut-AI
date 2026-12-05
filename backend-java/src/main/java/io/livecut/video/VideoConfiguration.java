@@ -2,6 +2,7 @@ package io.livecut.video;
 
 import java.nio.file.Path;
 
+import io.livecut.storage.OssObjects;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -14,7 +15,7 @@ public class VideoConfiguration {
     public record StorageProperties(Path root, long maxVideoBytes) {}
 
     @Bean
-    VideoStorage videoStorage(StorageProperties properties) {
-        return new VideoStorage(properties.root(), properties.maxVideoBytes());
+    VideoStorage videoStorage(StorageProperties properties, OssObjects oss) {
+        return new VideoStorage(properties.root(), properties.maxVideoBytes(), oss);
     }
 }

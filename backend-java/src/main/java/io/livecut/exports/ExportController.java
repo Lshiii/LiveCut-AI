@@ -3,6 +3,8 @@ package io.livecut.exports;
 import java.net.URI;
 
 import io.livecut.downloads.JsonAttachment;
+import io.livecut.storage.OssObjects;
+import io.livecut.storage.OssVideoDelivery;
 import io.livecut.video.VideoApiException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.core.io.FileSystemResource;
@@ -25,7 +27,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/exports")
 public class ExportController {
     private final ExportService exports;
-    public ExportController(ExportService exports) { this.exports = exports; }
+    private final OssObjects oss;
+    public ExportController(ExportService exports, OssObjects oss) { this.exports = exports; this.oss = oss; }
 
     @PostMapping
     public ResponseEntity<ExportModels.Snapshot> create(@RequestBody ExportModels.CreateRequest request) {
@@ -64,7 +67,11 @@ public class ExportController {
                                              HttpServletRequest request) {
         // Every GET/HEAD rechecks the immutable manifest and exact clip bytes,
         // including same-size tampering; the Resource is then streamed by MVC.
-        var file = exports.content(id, clipId);
+        var file = exports.playback(id, clipId);
+        if (file.objectKey() != null) {
+            return OssVideoDelivery.response(oss, file.objectKey(), file.sizeBytes(), file.hash(),
+                    (download ? "attachment" : "inline") + "; filename=\"" + file.filename() + "\"", request);
+        }
         ResponseEntity.BodyBuilder response = ResponseEntity.ok().contentType(MediaType.parseMediaType("video/mp4"))
                 .header(HttpHeaders.ACCEPT_RANGES, "bytes")
                 .header(HttpHeaders.CONTENT_DISPOSITION, (download ? "attachment" : "inline") + "; filename=\"" + file.filename() + "\"")

@@ -23,7 +23,6 @@ from .worker import (
     _read,
     _write,
     sha256,
-    shared_path,
 )
 
 ENCODING_PROFILE = "h264-aac-v1"
@@ -56,7 +55,11 @@ class ExportSpec:
         render_fields = {"render_mode", "caption_render_hash", "caption_render"}
         base_fields = set(cls.__dataclass_fields__) - {"parts", "duration_ms", "clip_request_id"} - render_fields
         legacy_fields = base_fields | {"parts", "duration_ms", "clip_request_id"}
-        if (lease.stage_type != "EXPORT_CLIP" or set(lease.config) != {"export"}
+        config_fields = set(lease.config)
+        if (lease.stage_type != "EXPORT_CLIP"
+                or (config_fields != {"export"}
+                    and (config_fields != {"export", "oss_export_preparation"}
+                         or lease.config["oss_export_preparation"] is not True))
                 or not isinstance(value, dict) or set(value) not in (base_fields, legacy_fields, base_fields | render_fields)
                 or not isinstance(lease.input_hash, str)
                 or not re.fullmatch(r"[0-9a-f]{64}", lease.input_hash)):
@@ -163,9 +166,7 @@ class ExportStageExecutor:
             progress.emit("PREPARING", 0)
             source, working_dir = prepare_inputs(context, spec.caption_render)
         else:
-            source = shared_path(context.storage_root, lease.source_key, must_exist=True)
-            if sha256(source, guard=context.guard.check) != lease.source_hash:
-                raise WorkerError("SOURCE_HASH_MISMATCH")
+            source = context.source_path()
         source_info = probe_media(_native_path(source), ffprobe_path=self.ffprobe_path,
                                   timeout_seconds=min(30, context.guard.remaining_seconds()),
                                   guard=context.guard.check)

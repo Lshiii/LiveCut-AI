@@ -384,7 +384,7 @@ public class JobService {
             String token = UUID.randomUUID().toString();
             Instant deadline = now.plusSeconds(hardDeadlineSeconds);
             Instant lease = minimum(now.plusSeconds(leaseSeconds), deadline);
-            jdbc.update("UPDATE job_stage SET status='RUNNING',attempt=attempt+1,run_token=?,worker_id=?,worker_session_id=?,lease_until=?,hard_deadline_at=?,error_code=NULL,diagnostic_json=NULL,text_progress_json=NULL,render_progress_json=NULL,updated_at=CURRENT_TIMESTAMP(6) WHERE id=? AND status='READY'",
+            jdbc.update("UPDATE job_stage SET status='RUNNING',attempt=attempt+1,run_token=?,worker_id=?,worker_session_id=?,lease_until=?,hard_deadline_at=?,error_code=NULL,diagnostic_json=NULL,text_progress_json=NULL,render_progress_json=NULL,oss_prepared_manifest_hash=NULL,oss_prepared_clip_hash=NULL,oss_prepared_clip_bytes=NULL,updated_at=CURRENT_TIMESTAMP(6) WHERE id=? AND status='READY'",
                     token, worker, session, timestamp(lease), timestamp(deadline), stageId);
             StageRow current = stage(stageId, true);
             jdbc.update("UPDATE stage_claim_request SET outcome='CLAIMED',attempt=?,run_token=? WHERE worker_id=? AND claim_request_id=?", current.attempt(), token, worker, claimId);
@@ -465,6 +465,72 @@ public class JobService {
         });
     }
 
+    /** Publish bytes while the Worker keeps its lease alive. No DB lock spans the OSS request. */
+    public Map<String, String> prepareExport(String stageId, CompleteRequest request) {
+        if (request == null) throw bad("INVALID_ARGUMENT", "An export publication request is required");
+        if (!exports.requiresOssPublication()) throw conflict("OSS_EXPORT_NOT_ENABLED", "OSS export publication is disabled");
+        String id = uuid(stageId, "INVALID_STAGE_ID");
+        credential(request.credential());
+        record Admission(StageRow stage, Map<String, Object> job, boolean prepared) {}
+        Admission admitted = transaction.execute(status -> {
+            StageParent parent = lockParent(id);
+            StageRow stage = parent.stage();
+            if (!matches(stage, request.credential())) throw stale();
+            requireExportPublication(stage, request);
+            if ("SUCCEEDED".equals(stage.status())) {
+                if (!request.manifestHash().equals(stage.manifestHash()) || !request.manifestKey().equals(stage.manifestKey())) {
+                    throw conflict("RESULT_CONFLICT", "This completed attempt already has a different immutable result");
+                }
+                if (!request.manifestHash().equals(preparedManifest(id))) throw conflict("OSS_EXPORT_NOT_PREPARED", "Export was not prepared in OSS");
+                return new Admission(stage, parent.analysis(), true);
+            }
+            requirePublicationLease(parent, request.credential());
+            String previous = preparedManifest(id);
+            if (previous != null && !previous.equals(request.manifestHash())) {
+                throw conflict("RESULT_CONFLICT", "This attempt already prepared a different immutable export");
+            }
+            return new Admission(stage, parent.analysis(), previous != null);
+        });
+        if (admitted.prepared()) return Map.of("outcome", "ALREADY_APPLIED");
+
+        var publication = exports.preparePublication(admitted.stage(), admitted.job(), request.manifestKey(), request.manifestHash());
+        exports.uploadPublication(publication);
+
+        return transaction.execute(status -> {
+            StageParent parent = lockParent(id);
+            StageRow stage = parent.stage();
+            String previous = preparedManifest(id);
+            if (previous != null && previous.equals(request.manifestHash()) && matches(stage, request.credential())
+                    && "SUCCEEDED".equals(stage.status())) return Map.of("outcome", "ALREADY_APPLIED");
+            requirePublicationLease(parent, request.credential());
+            if (previous != null && !previous.equals(request.manifestHash())) {
+                throw conflict("RESULT_CONFLICT", "This attempt already prepared a different immutable export");
+            }
+            if (previous != null) return Map.of("outcome", "ALREADY_APPLIED");
+            jdbc.update("UPDATE job_stage SET oss_prepared_manifest_hash=?,oss_prepared_clip_hash=?,oss_prepared_clip_bytes=? WHERE id=?",
+                    request.manifestHash(), publication.hash(), publication.sizeBytes(), id);
+            return Map.of("outcome", "ACCEPTED");
+        });
+    }
+
+    private void requireExportPublication(StageRow stage, CompleteRequest request) {
+        if (!isExport(stage) || !"EXPORT_CLIP".equals(stage.stageType())) {
+            throw conflict("OSS_EXPORT_NOT_SUPPORTED", "Only export stages can prepare OSS publication");
+        }
+        artifactKey(stage, request.manifestKey(), true);
+        hash(request.manifestHash(), "INVALID_MANIFEST_HASH");
+    }
+
+    private void requirePublicationLease(StageParent parent, Credential execution) {
+        requireActive(parent, execution);
+        Instant now = dbNow();
+        if (!parent.stage().hardDeadlineAt().isAfter(now) || !parent.stage().leaseUntil().isAfter(now)) throw stale();
+    }
+
+    private String preparedManifest(String id) {
+        return jdbc.queryForObject("SELECT oss_prepared_manifest_hash FROM job_stage WHERE id=?", String.class, id);
+    }
+
     public StageActionResult complete(String stageId, CompleteRequest request) {
         if (request == null) { throw bad("INVALID_ARGUMENT", "A completion request is required"); }
         String id = uuid(stageId, "INVALID_STAGE_ID");
@@ -481,16 +547,32 @@ public class JobService {
                 if (!request.manifestHash().equals(stage.manifestHash()) || !request.manifestKey().equals(stage.manifestKey())) {
                     throw conflict("RESULT_CONFLICT", "This completed attempt already has a different immutable result");
                 }
-                verifyResult(stage, job, request);
+                if (isExport(stage)) exports.verifyAppliedResult(stage, job);
+                else verifyResult(stage, job, request);
                 return new StageActionResult("ALREADY_APPLIED", stageSnapshot(stage, false));
             }
             requireActive(parent, request.credential());
             if (!stage.hardDeadlineAt().isAfter(dbNow())) { throw stale(); }
             artifactKey(stage, request.manifestKey(), true);
             hash(request.manifestHash(), "INVALID_MANIFEST_HASH");
-            var manifest = verifyResult(stage, job, request);
+            ArtifactVerifier.VerifiedManifest manifest;
+            boolean publishedInOss = false;
+            if (isExport(stage)) {
+                var preparation = jdbc.queryForMap("SELECT oss_prepared_manifest_hash,oss_prepared_clip_hash,oss_prepared_clip_bytes FROM job_stage WHERE id=?", id);
+                String previous = (String) preparation.get("oss_prepared_manifest_hash");
+                if ((previous != null || exports.requiresOssPublication()) && !request.manifestHash().equals(previous)) {
+                    throw conflict("OSS_EXPORT_NOT_PREPARED", "Prepare this exact export in OSS before completing it");
+                }
+                publishedInOss = previous != null;
+                manifest = publishedInOss
+                        ? exports.verifyPreparedResult(stage, job, request.manifestKey(), request.manifestHash(),
+                            (String) preparation.get("oss_prepared_clip_hash"), ((Number) preparation.get("oss_prepared_clip_bytes")).longValue())
+                        : verifyResult(stage, job, request);
+            } else {
+                manifest = verifyResult(stage, job, request);
+            }
             jdbc.update("UPDATE job_stage SET status='SUCCEEDED',lease_until=NULL,manifest_key=?,manifest_hash=?,error_code=NULL,diagnostic_json=NULL,updated_at=CURRENT_TIMESTAMP(6) WHERE id=?", request.manifestKey(), request.manifestHash(), id);
-            if (isExport(stage)) { exports.recordSuccess(stage, manifest); }
+            if (isExport(stage)) { exports.recordSuccess(stage, manifest, publishedInOss); }
             else if (isClipRequest(stage)) { clips.recordSuccess(stage,job,manifest); }
             else if (isAgentTurn(stage)) { agents.recordSuccess(stage,job,manifest); }
             else { advance(jobId, stage.stageType()); }

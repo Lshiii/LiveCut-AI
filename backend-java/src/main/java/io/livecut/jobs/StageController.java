@@ -1,6 +1,7 @@
 package io.livecut.jobs;
 
 import java.util.List;
+import java.util.Map;
 
 import io.livecut.jobs.JobModels.CheckpointRequest;
 import io.livecut.jobs.JobModels.ClaimRequest;
@@ -57,6 +58,11 @@ public class StageController {
     @PostMapping("/{id}/complete")
     public StageActionResult complete(@PathVariable String id, @RequestBody CompleteRequest request) {
         return service.complete(id, request);
+    }
+
+    @PostMapping("/{id}/prepare-export")
+    public Map<String, String> prepareExport(@PathVariable String id, @RequestBody CompleteRequest request) {
+        return service.prepareExport(id, request);
     }
 
     @PostMapping("/{id}/fail")

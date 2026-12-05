@@ -23,7 +23,7 @@ from livecut.worker import (
 )
 from livecut.worker_client import WorkerClientError
 from livecut.worker_export import ExportSpec, ExportStageExecutor
-from test_worker import FakeClient, claim
+from test_worker import FakeClient, claim, fake_executor
 
 
 def export_config(**overrides):
@@ -57,9 +57,52 @@ def test_export_accepts_legal_review_segment_identifiers(segment_id):
 
 def test_export_requires_stage_input_hash_and_exact_frozen_config():
     for overrides in ({"input_hash": None}, {"config": {"export": export_config(), "extra": True}},
+                      {"config": {"export": export_config(), "oss_export_preparation": 1}},
                       {"config": {"export": {**export_config(), "unexpected": 1}}}):
         with pytest.raises(WorkerError, match="INVALID_EXPORT_INPUT"):
             Lease.parse(export_claim(**overrides))
+
+
+@pytest.mark.parametrize("failure", [False, True])
+def test_worker_prepares_exact_manifest_before_success_and_while_heartbeats_run(tmp_path, failure):
+    heartbeat = threading.Event()
+
+    class PreparingClient(FakeClient):
+        def callback(self, action, stage_id, payload):
+            if action == "heartbeat":
+                heartbeat.set()
+            return super().callback(action, stage_id, payload)
+
+        def prepare_export(self, stage_id, payload):
+            manifest = tmp_path / "storage" / payload["manifest_key"]
+            assert sha256(manifest) == payload["manifest_hash"]
+            assert heartbeat.wait(3), "an in-flight OSS preparation must not stop lease renewals"
+            self.callbacks.append(("prepare-export", stage_id, payload))
+            if failure:
+                raise WorkerClientError("OSS_STORAGE_UNAVAILABLE", retryable=True)
+            return {"outcome": "ACCEPTED"}
+
+    client = PreparingClient()
+    client.reply = export_claim(config={"export": export_config(), "oss_export_preparation": True})
+
+    def executor(context):
+        return (fake_executor([])(context)
+                | {key: value for key, value in dataclasses.asdict(ExportSpec.from_lease(context.lease)).items()
+                   if key != "caption_render"}
+                | {"data_kind": "reviewed_export", "review_status": "CONFIRMED",
+                   "stage_input_hash": context.lease.input_hash})
+
+    worker = StageWorker(client, tmp_path / "storage", tmp_path / "journal", "worker-1", executor,
+                         registry_enabled=False, heartbeat_seconds=0.05)
+    assert worker.run_once(stage_type="EXPORT_CLIP") == ("failed" if failure else "completed")
+    assert [action for action, _, _ in client.callbacks if action != "heartbeat"] == [
+        "prepare-export", "fail" if failure else "complete"]
+    payload = client.callbacks[-1][2]
+    if failure:
+        assert payload["error_code"] == "OSS_STORAGE_UNAVAILABLE"
+        assert payload["retryable"] is True
+    else:
+        assert payload == next(data for action, _, data in client.callbacks if action == "prepare-export")
 
 
 @pytest.fixture(scope="module")

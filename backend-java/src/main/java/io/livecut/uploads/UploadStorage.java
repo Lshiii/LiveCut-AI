@@ -273,6 +273,18 @@ public class UploadStorage {
         } catch (IOException failure) { throw unavailable(); }
     }
 
+    public boolean remoteEnabled() { return videos.remoteEnabled(); }
+
+    /** Upload the validated spool while the session lock is held, outside the final metadata transaction. */
+    public void putRemote(Prepared prepared) {
+        try {
+            Path candidate = checked(prepared.candidate());
+            if (!prepared.stamp().equals(stamp(candidate))) throw conflict("UPLOAD_SOURCE_CHANGED", "Prepared source changed before publication");
+            var source = prepared.source();
+            videos.putRemote("videos/" + source.videoId() + ".mp4", candidate, source.contentHash());
+        } catch (IOException failure) { throw unavailable(); }
+    }
+
     /** Only fast stat checks and atomic move run under the final metadata transaction. */
     public void publish(Prepared prepared) {
         try {

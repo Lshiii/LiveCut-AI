@@ -1,6 +1,8 @@
 package io.livecut.video;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
 import java.io.ByteArrayInputStream;
 import java.io.FilterInputStream;
@@ -14,9 +16,11 @@ import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.UUID;
 
+import io.livecut.storage.OssObjects;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.MockMultipartFile;
 
 class VideoStorageTests {
@@ -47,6 +51,37 @@ class VideoStorageTests {
         var video = new VideoStorage(root, 1024).store(file("C:\\fakepath\\直播.MP4", mp4Header()));
 
         assertEquals("直播.MP4", video.originalFilename());
+    }
+
+    @Test
+    void ossReceivesValidatedBytesBeforeTheLocalSourceIsPublished() throws Exception {
+        OssObjects oss = mock(OssObjects.class);
+        when(oss.enabled()).thenReturn(true);
+        var storage = new VideoStorage(root, 1024, oss);
+        byte[] bytes = mp4Header();
+        String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        doAnswer(call -> {
+            assertFalse(Files.exists(storage.resolve(call.getArgument(0))));
+            assertArrayEquals(bytes, Files.readAllBytes(call.getArgument(1)));
+            return null;
+        }).when(oss).put(anyString(), any(Path.class), eq("video/mp4"), eq(hash));
+
+        var video = storage.store(file("test.mp4", bytes));
+
+        verify(oss).put(eq(video.sourceKey()), any(Path.class), eq("video/mp4"), eq(hash));
+        assertArrayEquals(bytes, Files.readAllBytes(storage.resolve(video.sourceKey())));
+    }
+
+    @Test
+    void failedOssUploadDoesNotPublishALocalSourceOrLeaveTheSpool() throws Exception {
+        OssObjects oss = mock(OssObjects.class);
+        when(oss.enabled()).thenReturn(true);
+        doThrow(new VideoApiException(HttpStatus.SERVICE_UNAVAILABLE, "OSS_STORAGE_UNAVAILABLE", "unavailable"))
+                .when(oss).put(anyString(), any(Path.class), eq("video/mp4"), anyString());
+        var storage = new VideoStorage(root, 1024, oss);
+
+        assertCode("OSS_STORAGE_UNAVAILABLE", () -> storage.store(file("test.mp4", mp4Header())));
+        assertNoFiles();
     }
 
     @Test

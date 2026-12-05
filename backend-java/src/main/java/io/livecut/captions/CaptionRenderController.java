@@ -1,5 +1,7 @@
 package io.livecut.captions;
 
+import io.livecut.storage.OssObjects;
+import io.livecut.storage.OssVideoDelivery;
 import io.livecut.video.VideoApiException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.core.io.FileSystemResource;
@@ -12,7 +14,8 @@ import tools.jackson.databind.JsonNode;
 public class CaptionRenderController {
     private final CaptionRenderService renders;
     private final CaptionFramePreview preview;
-    public CaptionRenderController(CaptionRenderService renders, CaptionFramePreview preview){this.renders=renders;this.preview=preview;}
+    private final OssObjects oss;
+    public CaptionRenderController(CaptionRenderService renders, CaptionFramePreview preview, OssObjects oss){this.renders=renders;this.preview=preview;this.oss=oss;}
     @PostMapping("/api/exports/{export}/clips/{clip}/caption-renders/preview")
     public ResponseEntity<byte[]> preview(@PathVariable String export, @PathVariable String clip,
         @RequestParam("at_ms") long atMs, @RequestBody JsonNode body) {
@@ -29,7 +32,10 @@ public class CaptionRenderController {
     @PostMapping("/api/caption-renders/{id}/retry") public CaptionRenderModels.Snapshot retry(@PathVariable String id){return renders.retry(id);}
     @RequestMapping(value="/api/caption-renders/{id}/content",method={RequestMethod.GET,RequestMethod.HEAD})
     public ResponseEntity<Resource> content(@PathVariable String id,@RequestParam(defaultValue="false") boolean download,HttpServletRequest request){
-        var file=renders.content(id);ResponseEntity.BodyBuilder response=ResponseEntity.ok().contentType(MediaType.parseMediaType("video/mp4"))
+        var file=renders.content(id);
+        if(file.objectKey()!=null)return OssVideoDelivery.response(oss,file.objectKey(),file.sizeBytes(),file.hash(),
+            (download?"attachment":"inline")+"; filename=\""+file.filename()+"\"",request);
+        ResponseEntity.BodyBuilder response=ResponseEntity.ok().contentType(MediaType.parseMediaType("video/mp4"))
             .header(HttpHeaders.ACCEPT_RANGES,"bytes").header(HttpHeaders.CONTENT_DISPOSITION,(download?"attachment":"inline")+"; filename=\""+file.filename()+"\"")
             .header("X-Content-Type-Options","nosniff").eTag("\""+file.hash()+"\"");
         if(request.getMethod().equals("HEAD"))return response.contentLength(file.sizeBytes()).build();Resource resource=new FileSystemResource(file.path());

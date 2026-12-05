@@ -3,6 +3,7 @@ package io.livecut.exports;
 import static io.livecut.exports.ExportModels.*;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.sql.Timestamp;
@@ -32,6 +33,8 @@ import io.livecut.clips.ClipRequestService;
 import io.livecut.clips.ClipPlanValidator;
 import io.livecut.manualclips.ManualClipPlanService;
 import io.livecut.transcripts.TranscriptService;
+import io.livecut.storage.OssObjects;
+import io.livecut.video.VideoApiException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.dao.DuplicateKeyException;
@@ -53,6 +56,7 @@ public class ExportService {
     private final ReviewService reviews;
     private final TopicReviewService topics;
     private final ArtifactVerifier verifier;
+    private final OssObjects oss;
     private final ClipRequestService clipRequests;
     private final ManualClipPlanService manualPlans;
     private final TranscriptService transcripts;
@@ -65,9 +69,10 @@ public class ExportService {
     }
 
     public ExportService(JdbcTemplate jdbc, ReviewService reviews, TopicReviewService topics, ArtifactVerifier verifier, ClipRequestService clipRequests, ManualClipPlanService manualPlans, TranscriptService transcripts,
-                         PlatformTransactionManager manager, StageWakeups wakeups,
+                         PlatformTransactionManager manager, StageWakeups wakeups, OssObjects oss,
                          @Value("${livecut.jobs.max-attempts:3}") int maxAttempts) {
         this.wakeups = wakeups;
+        this.oss = oss;
         this.jdbc = jdbc; this.reviews = reviews; this.topics = topics; this.verifier = verifier; this.clipRequests=clipRequests; this.manualPlans=manualPlans;this.transcripts=transcripts;this.maxAttempts = maxAttempts;
         this.transaction = new TransactionTemplate(manager);
         this.transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
@@ -356,7 +361,8 @@ public class ExportService {
 
     public Manifest manifest(String value) {
         String id = uuid(value, "INVALID_EXPORT_ID");
-        return transaction.execute(status -> {
+        record Inventory(Manifest manifest, List<Content> remote) {}
+        Inventory inventory = transaction.execute(status -> {
             Map<String, Object> owner = lockPublicOwner(id);
             Snapshot batch = snapshot(owner);
             int generation;
@@ -370,21 +376,31 @@ public class ExportService {
                 throw conflict("EXPORT_SNAPSHOT_INVALID", "The frozen export generation is invalid");
             }
             List<ManifestClip> clips = new ArrayList<>();
+            List<Content> remote = new ArrayList<>();
             for (Clip clip : batch.clips()) {
                 ManifestFile file = null;
                 if ("SUCCEEDED".equals(clip.status())) {
-                    // Same locked byte verification as media GET/HEAD; a
-                    // registered success is not proof that bytes still exist.
-                    Content content = contentLocked(owner, clip.id());
+                    Content content = playbackLocked(owner, clip.id());
+                    if (content.objectKey() != null) remote.add(content);
                     file = new ManifestFile(content.filename(), content.sizeBytes(), content.hash(), clip.downloadUrl());
                 }
                 clips.add(new ManifestClip(clip.id(), clip.segmentId(), clip.productId(), clip.productName(),
                         clip.startMs(), clip.endMs(), clip.status(), clip.attempt(), clip.errorCode(), file, clip.title(),clip.parts()));
             }
-            return new Manifest("1.0", "export_manifest", id, batch.jobId(), batch.videoId(), generation,
+            Manifest manifest = new Manifest("1.0", "export_manifest", id, batch.jobId(), batch.videoId(), generation,
                     batch.approvedRevision(), String.valueOf(owner.get("source_hash")), batch.snapshotHash(),
                     batch.profile(), batch.status(), batch.stateVersion(), batch.createdAt(), batch.updatedAt(), List.copyOf(clips),batch.clipRequestId(),batch.manualClipPlanId());
+            return new Inventory(manifest, List.copyOf(remote));
         });
+        if (!inventory.remote().isEmpty() && !oss.enabled()) {
+            throw new VideoApiException(HttpStatus.SERVICE_UNAVAILABLE, "OSS_STORAGE_UNAVAILABLE", "OSS storage is unavailable");
+        }
+        for (Content file : inventory.remote()) {
+            if (oss.size(file.objectKey(), file.hash()) != file.sizeBytes()) {
+                throw conflict("EXPORT_CONTENT_INTEGRITY_ERROR", "Stored export size does not match its registration");
+            }
+        }
+        return inventory.manifest();
     }
 
     public Snapshot retry(String value, String clipValue) {
@@ -408,6 +424,33 @@ public class ExportService {
         String id = uuid(value, "INVALID_EXPORT_ID");
         String clipId = uuid(clipValue, "INVALID_CLIP_ID");
         return transaction.execute(status -> contentLocked(lockPublicOwner(id), clipId));
+    }
+
+    /** Playback can use the published object without requiring a local MP4 copy. */
+    public Content playback(String value, String clipValue) {
+        String id = uuid(value, "INVALID_EXPORT_ID");
+        String clipId = uuid(clipValue, "INVALID_CLIP_ID");
+        return transaction.execute(status -> playbackLocked(lockPublicOwner(id), clipId));
+    }
+
+    private Content playbackLocked(Map<String, Object> owner, String clipId) {
+        var clip = clip(String.valueOf(owner.get("id")), clipId, true);
+        if (clip.get("oss_object_key") == null) return contentLocked(owner, clipId, false, clip);
+        if (!"SUCCEEDED".equals(clip.get("status"))) throw conflict("EXPORT_CONTENT_NOT_READY", "This clip has not completed successfully");
+        StageRow stage = stageRow(String.valueOf(clip.get("stage_id")));
+        var analysis = jdbc.queryForMap("SELECT * FROM analysis_job WHERE id=?", owner.get("job_id"));
+        return publishedContent(clip, stage, analysis, clipId);
+    }
+
+    private Content publishedContent(Map<String, Object> clip, StageRow stage, Map<String, Object> analysis, String clipId) {
+        if (!(clip.get("content_hash") instanceof String hash) || !hash.matches("[0-9a-f]{64}")
+                || !(clip.get("size_bytes") instanceof Number size) || size.longValue() < 1
+                || !objectKey(hash).equals(clip.get("oss_object_key"))) {
+            throw conflict("EXPORT_CONTENT_INTEGRITY_ERROR", "Invalid published export reference");
+        }
+        verifier.verifyRemoteExportManifest(stage.manifestKey(), stage.manifestHash(), manifestIdentity(stage, analysis),
+                exportIdentity(stage), hash, size.longValue());
+        return new Content(null, size.longValue(), hash, clipId + ".mp4", objectKey(hash));
     }
 
     public JsonNode editableTimeline(String value, String clipValue) {
@@ -571,7 +614,9 @@ public class ExportService {
         return contentLocked(owner,clipId,false);
     }
     private Content contentLocked(Map<String, Object> owner, String clipId,boolean videoPackage) {
-        Map<String, Object> clip = clip(String.valueOf(owner.get("id")), clipId, true);
+        return contentLocked(owner, clipId, videoPackage, clip(String.valueOf(owner.get("id")), clipId, true));
+    }
+    private Content contentLocked(Map<String, Object> owner, String clipId, boolean videoPackage, Map<String, Object> clip) {
         if (!"SUCCEEDED".equals(clip.get("status"))) { throw conflict("EXPORT_CONTENT_NOT_READY", "This clip has not completed successfully"); }
         Map<String, Object> analysis = jdbc.queryForMap("SELECT * FROM analysis_job WHERE id=?", owner.get("job_id"));
         StageRow stage = stageRow(String.valueOf(clip.get("stage_id")));
@@ -607,7 +652,8 @@ public class ExportService {
     }
 
     public Map<String, Object> claimConfig(StageRow stage) {
-        return claimConfig(stage,false);
+        Map<String, Object> config = claimConfig(stage,false);
+        return oss.enabled() ? Map.of("export", config.get("export"), "oss_export_preparation", true) : config;
     }
     private Map<String,Object> claimConfig(StageRow stage,boolean selectedOnly) {
         Map<String, Object> owner = jdbc.queryForMap("SELECT * FROM export_job WHERE id=?", stage.ownerId());
@@ -637,9 +683,43 @@ public class ExportService {
         return verifier.verifyExportManifest(key, hash, manifestIdentity(stage, analysis), exportIdentity(stage));
     }
 
-    public void recordSuccess(StageRow stage, ArtifactVerifier.VerifiedManifest manifest) {
-        var file = manifest.artifacts().stream().filter(item -> "clip".equals(item.kind())).findFirst().orElseThrow();
-        jdbc.update("UPDATE export_clip SET size_bytes=?,content_hash=? WHERE export_id=? AND stage_id=?", file.sizeBytes(), file.sha256(), stage.ownerId(), stage.id());
+    public boolean requiresOssPublication() { return oss.enabled(); }
+
+    public record ObjectPublication(Path path, String hash, long sizeBytes) {}
+
+    public ObjectPublication preparePublication(StageRow stage, Map<String, Object> analysis, String key, String hash) {
+        var file = clipArtifact(verifyResult(stage, analysis, key, hash));
+        return new ObjectPublication(verifier.verifiedArtifactPath(file.key(), file.sha256(), manifestIdentity(stage, analysis)),
+                file.sha256(), file.sizeBytes());
+    }
+
+    /** The caller releases all database locks before starting the provider request. */
+    public void uploadPublication(ObjectPublication publication) {
+        oss.put(objectKey(publication.hash()), publication.path(), "video/mp4", publication.hash());
+    }
+
+    public ArtifactVerifier.VerifiedManifest verifyPreparedResult(StageRow stage, Map<String, Object> analysis, String key,
+                                                                  String manifestHash, String clipHash, long clipBytes) {
+        return verifier.verifyRemoteExportManifest(key, manifestHash, manifestIdentity(stage, analysis),
+                exportIdentity(stage), clipHash, clipBytes);
+    }
+
+    public void verifyAppliedResult(StageRow stage, Map<String, Object> analysis) {
+        var clip = clip(stage.ownerId(), stage.shardKey(), false);
+        if (clip.get("oss_object_key") == null) verifyResult(stage, analysis, stage.manifestKey(), stage.manifestHash());
+        else publishedContent(clip, stage, analysis, stage.shardKey());
+    }
+
+    private static String objectKey(String hash) { return "exports/sha256/" + hash + ".mp4"; }
+
+    private static ArtifactVerifier.VerifiedArtifact clipArtifact(ArtifactVerifier.VerifiedManifest manifest) {
+        return manifest.artifacts().stream().filter(item -> "clip".equals(item.kind())).findFirst().orElseThrow();
+    }
+
+    public void recordSuccess(StageRow stage, ArtifactVerifier.VerifiedManifest manifest, boolean publishedInOss) {
+        var file = clipArtifact(manifest);
+        jdbc.update("UPDATE export_clip SET size_bytes=?,content_hash=?,oss_object_key=? WHERE export_id=? AND stage_id=?",
+                file.sizeBytes(), file.sha256(), publishedInOss ? objectKey(file.sha256()) : null, stage.ownerId(), stage.id());
         if(manifest.artifacts().stream().anyMatch(a->a.kind().equals("caption_render_info"))){var info=manifest.artifacts().stream().filter(a->a.kind().equals("media_info")).findFirst().orElseThrow();
             var owner=jdbc.queryForMap("SELECT * FROM export_job WHERE id=?",stage.ownerId());var analysis=jdbc.queryForMap("SELECT * FROM analysis_job WHERE id=?",stage.jobId());
             JsonNode media=verifier.readJsonArtifact(info,manifestIdentity(stage,analysis));

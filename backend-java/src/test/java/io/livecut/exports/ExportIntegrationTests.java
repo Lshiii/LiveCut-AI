@@ -1,6 +1,8 @@
 package io.livecut.exports;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
 import java.io.ByteArrayInputStream;
 import java.net.URI;
@@ -28,16 +30,23 @@ import java.util.zip.ZipInputStream;
 import io.livecut.LivecutBackendApplication;
 import io.livecut.jobs.JobService;
 import io.livecut.jobs.JobException;
+import io.livecut.storage.OssObjects;
+import io.livecut.video.VideoApiException;
 import io.livecut.video.VideoService;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 import tools.jackson.databind.JsonNode;
@@ -60,8 +69,14 @@ class ExportIntegrationTests {
     private final List<String> videos = new ArrayList<>();
     private ConfigurableApplicationContext context;
     private JdbcTemplate jdbc;
+    private OssObjects objects;
     private URI base;
     private record Fixture(String jobId, String videoId, Path rawPath, String rawHash) {}
+
+    @TestConfiguration
+    static class ObjectFixture {
+        @Bean @Primary OssObjects testObjects() { return mock(OssObjects.class); }
+    }
 
     @BeforeAll
     void start() {
@@ -70,12 +85,15 @@ class ExportIntegrationTests {
     }
 
     private void startContext() {
-        context = new SpringApplicationBuilder(LivecutBackendApplication.class).run("--server.port=0", "--server.address=127.0.0.1",
+        context = new SpringApplicationBuilder(LivecutBackendApplication.class, ObjectFixture.class).run("--server.port=0", "--server.address=127.0.0.1",
                 "--livecut.storage.root=" + root, "--livecut.worker.api-key=" + KEY, "--livecut.jobs.scan-enabled=false", "--livecut.workers.require-registration=false",
                 "--livecut.jobs.retry-delay-seconds=0", "--livecut.jobs.lease-seconds=30");
         jdbc = context.getBean(JdbcTemplate.class);
+        objects = context.getBean(OssObjects.class);
         base = URI.create("http://127.0.0.1:" + context.getEnvironment().getRequiredProperty("local.server.port"));
     }
+
+    @BeforeEach void resetObjects() { reset(objects); }
 
     @AfterEach
     void cleanupOwnRows() {
@@ -450,6 +468,71 @@ class ExportIntegrationTests {
         write(prefix(claim) + "clip.mp4", corrupt);
         error(send("GET", url, null), 409, "ARTIFACT_HASH_MISMATCH");
         error(send("HEAD", url, null), 409, null);
+    }
+
+    @Test
+    void ossPublicationRequiresExactPreparedManifestAndStreamsPublishedBytesWithoutLocalClip() throws Exception {
+        Fixture fixture = fixture(true);
+        when(objects.enabled()).thenReturn(true);
+        JsonNode batch = create(fixture, 0, List.of(FIRST));
+        JsonNode lease = claim(batch.path("clips").get(0));
+        assertTrue(lease.path("config").path("oss_export_preparation").asBoolean());
+        String stageId = lease.path("stage_id").asText();
+        String clipId = lease.path("config").path("export").path("clip_id").asText();
+        String hash = sha(CLIP_BYTES);
+        String key = "exports/sha256/" + hash + ".mp4";
+        Map<String, Object> result = completion(lease);
+        error(worker("POST", action(lease, "complete"), result), 409, "OSS_EXPORT_NOT_PREPARED");
+        assertNull(jdbc.queryForObject("SELECT oss_object_key FROM export_clip WHERE id=?", String.class, clipId));
+        doThrow(new VideoApiException(HttpStatus.SERVICE_UNAVAILABLE, "OSS_STORAGE_UNAVAILABLE", "Fake provider outage"))
+                .doAnswer(invocation -> {
+                    assertFalse(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive());
+                    assertArrayEquals(CLIP_BYTES, Files.readAllBytes(invocation.getArgument(1, Path.class)));
+                    return null;
+                }).when(objects).put(eq(key), any(Path.class), eq("video/mp4"), eq(hash));
+        error(worker("POST", action(lease, "prepare-export"), result), 503, "OSS_STORAGE_UNAVAILABLE");
+        assertNull(jdbc.queryForObject("SELECT oss_prepared_manifest_hash FROM job_stage WHERE id=?", String.class, stageId));
+        assertEquals("RUNNING", jdbc.queryForObject("SELECT status FROM job_stage WHERE id=?", String.class, stageId));
+        assertEquals("ACCEPTED", ok(worker("POST", action(lease, "prepare-export"), result)).path("outcome").asText());
+        assertEquals("ALREADY_APPLIED", ok(worker("POST", action(lease, "prepare-export"), result)).path("outcome").asText());
+        verify(objects, times(2)).put(eq(key), any(Path.class), eq("video/mp4"), eq(hash));
+        Files.delete(root.resolve(prefix(lease) + "clip.mp4"));
+        assertEquals("ACCEPTED", ok(worker("POST", action(lease, "complete"), result)).path("outcome").asText());
+        assertEquals(key, jdbc.queryForObject("SELECT oss_object_key FROM export_clip WHERE id=?", String.class, clipId));
+        String url = "/api/exports/" + batch.path("id").asText() + "/clips/" + clipId + "/content";
+        when(objects.size(key, hash)).thenAnswer(call -> {
+            assertFalse(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive());
+            return (long) CLIP_BYTES.length;
+        });
+        when(objects.open(key, "bytes=120-127", hash, 128)).thenAnswer(call ->
+                new ByteArrayInputStream(java.util.Arrays.copyOfRange(CLIP_BYTES, 120, 128)));
+        JsonNode inventory = get("/api/exports/" + batch.path("id").asText() + "/manifest");
+        assertEquals(hash, inventory.path("clips").get(0).path("file").path("sha256").asText());
+        var head = send("HEAD", url, null);
+        assertEquals(200, head.statusCode());
+        assertEquals("128", head.headers().firstValue("content-length").orElseThrow());
+        var part = range(url, "bytes=-8");
+        assertEquals(206, part.statusCode());
+        assertEquals("bytes 120-127/128", part.headers().firstValue("content-range").orElseThrow());
+        assertArrayEquals(java.util.Arrays.copyOfRange(CLIP_BYTES, 120, 128), part.body());
+        assertEquals("ALREADY_APPLIED", ok(worker("POST", action(lease, "complete"), result)).path("outcome").asText());
+    }
+
+    @Test
+    void ossUploadReturningAfterLeaseExpiryCannotPrepareOrPublish() throws Exception {
+        Fixture fixture = fixture(true);
+        when(objects.enabled()).thenReturn(true);
+        JsonNode batch = create(fixture, 0, List.of(FIRST));
+        JsonNode lease = claim(batch.path("clips").get(0));
+        String stageId = lease.path("stage_id").asText();
+        doAnswer(call -> {
+            jdbc.update("UPDATE job_stage SET lease_until=DATE_SUB(UTC_TIMESTAMP(6),INTERVAL 1 SECOND) WHERE id=?", stageId);
+            return null;
+        }).when(objects).put(anyString(), any(Path.class), eq("video/mp4"), anyString());
+        Map<String, Object> result = completion(lease);
+        error(worker("POST", action(lease, "prepare-export"), result), 409, "STALE_ATTEMPT");
+        assertNull(jdbc.queryForObject("SELECT oss_prepared_manifest_hash FROM job_stage WHERE id=?", String.class, stageId));
+        assertNull(jdbc.queryForObject("SELECT oss_object_key FROM export_clip WHERE stage_id=?", String.class, stageId));
     }
 
     @Test
