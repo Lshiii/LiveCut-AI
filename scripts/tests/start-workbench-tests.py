@@ -923,7 +923,7 @@ class WindowsEntryTests(unittest.TestCase):
         self.parent = Path(directory.name)
         self.root = self.parent / "工作台 & (测试!)"
         self.root.mkdir()
-        members = {"Start-Workbench.cmd", "scripts/start-workbench.py",
+        members = {"Start-Workbench.cmd", "scripts/start-workbench.py", "scripts/transcribe-local.py",
                    "infra/compose.workbench.yml", "infra/.env.workbench.example"}
         archive = os.environ.get("LIVECUT_TEST_WORKBENCH_ARCHIVE")
         if archive:
