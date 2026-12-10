@@ -342,6 +342,22 @@ def test_option_response_schema_keeps_manual_range_format_available():
     assert schema["required"] == ["outputs"]
 
 
+def test_managed_local_model_uses_small_source_bound_response_without_duplicate_citations():
+    from livecut.intent import _direct_local_rows
+
+    schema = _local_rough_response_schema([{"goal_id": "cache"}], capped=True, direct=True,
+                                          visible_ids=("u4", "u5"))
+    fields = schema["properties"]["outputs"]["items"]["properties"]
+    assert set(schema["properties"]) == {"outputs"}
+    assert set(fields) == {"goal_id", "title", "status", "reason", "parts"}
+    assert fields["parts"]["items"]["properties"]["end_utterance_id"] == {"enum": ["u4", "u5"]}
+    row = {"goal_id": "cache", "title": "Safe reuse", "status": "FOUND", "reason": "Prerequisite and action",
+           "parts": [{"start_utterance_id": "u4", "end_utterance_id": "u5"}]}
+    assert _direct_local_rows({"outputs": [row]}, [row]) == [
+        {**row, "excluded": [], "evidence_utterance_ids": ["u4", "u5"]},
+    ]
+
+
 def test_opening_context_adds_one_source_bound_option_without_an_extra_planning_request(tmp_path, monkeypatch):
     original = {"duration_ms": 40_000, "ranges": [
         {"goal_id": "price", "start_utterance_id": "u685", "end_utterance_id": "u686"},
