@@ -3,11 +3,16 @@ package io.livecut.jobs;
 import static io.livecut.jobs.ModelCallModels.*;
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -45,6 +50,7 @@ class ModelCallIntegrationTests {
     private static final String TOKEN = "11111111-1111-4111-8111-111111111111";
     private static final String NEXT_TOKEN = "22222222-2222-4222-8222-222222222222";
     private static final String INPUT_HASH = "a".repeat(64);
+    private static final String WORKER_KEY = "model-call-asr-lookup-test-only";
     @TempDir static Path storageRoot;
     private ConfigurableApplicationContext context;
     private JdbcTemplate jdbc;
@@ -58,6 +64,7 @@ class ModelCallIntegrationTests {
         context = new SpringApplicationBuilder(LivecutBackendApplication.class).run(
                 "--server.port=0", "--server.address=127.0.0.1",
                 "--livecut.jobs.scan-enabled=false", "--livecut.workers.require-registration=false",
+                "--livecut.worker.api-key=" + WORKER_KEY,
                 "--livecut.storage.root=" + storageRoot,
                 "--spring.datasource.url=" + System.getenv("LIVECUT_DB_URL"),
                 "--spring.datasource.username=" + System.getenv("LIVECUT_DB_USER"),
@@ -213,6 +220,82 @@ class ModelCallIntegrationTests {
     }
 
     @Test
+    void asrLookupReturnsOriginalTaskAcrossAttemptsWithoutReservingNewBudget() throws Exception {
+        Fixture fixture = fixture("ASR", 2);
+        var original = canonicalAsrLookup(fixture, 1, TOKEN);
+        assertEquals(new CallResponse("NOT_FOUND", null), calls.lookupAsr(original));
+        assertEquals(0, asrReserved(fixture));
+        assertEquals("RESERVED", calls.reserve(original).outcome());
+        assertEquals("RESERVED", calls.lookupAsr(original).call().status());
+        update(fixture, original.requestId(), "DISPATCHING", null, Map.of());
+        assertEquals("DISPATCHING", calls.lookupAsr(original).call().status());
+        update(fixture, original.requestId(), "UNKNOWN_OUTCOME", null, Map.of());
+        assertNull(calls.lookupAsr(original).call().providerTaskId());
+        assertEquals("UNKNOWN_OUTCOME", calls.lookupAsr(original).call().status());
+        // Disk can fail after accepting the paid submission. The independently stored task ID must remain readable.
+        update(fixture, original.requestId(), "SUBMITTED", "provider-task-lookup", Map.of());
+        reclaim(fixture);
+        assertCode("STALE_ATTEMPT", () -> calls.lookupAsr(original));
+        var next = canonicalAsrLookup(fixture, 2, NEXT_TOKEN);
+        var recovered = calls.lookupAsr(next);
+        assertEquals("EXISTING", recovered.outcome());
+        assertEquals("SUBMITTED", recovered.call().status());
+        assertEquals("provider-task-lookup", recovered.call().providerTaskId());
+        assertNull(recovered.call().responseKey());
+        assertEquals(next.requestId(), recovered.call().requestId());
+        assertEquals(1, asrReserved(fixture));
+        calls.update(next.requestId(), new UpdateRequest(fixture.stageId(), 2, NEXT_TOKEN,
+                "SUCCEEDED", recovered.call().providerTaskId(), Map.of("audio_ms", 60000)));
+        assertEquals("SUCCEEDED", calls.lookupAsr(next).call().status());
+        assertEquals(1, asrReserved(fixture));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM model_call WHERE job_id = ?", Integer.class, fixture.jobId()));
+    }
+
+    @Test
+    void asrLookupRejectsWrongOrExpiredIdentityAndCannotRecoverExistingSubtitles() throws Exception {
+        Fixture asr = fixture("ASR", 2);
+        var request = canonicalAsrLookup(asr, 1, TOKEN);
+        assertCode("MODEL_CALL_INPUT_CONFLICT", () -> calls.lookupAsr(new ReserveRequest(asr.stageId(), 1, TOKEN,
+                request.requestId(), "b".repeat(64), request.operationKey(), request.modelId(), "ASR")));
+        assertCode("MODEL_CONFIG_CONFLICT", () -> calls.lookupAsr(new ReserveRequest(asr.stageId(), 1, TOKEN,
+                request.requestId(), request.inputHash(), request.operationKey(), "another-asr", "ASR")));
+        assertCode("MODEL_KIND_CONFLICT", () -> calls.lookupAsr(new ReserveRequest(asr.stageId(), 1, TOKEN,
+                request.requestId(), request.inputHash(), request.operationKey(), request.modelId(), "TEXT")));
+        assertCode("MODEL_KIND_CONFLICT", () -> calls.lookupAsr(canonicalAsrLookup(fixture("SEGMENT", 2), 1, TOKEN)));
+        assertCode("STALE_ATTEMPT", () -> calls.lookupAsr(canonicalAsrLookup(new Fixture(asr.jobId(), UUID.randomUUID().toString()), 1, TOKEN)));
+        jdbc.update("UPDATE job_stage SET lease_until=DATE_SUB(CURRENT_TIMESTAMP(6), INTERVAL 1 SECOND) WHERE id = ?", asr.stageId());
+        assertCode("STALE_ATTEMPT", () -> calls.lookupAsr(request));
+
+        Fixture uploaded = fixture("ASR", 2);
+        jdbc.update("UPDATE analysis_job SET config_json=JSON_SET(config_json,'$.transcript_source','uploaded_srt_v1') WHERE id = ?", uploaded.jobId());
+        assertCode("MODEL_CALL_FORBIDDEN", () -> calls.lookupAsr(canonicalAsrLookup(uploaded, 1, TOKEN)));
+        Fixture reused = fixture("ASR", 2);
+        jdbc.update("UPDATE analysis_job SET preparation_source_json=JSON_OBJECT('marker','fixture') WHERE id = ?", reused.jobId());
+        assertCode("MODEL_CALL_FORBIDDEN", () -> calls.lookupAsr(canonicalAsrLookup(reused, 1, TOKEN)));
+        assertEquals(0, asrReserved(uploaded));
+        assertEquals(0, asrReserved(reused));
+    }
+
+    @Test
+    void asrLookupHttpRequiresWorkerAuthenticationAndUses200ForNoDispatch() throws Exception {
+        var request = canonicalAsrLookup(fixture("ASR", 2), 1, TOKEN);
+        int port = Integer.parseInt(context.getEnvironment().getRequiredProperty("local.server.port"));
+        URI endpoint = URI.create("http://127.0.0.1:" + port + "/internal/model-calls/asr-lookup");
+        ObjectMapper mapper = context.getBean(ObjectMapper.class);
+        String payload = mapper.writeValueAsString(request);
+        try (HttpClient client = HttpClient.newHttpClient()) {
+            var denied = client.send(HttpRequest.newBuilder(endpoint).header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(payload)).build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals(401, denied.statusCode());
+            var absent = client.send(HttpRequest.newBuilder(endpoint).header("Content-Type", "application/json")
+                    .header("X-Worker-Key", WORKER_KEY).POST(HttpRequest.BodyPublishers.ofString(payload)).build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, absent.statusCode());
+            assertEquals("NOT_FOUND", mapper.readTree(absent.body()).path("outcome").asText());
+            assertTrue(mapper.readTree(absent.body()).path("call").isNull());
+        }
+    }
+
+    @Test
     void usageAndProviderIdentityCannotBeOverwritten() {
         Fixture fixture = fixture("ASR", 2);
         calls.reserve(reserve(fixture, "identity", "asr-op", "ASR"));
@@ -308,11 +391,24 @@ class ModelCallIntegrationTests {
     private ReserveRequest reserve(Fixture fixture, String id, String operation, String kind) {
         return new ReserveRequest(fixture.stageId(), 1, TOKEN, id, INPUT_HASH, operation, "ASR".equals(kind) ? "paraformer-v2" : "qwen-plus", kind);
     }
+    private static ReserveRequest canonicalAsrLookup(Fixture fixture, int attempt, String token) {
+        String operation = "asr-" + INPUT_HASH;
+        try {
+            String requestId = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest((fixture.stageId() + ":" + operation).getBytes(StandardCharsets.UTF_8)));
+            return new ReserveRequest(fixture.stageId(), attempt, token, requestId, INPUT_HASH, operation, "paraformer-v2", "ASR");
+        } catch (NoSuchAlgorithmException failure) {
+            throw new AssertionError(failure);
+        }
+    }
     private CallResponse update(Fixture fixture, String id, String state, String taskId, Map<String, Object> usage) {
         return calls.update(id, new UpdateRequest(fixture.stageId(), 1, TOKEN, state, taskId, usage));
     }
     private int reserved(Fixture fixture) {
         return jdbc.queryForObject("SELECT text_calls_reserved FROM analysis_job WHERE id = ?", Integer.class, fixture.jobId());
+    }
+    private int asrReserved(Fixture fixture) {
+        return jdbc.queryForObject("SELECT asr_calls_reserved FROM analysis_job WHERE id = ?", Integer.class, fixture.jobId());
     }
     private String reserveOutcome(ReserveRequest request) {
         return reserveOutcome(calls, request);

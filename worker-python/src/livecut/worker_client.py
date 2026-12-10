@@ -530,6 +530,9 @@ class WorkerClient:
     def lookup_call(self, payload: dict) -> dict:
         return self._request("POST", "/internal/model-calls/lookup", json=payload)
 
+    def lookup_asr_call(self, payload: dict) -> dict:
+        return self._request("POST", "/internal/model-calls/asr-lookup", json=payload)
+
     def caption_proofread_turn(self, turn_id: str) -> dict:
         return self._request("GET", "/api/caption-proofread-turns/" + self._job_id(turn_id))
 

@@ -1,7 +1,7 @@
 """Fence provider requests behind Java's persistent invocation reservation.
 
-No adapter is patched. Existing ASR and text clients inject this transport, and
-every HTTP request passes the lease guard. A reserved call is marked DISPATCHING
+ASR and text clients inject this transport, and every HTTP request passes the
+lease guard. A reserved call is marked DISPATCHING
 before network I/O so an uncertain outcome cannot silently spend twice.
 """
 
@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from typing import TYPE_CHECKING
 from urllib.parse import unquote
 
 import httpx
 
+from .asr import ASR_SUBMIT_PATH, file_asr_parameters
 from .clip_vision_provider import (
     VISUAL_ROUGH_CUT_PROTOCOLS,
     VISUAL_ROUGH_CUT_STAGE,
@@ -306,15 +308,72 @@ class BudgetTransport(httpx.BaseTransport):
         self._asr_calls[task_id] = request_id
         _write(self._recovery_path, self._asr_calls)
 
+    def _asr_identity(self, url: httpx.URL, model: str, parameters: object) -> dict:
+        # Temporary upload URLs are deliberately excluded. Keep the existing
+        # billable identity so an attempt can recover receipts from old builds.
+        return {"kind": "ASR", "source_hash": self.context.lease.source_hash,
+                "audio_sha256": self.context.provider_input_hash,
+                "stage_input_hash": self.context.lease.input_hash,
+                "endpoint": {"scheme": url.scheme, "host": url.host, "port": url.port, "path": url.path},
+                "model": model, "parameters": parameters}
+
+    def _reservation_payload(self, kind: str, model: str, identity: dict) -> dict:
+        serialized = json.dumps(identity, ensure_ascii=False, sort_keys=True,
+                                separators=(",", ":"), allow_nan=False).encode()
+        input_hash = hashlib.sha256(serialized).hexdigest()
+        operation_key = ("clip-vision" if self.clip_vision else kind.lower()) + "-" + input_hash
+        stage = self.context.lease
+        request_id = hashlib.sha256((stage.stage_id + ":" + operation_key).encode()).hexdigest()
+        return {"stage_id": stage.stage_id, **stage.credentials, "request_id": request_id,
+                "input_hash": input_hash, "operation_key": operation_key, "model_id": model, "kind": kind}
+
+    def recover_asr_task(self, endpoint: str, model: str) -> str | None:
+        """Resolve an exact prior ASR submit before contacting upload storage."""
+        self.context.guard.check()
+        if self.context.lease.stage_type != "ASR" or self.clip_vision:
+            raise ModelBudgetError("MODEL_OPERATION_NOT_ALLOWED")
+        identity = self._asr_identity(httpx.URL(endpoint + ASR_SUBMIT_PATH), model, file_asr_parameters())
+        payload = self._reservation_payload("ASR", model, identity)
+        try:
+            result = self.client.lookup_asr_call(payload)
+        except WorkerClientError as error:
+            if error.status_code == 404 and error.code == "RESOURCE_NOT_FOUND":
+                # This dedicated route is absent on pre-upgrade Java. Keep
+                # its existing reserve/replay guard and do not weaken dispatch.
+                self.context.guard.check()
+                return None
+            raise
+        self.context.guard.check()
+        if not isinstance(result, dict) or set(result) != {"outcome", "call"}:
+            raise ModelBudgetError("INVALID_BUDGET_RESPONSE")
+        if result["outcome"] == "NOT_FOUND" and result["call"] is None:
+            return None
+        call = result["call"]
+        if (result["outcome"] != "EXISTING" or not isinstance(call, dict)
+                or any(call.get(key) != payload[key] for key in
+                       ("stage_id", "request_id", "operation_key", "input_hash", "model_id", "kind"))):
+            raise ModelBudgetError("INVALID_BUDGET_RESPONSE")
+        status, task_id = call.get("status"), call.get("provider_task_id")
+        if status == "RESERVED" and task_id is None:
+            return None
+        if status == "FAILED":
+            raise ModelBudgetError("TASK_FAILED")
+        if (status in ("SUBMITTED", "SUCCEEDED", "UNKNOWN_OUTCOME") and isinstance(task_id, str)
+                and re.fullmatch(r"[A-Za-z0-9_-]{1,256}", task_id)):
+            self._remember_asr(task_id, payload["request_id"])
+            return task_id
+        raise ModelBudgetError("MODEL_CALL_REQUIRES_RECOVERY")
+
     def _query(self, request: httpx.Request) -> httpx.Response:
         response = self.inner.handle_request(request)
         task_id = unquote(request.url.path.rsplit("/", 1)[-1])
         request_id = self._asr_calls.get(task_id)
-        if request_id:
+        if request_id and response.is_success:
             response.read()
             try:
                 raw = response.json()
-                status = raw.get("output", {}).get("task_status")
+                output = raw.get("output", {})
+                status = output.get("task_status") if output.get("task_id") == task_id else None
                 usage = raw.get("usage", {})
                 if not isinstance(usage, dict):
                     usage = {}
@@ -342,7 +401,7 @@ class BudgetTransport(httpx.BaseTransport):
         if self.context.lease.stage_type in {"AGENT_VISUAL", "AGENT_VISUAL_FOCUS", "AGENT_EVIDENCE"} and (request.method != "POST" or not path.endswith("/chat/completions")):
             raise ModelBudgetError("MODEL_OPERATION_NOT_ALLOWED")
         kind = None
-        if request.method == "POST" and path.endswith("/services/audio/asr/transcription"):
+        if request.method == "POST" and path.endswith(ASR_SUBMIT_PATH):
             kind = "ASR"
         elif request.method == "POST" and path.endswith(("/services/aigc/text-generation/generation", "/chat/completions")):
             kind = "TEXT"
@@ -370,13 +429,7 @@ class BudgetTransport(httpx.BaseTransport):
         endpoint = {"scheme": request.url.scheme, "host": request.url.host,
                     "port": request.url.port, "path": request.url.path}
         if kind == "ASR":
-            # Signed/temporary upload URLs are deliberately excluded. The same
-            # source/model/shard remains the same billable submission identity.
-            identity = {"kind": kind, "source_hash": self.context.lease.source_hash,
-                        "audio_sha256": self.context.provider_input_hash,
-                        "stage_input_hash": self.context.lease.input_hash,
-                        "endpoint": endpoint, "model": model,
-                        "parameters": body.get("parameters", {})}
+            identity = self._asr_identity(request.url, model, body.get("parameters", {}))
         else:
             identity = {"endpoint": endpoint, "body": body}
         recovery = request.extensions.get("livecut_text_retry")
@@ -396,16 +449,8 @@ class BudgetTransport(httpx.BaseTransport):
             # success remains reusable when recovery is enabled for old work.
             if recovery["slot"] or routed:
                 identity["recovery"] = recovery
-        serialized = json.dumps(identity, ensure_ascii=False, sort_keys=True,
-                                separators=(",", ":"), allow_nan=False).encode()
-        input_hash = hashlib.sha256(serialized).hexdigest()
-        operation_key = ("clip-vision" if self.clip_vision else kind.lower()) + "-" + input_hash
-        request_id = hashlib.sha256((self.context.lease.stage_id + ":" + operation_key).encode()).hexdigest()
-        payload = {
-            "stage_id": self.context.lease.stage_id, **self.context.lease.credentials,
-            "request_id": request_id, "input_hash": input_hash,
-            "operation_key": operation_key, "model_id": model, "kind": kind,
-        }
+        payload = self._reservation_payload(kind, model, identity)
+        request_id, input_hash = payload["request_id"], payload["input_hash"]
         replay_only = request.extensions.get("livecut_text_replay_only", False)
         if replay_only:
             if kind != "TEXT" or recovery is None or replay_only is not True:

@@ -134,7 +134,7 @@ def test_dispatch_already_applied_never_grants_second_network_submission(tmp_pat
 def test_asr_poll_settles_recorded_submission_and_reopens_recovery_state(tmp_path):
     def provider(request):
         if "/tasks/" in request.url.path:
-            return httpx.Response(200, json={"output": {"task_status": "SUCCEEDED"}})
+            return httpx.Response(200, json={"output": {"task_id": "task-1", "task_status": "SUCCEEDED"}})
         return httpx.Response(200, json={"output": {"task_id": "task-1"}})
 
     client, api, events, _ = setup_transport(tmp_path, provider, stage_type="ASR")

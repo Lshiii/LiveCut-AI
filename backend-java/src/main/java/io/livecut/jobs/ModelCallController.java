@@ -22,6 +22,11 @@ public class ModelCallController {
         return calls.lookup(request);
     }
 
+    @PostMapping("/asr-lookup")
+    public ModelCallModels.CallResponse lookupAsr(@RequestBody ModelCallModels.ReserveRequest request) {
+        return calls.lookupAsr(request);
+    }
+
     @PostMapping("/{requestId}/update")
     public ModelCallModels.CallResponse update(@PathVariable String requestId, @RequestBody ModelCallModels.UpdateRequest request) {
         return calls.update(requestId, request);

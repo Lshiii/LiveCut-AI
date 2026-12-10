@@ -26,6 +26,12 @@ from uuid import uuid4
 
 import httpx
 
+ASR_SUBMIT_PATH = "/services/audio/asr/transcription"
+
+
+def file_asr_parameters() -> dict:
+    return {"channel_id": [0]}
+
 
 class ASRError(Exception):
     """Sanitized provider/local failure; never contains keys or signed URLs."""
@@ -219,9 +225,9 @@ class _BailianHTTP:
 
     def submit_task(self, file_url: str, model: str) -> dict:
         response = self.request(
-            "POST", f"{self.base_url}/services/audio/asr/transcription", authenticated=True,
+            "POST", f"{self.base_url}{ASR_SUBMIT_PATH}", authenticated=True,
             headers={"X-DashScope-Async": "enable", "X-DashScope-OssResourceResolve": "enable"},
-            json={"model": model, "input": {"file_urls": [file_url]}, "parameters": {"channel_id": [0]}},
+            json={"model": model, "input": {"file_urls": [file_url]}, "parameters": file_asr_parameters()},
         )
         return self.json(response)
 
@@ -330,8 +336,6 @@ def transcribe_file(
             if recovered:
                 checkpoint.update(provider_task_id=recovered, state="POLLING")
                 _atomic_json(checkpoint_path, checkpoint)
-            else:
-                raise ASRError("UNKNOWN_OUTCOME", "A previous ASR submission may have been accepted; resolve it before any resubmission")
         if checkpoint.get("state") in ("FAILED", "SUBMIT_REJECTED"):
             raise ASRError(checkpoint.get("error_code", "TASK_FAILED"), "The persisted ASR operation failed; no automatic resubmission")
         if checkpoint.get("provider_task_id") and raw_result_path.exists():
@@ -349,6 +353,16 @@ def transcribe_file(
             raise ASRError("INVALID_CONFIGURATION", "API key contains invalid characters; check its backend configuration")
         with httpx.Client(transport=transport, timeout=request_timeout_seconds, follow_redirects=False) as client:
             provider = _BailianHTTP(client, key, endpoint, max_query_retries)
+            if not checkpoint.get("provider_task_id"):
+                recover = getattr(transport, "recover_asr_task", None)
+                recovered = recover(endpoint, model) if callable(recover) else None
+                if recovered is not None:
+                    if not _task_id({"output": {"task_id": recovered}}):
+                        raise ASRError("INVALID_CHECKPOINT", "Recovered ASR state has an invalid task ID")
+                    checkpoint.update(state="POLLING", provider_task_id=recovered)
+                    _atomic_json(checkpoint_path, checkpoint, secret=key)
+                elif checkpoint["state"] in ("SUBMITTING", "UNKNOWN_OUTCOME"):
+                    raise ASRError("UNKNOWN_OUTCOME", "A previous ASR submission may have been accepted; resolve it before any resubmission")
             if not checkpoint.get("provider_task_id"):
                 if not checkpoint.get("file_url") or checkpoint.get("upload_expires_at", 0) <= time.time():
                     file_url = provider.upload_audio(source, model)

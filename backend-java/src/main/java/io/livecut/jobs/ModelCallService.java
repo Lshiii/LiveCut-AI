@@ -174,6 +174,51 @@ public class ModelCallService {
         });
     }
 
+    /** Look up the exact ASR dispatch identity before uploading a temporary WAV. */
+    public CallResponse lookupAsr(ReserveRequest request) {
+        validateReserve(request);
+        if (!"ASR".equals(request.kind())) {
+            throw error(HttpStatus.CONFLICT, "MODEL_KIND_CONFLICT", "Only ASR calls may use ASR recovery");
+        }
+        String operation = "asr-" + request.inputHash();
+        if (!operation.equals(request.operationKey())
+                || !tokenHash(request.stageId() + ":" + operation).equals(request.requestId())) {
+            throw error(HttpStatus.CONFLICT, "MODEL_CALL_INPUT_CONFLICT", "ASR recovery requires its exact operation identity");
+        }
+        return transactions.execute(transaction -> {
+            JobModels.LockedStage active;
+            try {
+                active = jobs.lockActiveStage(request.stageId(), new JobModels.Credential(request.attempt(), request.runToken()));
+            } catch (JobException failure) {
+                if (failure.getStatus() != HttpStatus.NOT_FOUND) throw failure;
+                // Only an absent HTTP route, not an absent stage, allows an old-server fallback.
+                throw error(HttpStatus.CONFLICT, "STALE_ATTEMPT", "ASR recovery requires an active stage");
+            }
+            if (!active.stage().leaseUntil().isAfter(active.dbNow())) {
+                throw error(HttpStatus.CONFLICT, "STALE_ATTEMPT", "ASR recovery requires an active stage");
+            }
+            if (!"ANALYSIS".equals(active.stage().ownerType()) || !"ASR".equals(active.stage().stageType())) {
+                throw error(HttpStatus.CONFLICT, "MODEL_KIND_CONFLICT", "Only active analysis ASR stages may recover ASR tasks");
+            }
+            var job = jdbc.queryForMap("SELECT config_json, preparation_source_json FROM analysis_job WHERE id = ?", active.jobId());
+            var config = json.readTree((String) job.get("config_json"));
+            if (UploadedSubtitles.SOURCE.equals(config.path("transcript_source").asText()) || job.get("preparation_source_json") != null) {
+                throw error(HttpStatus.CONFLICT, "MODEL_CALL_FORBIDDEN", "This analysis uses existing transcript evidence");
+            }
+            if (!request.modelId().equals(config.path("asr_model").asText())) {
+                throw error(HttpStatus.CONFLICT, "MODEL_CONFIG_CONFLICT", "Model must match the immutable job configuration");
+            }
+            List<CallRow> rows = find("stage_id = ? AND operation_key = ?", request.stageId(), request.operationKey());
+            if (rows.isEmpty()) return new CallResponse("NOT_FOUND", null);
+            CallRow row = rows.getFirst();
+            checkSameInput(row, request);
+            if (!row.requestId().equals(request.requestId())) {
+                throw error(HttpStatus.CONFLICT, "MODEL_CALL_INPUT_CONFLICT", "ASR recovery requires the original request identity");
+            }
+            return new CallResponse("EXISTING", view(row));
+        });
+    }
+
     public CallResponse update(String requestId, UpdateRequest request) {
         validateUpdate(requestId, request);
         return transactions.execute(transaction -> {
