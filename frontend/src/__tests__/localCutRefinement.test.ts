@@ -79,6 +79,7 @@ async function fixture(t: TestContext, locale: keyof typeof labels = 'en') {
     './LocalOfflinePanel.vue': { default: empty, __esModule: true },
     './LocalOtioPanel.vue': { default: empty, __esModule: true },
     './demoOtio': demoOtio, './localCut': localCut, './manualCut': { manualCutParts }, './localVideo': { localVideoMime },
+    './localDemoTransfer': { readLocalDemoTransfer: () => null },
     './localMp4': { maxLocalMp4Ms: 180_000, prepareLocalMp4: async () => {} },
     './useLocalOtioImport': { useLocalOtioImport },
     './useLocalBrowserDraft': { useLocalBrowserDraft: () => ({

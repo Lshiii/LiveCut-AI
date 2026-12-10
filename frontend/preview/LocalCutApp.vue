@@ -11,6 +11,7 @@ import LocalOfflinePanel from './LocalOfflinePanel.vue'
 import LocalOtioPanel from './LocalOtioPanel.vue'
 import { localOtio } from './demoOtio'
 import { LocalSrtError, localCaptionTimeMs, localCutParts, localCutSrt, localSrtForParts, maxSrtBytes, maxSrtCues, parseLocalSrt, type LocalCue } from './localCut'
+import { loadLocalDemoTransfer, localDemoDurationMs, readLocalDemoTransfer } from './localDemoTransfer'
 import { maxLocalMp4Ms, prepareLocalMp4 } from './localMp4'
 import { localVideoMime } from './localVideo'
 import { manualCutParts, type ManualCutEntry } from './manualCut'
@@ -26,6 +27,9 @@ const copy = {
     notices: '第三方许可', mediabunny: 'Mediabunny 源码',
     intro: '打开本机视频，标记想保留的片段。也可以导入字幕，按句选段。',
     privacy: '素材在此页面内处理。下载草稿可保留选段，下次重新选择原片即可恢复。',
+    demoLoading: '正在载入样片和所选片段…', demoReady: '样片和所选片段已载入，可调整剪点。',
+    demoFailed: '未能载入样片。可以重载本页再试，也可以选择自己的视频。',
+    demoCancel: '取消载入样片', demoReload: '重载样片',
     aiWorkbench: '让 AI 按要求找片段', aiRequirements: '完整工作台在本机运行，需要 Docker、Python 3.11+ 和在本机设置的文本模型密钥。',
     aiDownload: '下载完整工作台 ZIP', aiSetup: '查看 AI 工作台设置',
     aiSetupUrl: 'https://github.com/Lshiii/LiveCut-AI#用-docker-处理自己的视频',
@@ -90,6 +94,9 @@ const copy = {
     notices: 'Third-party notices', mediabunny: 'Mediabunny source',
     intro: 'Open a local video and mark the parts you want to keep. Add a subtitle file to cut by subtitle.',
     privacy: 'Media stays in this tab. Download a draft to resume after reselecting the source video.',
+    demoLoading: 'Loading the sample and selected ranges…', demoReady: 'Sample and selected ranges are ready to edit.',
+    demoFailed: 'The sample could not be loaded. Reload to try again, or choose your own video.',
+    demoCancel: 'Cancel loading sample', demoReload: 'Reload sample',
     aiWorkbench: 'Use AI to find clips', aiRequirements: 'Run the full workbench locally with Docker, Python 3.11+, and a text-model key you set on your computer.',
     aiDownload: 'Download full workbench ZIP', aiSetup: 'View AI workbench setup',
     aiSetupUrl: 'https://github.com/Lshiii/LiveCut-AI/blob/main/docs/quickstart.en.md#start-with-docker',
@@ -170,6 +177,10 @@ const locale = ref<Locale>(requestedLocale === 'en' || requestedLocale === 'zh-C
 const t = computed(() => copy[locale.value])
 const sampleUrl = computed(() => './?' + new URLSearchParams({ lang: locale.value, case: 'short' }))
 const media = shallowRef<Media | null>(null)
+const demoSelection = readLocalDemoTransfer(location.href)
+const demoStatus = ref<'demoLoading' | 'demoReady' | 'demoFailed' | null>(null)
+let demoOwner: AbortController | null = null
+let demoPending: { media: Media; subtitles: Subtitles } | null = null
 const videoInput = ref<HTMLInputElement | null>(null)
 const pendingVideo = shallowRef<{ filename: string; controller: AbortController } | null>(null)
 const subtitles = shallowRef<Subtitles | null>(null)
@@ -447,9 +458,43 @@ function cancelVideoRead(restoreFocus = false) {
   pending?.controller.abort()
   if (restoreFocus) videoInput.value?.focus()
 }
+function stopDemoTransfer(failed = false) {
+  if (!demoOwner && demoStatus.value !== 'demoFailed') return
+  demoOwner?.abort()
+  demoOwner = null
+  const pending = demoPending
+  demoPending = null
+  if (pending && media.value === pending.media) removeVideo()
+  demoStatus.value = failed ? 'demoFailed' : null
+}
+async function loadSelectedDemo() {
+  if (!demoSelection) return
+  const owner = new AbortController()
+  demoOwner = owner
+  demoStatus.value = 'demoLoading'
+  let url = ''
+  try {
+    const source = await loadLocalDemoTransfer(owner.signal)
+    if (demoOwner !== owner) return
+    url = URL.createObjectURL(source.file)
+    const playable = await checkVideoPlayback(url, owner.signal)
+    if (demoOwner !== owner) return
+    if (!playable) { stopDemoTransfer(true); return }
+    const lesson = { file: source.file, url }
+    demoPending = { media: lesson, subtitles: source.subtitles }
+    media.value = lesson
+    url = ''
+  } catch {
+    if (demoOwner === owner) stopDemoTransfer(true)
+  } finally {
+    if (url) URL.revokeObjectURL(url)
+  }
+}
+function reloadSelectedDemo() { if (demoStatus.value === 'demoFailed' && !media.value) location.reload() }
 async function chooseVideo(event: Event) {
   const file = selectedFile(event)
   if (!file) return
+  stopDemoTransfer()
   cancelVideoRead()
   videoIssue.value = null
   const mime = localVideoMime(file.name)
@@ -466,6 +511,10 @@ async function chooseVideo(event: Event) {
     const playable = await checkVideoPlayback(url, pending.controller.signal)
     if (pendingVideo.value !== pending) return
     if (!playable) { videoIssue.value = 'unreadableVideo'; return }
+    if (demoStatus.value === 'demoReady') {
+      demoStatus.value = null
+      includeAudio.value = true
+    }
     removeVideo()
     if (replacing) {
       fileRead++
@@ -489,6 +538,7 @@ async function chooseVideo(event: Event) {
 async function chooseSrt(event: Event) {
   const file = selectedFile(event)
   if (!file) return
+  stopDemoTransfer()
   const read = ++fileRead
   const modeAtRead = editMode.value
   srtIssue.value = null
@@ -538,6 +588,21 @@ function videoMetadata(event: Event) {
   const video = currentMedia(event)
   if (!video) return
   const ms = videoDuration(video)
+  const lesson = demoPending
+  if (lesson && media.value === lesson.media && demoSelection) {
+    if (ms !== localDemoDurationMs) { stopDemoTransfer(true); return }
+    const selected = new Set(demoSelection.map(cue => cue.id))
+    const cut = localCutParts(lesson.subtitles.cues, selected, ms)
+    if (!cut.length) { stopDemoTransfer(true); return }
+    demoPending = null
+    demoOwner = null
+    subtitles.value = lesson.subtitles
+    kept.value = selected
+    manualRanges.value = cut.map((part, index) => ({ ...part, id: index + 1 }))
+    editMode.value = 'manual'
+    includeAudio.value = false
+    demoStatus.value = 'demoReady'
+  }
   if (!ms) {
     videoFailed(event)
     return
@@ -548,6 +613,7 @@ function videoMetadata(event: Event) {
 }
 function videoFailed(event: Event) {
   if (!currentMedia(event)) return
+  if (demoPending) { stopDemoTransfer(true); return }
   removeVideo()
   videoIssue.value = 'unreadableVideo'
 }
@@ -746,6 +812,14 @@ function applyImportedOtio() {
     includeAudio.value = timeline.includeAudio
   })
 }
+function chooseSavedDraft(file: File) {
+  stopDemoTransfer()
+  return openDraft(file)
+}
+function chooseSavedOtio(file: File) {
+  stopDemoTransfer()
+  return openOtio(file)
+}
 function downloadOtio() {
   if (!media.value || !total.value) return
   try {
@@ -770,9 +844,11 @@ function downloadMp4() {
 onMounted(() => {
   globalThis.document?.addEventListener?.('visibilitychange', clearHiddenSourceTime)
   if (mp4Supported) void prepareLocalMp4().catch(() => {})
+  void loadSelectedDemo()
 })
 onBeforeUnmount(() => {
   globalThis.document?.removeEventListener?.('visibilitychange', clearHiddenSourceTime)
+  stopDemoTransfer()
   cancelVideoRead()
   fileRead++
   removeVideo()
@@ -797,6 +873,12 @@ onBeforeUnmount(() => {
         <div><h1>{{ t.title }}</h1><p class="preview-description">{{ t.intro }}</p></div>
         <p class="local-privacy">{{ t.privacy }}</p>
       </header>
+
+      <aside v-if="demoStatus" id="local-demo-transfer" class="local-ai-workbench" aria-label="LiveCut Demo">
+        <p :role="demoStatus === 'demoFailed' ? 'alert' : 'status'">{{ t[demoStatus] }}</p>
+        <button v-if="demoStatus === 'demoLoading'" class="preview-button" type="button" @click="stopDemoTransfer()">{{ t.demoCancel }}</button>
+        <button v-else-if="demoStatus === 'demoFailed'" class="preview-button" type="button" @click="reloadSelectedDemo">{{ t.demoReload }}</button>
+      </aside>
 
       <aside id="local-ai-workbench" class="local-ai-workbench" aria-labelledby="local-ai-heading">
         <div><h2 id="local-ai-heading">{{ t.aiWorkbench }}</h2><p>{{ t.aiRequirements }}</p></div>
@@ -839,10 +921,10 @@ onBeforeUnmount(() => {
       </section>
       <LocalDraftPanel :locale="locale" :can-save="draftReady && hasDraftEdits" :ready="draftReady"
         :replacing="hasDraftEdits" :reading="readingDraft" :pending="pendingDraft" :progress="draftProgress" :feedback="draftFeedback"
-        @save="saveDraft" @open="openDraft" @restore="restoreDraft" @dismiss="dismissDraft" @cancel="cancelDraft()" />
+        @save="saveDraft" @open="chooseSavedDraft" @restore="restoreDraft" @dismiss="dismissDraft" @cancel="cancelDraft()" />
       <LocalOtioPanel :locale="locale" :ready="otioReady" :replacing="manualRanges.length > 0"
         :disabled="otioDisabled" :reading="readingOtio" :pending="pendingOtio" :progress="otioProgress" :feedback="otioFeedback"
-        @open="openOtio" @apply="applyImportedOtio" @dismiss="dismissOtio" @cancel="cancelOtio()" />
+        @open="chooseSavedOtio" @apply="applyImportedOtio" @dismiss="dismissOtio" @cancel="cancelOtio()" />
 
       <div class="local-workbench">
         <section class="preview-panel preview-watch" aria-labelledby="local-monitor-heading">

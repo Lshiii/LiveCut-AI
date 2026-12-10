@@ -6,6 +6,7 @@ import { SequencePreview } from '../sequencePreview.ts'
 import { topicTime } from '../topics.ts'
 import * as demoFixture from '../../preview/demoFixture.ts'
 import { searchDemoScreenText } from '../../preview/demoScreenText.ts'
+import { localDemoTransferUrl, readLocalDemoTransfer } from '../../preview/localDemoTransfer.ts'
 import { previewCopy } from '../../preview/previewCopy.ts'
 import { usePreviewLocation } from '../../preview/previewLocation.ts'
 import { allHostNodes, compileHostComponent, flushHost, hostNode, hostRenderer, hostText, type HostNode } from './support/vueHost.ts'
@@ -46,6 +47,7 @@ function mountPreview(t: TestContext, locale: 'en' | 'zh-CN') {
     './demoFixture': demoFixture, './demoScreenText': { searchDemoScreenText }, './previewCopy': { previewCopy },
     './previewLocation': { usePreviewLocation }, './preview.css': {},
     './demoHandoff': { loadVerifiedDemoVideo: t.mock.fn(), prepareDemoHandoff: downloadTimeline },
+    './localDemoTransfer': { localDemoTransferUrl },
     './useMp4Export': { downloadBlob: t.mock.fn(), useMp4Export: () => ({
       supported: true, progress: ref(null), loadingSource: ref(false), stopping: ref(false), feedback: ref(null),
       start: startEncoding, cancel: () => {},
@@ -68,6 +70,18 @@ const labels = [
   { locale: 'en', keep: 'Keep this sentence', duration: 'Cut duration 00:14', export: 'Go to export', reset: 'Reset demo' },
   { locale: 'zh-CN', keep: '保留这条原句', duration: '成片时长 00:14', export: '前往导出', reset: '重置演示' },
 ] as const
+
+test('a handoff link only resolves exact ordered cue IDs in the bundled sample', () => {
+  const base = 'https://demo.test/local.html?'
+  for (const invalid of [
+    'sample=other&keep=cache-hit', 'sample=lesson&keep=cache-hit,cache-hit',
+    'sample=lesson&keep=same-schema,cache-hit', 'sample=lesson&keep=https://remote.invalid/media.mp4',
+    'sample=lesson&keep=4500-9000', 'sample=lesson&sample=lesson&keep=cache-hit',
+    'sample=lesson&keep=cache-hit&keep=background', 'sample=lesson&keep=',
+  ]) assert.equal(readLocalDemoTransfer(base + invalid), null, invalid)
+  assert.deepEqual(readLocalDemoTransfer(base + 'sample=lesson&keep=cache-hit,same-schema')?.map(cue => [cue.start_ms, cue.end_ms]),
+    [[0, 4500], [13_500, 18_500]])
+})
 
 for (const words of labels) {
   test(`${words.locale} sample leads from the missing prerequisite to a 14-second cut and explicit export navigation`, async t => {
@@ -93,6 +107,8 @@ for (const words of labels) {
     addEvidence.props.onClick()
     await flushHost()
     assert.deepEqual(parts(), [{ start_ms: 4500, end_ms: 18_500 }])
+    const next = ui.node(node => node.props.id === 'preview-refine-sample')
+    assert.deepEqual(readLocalDemoTransfer(new URL(next.props.href, ui.initialUrl).href)?.map(cue => cue.id), [2, 3, 4])
     const link = continuation()
     assert.ok(link)
     assert.equal(hostText(link).trim(), words.export)

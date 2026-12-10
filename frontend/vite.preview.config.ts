@@ -57,6 +57,7 @@ export default defineConfig({
   define: {
     __DEMO_LESSON_SIZE__: lesson.byteLength,
     __DEMO_LESSON_SHA256__: JSON.stringify(createHash('sha256').update(lesson).digest('hex')),
+    __DEMO_LESSON_BASE64__: JSON.stringify(lesson.toString('base64')),
   },
   build: {
     modulePreload: { polyfill: false },

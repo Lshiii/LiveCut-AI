@@ -7,6 +7,7 @@ import { topicTime } from '../src/topics'
 import { demoCandidates, demoDurationMs, demoLines, demoPoster, demoVideo, type DemoCandidate, type DemoLineId } from './demoFixture'
 import { loadVerifiedDemoVideo, prepareDemoHandoff } from './demoHandoff'
 import { searchDemoScreenText } from './demoScreenText'
+import { localDemoTransferUrl } from './localDemoTransfer'
 import { previewCopy } from './previewCopy'
 import { downloadBlob, useMp4Export } from './useMp4Export'
 import { usePreviewLocation } from './previewLocation'
@@ -16,6 +17,7 @@ const { locale, caseId, lineIds, screenMode, shareUrl, otherModeUrl, selectLocal
 const t = computed(() => previewCopy[locale.value])
 const candidate = computed(() => demoCandidates.find(item => item.id === caseId.value)!)
 const kept = computed(() => new Set(lineIds.value))
+const localRefineUrl = computed(() => localDemoTransferUrl(locale.value, lineIds.value))
 const player = ref<HTMLVideoElement | null>(null)
 const sourceMs = ref(0), aspect = ref(0), ready = ref(false)
 const mediaError = ref<'unavailable' | 'failedSource' | 'failedCut' | null>(null)
@@ -445,6 +447,8 @@ onBeforeUnmount(() => {
               </div>
             </div>
             <div class="preview-handoff-actions">
+              <a v-if="localRefineUrl" id="preview-refine-sample" class="preview-button preview-link"
+                :href="localRefineUrl">{{ t.refineSample }}</a>
               <button type="button" class="preview-button preview-primary" :disabled="!total || !mp4Supported"
                 :aria-disabled="mp4Progress !== null || undefined" :aria-busy="mp4Progress !== null"
                 :aria-describedby="mp4Supported ? undefined : 'preview-mp4-unavailable'" @click="renderMp4">{{ t.renderMp4 }}</button>
