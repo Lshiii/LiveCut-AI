@@ -17,8 +17,8 @@ import VideoAliasEditor from './VideoAliasEditor.vue'
 import { createVideoAliases, videoSearchName } from './videoAliases'
 import { DEFAULT_OCR_MAX_FRAMES, newAnalysisConfig, samplingLabel } from './sampling'
 import { SnapshotError, SnapshotStream, isAnalysisTerminal, parseAnalysisSnapshot, streamLabels, type StreamMode } from './snapshotStream'
-import { analysisCanResume, analysisResumeInput, analysisResumeReceipt, analysisRetryExplanation, matchingAnalysisReceipt,
-  newestAnalysisSnapshot, parseResumedAnalysisSnapshot, type AnalysisResumeReceipt } from './analysisResume'
+import { analysisCanResume, analysisResumeInput, analysisResumeReceipt, analysisRetryExplanation, analysisSubtitleRecovery,
+  matchingAnalysisReceipt, newestAnalysisSnapshot, parseResumedAnalysisSnapshot, type AnalysisResumeReceipt } from './analysisResume'
 import { analysisStartIssues, type AnalysisStartReview } from './analysisStart'
 import { DetailRecovery, isConnectionErrorCode } from './connectionRecovery'
 import { continuationForVideo, workbenchTasks, type TaskListScope } from './workbenchTasks'
@@ -261,8 +261,7 @@ function skipAnalysisOcr() {
 }
 const topicMode = computed(() => selectedJob.value?.config?.analysis_mode === 'topics')
 const srtAnalysisJob = computed(() => selectedJob.value?.config?.transcript_source === SRT_TRANSCRIPT_SOURCE)
-const missingSourceAudio = computed(() => !srtAnalysisJob.value && selectedJob.value?.stages.some(stage =>
-  (stage.stage_type === 'MEDIA' || stage.stage_type === 'ASR') && stage.status === 'FAILED' && stage.error_code === 'NO_AUDIO'))
+const subtitleRecovery = computed(() => analysisSubtitleRecovery(selectedJob.value))
 const completeCount = computed(() => selectedJob.value?.stages.filter(s => ['SUCCEEDED', 'SKIPPED'].includes(s.status)).length ?? 0)
 const retryExplanation = computed(() => analysisRetryExplanation(selectedJob.value))
 const resultsAvailable = computed(() => selectedJob.value?.status === 'REVIEW_READY' && !!currentVideo.value)
@@ -383,8 +382,12 @@ function openNewAnalysis(useSrt = false) {
   if (selectedJob.value) return
   activeTab.value = 'task'; newRunSettings.value = true; closeTasks()
   if (useSrt) {
+    const videoId = selectedVideoId.value
     transcriptMode.value = 'srt'
-    void nextTick(() => document.getElementById('analysis-srt-picker')?.focus())
+    void nextTick(() => {
+      if (selectedVideoId.value === videoId && !selectedJob.value && activeTab.value === 'task' && transcriptMode.value === 'srt')
+        document.getElementById('analysis-srt-picker')?.focus()
+    })
   }
 }
 function openTask(id: string) {
@@ -1137,14 +1140,15 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelSampleRe
                   <AnalysisStartReviewPanel v-if="analysisStartReview?.operation === 'resume'" :review="analysisStartReview" :busy="!!pending"
                     @confirm="confirmAnalysisStart" @dismiss="dismissAnalysisStart" />
                 </div>
-                <p v-else-if="selectedJob.actions?.resume_from_asr_block_reason === 'PREPARATION_NOT_READY'" class="help">原任务的媒体准备或转写尚未完成，暂时无法复用转写重新分析。</p>
+                <p v-else-if="!subtitleRecovery && selectedJob.actions?.resume_from_asr_block_reason === 'PREPARATION_NOT_READY'" class="help">原任务的媒体准备或转写尚未完成，暂时无法复用转写重新分析。</p>
                 <p v-else-if="selectedJob.actions?.resume_from_asr_block_reason === 'PREPARATION_SOURCE_INVALID'" class="help">原任务的媒体准备或转写来源校验未通过，暂时无法复用，请检查源文件与已保存产物。</p>
+                <p v-if="subtitleRecovery" id="analysis-subtitle-recovery" class="help">{{ subtitleRecovery.message }}</p>
                 <div class="actions"><button v-if="selectedJob.actions?.can_cancel" class="secondary" :disabled="!!pending" @click="action('cancel')">取消任务</button><button v-if="selectedJob.actions?.can_retry" class="secondary" :disabled="!!pending" @click="action('retry')">重试失败阶段</button>
-                  <button v-if="missingSourceAudio" class="primary" :disabled="!!pending || editorsDirty || editorsPending" @click="openNewAnalysis(true)">使用已有字幕新建分析</button>
-                  <button v-else class="text-button" :disabled="!!pending || editorsDirty || editorsPending" @click="openNewAnalysis()">新建一次分析 →</button>
+                  <button v-if="subtitleRecovery" type="button" class="primary" aria-describedby="analysis-subtitle-recovery"
+                    :disabled="!!pending || editorsDirty || editorsPending || !currentVideo" @click="openNewAnalysis(true)">{{ subtitleRecovery.kind === 'invalid-subtitles' ? '使用已修正字幕新建分析' : '使用已有字幕新建分析' }}</button>
+                  <button v-if="subtitleRecovery?.kind !== 'no-audio'" type="button" class="text-button" :disabled="!!pending || editorsDirty || editorsPending" @click="openNewAnalysis()">新建一次分析 →</button>
                 </div>
-                <p v-if="missingSourceAudio" class="help">自动语音转写需要音轨。为这条无音轨的原片选择时间匹配的字幕，即可开始新分析。</p>
-                <p v-else class="help">新建分析时可选择转写来源。</p>
+                <p v-if="!subtitleRecovery" class="help">新建分析时可选择转写来源。</p>
                 </template>
               </template>
               <template v-else-if="videos.length">

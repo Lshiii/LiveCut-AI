@@ -15,7 +15,13 @@ from urllib.parse import unquote
 
 import httpx
 
-from .asr import ASR_SUBMIT_PATH, file_asr_parameters
+from .asr import (
+    ASR_SUBMISSION_REJECTION_STATUS,
+    ASR_SUBMIT_PATH,
+    _file_task_status,
+    _task_id,
+    file_asr_parameters,
+)
 from .clip_vision_provider import (
     VISUAL_ROUGH_CUT_PROTOCOLS,
     VISUAL_ROUGH_CUT_STAGE,
@@ -51,6 +57,7 @@ class BudgetTransport(httpx.BaseTransport):
         self._visual_reserved: int | None = None
         self._coverage_reserved: int | None = None
         self._asr_calls: dict[str, str] = {}
+        self._settled_asr_calls: set[tuple[str, str]] = set()
         self._recovery_path = context.directory / "model-call-recovery.json"
         if _native_path(self._recovery_path).exists():
             try:
@@ -264,13 +271,17 @@ class BudgetTransport(httpx.BaseTransport):
             wrapper["headers"]["retry-after"] = str(min(30, int(retry_after)))
         return wrapper
 
+    @staticmethod
+    def _accepted_provider_response(response: httpx.Response, body: object) -> bool:
+        return (response.is_success and isinstance(body, dict) and not body.get("code") and not body.get("error")
+                and response.headers.get("x-dashscope-partialresponse", "").lower() != "true")
+
     def _emergency_response(self, request_id: str, kind: str, response: httpx.Response) -> None:
         from .worker import _write
 
         wrapper = self._response_wrapper(response)
         body = wrapper["body"]
-        output = body.get("output", {}) if isinstance(body, dict) else {}
-        task_id = output.get("task_id") if isinstance(output, dict) else None
+        task_id = _task_id(body) if kind == "ASR" and self._accepted_provider_response(response, body) else None
         # Best-effort paths are intentionally short. A known task ID is also
         # settled independently to Java, even if local disk remains unavailable.
         try:
@@ -281,7 +292,7 @@ class BudgetTransport(httpx.BaseTransport):
         except OSError:
             pass
         try:
-            if kind == "ASR" and isinstance(task_id, str) and task_id:
+            if task_id:
                 self._update(request_id, "SUBMITTED", task_id=task_id)
             else:
                 self._update(request_id, "UNKNOWN_OUTCOME")
@@ -354,12 +365,18 @@ class BudgetTransport(httpx.BaseTransport):
                        ("stage_id", "request_id", "operation_key", "input_hash", "model_id", "kind"))):
             raise ModelBudgetError("INVALID_BUDGET_RESPONSE")
         status, task_id = call.get("status"), call.get("provider_task_id")
+        valid_task_id = isinstance(task_id, str) and bool(re.fullmatch(r"[A-Za-z0-9_-]{1,256}", task_id))
         if status == "RESERVED" and task_id is None:
             return None
         if status == "FAILED":
-            raise ModelBudgetError("TASK_FAILED")
-        if (status in ("SUBMITTED", "SUCCEEDED", "UNKNOWN_OUTCOME") and isinstance(task_id, str)
-                and re.fullmatch(r"[A-Za-z0-9_-]{1,256}", task_id)):
+            if task_id is None:
+                raise ModelBudgetError("ASR_SUBMISSION_REJECTED")
+            if valid_task_id:
+                raise ModelBudgetError("TASK_FAILED")
+            raise ModelBudgetError("INVALID_BUDGET_RESPONSE")
+        if status in ("SUBMITTED", "SUCCEEDED", "UNKNOWN_OUTCOME") and valid_task_id:
+            if status == "SUCCEEDED":
+                self._settled_asr_calls.add((task_id, payload["request_id"]))
             self._remember_asr(task_id, payload["request_id"])
             return task_id
         raise ModelBudgetError("MODEL_CALL_REQUIRES_RECOVERY")
@@ -372,18 +389,24 @@ class BudgetTransport(httpx.BaseTransport):
             response.read()
             try:
                 raw = response.json()
-                output = raw.get("output", {})
-                status = output.get("task_status") if output.get("task_id") == task_id else None
-                usage = raw.get("usage", {})
-                if not isinstance(usage, dict):
-                    usage = {}
-                usage = {key: value for key, value in usage.items()
-                         if isinstance(key, str) and type(value) is int and value >= 0}
-            except (ValueError, AttributeError):
-                status, usage = None, {}
-            if status in {"SUCCEEDED", "FAILED", "CANCELED"}:
-                self._update(request_id, "SUCCEEDED" if status == "SUCCEEDED" else "FAILED",
-                             task_id=task_id, usage=usage)
+            except ValueError:
+                return response
+            output = raw.get("output") if isinstance(raw, dict) else None
+            if not isinstance(output, dict) or output.get("task_id") != task_id:
+                return response
+            status = _file_task_status(output)
+            if status in {"FAILED", "CANCELED", "SUBTASK_FAILED"}:
+                # Older Workers could record parent success with a failed file.
+                # Preserve a verified terminal receipt and let the adapter report the file error.
+                if (task_id, request_id) in self._settled_asr_calls:
+                    return response
+                status = "FAILED"
+            if status in {"SUCCEEDED", "FAILED"}:
+                usage = raw.get("usage")
+                if isinstance(usage, dict):
+                    usage = {key: value for key, value in usage.items()
+                             if type(value) is int and value >= 0}
+                self._update(request_id, status, task_id=task_id, usage=usage if isinstance(usage, dict) else None)
         return response
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
@@ -522,17 +545,22 @@ class BudgetTransport(httpx.BaseTransport):
             raw = {}
         if not isinstance(raw, dict):
             raw = {}
-        task_id = raw.get("output", {}).get("task_id") if isinstance(raw.get("output"), dict) else None
+        accepted = self._accepted_provider_response(response, raw)
+        if kind == "ASR":
+            task_id = _task_id(raw) if accepted else None
+        else:
+            output = raw.get("output")
+            task_id = output.get("task_id") if isinstance(output, dict) else None
         usage = raw.get("usage", {})
         if not isinstance(usage, dict):
             usage = {}
         usage = {key: value for key, value in usage.items()
                  if isinstance(key, str) and type(value) is int and value >= 0}
-        partial = response.headers.get("x-dashscope-partialresponse", "").lower() == "true"
-        if 200 <= response.status_code < 300 and not raw.get("code") and not raw.get("error") and not partial:
+        if accepted:
             status = "SUBMITTED" if kind == "ASR" and task_id else (
                 "SUCCEEDED" if kind == "TEXT" and raw else "UNKNOWN_OUTCOME")
-        elif 400 <= response.status_code < 500:
+        elif (response.status_code in ASR_SUBMISSION_REJECTION_STATUS if kind == "ASR"
+              else 400 <= response.status_code < 500):
             status = "FAILED"
         else:
             status = "UNKNOWN_OUTCOME"

@@ -53,6 +53,8 @@ class StageDiagnosticsTests {
         assertSuggestion("BUDGET_EXHAUSTED", "NEW_JOB_WITH_BUDGET");
         assertSuggestion("MODEL_BUDGET_EXHAUSTED", "NEW_JOB_WITH_BUDGET");
         assertSuggestion("UNKNOWN_OUTCOME", "RECONCILE_MODEL_CALL");
+        assertSuggestion("ASR_TASK_STATUS_UNKNOWN", "RECONCILE_MODEL_CALL");
+        assertSuggestion("ASR_SUBMISSION_REJECTED", "CHECK_PROVIDER_AND_CALL_STATE");
         assertSuggestion("MODEL_CALL_REQUIRES_RECOVERY", "RECONCILE_MODEL_CALL");
         assertSuggestion("CALL_STATE_UNCERTAIN", "RECONCILE_MODEL_CALL");
         assertSuggestion("MODEL_RESPONSE_ALREADY_EXISTS", "RECONCILE_MODEL_CALL");

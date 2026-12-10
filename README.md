@@ -880,7 +880,7 @@ uv run --frozen --no-sync python scripts/prepare-product-frame-model.py
 
 ![任务详情：此样例已经完成，执行器当前离线；任务结果与执行器在线状态分别展示](docs/images/readme/15-task-status.jpg)
 
-向下查看请求预算和恢复操作。「复用转写重新分析」使用新文本预算；「新建一次分析」则会重新提交 ASR。
+向下查看请求预算和恢复操作。「复用转写重新分析」使用新文本预算。自动转写失败时，可以用「已有字幕」为同一原片新建分析，提交时间匹配的 SRT / WebVTT，ASR 调用为 0 次。如果服务端仍有已知任务 ID，重试会优先查原转写任务。新建并选择「自动语音转写」才会启用新的 ASR 预算。
 
 ![转写复用：原调用次数、新文本请求上限与两种分析入口](docs/images/readme/16-task-recovery.jpg)
 

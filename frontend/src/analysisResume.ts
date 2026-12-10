@@ -1,5 +1,6 @@
 import type { AnalysisJob } from './api'
 import { newestSnapshot, parseAnalysisSnapshot, SnapshotError } from './snapshotStream.ts'
+import { SRT_TRANSCRIPT_SOURCE } from './srtAnalysis.ts'
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 function validBudget(value: number) { return Number.isSafeInteger(value) && value >= 1 && value <= 100 }
@@ -51,12 +52,48 @@ export function newestAnalysisSnapshot(known: AnalysisJob | null | undefined, in
   return newestSnapshot(known, incoming)
 }
 
+const unverifiedAsrCodes = new Set(['UNKNOWN_OUTCOME', 'ASR_TASK_STATUS_UNKNOWN', 'CALL_STATE_UNCERTAIN',
+  'MODEL_CALL_REQUIRES_RECOVERY', 'INVALID_MODEL_RECOVERY_STATE', 'MODEL_RESPONSE_PERSISTENCE_FAILED',
+  'MODEL_RESPONSE_ALREADY_EXISTS', 'MODEL_DISPATCH_NOT_GRANTED'])
+
+export function analysisSubtitleRecovery(job: AnalysisJob | null) {
+  if (job?.status !== 'FAILED') return null
+  const failedAsr = job.stages.find(stage => stage.stage_type === 'ASR' && stage.status === 'FAILED')
+  if (job.config?.transcript_source === SRT_TRANSCRIPT_SOURCE) {
+    return failedAsr?.error_code === 'INVALID_SRT_TRANSCRIPT'
+      ? { kind: 'invalid-subtitles', message: '字幕未通过原片时间校验。选择修正后的字幕可用同一原片新建分析，ASR 调用为 0 次。' }
+      : null
+  }
+  if (job.stages.some(stage => (stage.stage_type === 'MEDIA' || stage.stage_type === 'ASR')
+    && stage.status === 'FAILED' && stage.error_code === 'NO_AUDIO')) {
+    return { kind: 'no-audio', message: '原片没有音轨。选择与原片时间对应的字幕可新建分析，ASR 调用为 0 次。' }
+  }
+  if (!failedAsr) return null
+
+  const code = failedAsr.error_code ?? ''
+  let message = '本次未能生成转写。'
+  if (unverifiedAsrCodes.has(code)) {
+    message = '原转写任务的状态尚未核实。工作台不会自动再次提交这次转写。'
+  } else if (code === 'POLL_TIMEOUT' || code === 'QUERY_TIMEOUT') {
+    message = '转写服务查询超时。已有任务 ID 时，恢复执行会查询原任务。'
+  } else if (code === 'TASK_FAILED' || code === 'SUBTASK_FAILED') {
+    message = '转写服务报告任务失败，当前没有可复用的转写。'
+  } else if (code === 'ASR_SUBMISSION_REJECTED') {
+    message = '这次语音转写提交已失败，未取得可查询的任务 ID。'
+  }
+  return { kind: 'automatic-asr', message: `${message} 有匹配的 SRT 或 WebVTT 时，可用同一原片新建分析，ASR 调用为 0 次。原任务和调用记录保留。` }
+}
+
 export function analysisRetryExplanation(source: AnalysisJob | null): string {
   if (source?.actions?.retry_block_reason === 'TEXT_RECOVERY_EXHAUSTED') {
     return '本次文本请求的自动恢复次数或等待窗口已耗尽。可使用“复用转写重新分析”，以新的文本请求预算继续，原任务与调用记录保留。'
   }
   if (source?.actions?.retry_block_reason === 'ATTEMPTS_EXHAUSTED') {
-    return `失败阶段已达到 ${source.actions.max_attempts} 次执行上限。${source.actions.can_resume_from_asr ? '可使用“复用转写重新分析”，新任务使用独立的文本请求预算。' : '可新建一次分析，新任务使用独立的模型调用预算，并会重新提交 ASR。'}`
+    const limit = `失败阶段已达到 ${source.actions.max_attempts} 次执行上限。`
+    if (source.actions.can_resume_from_asr) return `${limit}可使用“复用转写重新分析”，新任务使用独立的文本请求预算。`
+    if (analysisSubtitleRecovery(source)) return limit
+    if (source.config?.transcript_source === SRT_TRANSCRIPT_SOURCE) return `${limit}可使用已有字幕新建分析，ASR 调用为 0 次。`
+    return `${limit}可新建一次分析，新任务使用独立的模型调用预算。选择自动语音转写会重新提交 ASR。`
   }
   return '当前没有可重试的失败阶段，请刷新任务状态，或新建一次分析。'
 }

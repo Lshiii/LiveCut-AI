@@ -134,7 +134,9 @@ def test_dispatch_already_applied_never_grants_second_network_submission(tmp_pat
 def test_asr_poll_settles_recorded_submission_and_reopens_recovery_state(tmp_path):
     def provider(request):
         if "/tasks/" in request.url.path:
-            return httpx.Response(200, json={"output": {"task_id": "task-1", "task_status": "SUCCEEDED"}})
+            return httpx.Response(200, json={"output": {"task_id": "task-1", "task_status": "SUCCEEDED", "results": [
+                {"subtask_status": "SUCCEEDED", "transcription_url": "https://result.example/transcript.json"},
+            ]}})
         return httpx.Response(200, json={"output": {"task_id": "task-1"}})
 
     client, api, events, _ = setup_transport(tmp_path, provider, stage_type="ASR")
@@ -331,11 +333,17 @@ def test_failed_recording_preflight_prevents_dispatch_and_provider(tmp_path, mon
     assert events == ["reserve"]
 
 
-def test_asr_ack_recording_failure_preserves_real_task_and_blocks_resubmission(tmp_path, monkeypatch):
+@pytest.mark.parametrize("http_status,task_id,expected_status", [
+    (200, "genuine-test-task", "SUBMITTED"),
+    (200, "invalid/task/id", "UNKNOWN_OUTCOME"),
+    (408, "genuine-test-task", "UNKNOWN_OUTCOME"),
+])
+def test_asr_ack_recording_failure_preserves_only_accepted_task_and_blocks_resubmission(
+        tmp_path, monkeypatch, http_status, task_id, expected_status):
     from livecut.worker import _read
 
     client, api, events, _ = setup_transport(tmp_path, lambda request: httpx.Response(
-        200, json={"output": {"task_id": "genuine-test-task", "task_status": "PENDING"}}), stage_type="ASR")
+        http_status, json={"output": {"task_id": task_id, "task_status": "PENDING"}}), stage_type="ASR")
 
     def fail(*args):
         raise FileNotFoundError("simulated publish failure after actual HTTP response")
@@ -345,8 +353,28 @@ def test_asr_ack_recording_failure_preserves_real_task_and_blocks_resubmission(t
     with pytest.raises(ModelBudgetError, match="MODEL_RESPONSE_PERSISTENCE_FAILED"):
         client.post(url, json={"model": "paraformer-v2"})
     emergency = _read(client._transport.context.directory / "provider-response-emergency.json")
-    assert emergency["response"]["body"]["output"]["task_id"] == "genuine-test-task"
-    assert api.status == "SUBMITTED" and api.task_id == "genuine-test-task"
+    assert emergency["response"]["body"]["output"]["task_id"] == task_id
+    assert api.status == expected_status
+    assert api.task_id == (task_id if expected_status == "SUBMITTED" else None)
     with pytest.raises(ModelBudgetError, match="MODEL_CALL_REQUIRES_RECOVERY"):
         client.post(url, json={"model": "paraformer-v2"})
+    assert events.count("provider") == 1
+
+
+@pytest.mark.parametrize("http_status,task_id,expected_status", [
+    (200, "invalid/task/id", "UNKNOWN_OUTCOME"),
+    (408, "untrusted-task", "UNKNOWN_OUTCOME"),
+    (429, "untrusted-task", "FAILED"),
+    (503, "untrusted-task", "UNKNOWN_OUTCOME"),
+])
+def test_asr_submit_settlement_rejects_untrusted_task_ids_and_keeps_ambiguous_receipts(
+        tmp_path, http_status, task_id, expected_status):
+    client, api, events, _ = setup_transport(tmp_path, lambda request: httpx.Response(
+        http_status, json={"output": {"task_id": task_id}}), stage_type="ASR")
+    url = "https://provider.example/services/audio/asr/transcription"
+    with client:
+        assert client.post(url, json={"model": "paraformer-v2"}).status_code == http_status
+        assert api.status == expected_status and api.task_id is None
+        with pytest.raises(ModelBudgetError, match="MODEL_CALL_REQUIRES_RECOVERY"):
+            client.post(url, json={"model": "paraformer-v2"})
     assert events.count("provider") == 1

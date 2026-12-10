@@ -236,3 +236,100 @@ def test_untrusted_terminal_poll_cannot_settle_original_ledger(harness, wrong_ta
     assert provider.requests == [("POST", "asr.example", QUERY)]
     assert ledger.control == [("asr-lookup", 2)]
     assert row["status"] == "SUBMITTED" and row["provider_task_id"] == TASK_ID
+
+
+@pytest.mark.parametrize("parent,child,code", [
+    ("SUCCEEDED", "FAILED", "SUBTASK_FAILED"),
+    ("SUCCEEDED", "CANCELED", "SUBTASK_FAILED"),
+    ("FAILED", None, "TASK_FAILED"),
+    ("CANCELED", None, "TASK_FAILED"),
+])
+def test_confirmed_terminal_failure_settles_without_download_or_fresh_submission(harness, parent, child, code):
+    ledger, provider, run = harness
+    provider.fail_queries = False
+    output = {"task_id": TASK_ID, "task_status": parent}
+    if child:
+        output["results"] = [{"subtask_status": child, "code": "InvalidFile.DownloadFailed"}]
+    provider.query_result = {"output": output}
+
+    with pytest.raises(ASRError) as failed:
+        run(1)
+
+    assert failed.value.code == code
+    row, = ledger.calls.values()
+    assert row["status"] == "FAILED" and row["provider_task_id"] == TASK_ID
+    assert [path for _, _, path in provider.requests] == [POLICY, "/", SUBMIT, QUERY]
+    provider.requests.clear()
+    ledger.control.clear()
+    with pytest.raises(ModelBudgetError, match="^TASK_FAILED$"):
+        run(2)
+    assert provider.requests == []
+    assert ledger.control == [("asr-lookup", 2)]
+
+
+@pytest.mark.parametrize("results", [None, [], [{}], [{"subtask_status": "RUNNING"}],
+                                     [{"subtask_status": "SUCCEEDED"}],
+                                     [{"subtask_status": "FAILED"}, {"subtask_status": "FAILED"}]])
+def test_malformed_or_nonterminal_subtask_does_not_settle_ledger(harness, results):
+    ledger, provider, run = harness
+    provider.fail_queries = False
+    provider.query_result["output"]["results"] = results
+
+    with pytest.raises(ASRError) as failed:
+        run(1)
+
+    assert failed.value.code == "INVALID_RESPONSE"
+    row, = ledger.calls.values()
+    assert row["status"] == "SUBMITTED" and row["provider_task_id"] == TASK_ID
+    assert [path for _, _, path in provider.requests] == [POLICY, "/", SUBMIT, QUERY]
+    assert ledger.events == ["DISPATCHING", "SUBMITTED"]
+
+
+def test_unknown_parent_status_does_not_settle_ledger(harness):
+    ledger, provider, run = harness
+    provider.fail_queries = False
+    provider.query_result = {"output": {"task_id": TASK_ID, "task_status": "UNKNOWN"}}
+
+    with pytest.raises(ASRError) as failed:
+        run(1)
+
+    assert failed.value.code == "ASR_TASK_STATUS_UNKNOWN"
+    row, = ledger.calls.values()
+    assert row["status"] == "SUBMITTED" and row["provider_task_id"] == TASK_ID
+    assert ledger.events == ["DISPATCHING", "SUBMITTED"]
+
+
+def test_recovery_distinguishes_submission_rejection_without_task(harness):
+    ledger, provider, run = harness
+    with pytest.raises(ASRError):
+        run(1)
+    row, = ledger.calls.values()
+    row.update(status="FAILED", provider_task_id=None)
+    provider.requests.clear()
+    ledger.control.clear()
+
+    with pytest.raises(ModelBudgetError, match="^ASR_SUBMISSION_REJECTED$"):
+        run(2)
+
+    assert provider.requests == []
+    assert ledger.control == [("asr-lookup", 2)]
+
+
+def test_historical_parent_success_preserves_ledger_and_reports_confirmed_file_failure(harness):
+    ledger, provider, run = harness
+    with pytest.raises(ASRError):
+        run(1)
+    row, = ledger.calls.values()
+    row["status"] = "SUCCEEDED"
+    provider.fail_queries = False
+    provider.query_result["output"]["results"] = [{"subtask_status": "FAILED"}]
+    provider.requests.clear()
+    ledger.control.clear()
+
+    with pytest.raises(ASRError) as failed:
+        run(2)
+
+    assert failed.value.code == "SUBTASK_FAILED"
+    assert row["status"] == "SUCCEEDED" and row["provider_task_id"] == TASK_ID
+    assert [path for _, _, path in provider.requests] == [QUERY]
+    assert ledger.control == [("asr-lookup", 2)]

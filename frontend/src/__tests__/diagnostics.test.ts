@@ -122,9 +122,9 @@ test('OCR capacity, integrity and contention each have a distinct prerequisite',
 
 test('existing transport and ASR failure codes use the final server recovery policies', () => {
   for (const [codes, reason, suggestion, expected] of [
-    [['CALL_STATE_UNCERTAIN', 'MODEL_RESPONSE_ALREADY_EXISTS', 'MODEL_DISPATCH_NOT_GRANTED'], 'PROVIDER_OUTCOME_UNKNOWN', 'RECONCILE_MODEL_CALL', /先恢复或核对/],
+    [['ASR_TASK_STATUS_UNKNOWN', 'CALL_STATE_UNCERTAIN', 'MODEL_RESPONSE_ALREADY_EXISTS', 'MODEL_DISPATCH_NOT_GRANTED'], 'PROVIDER_OUTCOME_UNKNOWN', 'RECONCILE_MODEL_CALL', /先恢复或核对/],
     [['INVALID_CONFIGURATION'], 'PROVIDER_CONFIGURATION_INVALID', 'CHECK_PROVIDER_CONFIGURATION', /凭证、权限和模型配置/],
-    [['TASK_FAILED', 'SUBTASK_FAILED', 'INVALID_RESPONSE', 'INVALID_RESULT'], 'PROVIDER_REQUEST_FAILED', 'CHECK_PROVIDER_AND_CALL_STATE', /核对已有调用状态/],
+    [['TASK_FAILED', 'SUBTASK_FAILED', 'ASR_SUBMISSION_REJECTED', 'INVALID_RESPONSE', 'INVALID_RESULT'], 'PROVIDER_REQUEST_FAILED', 'CHECK_PROVIDER_AND_CALL_STATE', /核对已有调用状态/],
   ] as const) {
     for (const code of codes) {
       const view = diagnosticView({ schema_version: 1, attempt: 1, error_code: code, category: 'PROVIDER',

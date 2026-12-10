@@ -192,7 +192,9 @@ def test_runtime_reconnect_replays_submitted_asr_and_queries_its_original_task(t
             return httpx.Response(200, json={"output": {"task_id": TASK_ID, "task_status": "PENDING"}})
         assert request.url.path == f"/tasks/{TASK_ID}"
         return httpx.Response(200, json={"output": {"task_id": TASK_ID,
-                                                   "task_status": "SUCCEEDED"},
+                                                   "task_status": "SUCCEEDED", "results": [
+            {"subtask_status": "SUCCEEDED", "transcription_url": "https://result.example/transcript.json"},
+        ]},
                                         "usage": {"duration": 1}})
 
     seed = context(tmp_path, 1)

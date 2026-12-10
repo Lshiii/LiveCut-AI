@@ -1,8 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { AnalysisJob } from '../api.ts'
-import { analysisCanResume, analysisResumeReceipt, analysisRetryExplanation, newestAnalysisSnapshot, parseResumedAnalysisSnapshot } from '../analysisResume.ts'
+import { analysisCanResume, analysisResumeReceipt, analysisRetryExplanation, analysisSubtitleRecovery, newestAnalysisSnapshot, parseResumedAnalysisSnapshot } from '../analysisResume.ts'
 import { isAnalysisTerminal, parseAnalysisSnapshot, SnapshotError, SnapshotStream } from '../snapshotStream.ts'
+import { SRT_TRANSCRIPT_SOURCE } from '../srtAnalysis.ts'
 
 const id = (value: number) => `00000000-0000-4000-8000-${String(value).padStart(12, '0')}`
 function source(): AnalysisJob {
@@ -73,6 +74,54 @@ test('text recovery exhaustion explicitly recommends the independent text analys
   assert.match(analysisRetryExplanation(attempts), /复用转写重新分析/)
   attempts.actions.can_resume_from_asr = false
   assert.match(analysisRetryExplanation(attempts), /重新提交 ASR/)
+})
+
+function failedPreparation(stageType: 'MEDIA' | 'ASR', code: string) {
+  const job = source()
+  job.actions = { ...job.actions, retry_block_reason: 'ATTEMPTS_EXHAUSTED', can_resume_from_asr: false, resume_from_asr_block_reason: 'PREPARATION_NOT_READY' }
+  job.stages = job.stages.map(stage => stage.stage_type === stageType
+    ? { ...stage, status: 'FAILED', error_code: code, attempt: 3 }
+    : stage.stage_type === 'MEDIA' ? stage : { ...stage, status: 'BLOCKED', error_code: null, attempt: 0 })
+  return job
+}
+
+test('failed automatic ASR explains each recovery status and offers an independent subtitle analysis', () => {
+  const cases: [string, RegExp][] = [
+    ['UNKNOWN_OUTCOME', /尚未核实.*不会自动再次提交/],
+    ['ASR_TASK_STATUS_UNKNOWN', /尚未核实.*不会自动再次提交/],
+    ['CALL_STATE_UNCERTAIN', /尚未核实.*不会自动再次提交/],
+    ['POLL_TIMEOUT', /查询超时.*查询原任务/],
+    ['QUERY_TIMEOUT', /查询超时.*查询原任务/],
+    ['TASK_FAILED', /服务报告任务失败/],
+    ['SUBTASK_FAILED', /服务报告任务失败/],
+    ['ASR_SUBMISSION_REJECTED', /提交已失败.*未取得可查询的任务 ID/],
+    ['MISSING_API_KEY', /未能生成转写/],
+  ]
+  for (const [code, description] of cases) {
+    const job = failedPreparation('ASR', code)
+    const recovery = analysisSubtitleRecovery(job)
+    assert.equal(recovery?.kind, 'automatic-asr', code)
+    assert.match(recovery!.message, description, code)
+    assert.match(recovery!.message, /SRT 或 WebVTT.*同一原片.*ASR 调用为 0 次.*原任务和调用记录保留/, code)
+    assert.doesNotMatch(analysisRetryExplanation(job), /重新提交 ASR/, code)
+  }
+})
+
+test('subtitle recovery distinguishes silent media, invalid uploaded subtitles, and unrelated failures', () => {
+  for (const stageType of ['MEDIA', 'ASR'] as const) {
+    assert.equal(analysisSubtitleRecovery(failedPreparation(stageType, 'NO_AUDIO'))?.kind, 'no-audio')
+  }
+  const invalid = failedPreparation('ASR', 'INVALID_SRT_TRANSCRIPT')
+  invalid.config = { ...invalid.config, transcript_source: SRT_TRANSCRIPT_SOURCE }
+  assert.equal(analysisSubtitleRecovery(invalid)?.kind, 'invalid-subtitles')
+  assert.match(analysisSubtitleRecovery(invalid)!.message, /修正后的字幕.*同一原片.*ASR 调用为 0 次/)
+  assert.doesNotMatch(analysisRetryExplanation(invalid), /重新提交 ASR/)
+  invalid.stages.find(stage => stage.stage_type === 'ASR')!.error_code = 'STORAGE_ERROR'
+  assert.equal(analysisSubtitleRecovery(invalid), null)
+  assert.doesNotMatch(analysisRetryExplanation(invalid), /重新提交 ASR/)
+  assert.equal(analysisSubtitleRecovery(failedPreparation('MEDIA', 'INVALID_MEDIA')), null)
+  assert.equal(analysisSubtitleRecovery(source()), null)
+  assert.equal(analysisSubtitleRecovery({ ...failedPreparation('ASR', 'UNKNOWN_OUTCOME'), status: 'RUNNING' }), null)
 })
 
 test('unknown POST results reuse a receipt only for exactly the same source and text budget', () => {

@@ -27,6 +27,9 @@ from uuid import uuid4
 import httpx
 
 ASR_SUBMIT_PATH = "/services/audio/asr/transcription"
+ASR_SUBMISSION_REJECTION_CODES = {400: "INVALID_REQUEST", 401: "AUTHENTICATION_FAILED", 403: "PERMISSION_DENIED",
+                                  404: "RESOURCE_NOT_FOUND", 422: "INVALID_REQUEST", 429: "RATE_LIMITED"}
+ASR_SUBMISSION_REJECTION_STATUS = frozenset(ASR_SUBMISSION_REJECTION_CODES)
 
 
 def file_asr_parameters() -> dict:
@@ -178,8 +181,7 @@ class _BailianHTTP:
             if 200 <= response.status_code < 300:
                 return response
             status = response.status_code
-            code = {400: "INVALID_REQUEST", 401: "AUTHENTICATION_FAILED", 403: "PERMISSION_DENIED",
-                    404: "RESOURCE_NOT_FOUND", 422: "INVALID_REQUEST", 429: "RATE_LIMITED"}.get(status)
+            code = ASR_SUBMISSION_REJECTION_CODES.get(status)
             if 300 <= status < 400:
                 code = "REDIRECT_NOT_ALLOWED"
             if code is None:
@@ -229,7 +231,10 @@ class _BailianHTTP:
             headers={"X-DashScope-Async": "enable", "X-DashScope-OssResourceResolve": "enable"},
             json={"model": model, "input": {"file_urls": [file_url]}, "parameters": file_asr_parameters()},
         )
-        return self.json(response)
+        data = self.json(response)
+        if data.get("code") or data.get("error") or response.headers.get("x-dashscope-partialresponse", "").lower() == "true":
+            raise ASRError("UNKNOWN_OUTCOME", "ASR submission returned an ambiguous acknowledgement")
+        return data
 
     def query_task(self, task_id: str) -> dict:
         # Official endpoint table and Python example use POST for this read-only
@@ -278,6 +283,25 @@ def _task_id(data: Any) -> str | None:
     output = data.get("output") if isinstance(data, dict) else None
     task_id = output.get("task_id") if isinstance(output, dict) else None
     return task_id if isinstance(task_id, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,256}", task_id) else None
+
+
+def _file_task_status(output: dict) -> str | None:
+    """Classify the only file submitted by this adapter using its own result."""
+    status = output.get("task_status")
+    if status in ("PENDING", "RUNNING", "FAILED", "UNKNOWN"):
+        return status
+    if status in ("CANCELED", "CANCELLED"):
+        return "CANCELED"
+    if status == "SUCCEEDED":
+        files = output.get("results")
+        if not isinstance(files, list) or len(files) != 1 or not isinstance(files[0], dict):
+            return None
+        child = files[0].get("subtask_status")
+        if child in ("FAILED", "CANCELED", "CANCELLED"):
+            return "SUBTASK_FAILED"
+        if child == "SUCCEEDED" and isinstance(files[0].get("transcription_url"), str) and files[0]["transcription_url"].strip():
+            return "SUCCEEDED"
+    return None
 
 
 def transcribe_file(
@@ -339,11 +363,18 @@ def transcribe_file(
         if checkpoint.get("state") in ("FAILED", "SUBMIT_REJECTED"):
             raise ASRError(checkpoint.get("error_code", "TASK_FAILED"), "The persisted ASR operation failed; no automatic resubmission")
         if checkpoint.get("provider_task_id") and raw_result_path.exists():
-            result = map_transcript(_read_json(raw_result_path), source_chunk_id=source_chunk_id, chunk_start_ms=chunk_start_ms)
-            _atomic_json(directory / "transcript.json", result)
-            checkpoint.update(state="SUCCEEDED")
-            _atomic_json(checkpoint_path, checkpoint)
-            return result
+            try:
+                result = map_transcript(_read_json(raw_result_path), source_chunk_id=source_chunk_id, chunk_start_ms=chunk_start_ms)
+            except ASRError:
+                # Earlier builds could cache an invalid download before validating it.
+                # A polling checkpoint can fetch the result again using the same task ID.
+                if checkpoint["state"] != "POLLING":
+                    raise
+            else:
+                _atomic_json(directory / "transcript.json", result)
+                checkpoint.update(state="SUCCEEDED")
+                _atomic_json(checkpoint_path, checkpoint)
+                return result
         if checkpoint.get("state") == "SUCCEEDED":
             raise ASRError("INVALID_CHECKPOINT", "Completed ASR checkpoint is missing its raw result; do not resubmit")
         key = api_key or os.environ.get("DASHSCOPE_API_KEY")
@@ -392,26 +423,25 @@ def transcribe_file(
                 output = polled.get("output")
                 if not isinstance(output, dict) or _task_id(polled) != checkpoint["provider_task_id"]:
                     raise ASRError("INVALID_RESPONSE", "Task query response has an unexpected task identity")
-                status = output.get("task_status")
+                status = _file_task_status(output)
                 if status == "SUCCEEDED":
-                    files = output.get("results")
-                    if not isinstance(files, list) or len(files) != 1 or not isinstance(files[0], dict):
-                        raise ASRError("INVALID_RESPONSE", "Expected exactly one file transcription result")
-                    if files[0].get("subtask_status") != "SUCCEEDED":
-                        checkpoint.update(state="FAILED", error_code="SUBTASK_FAILED", provider_code=_provider_code(files[0]))
-                        _atomic_json(checkpoint_path, checkpoint, secret=key)
-                        raise ASRError("SUBTASK_FAILED", "ASR file subtask failed despite its parent task status")
-                    raw = provider.download_result(files[0].get("transcription_url"))
-                    _atomic_json(raw_result_path, raw, secret=key)
+                    raw = provider.download_result(output["results"][0]["transcription_url"])
                     result = map_transcript(raw, source_chunk_id=source_chunk_id, chunk_start_ms=chunk_start_ms)
+                    _atomic_json(raw_result_path, raw, secret=key)
                     _atomic_json(directory / "transcript.json", result, secret=key)
                     checkpoint.update(state="SUCCEEDED", usage=polled.get("usage"), completed_at=time.time())
                     _atomic_json(checkpoint_path, checkpoint, secret=key)
                     return result
-                if status not in ("PENDING", "RUNNING"):
-                    checkpoint.update(state="FAILED", error_code="TASK_FAILED", provider_code=_provider_code(output))
+                if status in ("FAILED", "CANCELED", "SUBTASK_FAILED"):
+                    code = "SUBTASK_FAILED" if status == "SUBTASK_FAILED" else "TASK_FAILED"
+                    details = output["results"][0] if status == "SUBTASK_FAILED" else output
+                    checkpoint.update(state="FAILED", error_code=code, provider_code=_provider_code(details))
                     _atomic_json(checkpoint_path, checkpoint, secret=key)
-                    raise ASRError("TASK_FAILED", "ASR task terminated without a successful transcription")
+                    raise ASRError(code, "ASR task terminated without a successful transcription")
+                if status == "UNKNOWN":
+                    raise ASRError("ASR_TASK_STATUS_UNKNOWN", "The provider could not determine the submitted ASR task status")
+                if status is None:
+                    raise ASRError("INVALID_RESPONSE", "The ASR task query did not describe a supported single-file outcome")
                 checkpoint.update(last_task_status=status)
                 _atomic_json(checkpoint_path, checkpoint, secret=key)
                 remaining = deadline - time.monotonic()

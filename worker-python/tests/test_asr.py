@@ -179,6 +179,19 @@ class ASRTests(unittest.TestCase):
                 self.assertEqual("UNKNOWN_OUTCOME", self.checkpoint()["state"])
                 self.assertEqual(1, sum(r.url.path.endswith("/transcription") for r in self.requests))
 
+    def test_error_envelope_with_task_id_does_not_claim_the_task(self):
+        def contradictory_submit(request):
+            if request.url.path.endswith("/transcription"):
+                return httpx.Response(200, json={"code": "InternalError", "output": {"task_id": TASK_ID}})
+            return None
+
+        self.assert_error("UNKNOWN_OUTCOME", self.transcribe, transport=self.transport(contradictory_submit))
+        self.assertEqual("UNKNOWN_OUTCOME", self.checkpoint()["state"])
+        self.assertFalse((self.output / "raw-submit.json").exists())
+        self.requests.clear()
+        self.assert_error("UNKNOWN_OUTCOME", self.transcribe)
+        self.assertEqual([], self.requests)
+
     def test_authorization_rate_limit_and_permission_rejections_are_clear(self):
         for status, code in [(401, "AUTHENTICATION_FAILED"), (403, "PERMISSION_DENIED"), (429, "RATE_LIMITED")]:
             with self.subTest(status=status):
@@ -278,6 +291,45 @@ class ASRTests(unittest.TestCase):
         self.requests.clear()
         self.assert_error("TASK_FAILED", self.transcribe)
         self.assertEqual([], self.requests)
+
+    def test_incomplete_provider_status_does_not_poison_a_known_task(self):
+        cases = [
+            ("ASR_TASK_STATUS_UNKNOWN", {"task_status": "UNKNOWN"}),
+            ("INVALID_RESPONSE", {"task_status": "SUCCEEDED", "results": []}),
+            ("INVALID_RESPONSE", {"task_status": "SUCCEEDED", "results": [{"subtask_status": "RUNNING"}]}),
+            ("INVALID_RESPONSE", {"task_status": "SUCCEEDED", "results": [{"subtask_status": "SUCCEEDED"}]}),
+        ]
+        for index, (code, output) in enumerate(cases):
+            with self.subTest(code=code, output=output):
+                self.output = self.root / str(index)
+
+                def incomplete(request):
+                    if "/tasks/" in request.url.path:
+                        return httpx.Response(200, json={"output": {"task_id": TASK_ID, **output}})
+                    return None
+
+                self.assert_error(code, self.transcribe, transport=self.transport(incomplete))
+                self.assertEqual("POLLING", self.checkpoint()["state"])
+                self.assertEqual(TASK_ID, self.checkpoint()["provider_task_id"])
+                self.assertFalse((self.output / "transcript.json").exists())
+                self.requests.clear()
+                self.assertEqual(2, len(self.transcribe()))
+                self.assertEqual([f"/api/v1/tasks/{TASK_ID}", "/result.json"], [r.url.path for r in self.requests])
+
+    def test_invalid_download_can_be_fetched_again_without_resubmitting(self):
+        def invalid_download(request):
+            if request.url.host == "result.example":
+                return httpx.Response(200, json={"transcripts": "incomplete"})
+            return None
+
+        self.assert_error("INVALID_RESULT", self.transcribe, transport=self.transport(invalid_download))
+        self.assertFalse((self.output / "raw-result.json").exists())
+        self.assertEqual("POLLING", self.checkpoint()["state"])
+        # Simulate end-of-attempt cache bytes from a build that wrote before validation.
+        (self.output / "raw-result.json").write_text('{"transcripts":"incomplete"}', encoding="utf-8")
+        self.requests.clear()
+        self.assertEqual(2, len(self.transcribe()))
+        self.assertEqual([f"/api/v1/tasks/{TASK_ID}", "/result.json"], [r.url.path for r in self.requests])
 
     def test_polling_wrong_task_id_is_rejected(self):
         def wrong_task(request):

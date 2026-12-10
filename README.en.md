@@ -137,6 +137,8 @@ In the full workbench, click **导入样片与字幕** (import sample and subtit
 
 Analysis uses a configured text model and can start from cloud transcription or matching UTF-8 SRT or WebVTT subtitles. Local silent screen recordings can also use the subtitle workflow. Their MP4 and OTIO exports have a picture track only. Vision and local OCR can be enabled in the Docker workbench. Public single-video link import supports YouTube, Bilibili, and Douyin. When a YouTube import yields one eligible public creator-supplied subtitle track, you can select it to skip speech transcription. [Configure and test the text model](docs/quickstart.en.md#test-text-model) · [Use existing subtitles](docs/quickstart.en.md#use-existing-subtitles) · [Enable Docker OCR](docs/quickstart.en.md#docker-local-ocr) · [Link import details](docs/81-视频链接导入.md)
 
+If cloud transcription fails, choose **使用已有字幕新建分析** in the task details to start a separate analysis from matching SRT or WebVTT on the same video. It uses zero ASR requests and preserves the original task and call history.
+
 With existing subtitles, a native worker can also run analysis and transcript-based rough cuts against a loopback model server without a cloud API key. [Use a local text model](docs/quickstart.en.md#use-a-local-text-model-with-existing-subtitles)
 
 ## Implementation and verification
