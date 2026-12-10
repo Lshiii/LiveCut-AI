@@ -135,6 +135,9 @@ def run(model: Path, output: Path, directory: Path):
         (output / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(report, ensure_ascii=False), flush=True)
     finally:
+        if not (output / "report.json").exists():
+            # The run uses the public sample, an isolated volume and no provider credentials.
+            command([*compose, "--profile", "local-model", "logs", "--tail", "100", "worker", "local-model"], timeout=30)
         command([*compose, "--profile", "local-model", "down", "--volumes"], timeout=90)
 
 
