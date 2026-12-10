@@ -435,7 +435,9 @@ jobs:
               assert page.whole_course_steps == [("whole-course-request", False), ("whole-course-sources", True)], (name, "Open the retained excerpts by default")
               assert page.whole_course_summaries == 2, (name, "Each long-video proof step needs a summary")
               assert {(f"./{whole_course_otio}", "cs50-rough-cut.otio"), (course_video, None),
-                      (f"./local.html?lang={lang}", None)} <= set(page.whole_course_links), (name, "Link the timeline, original media and editor")
+                      (f"./local.html?lang={lang}", None),
+                      (f"./local.html?lang={lang}&timeline=cs50", None)} <= set(page.whole_course_links), (
+                  name, "Link the downloadable timeline, official video and both editor entry points")
               proof_text = " ".join("".join(page.whole_course_text).split())
               assert whole_course_brief in proof_text, (name, "Preserve the exact tested long-video instruction")
               assert all(value in proof_text for value in ("2:03:31.625", "113.860", "113.917", "MP4", "2,350", "14")), (name, "Missing long-video test provenance")

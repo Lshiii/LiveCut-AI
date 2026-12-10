@@ -11,7 +11,7 @@ import LocalOfflinePanel from './LocalOfflinePanel.vue'
 import LocalOtioPanel from './LocalOtioPanel.vue'
 import { localOtio } from './demoOtio'
 import { LocalSrtError, localCaptionTimeMs, localCutParts, localCutSrt, localSrtForParts, maxSrtBytes, maxSrtCues, parseLocalSrt, type LocalCue } from './localCut'
-import { loadLocalDemoTransfer, localDemoDurationMs, readLocalDemoTransfer } from './localDemoTransfer'
+import { loadLocalDemoTransfer, localDemoDurationMs, readCs50Timeline, readLocalDemoTransfer } from './localDemoTransfer'
 import { maxLocalMp4Ms, prepareLocalMp4 } from '../src/localMp4'
 import { localVideoMime } from '../src/localVideo'
 import { manualCutParts, type ManualCutEntry } from './manualCut'
@@ -30,6 +30,9 @@ const copy = {
     demoLoading: '正在载入样片和所选片段…', demoReady: '样片和所选片段已载入，可调整剪点。',
     demoFailed: '未能载入样片。可以重载本页再试，也可以选择自己的视频。',
     demoCancel: '取消载入样片', demoReload: '重载样片',
+    cs50Title: 'CS50 课程粗剪',
+    cs50Next: '时间线已就绪。选择官方 360p 原片，再点击「应用时间线」。',
+    cs50Choose: '选择 CS50 原片', cs50Download: '下载官方原片（约 568 MB）',
     aiWorkbench: '让 AI 按要求找片段', aiRequirements: '在本机用 Docker Linux 容器、Compose 2.17+ 和 Python 3.11+ 启动。首次启动需联网。AI 分析支持本地 GGUF 或云端文本模型。',
     aiDownload: '下载快速启动 ZIP', aiSetup: '查看启动和配置步骤',
     aiSetupUrl: './start.html#first-agent-cut',
@@ -97,6 +100,9 @@ const copy = {
     demoLoading: 'Loading the sample and selected ranges…', demoReady: 'Sample and selected ranges are ready to edit.',
     demoFailed: 'The sample could not be loaded. Reload to try again, or choose your own video.',
     demoCancel: 'Cancel loading sample', demoReload: 'Reload sample',
+    cs50Title: 'CS50 lecture rough cut',
+    cs50Next: 'The timeline is ready. Choose the official 360p video, then apply the timeline.',
+    cs50Choose: 'Choose the CS50 source', cs50Download: 'Download the official video (about 568 MB)',
     aiWorkbench: 'Use AI to find clips', aiRequirements: 'Run locally with Docker Linux containers, Compose 2.17+, and Python 3.11+. First startup needs internet access. AI analysis supports a local GGUF or hosted text model.',
     aiDownload: 'Download quick-start ZIP', aiSetup: 'View startup and setup steps',
     aiSetupUrl: './start.en.html#first-agent-cut',
@@ -177,6 +183,8 @@ const locale = ref<Locale>(requestedLocale === 'en' || requestedLocale === 'zh-C
 const t = computed(() => copy[locale.value])
 const sampleUrl = computed(() => './?' + new URLSearchParams({ lang: locale.value, case: 'short' }))
 const media = shallowRef<Media | null>(null)
+const cs50Timeline = readCs50Timeline(location.href)
+const cs50Handoff = ref(cs50Timeline !== null)
 const demoSelection = readLocalDemoTransfer(location.href)
 const demoStatus = ref<'demoLoading' | 'demoReady' | 'demoFailed' | null>(null)
 let demoOwner: AbortController | null = null
@@ -818,6 +826,7 @@ function chooseSavedDraft(file: File) {
 }
 function chooseSavedOtio(file: File) {
   stopDemoTransfer()
+  cs50Handoff.value = false
   return openOtio(file)
 }
 function downloadOtio() {
@@ -844,7 +853,8 @@ function downloadMp4() {
 onMounted(() => {
   globalThis.document?.addEventListener?.('visibilitychange', clearHiddenSourceTime)
   if (mp4Supported) void prepareLocalMp4().catch(() => {})
-  void loadSelectedDemo()
+  if (cs50Timeline) void openOtio(cs50Timeline)
+  else void loadSelectedDemo()
 })
 onBeforeUnmount(() => {
   globalThis.document?.removeEventListener?.('visibilitychange', clearHiddenSourceTime)
@@ -880,7 +890,15 @@ onBeforeUnmount(() => {
         <button v-else-if="demoStatus === 'demoFailed'" class="preview-button" type="button" @click="reloadSelectedDemo">{{ t.demoReload }}</button>
       </aside>
 
-      <aside id="local-ai-workbench" class="local-ai-workbench" aria-labelledby="local-ai-heading">
+      <aside v-if="cs50Handoff && pendingOtio" class="local-ai-workbench" aria-labelledby="cs50-cut-heading">
+        <div><h2 id="cs50-cut-heading">{{ t.cs50Title }}</h2><p>{{ t.cs50Next }}</p></div>
+        <div class="local-ai-links">
+          <button type="button" class="preview-button" @click="videoInput?.click()">{{ t.cs50Choose }}</button>
+          <a class="preview-link" href="https://cdn.cs50.net/web/2020/spring/lectures/0/lecture0-360p.mp4">{{ t.cs50Download }}</a>
+        </div>
+      </aside>
+
+      <aside v-else id="local-ai-workbench" class="local-ai-workbench" aria-labelledby="local-ai-heading">
         <div><h2 id="local-ai-heading">{{ t.aiWorkbench }}</h2><p>{{ t.aiRequirements }}</p></div>
         <div class="local-ai-links">
           <a class="preview-link" href="./livecut-workbench-fast.zip" download="livecut-workbench-fast.zip">{{ t.aiDownload }}</a>

@@ -5,6 +5,15 @@ export { demoDurationMs as localDemoDurationMs } from './demoFixture.ts'
 
 declare const __DEMO_LESSON_SIZE__: number
 declare const __DEMO_LESSON_SHA256__: string
+declare const __CS50_ROUGH_CUT_OTIO__: string
+
+/** Stage the bundled CS50 timeline while leaving media selection to the user. */
+export function readCs50Timeline(href: string): File | null {
+  const search = new URL(href).searchParams
+  const timeline = search.getAll('timeline')
+  if (timeline.length !== 1 || timeline[0] !== 'cs50' || search.has('sample') || search.has('keep')) return null
+  return new File([__CS50_ROUGH_CUT_OTIO__], 'cs50-rough-cut.otio', { type: 'application/json' })
+}
 
 const cueIds = demoLines.map(line => line.id)
 const maxSelectionLength = cueIds.join(',').length
@@ -22,6 +31,7 @@ export function localDemoTransferUrl(locale: 'en' | 'zh-CN', ids: readonly DemoL
 // It never supplies file paths, timestamps, subtitles, or user media.
 export function readLocalDemoTransfer(href: string): readonly LocalCue[] | null {
   const search = new URL(href).searchParams
+  if (search.has('timeline')) return null
   const sample = search.getAll('sample'), keep = search.getAll('keep')
   if (sample.length !== 1 || sample[0] !== 'lesson' || keep.length !== 1 || !keep[0]
     || keep[0].length > maxSelectionLength) return null

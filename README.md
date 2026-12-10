@@ -4,7 +4,7 @@
 
 [**在浏览器免密钥试剪**](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short) · [用本地模型试跑 Agent](https://lshiii.github.io/LiveCut-AI/start.html#local-text-model) · [手动剪自己的视频](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN) · [English](README.en.md)
 
-用一句无时间戳的要求，从 **2 小时 3 分钟**的 CS50 课程里找出嵌套列表选择器和 Sass 成功提示的完整讲解。复用官方字幕和已有章节，发出 **两次文本模型请求**，确认后导出 **113.917 秒** MP4。可以在线回看选段，或下载 OTIO，用官方原片继续精剪。 [查看两小时课程的选段回放](https://lshiii.github.io/LiveCut-AI/start.html#whole-course-cut) · [实测与复跑步骤](docs/37-按需求检索与剪辑方案.md#whole-course-bridge-run)
+用一句无时间戳的要求，从 **2 小时 3 分钟**的 CS50 课程里找出嵌套列表选择器和 Sass 成功提示的完整讲解。复用官方字幕和已有章节，发出 **两次文本模型请求**，确认后导出 **113.917 秒** MP4。打开这份粗剪会自动载入时间线，选择本机的官方 360p MP4，再点「应用时间线」继续精剪。 [查看两小时课程的选段回放](https://lshiii.github.io/LiveCut-AI/start.html#whole-course-cut) · [打开这份粗剪](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN&timeline=cs50) · [实测与复跑步骤](docs/37-按需求检索与剪辑方案.md#whole-course-bridge-run)
 
 用 Docker 在 CPU 上运行 **Qwen3-4B**。导入 25 秒样片和配套 SRT 后，实测通过 **1 次章节分析、2 次粗剪请求**保留讲清缓存复用条件的两句，导出 **11.500 秒** MP4。推理无需云端密钥。 [本地模型启动步骤](https://lshiii.github.io/LiveCut-AI/start.html#local-text-model) · [CI 验收记录](https://github.com/Lshiii/LiveCut-AI/actions/runs/48573626707)
 

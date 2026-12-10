@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test, { type TestContext } from 'node:test'
 import { defineComponent, h, ref } from 'vue'
 import * as editTimeline from '../editTimeline.ts'
@@ -6,7 +7,7 @@ import { SequencePreview } from '../sequencePreview.ts'
 import { topicTime } from '../topics.ts'
 import * as demoFixture from '../../preview/demoFixture.ts'
 import { searchDemoScreenText } from '../../preview/demoScreenText.ts'
-import { localDemoTransferUrl, readLocalDemoTransfer } from '../../preview/localDemoTransfer.ts'
+import { localDemoTransferUrl, readCs50Timeline, readLocalDemoTransfer } from '../../preview/localDemoTransfer.ts'
 import { previewCopy } from '../../preview/previewCopy.ts'
 import { usePreviewLocation } from '../../preview/previewLocation.ts'
 import { allHostNodes, compileHostComponent, flushHost, hostNode, hostRenderer, hostText, type HostNode } from './support/vueHost.ts'
@@ -81,6 +82,22 @@ test('a handoff link only resolves exact ordered cue IDs in the bundled sample',
   ]) assert.equal(readLocalDemoTransfer(base + invalid), null, invalid)
   assert.deepEqual(readLocalDemoTransfer(base + 'sample=lesson&keep=cache-hit,same-schema')?.map(cue => [cue.start_ms, cue.end_ms]),
     [[0, 4500], [13_500, 18_500]])
+})
+
+test('the CS50 handoff stages only the bundled timeline for an exact, unambiguous selector', async t => {
+  const base = 'https://demo.test/local.html?'
+  for (const invalid of [
+    'lang=en', 'timeline=', 'timeline=other', 'timeline=cs50&timeline=cs50',
+    'timeline=https://remote.invalid/cut.otio', 'timeline=cs50&sample=lesson', 'timeline=cs50&keep=cache-hit',
+  ]) assert.equal(readCs50Timeline(base + invalid), null, invalid)
+  assert.equal(readLocalDemoTransfer(base + 'sample=lesson&keep=cache-hit&timeline=cs50'), null)
+
+  const otio = readFileSync(new URL('../../preview/public/sample/cs50-rough-cut.otio', import.meta.url), 'utf8')
+  Object.defineProperty(globalThis, '__CS50_ROUGH_CUT_OTIO__', { value: otio, configurable: true })
+  t.after(() => Reflect.deleteProperty(globalThis, '__CS50_ROUGH_CUT_OTIO__'))
+  const file = readCs50Timeline(base + 'lang=en&timeline=cs50&media=https://remote.invalid/video.mp4')
+  assert.equal(file?.name, 'cs50-rough-cut.otio')
+  assert.equal(await file?.text(), otio)
 })
 
 for (const words of labels) {

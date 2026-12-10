@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import test, { type TestContext } from 'node:test'
 import { defineComponent, h, ref, shallowRef } from 'vue'
 import * as editTimeline from '../editTimeline.ts'
@@ -31,7 +32,7 @@ class ControlledPreview extends SequencePreview {
   }
 }
 
-async function fixture(t: TestContext, locale: keyof typeof labels = 'en') {
+async function fixture(t: TestContext, locale: keyof typeof labels = 'en', timeline?: File) {
   const root = hostNode('root'), text = labels[locale]
   const nodes = () => allHostNodes(root)
   const findButton = (label: string) => nodes().find(node => node.type === 'button' && hostText(node).trim() === label)
@@ -41,7 +42,7 @@ async function fixture(t: TestContext, locale: keyof typeof labels = 'en') {
   const renders: { source: File; parts: typeof PARTS; includeAudio: boolean }[] = []
   const globals = {
     window: { setTimeout, clearTimeout, requestAnimationFrame: () => 0, cancelAnimationFrame: () => {} },
-    location: { href: `http://test/local.html?lang=${locale}` },
+    location: { href: `http://test/local.html?lang=${locale}${timeline ? '&timeline=cs50-rough-cut' : ''}` },
     HTMLMediaElement: { HAVE_CURRENT_DATA: 2 },
     document: {
       documentElement: {},
@@ -70,6 +71,9 @@ async function fixture(t: TestContext, locale: keyof typeof labels = 'en') {
   const draft = defineComponent({ emits: ['save'], setup: (_props, { emit }) => () =>
     h('button', { onClick: () => emit('save') }, 'Save draft by test') })
   const empty = defineComponent({ render: () => null })
+  const otio = compileHostComponent(new URL('../../preview/LocalOtioPanel.vue', import.meta.url), {
+    '../src/topics': { topicTime }, './local-otio-panel.css': {},
+  })
   const component = compileHostComponent(new URL('../../preview/LocalCutApp.vue', import.meta.url), {
     '../src/CutScrubber.vue': { default: scrubber, __esModule: true },
     '../src/editTimeline': editTimeline, '../src/sequencePreview': { SequencePreview: ControlledPreview },
@@ -77,13 +81,19 @@ async function fixture(t: TestContext, locale: keyof typeof labels = 'en') {
     './LocalDraftPanel.vue': { default: draft, __esModule: true },
     './LocalManualRanges.vue': { default: manual, __esModule: true },
     './LocalOfflinePanel.vue': { default: empty, __esModule: true },
-    './LocalOtioPanel.vue': { default: empty, __esModule: true },
+    './LocalOtioPanel.vue': { default: otio, __esModule: true },
     './demoOtio': demoOtio, './localCut': localCut, './manualCut': { manualCutParts }, '../src/localVideo': { localVideoMime },
-    './localDemoTransfer': { readLocalDemoTransfer: () => null },
+    './localDemoTransfer': {
+      readCs50Timeline: (href: string) => {
+        assert.equal(href, globals.location.href)
+        return timeline ?? null
+      },
+      readLocalDemoTransfer: () => null,
+    },
     '../src/localMp4': { maxLocalMp4Ms: 180_000, prepareLocalMp4: async () => {} },
     './useLocalOtioImport': { useLocalOtioImport },
     './useLocalBrowserDraft': { useLocalBrowserDraft: () => ({
-      pending: shallowRef(null), reading: ref(false), feedback: shallowRef(null), progress: ref(0), cancel: () => {},
+      pending: shallowRef(null), reading: ref(false), feedback: shallowRef(null), progress: ref(null), cancel: () => {},
       save: (file: File, duration: number, edit: LocalDraftEdit) => drafts.push({ file, duration, edit: structuredClone(edit) }),
     }) },
     '../src/useMp4Export': { downloadBlob: (blob: Blob, filename: string) => exports.push({ blob, filename }),
@@ -95,26 +105,32 @@ async function fixture(t: TestContext, locale: keyof typeof labels = 'en') {
   t.after(() => hostRenderer.render(null, root))
   const choose = (id: string, file: File) => nodes().find(node => node.props.id === id)!.props.onChange({
     currentTarget: { files: { item: () => file }, value: file.name } })
-  const file = new File(['same local source bytes'], 'source.mp4', { type: 'video/mp4' })
-  await choose('local-video', file)
-  await flushHost()
-  let video = nodes().find(node => node.type === 'video')!
+  let video: ReturnType<typeof hostNode>
   const patchVideo = () => {
     video = nodes().find(node => node.type === 'video')!
     Object.assign(video, { duration: 25, videoHeight: 180, videoWidth: 320, load: () => {},
       getAttribute: (name: string) => video.props[name], removeAttribute: (name: string) => { delete video.props[name] } })
   }
-  patchVideo()
   const mediaEvent = (type: string) => video.props['on' + type[0]!.toUpperCase() + type.slice(1)]({ currentTarget: video, type })
-  mediaEvent('loadedmetadata')
-  await choose('local-subtitles', new File([SRT], 'same.srt'))
-  await flushHost()
+  const openVideo = async (file: File) => {
+    await choose('local-video', file)
+    await flushHost()
+    patchVideo()
+    mediaEvent('loadedmetadata')
+    await flushHost()
+  }
   const keep = async (number: number, checked: boolean) => {
     const label = text.keep + number + (locale === 'zh-CN' ? ' 条字幕' : '')
     nodes().find(node => node.props['aria-label'] === label)!.props.onChange({ currentTarget: { checked } })
     await flushHost()
   }
-  for (const number of [1, 2, 3]) await keep(number, true)
+  const file = new File(['same local source bytes'], 'source.mp4', { type: 'video/mp4' })
+  if (!timeline) {
+    await openVideo(file)
+    await choose('local-subtitles', new File([SRT], 'same.srt'))
+    await flushHost()
+    for (const number of [1, 2, 3]) await keep(number, true)
+  }
   const click = async (label: string) => { await button(label).props.onClick(); await flushHost() }
   const ranges = () => JSON.parse(button('Set ranges by test').props['data-manual-ranges']) as ManualCutEntry[]
   const parts = () => {
@@ -128,9 +144,60 @@ async function fixture(t: TestContext, locale: keyof typeof labels = 'en') {
     await click(text.time); await setRanges(OLD_RANGES); await click(text.subtitles)
   }
   const isSubtitleMode = () => button(text.subtitles).props['aria-pressed'] === true
-  return { root, nodes, get video() { return video }, patchVideo, file, text, button, findButton, click, choose, keep,
+  return { root, nodes, get video() { return video }, patchVideo, openVideo, file, text, button, findButton, click, choose, keep,
     ranges, parts, setRanges, existingRanges, isSubtitleMode, mediaEvent, drafts, exports, renders }
 }
+
+test('CS50 handoff stages a fixed timeline and applies it only after explicit approval with verified media', async t => {
+  const sourceText = 'source bytes for the CS50 handoff fixture'
+  const filename = 'lecture0-360p.mp4'
+  const hash = createHash('sha256').update(sourceText).digest('hex')
+  const document = JSON.parse(demoOtio.localOtio(PARTS, 'CS50 handoff', { filename, durationMs: 25_000, includeAudio: false }))
+  document.metadata.livecut = { source_filename: filename, source_sha256: hash }
+  for (const track of document.tracks.children) {
+    for (const clip of track.children) clip.media_reference.metadata.livecut = { source_sha256: hash }
+  }
+  const timeline = new File([JSON.stringify(document)], 'cs50-rough-cut.otio')
+  const ui = await fixture(t, 'en', timeline)
+  await flushHost()
+  const pending = () => ui.nodes().find(node => node.props.id === 'local-otio-name')
+  const verifyPending = () => {
+    const heading = pending()
+    assert.ok(heading)
+    assert.equal(hostText(heading), timeline.name)
+  }
+  const selectedSource = () => ui.nodes().find(node => node.props.id === 'local-video-status')
+  verifyPending()
+  assert.match(hostText(ui.root), /Choose the original video for this timeline/)
+  assert.equal(ui.button('Apply timeline').props.disabled, true)
+  assert.equal(ui.nodes().some(node => node.type === 'video'), false)
+  assert.deepEqual(ui.parts(), [])
+
+  await ui.openVideo(new File(['different source bytes'], filename, { type: 'video/mp4' }))
+  verifyPending()
+  assert.equal(ui.button('Apply timeline').props.disabled, false)
+  assert.deepEqual(ui.ranges(), [])
+  await ui.click('Apply timeline')
+  verifyPending()
+  assert.match(hostText(ui.root), /does not match the timeline’s source/)
+  assert.deepEqual(ui.ranges(), [])
+  assert.deepEqual(ui.parts(), [])
+
+  const original = new File([sourceText], 'same-source-renamed.mp4', { type: 'video/mp4' })
+  await ui.openVideo(original)
+  verifyPending()
+  assert.match(hostText(selectedSource()!), /same-source-renamed\.mp4/)
+  assert.deepEqual(ui.ranges(), [])
+  assert.deepEqual(ui.parts(), [])
+  await ui.click('Apply timeline')
+  assert.equal(pending(), undefined)
+  assert.match(hostText(ui.root), /OTIO timeline applied/)
+  assert.deepEqual(ui.ranges().map(({ start_ms, end_ms }) => ({ start_ms, end_ms })), PARTS)
+  assert.deepEqual(ui.parts(), PARTS)
+  await ui.click('Save draft by test')
+  assert.equal(ui.drafts.at(-1)?.file, original)
+  assert.equal(ui.drafts.at(-1)?.edit.includeAudio, false)
+})
 
 for (const locale of ['en', 'zh-CN'] as const) test(`subtitle refinement copies canonical ranges without moving either cursor (${locale})`, async t => {
   const ui = await fixture(t, locale)

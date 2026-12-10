@@ -58,6 +58,9 @@ export default defineConfig({
     __DEMO_LESSON_SIZE__: lesson.byteLength,
     __DEMO_LESSON_SHA256__: JSON.stringify(createHash('sha256').update(lesson).digest('hex')),
     __DEMO_LESSON_BASE64__: JSON.stringify(lesson.toString('base64')),
+    __CS50_ROUGH_CUT_OTIO__: JSON.stringify(readFileSync(
+      new URL('./preview/public/sample/cs50-rough-cut.otio', import.meta.url), 'utf8',
+    )),
   },
   build: {
     modulePreload: { polyfill: false },
