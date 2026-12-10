@@ -75,6 +75,27 @@ test('completed-analysis choices expose a distinct primary rough cut, ordinary s
   assert.ok(routes().every(node => node.props.disabled))
 })
 
+test('a ready waiting brief replaces only the primary rough-cut path', async t => {
+  const component = compileHostComponent(new URL('../EditStartPanel.vue', import.meta.url), {})
+  const root = hostNode('root'), emitted: string[] = []
+  const render = (preparedRoughCut: boolean, disabled = false) => hostRenderer.render(h(component, {
+    disabled, preparedRoughCut, onRoughCut: () => emitted.push('blank'), onPreparedRoughCut: () => emitted.push('prepared'),
+  }), root)
+  const primary = () => allHostNodes(root).find(node => node.type === 'button' && node.props.class?.includes('edit-path-primary'))!
+  t.after(() => hostRenderer.render(null, root))
+  render(true)
+  assert.match(hostText(primary()), /带入已暂存的粗剪要求/)
+  primary().props.onClick()
+  render(false)
+  await flushHost()
+  assert.match(hostText(primary()), /生成一条粗剪/)
+  primary().props.onClick()
+  assert.deepEqual(emitted, ['prepared', 'blank'])
+  render(true, true)
+  await flushHost()
+  assert.equal(primary().props.disabled, true)
+})
+
 test('a blank explicit rough-cut entry only presets policy and focus; ordinary entry can undo it', async () => {
   const ui = fixture()
   assert.equal(ui.openRoughCutComposer(), true)
@@ -325,6 +346,8 @@ test('assistant prefill still refuses a rough draft with text or manually enable
 test('Workbench routes distinct lazy entries through its existing source and navigation guards', () => {
   const workbench = readFileSync(new URL('../Workbench.vue', import.meta.url), 'utf8')
   assert.match(workbench, /@rough-cut="setTab\('clips', 'rough-cut'\)"/)
+  assert.match(workbench, /@prepared-rough-cut="waitingBriefPanel\?\.continueRoughCut\(\)"/)
+  assert.match(workbench, /<WaitingRoughCutBriefPanel[^>]*ref="waitingBriefPanel"[\s\S]*?@continue="brief => setTab\('clips', brief\)"/)
   assert.match(workbench, /@describe="setTab\('clips', 'compose'\)"/)
   assert.match(workbench, /if \(!current\(\) \|\| entry.request !== requestedTab\) return\s+if \(entry.mode === 'rough-cut'\) intentEditor.value\?\.openRoughCutComposer\(\)/)
 })

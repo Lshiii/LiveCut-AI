@@ -1,14 +1,14 @@
 <script setup lang="ts">
-defineProps<{ disabled: boolean; sampleRoughCut?: boolean }>()
-const emit = defineEmits<{ roughCut: []; sampleRoughCut: []; describe: []; range: []; resume: [] }>()
+defineProps<{ disabled: boolean; sampleRoughCut?: boolean; preparedRoughCut?: boolean }>()
+const emit = defineEmits<{ roughCut: []; preparedRoughCut: []; sampleRoughCut: []; describe: []; range: []; resume: [] }>()
 </script>
 
 <template>
   <section class="edit-start" aria-label="开始剪辑">
     <header><h2>开始剪辑</h2><button class="text-button" :disabled="disabled" @click="emit('resume')">继续剪辑 →</button></header>
-    <button class="edit-path edit-path-primary" :disabled="disabled" @click="emit('roughCut')">
+    <button class="edit-path edit-path-primary" :disabled="disabled" @click="preparedRoughCut ? emit('preparedRoughCut') : emit('roughCut')">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4zM8 6v12m8-12v12m-5-8 3 2-3 2z"/></svg>
-      <span><strong>生成一条粗剪</strong><small>描述要保留的内容，按原片顺序拼成一条</small></span><i aria-hidden="true">›</i>
+      <span><strong>{{ preparedRoughCut ? '带入已暂存的粗剪要求' : '生成一条粗剪' }}</strong><small>{{ preparedRoughCut ? '核对要求后再生成方案' : '描述要保留的内容，按原片顺序拼成一条' }}</small></span><i aria-hidden="true">›</i>
     </button>
     <button v-if="sampleRoughCut" type="button" class="sample-rough-cut text-button" :disabled="disabled" @click="emit('sampleRoughCut')">用样片要求试跑</button>
     <button class="edit-path" :disabled="disabled" @click="emit('describe')">

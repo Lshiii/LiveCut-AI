@@ -283,6 +283,7 @@ const toolsAvailable = computed(() => !!currentVideo.value && toolSource.value?.
 const topicToolsAvailable = computed(() => toolsAvailable.value && toolSource.value?.config?.analysis_mode === 'topics')
 const sampleRoughCutAvailable = computed(() => fullWorkbench.value && isWorkbenchSampleAnalysis(currentVideo.value, toolSource.value))
 const waitingRoughCutScope = computed(() => fullWorkbench.value ? waitingRoughCutSource(selectedJob.value, currentVideo.value) : null)
+const waitingBriefPanel = ref<{ canContinue: boolean; continueRoughCut(): void } | null>(null)
 const waitingBriefStore = new BrowserDraftStore(() => localStorage)
 const activeEditor = computed<EditorPane | null>(() => {
   if (!resultsAvailable.value || activeTab.value === 'task') return null
@@ -1148,7 +1149,9 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelSampleRe
         </div>
         <div id="workbench-pane-task" v-show="activeTab === 'task'" class="workbench-pane task-pane" role="tabpanel" aria-labelledby="workbench-tab-task"><SourceStudio v-if="currentVideo || selectedJob || videos.length" ref="taskStudio" :video="currentVideo" :active="activeTab === 'task'" :setup-first="!selectedJob" :playheads="sourcePlayheads" @cover="rememberCover">
           <template v-if="fullWorkbench && topicToolsAvailable && !newRunSettings" #start>
-            <EditStartPanel :disabled="!!pending" :sample-rough-cut="sampleRoughCutAvailable" @sample-rough-cut="setTab('clips', 'sample-rough-cut')" @rough-cut="setTab('clips', 'rough-cut')" @describe="setTab('clips', 'compose')" @range="setTab('transcript', 'range')" @resume="setTab('clips')" />
+            <EditStartPanel :disabled="!!pending" :sample-rough-cut="sampleRoughCutAvailable" :prepared-rough-cut="!!waitingBriefPanel?.canContinue"
+              @prepared-rough-cut="waitingBriefPanel?.continueRoughCut()" @sample-rough-cut="setTab('clips', 'sample-rough-cut')"
+              @rough-cut="setTab('clips', 'rough-cut')" @describe="setTab('clips', 'compose')" @range="setTab('transcript', 'range')" @resume="setTab('clips')" />
           </template>
           <section class="panel setup-panel">
             <div v-if="selectedJob || videos.length" class="panel-heading"><h2>{{ selectedJob ? '任务详情' : '素材属性' }}</h2><span v-if="selectedJob" class="subtle-number">{{ streamLabels[streamMode] }} · #{{ selectedJob.id.slice(0, 8) }}</span></div>
@@ -1161,7 +1164,7 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelSampleRe
                 <p v-if="selectedJob.resumed_from_job_id" class="help">本次分析继续自任务 #{{ selectedJob.resumed_from_job_id.slice(0, 8) }}。将复用已完成的{{ srtAnalysisJob ? '媒体准备与已有字幕' : '音频与转写' }}。文本分析与预算独立，ASR 调用为 0 次。</p>
                 <div class="detail-status"><span class="status" :class="selectedJob.status.toLowerCase()">{{ names[selectedJob.status] ?? selectedJob.status }}</span><span>{{ completeCount }} / {{ selectedJob.stages.length }} 阶段完成</span></div>
                 <progress v-if="selectedJob.stages.length" class="stage-progress" :value="completeCount" :max="selectedJob.stages.length" aria-label="分析阶段完成进度"></progress>
-                <WaitingRoughCutBriefPanel v-if="waitingRoughCutScope"
+                <WaitingRoughCutBriefPanel v-if="waitingRoughCutScope" ref="waitingBriefPanel"
                   :key="`${waitingRoughCutScope.jobId}:${waitingRoughCutScope.videoId}:${waitingRoughCutScope.generation}:${waitingRoughCutScope.videoHash}`"
                   :source="waitingRoughCutScope" :status="selectedJob.status" :blocked="!!pending"
                   @continue="brief => setTab('clips', brief)" />

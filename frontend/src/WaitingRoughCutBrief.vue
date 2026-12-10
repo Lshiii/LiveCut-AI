@@ -33,6 +33,7 @@ function restore(data: unknown) {
 function continueRoughCut() {
   if (canContinue.value) emit('continue', brief.value)
 }
+defineExpose({ canContinue, continueRoughCut })
 </script>
 
 <template>
