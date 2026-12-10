@@ -30,9 +30,9 @@ const copy = {
     demoLoading: '正在载入样片和所选片段…', demoReady: '样片和所选片段已载入，可调整剪点。',
     demoFailed: '未能载入样片。可以重载本页再试，也可以选择自己的视频。',
     demoCancel: '取消载入样片', demoReload: '重载样片',
-    aiWorkbench: '让 AI 按要求找片段', aiRequirements: '完整工作台在本机运行，需要 Docker、Python 3.11+ 和在本机设置的文本模型密钥。',
-    aiDownload: '下载完整工作台 ZIP', aiSetup: '查看 AI 工作台设置',
-    aiSetupUrl: 'https://github.com/Lshiii/LiveCut-AI#用-docker-处理自己的视频',
+    aiWorkbench: '让 AI 按要求找片段', aiRequirements: '在本机用 Docker Linux 容器、Compose 2.17+ 和 Python 3.11+ 启动。首次启动需联网，AI 分析需配置文本模型密钥。',
+    aiDownload: '下载快速启动 ZIP', aiSetup: '查看启动和配置步骤',
+    aiSetupUrl: './start.html#first-agent-cut',
     files: '本地素材', video: '视频（MP4、MOV、WebM）', srt: 'SRT 或 WebVTT 字幕（可选）', choose: '选择文件', replace: '更换文件',
     noVideo: '请选择浏览器可播放的视频。', noSrt: 'UTF-8 编码，最大 1 MiB。WebVTT 在本机转为 SRT。',
     loadingVideo: '正在读取视频信息…', checkingVideo: (name: string) => `正在检查 ${name} 是否可播放…`,
@@ -97,9 +97,9 @@ const copy = {
     demoLoading: 'Loading the sample and selected ranges…', demoReady: 'Sample and selected ranges are ready to edit.',
     demoFailed: 'The sample could not be loaded. Reload to try again, or choose your own video.',
     demoCancel: 'Cancel loading sample', demoReload: 'Reload sample',
-    aiWorkbench: 'Use AI to find clips', aiRequirements: 'Run the full workbench locally with Docker, Python 3.11+, and a text-model key you set on your computer.',
-    aiDownload: 'Download full workbench ZIP', aiSetup: 'View AI workbench setup',
-    aiSetupUrl: 'https://github.com/Lshiii/LiveCut-AI/blob/main/docs/quickstart.en.md#start-with-docker',
+    aiWorkbench: 'Use AI to find clips', aiRequirements: 'Run locally with Docker Linux containers, Compose 2.17+, and Python 3.11+. First startup needs internet access. AI analysis needs a text-model key.',
+    aiDownload: 'Download quick-start ZIP', aiSetup: 'View startup and setup steps',
+    aiSetupUrl: './start.en.html#first-agent-cut',
     files: 'Local media', video: 'Video (MP4, MOV, WebM)', srt: 'SRT or WebVTT subtitles (optional)', choose: 'Choose file', replace: 'Replace file',
     noVideo: 'Choose a video your browser can play.', noSrt: 'UTF-8 encoded, up to 1 MiB. WebVTT converts to SRT in your browser.',
     loadingVideo: 'Reading video information…', checkingVideo: (name: string) => `Checking whether ${name} can play…`,
@@ -883,7 +883,7 @@ onBeforeUnmount(() => {
       <aside id="local-ai-workbench" class="local-ai-workbench" aria-labelledby="local-ai-heading">
         <div><h2 id="local-ai-heading">{{ t.aiWorkbench }}</h2><p>{{ t.aiRequirements }}</p></div>
         <div class="local-ai-links">
-          <a class="preview-link" href="./livecut-workbench.zip" download>{{ t.aiDownload }}</a>
+          <a class="preview-link" href="./livecut-workbench-fast.zip" download="livecut-workbench-fast.zip">{{ t.aiDownload }}</a>
           <a class="preview-link" :href="t.aiSetupUrl" target="_blank" rel="noopener noreferrer">{{ t.aiSetup }}</a>
         </div>
       </aside>

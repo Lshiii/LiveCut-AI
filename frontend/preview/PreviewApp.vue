@@ -68,6 +68,12 @@ const parts = computed(() => {
 const spans = computed(() => editSpans(parts.value))
 const total = computed(() => spans.value.at(-1)?.editEndMs ?? 0)
 const evidenceLine = computed(() => demoLines.find(line => line.id === candidate.value.evidenceId)!)
+const introduction = computed(() => {
+  if (screenMode.value) return t.value.screenIntroduction
+  return caseId.value === 'short' && !kept.value.has(evidenceLine.value.id)
+    ? t.value.firstEvidenceStep(topicTime(evidenceLine.value.start_ms))
+    : t.value.introduction
+})
 const touched = computed(() => demoLines.some(line => kept.value.has(line.id) !== candidate.value.lineIds.includes(line.id)))
 const activeLine = computed(() => demoLines.find(line => sourceMs.value >= line.start_ms && sourceMs.value < line.end_ms)?.id)
 const preview = new SequencePreview((state, reason) => {
@@ -312,7 +318,11 @@ onBeforeUnmount(() => {
         <div>
           <p class="preview-kicker">{{ t.sample(demoDurationMs / 1000) }}</p>
           <h1>{{ screenMode ? t.screenHeading : t.heading }}</h1>
-          <p class="preview-description">{{ screenMode ? t.screenIntroduction : t.introduction }}</p>
+          <p class="preview-description">{{ introduction }}</p>
+          <p class="preview-intro-note">
+            <template v-if="!screenMode">{{ t.demoBoundary }} </template>
+            <a class="preview-link" :href="t.overviewUrl + '#first-agent-cut'">{{ t.agentSetup }}</a>
+          </p>
         </div>
         <div class="preview-intro-actions">
           <a v-if="screenMode" class="preview-button preview-primary preview-link" href="#preview-screen-search" @click="focusSection($event, screenArea)">{{ t.screenLink }}</a>

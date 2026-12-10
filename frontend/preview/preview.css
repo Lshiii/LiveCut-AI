@@ -50,6 +50,8 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid 
 .preview-kicker { color: var(--preview-green); font-size: 12px; font-weight: 700; }
 .preview-intro h1 { margin: 1px 0 4px; font-size: clamp(24px, 2.65vw, 38px); font-weight: 750; line-height: 1.25; }
 .preview-description { color: var(--preview-muted); }
+.preview-intro-note { margin-top: 6px; font-size: 12px; color: var(--preview-muted); }
+.preview-intro-note .preview-link { text-decoration: underline; text-underline-offset: 2px; }
 .preview-intro-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .preview-share-panel { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 8px; margin-bottom: 12px; padding: 11px 13px; border: 1px solid var(--preview-line); border-radius: 8px; background: var(--preview-paper); }
 .preview-share-panel label { grid-column: 1 / -1; font-weight: 650; }
