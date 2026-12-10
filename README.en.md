@@ -150,7 +150,7 @@ For a local text model, run `.\Start-Workbench.cmd --select-local-model` on Wind
 
 Use the same launcher with `--setup` to configure and launch a hosted text model, or `--use-hosted` to switch back to saved hosted settings for future starts. Once the workbench is open, `--check-text` checks the selected running model with at most one fixed request. You can also open the workbench before configuring a model. [English quickstart](docs/quickstart.en.md)
 
-To reproduce a specific version, download the preview archives, SHA-256 checksums, and bilingual release notes from GitHub Releases. The local model selection steps above use the current build or latest source. [v0.1.0-preview.1](https://github.com/Lshiii/LiveCut-AI/releases/tag/v0.1.0-preview.1)
+Use the current Pages downloads above or the latest source for `--demo`, `--stop-demo`, and `--select-local-model`. The ZIPs with the same names on GitHub Releases are pinned to `v0.1.0-preview.1`. Follow that release’s instructions to reproduce the preview. [Pinned preview and SHA-256 checksums](https://github.com/Lshiii/LiveCut-AI/releases/tag/v0.1.0-preview.1)
 
 In the full workbench, click **导入样片与字幕** (import sample and subtitles) on the start screen or in the media library. If the 25-second lesson is already in your library, click **选用内置样片** (use built-in sample) to open it and continue any existing analysis. To start a new analysis, check the matching SRT under **已有字幕** (existing subtitles), then click **创建分析任务** (create analysis). The workflow uses your configured text model and makes zero speech transcription calls. [Get the input files and brief](docs/quickstart.en.md#first-agent-cut)
 
