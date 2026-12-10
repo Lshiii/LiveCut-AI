@@ -280,7 +280,7 @@ jobs:
                           if href in commerce_sources:
                               assert self.commerce_step and self.evidence_tag == "ol", "Keep replay links in the source list"
                               self.references[section].append(href)
-                      if self.first_cut_level is not None and ("download" in attrs or href.startswith("./sample/")):
+                      if self.first_cut_level is not None:
                           self.first_cut_links.append((href, attrs.get("download")))
                       self.attribution_link = href if href in self.attribution else None
                       if href.startswith(player + "?"):
@@ -391,9 +391,14 @@ jobs:
               assert f"./?lang={lang}&mode=screen" in page.links, (name, "Missing sample screen search")
               assert "./livecut-workbench.zip" in page.links, (name, "Missing complete workbench download")
               assert "./livecut-workbench.sha256" in page.links, (name, "Missing workbench checksum download")
-              assert page.first_cut_count == 1 and page.first_cut_links == [
+              assert page.first_cut_count == 1 and page.first_cut_links[:3] == [
+                  ("./livecut-workbench.zip", "livecut-workbench.zip"),
+                  ("./livecut-workbench.sha256", None), (f"./?lang={lang}&case=short", None),
+              ], (name, "Put the Workbench ZIP, checksum and key-free route inside the first-cut anchor")
+              assert [link for link in page.first_cut_links if link[0].startswith("./sample/")] == [
                   ("./sample/lesson.mp4", "lesson.mp4"), ("./sample/lesson.srt", "lesson.srt")
               ], (name, "First-cut instructions need explicit same-origin MP4 and matching SRT downloads")
+              assert ("https://github.com/Lshiii/LiveCut-AI/issues/new?template=bug.yml", None) in page.first_cut_links, (name, "Keep startup feedback reachable from the first-cut anchor")
               assert page.focused_steps == [("locate", False), ("verify", True), ("export", False)], (name, "Only the verification step should start open")
               assert page.focused_summaries == {"locate": 1, "verify": 1, "export": 1}, (name, "Each native step needs one summary")
               assert page.references["focused-vision"] == [media_url.format("5382.49", "5388.7"), player_url.format("5382.49", "5388.7")], (name, "Unexpected focused source clip or player link")
