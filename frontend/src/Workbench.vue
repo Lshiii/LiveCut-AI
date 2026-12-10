@@ -16,8 +16,9 @@ import type { ExecutorState } from './executors'
 import VideoAliasEditor from './VideoAliasEditor.vue'
 import { createVideoAliases, videoSearchName } from './videoAliases'
 import { DEFAULT_OCR_MAX_FRAMES, newAnalysisConfig, samplingLabel } from './sampling'
-import { CHUNKED_ASR_CAPABILITY, CHUNKED_ASR_MAX_SUBMISSIONS, CHUNKED_ASR_STRATEGY, chunkedAsrReceiptKey, cloudAnalysisResponseMatches,
-  cloudAnalysisSettings, supportsChunkedAsr, type CloudAnalysisSettings } from './chunkedAsr'
+import { CHUNKED_ASR_CAPABILITY, CHUNKED_ASR_MAX_MINUTES, CHUNKED_ASR_MAX_SUBMISSIONS, CHUNKED_ASR_STRATEGY,
+  chunkedAsrReceiptKey, cloudAnalysisResponseMatches, cloudAnalysisSettings, estimateChunkedAsr, supportsChunkedAsr,
+  type CloudAnalysisSettings } from './chunkedAsr'
 import { SnapshotError, SnapshotStream, isAnalysisTerminal, parseAnalysisSnapshot, streamLabels, type StreamMode } from './snapshotStream'
 import { analysisCanResume, analysisResumeInput, analysisResumeReceipt, analysisRetryExplanation, analysisSubtitleRecovery,
   matchingAnalysisReceipt, newestAnalysisSnapshot, parseResumedAnalysisSnapshot, type AnalysisResumeReceipt } from './analysisResume'
@@ -197,6 +198,11 @@ const activeCount = computed(() => jobs.value.filter(j => ['QUEUED', 'RUNNING'].
 const reviewCount = computed(() => jobs.value.filter(j => j.status === 'REVIEW_READY').length)
 const visibleJobs = computed(() => workbenchTasks(jobs.value, taskListScope.value, query.value, filter.value, videoSearchText))
 const currentVideo = computed(() => videos.value.find(v => v.id === (selectedJob.value?.video_id || selectedVideoId.value)))
+const taskStudio = ref<InstanceType<typeof SourceStudio> | null>(null)
+const asrEstimate = computed(() => {
+  const video = currentVideo.value
+  return video ? estimateChunkedAsr(taskStudio.value?.sourceDuration(video.id, video.content_url) ?? 0) : null
+})
 const analysisStartReview = shallowRef<AnalysisStartReview | null>(null)
 const resumeUsesOcr = computed(() => (selectedJob.value?.config?.visual_provider ?? 'ocr') === 'ocr')
 const analysisIssues = computed(() => analysisStartIssues(setupExecutorState.value,
@@ -1140,7 +1146,7 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelSampleRe
         <div id="workbench-pane-clips" v-show="activeTab === 'clips'" class="workbench-pane intent-workspace-pane" role="tabpanel" aria-labelledby="workbench-tab-clips">
           <component :is="editorComponents.clips" v-if="selectedJob && currentVideo && topicMode && editorOpened('clips')" :key="`intent-${selectedJob.id}`" ref="intentEditor" :video-name="currentVideo.original_filename" :playheads="sourcePlayheads" @select-range="setTab('transcript', 'range')" :active="activeTab === 'clips'" :job-id="selectedJob.id" :video-url="currentVideo.content_url" :video-id="currentVideo.id" :video-hash="currentVideo.content_hash" :allow-ai-requests="fullWorkbench" :sample-rough-cut="sampleRoughCutAvailable" />
         </div>
-        <div id="workbench-pane-task" v-show="activeTab === 'task'" class="workbench-pane task-pane" role="tabpanel" aria-labelledby="workbench-tab-task"><SourceStudio v-if="currentVideo || selectedJob || videos.length" :video="currentVideo" :active="activeTab === 'task'" :setup-first="!selectedJob" :playheads="sourcePlayheads" @cover="rememberCover">
+        <div id="workbench-pane-task" v-show="activeTab === 'task'" class="workbench-pane task-pane" role="tabpanel" aria-labelledby="workbench-tab-task"><SourceStudio v-if="currentVideo || selectedJob || videos.length" ref="taskStudio" :video="currentVideo" :active="activeTab === 'task'" :setup-first="!selectedJob" :playheads="sourcePlayheads" @cover="rememberCover">
           <template v-if="fullWorkbench && topicToolsAvailable && !newRunSettings" #start>
             <EditStartPanel :disabled="!!pending" :sample-rough-cut="sampleRoughCutAvailable" @sample-rough-cut="setTab('clips', 'sample-rough-cut')" @rough-cut="setTab('clips', 'rough-cut')" @describe="setTab('clips', 'compose')" @range="setTab('transcript', 'range')" @resume="setTab('clips')" />
           </template>
@@ -1230,7 +1236,14 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelSampleRe
                 </fieldset>
                 <div v-if="transcriptMode === 'asr' && !srtReceipt" class="analysis-srt-file">
                   <label><input v-model="splitAsr" type="checkbox" :disabled="!!pending" aria-describedby="analysis-split-asr-help"> 按 15 分钟分段转写</label>
-                  <p id="analysis-split-asr-help" class="help">可选，适合长视频。最多处理 150 分钟，实际段数按原片时长计算，两小时约分 8 段。总预算 {{ CHUNKED_ASR_MAX_SUBMISSIONS }} 次提交，包含首次提交和重试。</p>
+                  <p id="analysis-split-asr-help" class="help">已完成的段可在重试时复用。分段模式最多处理 {{ CHUNKED_ASR_MAX_MINUTES }} 分钟，首轮与补交共用 {{ CHUNKED_ASR_MAX_SUBMISSIONS }} 次提交额度。</p>
+                  <div v-if="asrEstimate && (asrEstimate.overLimit || asrEstimate.chunks > 1 || splitAsr)" id="analysis-asr-preview" class="analysis-asr-preview" role="status">
+                    <p v-if="asrEstimate.overLimit" class="help">按浏览器读取的时长，这条原片超过分段转写的 {{ CHUNKED_ASR_MAX_MINUTES }} 分钟上限。可选用对应字幕，或核对整段转写服务支持的时长后再提交。</p>
+                    <template v-else>
+                      <p><strong>预计最多 {{ asrEstimate.chunks }} 段</strong> · <template v-if="asrEstimate.replacementSlots">首轮若提交 {{ asrEstimate.chunks }} 次，剩余 {{ asrEstimate.replacementSlots }} 次提交额度</template><template v-else>首轮可能用完全部提交额度</template></p>
+                      <p class="help">按播放器读取的时长估算，实际以音轨为准。重试时，只有服务商确认失败且还有额度，才会补交该段。</p>
+                    </template>
+                  </div>
                 </div>
                 <div v-if="canUseSampleSubtitle" class="analysis-srt-file">
                   <p class="help">这是内置合成样片，可重新选用配套字幕，无需语音转写。分析仍需配置文本模型。</p>

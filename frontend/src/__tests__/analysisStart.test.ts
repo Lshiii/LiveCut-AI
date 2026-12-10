@@ -8,7 +8,7 @@ import { analysisStartIssues } from '../analysisStart.ts'
 import { analysisCanResume, analysisResumeInput, analysisResumeReceipt, matchingAnalysisReceipt } from '../analysisResume.ts'
 import { EXECUTOR_STAGES, parseExecutorSnapshot, type ExecutorSnapshot, type ExecutorState } from '../executors.ts'
 import { newAnalysisConfig } from '../sampling.ts'
-import { CHUNKED_ASR_CAPABILITY, CHUNKED_ASR_STRATEGY, chunkedAsrReceiptKey, cloudAnalysisResponseMatches, cloudAnalysisSettings, supportsChunkedAsr } from '../chunkedAsr.ts'
+import { CHUNKED_ASR_CAPABILITY, CHUNKED_ASR_STRATEGY, chunkedAsrReceiptKey, cloudAnalysisResponseMatches, cloudAnalysisSettings, estimateChunkedAsr, supportsChunkedAsr } from '../chunkedAsr.ts'
 import { parseAnalysisSnapshot } from '../snapshotStream.ts'
 import { parseSrtAnalysisReceipt, srtAnalysisStorageKey, supportsSrtAnalysis } from '../srtAnalysis.ts'
 
@@ -178,6 +178,15 @@ test('new ASR analysis first reviews known problems without writing an identity,
   assert.equal(ui.posts[0][0], '/api/jobs')
   assert.deepEqual(ui.posts[0][1], { video_id: videoId, config: newAnalysisConfig('none', 24) })
   assert.equal(ui.actions.review.value, null)
+})
+
+test('split estimates include the partial last segment and reserve first submissions before replacements', () => {
+  for (const invalid of [0, -1, 0.5, NaN, Infinity]) assert.equal(estimateChunkedAsr(invalid), null)
+  assert.deepEqual(estimateChunkedAsr(15 * 60_000), { overLimit: false, chunks: 1, replacementSlots: 9 })
+  assert.deepEqual(estimateChunkedAsr(15 * 60_000 + 1), { overLimit: false, chunks: 2, replacementSlots: 8 })
+  assert.deepEqual(estimateChunkedAsr(7_411_625), { overLimit: false, chunks: 9, replacementSlots: 1 })
+  assert.deepEqual(estimateChunkedAsr(150 * 60_000), { overLimit: false, chunks: 10, replacementSlots: 0 })
+  assert.deepEqual(estimateChunkedAsr(150 * 60_000 + 1), { overLimit: true })
 })
 
 test('split ASR is explicit, capability-gated, and a changed strategy invalidates a readiness approval', async t => {

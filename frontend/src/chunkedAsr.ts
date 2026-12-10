@@ -4,9 +4,19 @@ import type { newAnalysisConfig } from './sampling'
 export const CHUNKED_ASR_STRATEGY = 'fixed_15min_v1'
 export const CHUNKED_ASR_MAX_SUBMISSIONS = 10
 export const CHUNKED_ASR_CAPABILITY = '/api/job-capabilities/chunked-asr'
+export const CHUNKED_ASR_SEGMENT_MS = 15 * 60 * 1000
+export const CHUNKED_ASR_MAX_MINUTES = CHUNKED_ASR_SEGMENT_MS / 60_000 * CHUNKED_ASR_MAX_SUBMISSIONS
 
 type AnalysisSettings = ReturnType<typeof newAnalysisConfig>
 export type CloudAnalysisSettings = AnalysisSettings & { asr_strategy?: typeof CHUNKED_ASR_STRATEGY; max_asr_submissions?: typeof CHUNKED_ASR_MAX_SUBMISSIONS }
+
+/** The player knows the video clock only. The worker may find a shorter audio track. */
+export function estimateChunkedAsr(durationMs: number) {
+  if (!Number.isSafeInteger(durationMs) || durationMs <= 0) return null
+  const chunks = Math.ceil(durationMs / CHUNKED_ASR_SEGMENT_MS)
+  return chunks > CHUNKED_ASR_MAX_SUBMISSIONS ? { overLimit: true } as const
+    : { overLimit: false, chunks, replacementSlots: CHUNKED_ASR_MAX_SUBMISSIONS - chunks } as const
+}
 
 export function cloudAnalysisSettings(config: AnalysisSettings, split: boolean): CloudAnalysisSettings {
   return split ? { ...config, asr_strategy: CHUNKED_ASR_STRATEGY, max_asr_submissions: CHUNKED_ASR_MAX_SUBMISSIONS } : config

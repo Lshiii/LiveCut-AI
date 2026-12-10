@@ -153,6 +153,9 @@
 .analysis-transcript-mode label { display:inline-flex; align-items:center; gap:5px; min-height:26px; }
 .analysis-transcript-mode input { accent-color:var(--workspace-accent); }
 .analysis-srt-file { margin-bottom:12px; min-width:0; overflow-wrap:anywhere; }
+.analysis-asr-preview { margin-top:8px; padding:8px 10px; border-left:2px solid var(--workspace-accent); background:var(--studio-raised); }
+.analysis-asr-preview p { margin:0; }
+.analysis-asr-preview p + p { margin-top:4px; }
 .analysis-srt-actions { display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px; }
 .analysis-srt-actions button { min-height:36px; }
 .analysis-srt-status { min-width:0; color:var(--workspace-muted); font-size:13px; }
