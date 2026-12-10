@@ -64,6 +64,7 @@ jobs:
     outputs:
       html_sha256: ${{ steps.artifact.outputs.html_sha256 }}
       local_html_sha256: ${{ steps.artifact.outputs.local_html_sha256 }}
+      replay_html_sha256: ${{ steps.artifact.outputs.replay_html_sha256 }}
       start_html_sha256: ${{ steps.artifact.outputs.start_html_sha256 }}
       start_en_html_sha256: ${{ steps.artifact.outputs.start_en_html_sha256 }}
       compose_sha256: ${{ steps.artifact.outputs.compose_sha256 }}
@@ -441,6 +442,8 @@ jobs:
                       (f"./local.html?lang={lang}", None),
                       (f"./local.html?lang={lang}&timeline=cs50", None)} <= set(page.whole_course_links), (
                   name, "Link the downloadable timeline, official video and both editor entry points")
+              assert page.whole_course_links[0] == (f"./replay.html?lang={lang}", None), (
+                  name, "The direct replay must precede download and editor setup")
               proof_text = " ".join("".join(page.whole_course_text).split())
               assert whole_course_brief in proof_text, (name, "Preserve the exact tested long-video instruction")
               assert all(value in proof_text for value in ("2:03:31.625", "113.860", "113.917", "MP4", "2,350", "14")), (name, "Missing long-video test provenance")
@@ -488,7 +491,7 @@ jobs:
 
           root = Path("preview/dist")
           worker = "local-offline-worker.js"
-          required = {"index.html", "local.html", "start.html", "start.en.html", "docker-demo.compose.json", "livecut-workbench.zip", "livecut-workbench.sha256",
+          required = {"index.html", "local.html", "replay.html", "start.html", "start.en.html", "docker-demo.compose.json", "livecut-workbench.zip", "livecut-workbench.sha256",
                       "livecut-workbench-fast.zip", "livecut-workbench-fast.sha256",
                       "sitemap.xml", worker, "THIRD-PARTY-NOTICES.md", "sample/lesson.mp4", "sample/lesson.srt", "social-preview.jpg", local_cut, whole_course_otio,
                       *proof_image_digests}
@@ -603,6 +606,36 @@ jobs:
               fields = local.meta.get("og:" + key, [])
               assert len(fields) == 1 and fields[0]
               assert local.meta.get("twitter:" + key) == fields
+
+          class ReplayPage(DiscoveryPage):
+              def __init__(self):
+                  super().__init__()
+                  self.policies, self.modules = [], []
+
+              def handle_starttag(self, tag, attributes):
+                  super().handle_starttag(tag, attributes)
+                  attrs = dict(attributes)
+                  assert tag not in {"video", "audio", "source", "iframe", "embed", "object"}, "Only load course media after a playback request"
+                  if tag == "meta" and attrs.get("http-equiv") == "Content-Security-Policy":
+                      self.policies.append(attrs["content"])
+                  if tag == "script":
+                      assert attrs.get("type") == "module"
+                      self.modules.append(attrs.get("src", ""))
+
+          replay = ReplayPage()
+          replay.feed((root / "replay.html").read_text(encoding="utf-8"))
+          assert replay.app_mounts == 1 and replay.canonical == ["https://lshiii.github.io/LiveCut-AI/replay.html"]
+          assert len(replay.modules) == 1 and re.fullmatch(r"\./assets/[\w.-]+\.js", replay.modules[0])
+          assert (root / replay.modules[0]).is_file(), "Replay module must be packaged beside the page"
+          assert {"./start.html#whole-course-cut", "./start.en.html#whole-course-cut"} <= replay.fallback_links
+          assert len(replay.policies) == 1
+          parts = [item.split() for item in replay.policies[0].split(";") if item.strip()]
+          replay_policy = {item[0].lower(): item[1:] for item in parts}
+          assert len(replay_policy) == len(parts)
+          assert replay_policy["default-src"] == replay_policy["connect-src"] == ["'none'"]
+          assert replay_policy["script-src"] == ["'self'"] and replay_policy["media-src"] == [course_video]
+          assert replay.canonical[0] in (root / "sitemap.xml").read_text(encoding="utf-8")
+
           allowed = required | {"sample/lesson.jpg"}
           for file in root.rglob("*"):
               assert not file.is_symlink(), file
@@ -625,6 +658,7 @@ jobs:
               expected = (
                   ("html_sha256", "index.html"),
                   ("local_html_sha256", "local.html"),
+                  ("replay_html_sha256", "replay.html"),
                   ("start_html_sha256", "start.html"),
                   ("start_en_html_sha256", "start.en.html"),
                   ("compose_sha256", "docker-demo.compose.json"),
@@ -767,6 +801,7 @@ jobs:
           PAGE_URL: ${{ steps.pages.outputs.page_url }}
           HTML_SHA256: ${{ needs.build.outputs.html_sha256 }}
           LOCAL_HTML_SHA256: ${{ needs.build.outputs.local_html_sha256 }}
+          REPLAY_HTML_SHA256: ${{ needs.build.outputs.replay_html_sha256 }}
           START_HTML_SHA256: ${{ needs.build.outputs.start_html_sha256 }}
           START_EN_HTML_SHA256: ${{ needs.build.outputs.start_en_html_sha256 }}
           COMPOSE_SHA256: ${{ needs.build.outputs.compose_sha256 }}
@@ -788,6 +823,7 @@ jobs:
           for attempt in {1..8}; do
             if curl --fail --silent --show-error --compressed --max-time 8 "${base}?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/demo.html" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}local.html?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/local.html" &&
+               curl --fail --silent --show-error --compressed --max-time 8 "${base}replay.html?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/replay.html" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}start.html?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/start.html" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}start.en.html?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/start.en.html" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}docker-demo.compose.json?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/docker-demo.compose.json" &&
@@ -809,6 +845,7 @@ jobs:
                printf '%s  livecut-workbench.zip\n' "$WORKBENCH_SHA256" | cmp --silent - "$RUNNER_TEMP/livecut-workbench.sha256" &&
                printf '%s  livecut-workbench-fast.zip\n' "$WORKBENCH_FAST_SHA256" | cmp --silent - "$RUNNER_TEMP/livecut-workbench-fast.sha256" &&
                printf '%s  %s\n' "$HTML_SHA256" "$RUNNER_TEMP/demo.html" "$LOCAL_HTML_SHA256" "$RUNNER_TEMP/local.html" \
+                 "$REPLAY_HTML_SHA256" "$RUNNER_TEMP/replay.html" \
                  "$START_HTML_SHA256" "$RUNNER_TEMP/start.html" "$START_EN_HTML_SHA256" "$RUNNER_TEMP/start.en.html" \
                  "$COMPOSE_SHA256" "$RUNNER_TEMP/docker-demo.compose.json" "$WORKBENCH_SHA256" "$RUNNER_TEMP/livecut-workbench.zip" \
                  "$WORKBENCH_FAST_SHA256" "$RUNNER_TEMP/livecut-workbench-fast.zip" \

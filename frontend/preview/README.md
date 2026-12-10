@@ -30,7 +30,9 @@ npm --prefix frontend run build:demo
 npm --prefix frontend run serve:demo -- --base /LiveCut-AI/
 ```
 
-打开终端打印的本机地址。内置合成示例是 `index.html`，本机剪辑页是 `local.html`，中英文项目导览是 `start.html` 和 `start.en.html`。构建输出在 `frontend/preview/dist`。Pages 工作流发布固定源码版本的示例 Compose 文件和完整工作台 ZIP。发布前会在独立目录验收示例导出，并验证完整工作台的无声视频上传、已有字幕和跨重启复用。分享图取自英文工作台在 **13.500 秒**的实际界面。
+打开终端打印的本机地址。内置合成示例是 `index.html`，本机剪辑页是 `local.html`，中英文项目导览是 `start.html` 和 `start.en.html`。CS50 粗剪连续回放是 `replay.html`，可用 `?lang=zh-CN` 或 `?lang=en` 选语言。构建输出在 `frontend/preview/dist`。Pages 工作流发布固定源码版本的示例 Compose 文件和完整工作台 ZIP。发布前会在独立目录验收示例导出，并验证完整工作台的无声视频上传、已有字幕和跨重启复用。分享图取自英文工作台在 **13.500 秒**的实际界面。
+
+在 CS50 回放页主动加载后，浏览器从官方 360p 课程原片串播 **01:19:41.000–01:20:31.890** 与 **02:00:17.360–02:01:20.330** 两段。时间线总长 **113.860 秒**，实测当时的导出文件为 **113.917 秒**。此页回放已记录的选段，不请求模型，可转到本机剪辑页应用同一份时间线。 [CS50 课程原片](https://cs50.harvard.edu/web/weeks/0/)
 
 项目导览中的两张预览图来自 Brian Yu 的 CS50 Web 第 0 周课程。取帧后以 640×360 JPEG 保留在 `public/visual-proof`。蓝色网页与编辑器截图分别取自原片 **01:29:45.333** 和 **01:29:56.625**，两张图均沿用课程的 CC BY-NC-SA 4.0 许可。 [原片及字幕](https://cs50.harvard.edu/web/weeks/0/) · [课程许可](https://cs50.harvard.edu/web/license/)
 
