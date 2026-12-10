@@ -347,6 +347,10 @@
 .import-stage-body h1 { font-size:clamp(22px,2.5vw,32px); }
 .import-stage-body p { margin:8px 0 20px; color:var(--workspace-muted); }
 .import-stage-body div { display:flex; justify-content:center; flex-wrap:wrap; gap:10px; }
+.import-stage-sample { margin-top:20px; padding-top:16px; border-top:1px solid var(--workspace-border); }
+.import-stage-sample p { margin-bottom:6px; }
+.import-stage-body .import-stage-demo-links { column-gap:16px; font-size:13px; }
+.import-stage-demo-links a { display:inline-flex; align-items:center; min-height:32px; color:var(--workspace-accent); text-underline-offset:3px; }
 .import-stage .first-analysis-readiness { max-width:450px; margin:0 28px 22px; text-align:left; }
 @media(min-width:1101px) {
   .workbench-shell:not(.sidebar-collapsed) { grid-template-columns:236px minmax(0,1fr); }

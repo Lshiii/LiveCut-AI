@@ -66,6 +66,17 @@ Keep editing the in and out points, then export an MP4 or a new OTIO. Use SRT or
 
 Start **Docker with Compose** and a Linux container engine.
 
+#### Run the key-free demo from the Workbench ZIP
+
+Extract the current quick-start or source-build ZIP and run the command below from that folder. You need Python 3.11+ and an internet connection for first launch. The isolated demo opens at `127.0.0.1:18180` with synthetic footage and prepared candidates. Review and confirm a cut to render and download a real MP4 with FFmpeg. [Quick-start ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip) · [Source-build ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip)
+
+| System | Start the demo | Stop the demo |
+| --- | --- | --- |
+| Windows PowerShell | `.\Start-Workbench.cmd --demo` | `.\Start-Workbench.cmd --stop-demo` |
+| macOS or Linux | `python3 scripts/start-workbench.py --demo` | `python3 scripts/start-workbench.py --stop-demo` |
+
+The demo uses separate temporary storage. `--stop-demo` stops only the demo, so download any MP4 you want to keep before stopping it. To analyze the sample or your own video with a text model, start the full workbench. [Set up the full workbench](docs/quickstart.en.md#start-with-docker)
+
 #### Download the standalone launcher
 
 Download [docker-demo.compose.json](https://lshiii.github.io/LiveCut-AI/docker-demo.compose.json). In the download folder, run this command. Docker builds the demo from a pinned public source commit and retrieves its dependencies on first start.

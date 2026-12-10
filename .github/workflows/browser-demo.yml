@@ -127,15 +127,14 @@ jobs:
                   digest = hashlib.file_digest(stream, "sha256").hexdigest()
               archive.with_suffix(".sha256").write_bytes(f"{digest}  {archive.name}\n".encode("ascii"))
           PY
-      - name: Start and export with the anonymous Docker launcher
+      - name: Start and export the isolated demo from the portable Workbench ZIP
         if: github.repository == 'Lshiii/LiveCut-AI' && github.ref == 'refs/heads/main'
         env:
           COMPOSE_PROGRESS: plain
           GIT_TERMINAL_PROMPT: '0'
           LIVECUT_DEMO_HOST_PORT: '18180'
         run: |
-          mkdir "$RUNNER_TEMP/livecut-public-demo"
-          cp preview/dist/docker-demo.compose.json "$RUNNER_TEMP/livecut-public-demo/"
+          python3 -m zipfile -e preview/dist/livecut-workbench-fast.zip "$RUNNER_TEMP/livecut-public-demo"
           cd "$RUNNER_TEMP/livecut-public-demo"
           export COMPOSE_FILE=docker-demo.compose.json
           cleanup() {
@@ -144,17 +143,21 @@ jobs:
             docker compose down
           }
           trap cleanup EXIT
-          docker compose up --build --wait --wait-timeout 160
+          python3 scripts/start-workbench.py --demo --no-browser | tee "$RUNNER_TEMP/livecut-public-demo-start.txt"
+          test ! -e .env.workbench
+          test ! -e .env.workbench.local-model.json
           revision="$(python3 -c 'import json; print(json.load(open("docker-demo.compose.json"))["services"]["demo"]["build"]["labels"]["org.opencontainers.image.revision"])')"
           image="$(docker compose images -q demo)"
           test "$(docker image inspect "$image" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$revision"
           path="$(docker compose exec -T demo cat /tmp/livecut-demo-ready)"
           job="$(python3 -c 'from uuid import UUID; import sys; assert sys.argv[1].startswith("/?job="); print(UUID(sys.argv[1][6:]))' "$path")"
           base="http://127.0.0.1:18180"
+          grep -Fx "Demo: $base/?job=$job" "$RUNNER_TEMP/livecut-public-demo-start.txt"
           curl --fail --silent --show-error --max-time 15 "$base$path" | grep -F 'type="module"'
           curl --fail --silent --show-error --max-time 15 "$base/api/jobs/$job/clip-requests" |
             python3 -c 'import json,sys; [plan]=json.load(sys.stdin)["items"]; assert [row["status"] for row in plan["plan"]["outputs"]]==["FOUND","NEEDS_REVIEW"]'
-          docker compose down
+          python3 scripts/start-workbench.py --stop-demo
+          test -z "$(docker compose ps -q)"
           docker compose up --no-build --wait --wait-timeout 120 mysql
           docker compose run --rm --no-deps --pull never demo --smoke
       # Pin the cited course stills and the export produced from the synthetic lesson.
@@ -513,6 +516,12 @@ jobs:
           assert hashlib.sha256((root / "sample/lesson.mp4").read_bytes()).hexdigest() == fixture_value("SOURCE_SHA256"), "Published MP4 must match the authored-cue source"
           assert hashlib.sha256((root / local_cut).read_bytes()).hexdigest() == "a3e3cf760f7c33fc0a144d504e190c2a5a0d63f6bb926e1ac49a6af542073e8f", "Use the unmodified export from the recorded Docker run"
           jar_entry = "infra/prebuilt/livecut-workbench.jar"
+          demo_entry = "docker-demo.compose.json"
+          demo_compose_bytes = (root / demo_entry).read_bytes()
+          demo_config = json.loads(demo_compose_bytes)
+          demo_revision = (Path("..") / "infra/demo-launch.revision").read_text(encoding="ascii").strip()
+          assert demo_config["name"] == "livecut-demo-remote"
+          assert demo_config["services"]["demo"]["build"]["context"] == f"https://github.com/Lshiii/LiveCut-AI.git#{demo_revision}"
           for fast in (False, True):
               name = "livecut-workbench-fast.zip" if fast else "livecut-workbench.zip"
               archive = root / name
@@ -521,10 +530,11 @@ jobs:
               assert archive.with_suffix(".sha256").read_text() == f"{digest}  {name}\n"
               with ZipFile(archive) as bundle:
                   project_files = ("Start-Workbench.cmd", "scripts/start-workbench.py", "scripts/transcribe-local.py", "infra/.env.workbench.example")
-                  members = {*project_files, "infra/compose.workbench.yml"}
+                  members = {*project_files, "infra/compose.workbench.yml", demo_entry}
                   assert sorted(bundle.namelist()) == sorted(members | ({jar_entry} if fast else set()))
                   for member in project_files:
                       assert bundle.read(member) == (Path("..") / member).read_bytes(), member
+                  assert bundle.read(demo_entry) == demo_compose_bytes, "ZIP demo must match the standalone Pages Compose file"
                   services = json.loads(bundle.read("infra/compose.workbench.yml"))["services"]
                   revision = os.environ["GITHUB_SHA"]
                   build = services["workbench"]["build"]

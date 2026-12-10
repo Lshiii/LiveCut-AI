@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import runpy
 import stat
 import subprocess
 import zipfile
@@ -14,6 +15,7 @@ from typing import BinaryIO
 ROOT = Path(__file__).resolve().parents[1]
 ORIGIN = "https://github.com/Lshiii/LiveCut-AI.git"
 COMPOSE_PATH = "infra/compose.workbench.yml"
+DEMO_COMPOSE_PATH = "docker-demo.compose.json"
 COPIED_PATHS = ("Start-Workbench.cmd", "scripts/start-workbench.py", "scripts/transcribe-local.py", "infra/.env.workbench.example")
 APP_SERVICES = ("workbench", "worker", "source-import")
 JAR_PATH = "infra/prebuilt/livecut-workbench.jar"
@@ -115,6 +117,8 @@ def write_package(output: Path, revision: str, jar: BinaryIO | None = None) -> N
         jar.seek(0)
     entries = {path: (ROOT / path).read_bytes() for path in COPIED_PATHS}
     entries[COMPOSE_PATH] = render(revision, digest).encode("utf-8")
+    render_demo = runpy.run_path(str(ROOT / "scripts/make-public-demo-compose.py"))["render"]
+    entries[DEMO_COMPOSE_PATH] = render_demo().encode("utf-8")
     target = output.open("xb")
     try:
         with target, zipfile.ZipFile(target, "w") as archive:
@@ -156,7 +160,7 @@ def main() -> None:
     except FileExistsError:
         parser.error(f"Output already exists: {args.output}")
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-        parser.error("Docker Compose could not render the canonical Workbench configuration")
+        parser.error("Docker Compose could not render the Workbench or demo configuration")
     except (OSError, KeyError, TypeError, ValueError) as error:
         parser.error(str(error))
 

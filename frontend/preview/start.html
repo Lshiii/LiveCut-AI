@@ -369,12 +369,16 @@
               </div>
             </section>
           </article>
-          <article>
-            <h3>先用 Docker 试跑工作台</h3>
-            <p>用内置素材体验候选复核、确认和导出。安装 Docker 后下载配置文件，在下载目录运行这一行。无需登录 GitHub 或配置模型密钥。</p>
-            <a class="text-link" href="./docker-demo.compose.json" download>下载 Docker Compose 配置</a>
+          <article id="docker-demo" tabindex="-1" aria-labelledby="docker-demo-title">
+            <h3 id="docker-demo-title">在本机试用免密钥工作台</h3>
+            <p>用合成素材和预置候选练习复核、确认，再用 FFmpeg 生成独立 MP4。解压当前工作台 ZIP 后，在解压目录启动演示。需要 Python 3.11+、Docker Linux 容器引擎和 Compose，首次运行需要联网。</p>
+            <a class="text-link" href="./livecut-workbench-fast.zip" download="livecut-workbench-fast.zip">下载快速启动 ZIP</a>
+            <pre aria-label="Windows PowerShell"><code>.\Start-Workbench.cmd --demo</code></pre>
+            <pre aria-label="macOS 或 Linux"><code>python3 scripts/start-workbench.py --demo</code></pre>
+            <p>演示就绪后自动打开本机 <a href="http://127.0.0.1:18180/">127.0.0.1:18180</a>。它使用独立的临时存储。下载成片后，将原命令中的 <code>--demo</code> 换成 <code>--stop-demo</code>，只停止演示。</p>
+            <p>也可直接用 Docker Compose 启动。<a class="text-link" href="./docker-demo.compose.json" download>下载 Compose 配置</a></p>
             <pre><code>docker compose -f docker-demo.compose.json up --build --wait</code></pre>
-            <p>首次构建需要联网。启动后打开 <a href="http://127.0.0.1:18180/">127.0.0.1:18180</a>。结束时运行 <code>docker compose -f docker-demo.compose.json down</code>。</p>
+            <p>用 Compose 启动的演示可运行 <code>docker compose -f docker-demo.compose.json down</code> 停止。</p>
           </article>
         </div>
       </section>

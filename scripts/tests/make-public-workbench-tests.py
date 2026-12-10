@@ -15,6 +15,7 @@ PACKAGE = runpy.run_path(ROOT / "scripts/make-public-workbench.py")["package"]
 REVISION = "a" * 40
 JAR_PATH = "infra/prebuilt/livecut-workbench.jar"
 COMPOSE_PATH = "infra/compose.workbench.yml"
+DEMO_PATH = "docker-demo.compose.json"
 SERVICES = ("workbench", "worker", "source-import")
 LOCAL_MODEL = {
     "profiles": ["local-model"],
@@ -42,6 +43,18 @@ def canonical_compose():
             "volumes": {"workbench-data": {"name": "livecut-workbench_workbench-data"}}}
 
 
+def canonical_demo():
+    return {
+        "name": "livecut-demo",
+        "services": {
+            "demo": {"image": "livecut-ai-demo:local", "pull_policy": "never",
+                     "build": {"context": "..", "dockerfile": "infra/docker-demo.Dockerfile"}},
+            "mysql": {"image": "mysql:example"},
+        },
+        "networks": {"default": {"name": "livecut-demo_default"}},
+    }
+
+
 class PublicWorkbenchPackageTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -59,8 +72,13 @@ class PublicWorkbenchPackageTests(unittest.TestCase):
                 "BOOT-INF/classes/static/index.html", "BOOT-INF/classes/static/assets/lesson-sample01.mp4",
             ):
                 jar.writestr(name, b"fixture")
-        docker = patch("subprocess.run", return_value=subprocess.CompletedProcess(
-            [], 0, stdout=json.dumps(canonical_compose()), stderr=""))
+        self.compose = canonical_compose()
+
+        def render(arguments, **kwargs):
+            config = canonical_demo() if "infra/compose.demo.yml" in arguments else self.compose
+            return subprocess.CompletedProcess(arguments, 0, stdout=json.dumps(config), stderr="")
+
+        docker = patch("subprocess.run", side_effect=render)
         self.addCleanup(docker.stop)
         self.docker = docker.start()
 
@@ -68,12 +86,18 @@ class PublicWorkbenchPackageTests(unittest.TestCase):
         fallback = self.root / "source.zip"
         PACKAGE(self.output, REVISION, self.jar)
         PACKAGE(fallback, REVISION)
-        for call in self.docker.call_args_list:
-            self.assertEqual(call.args[0][2:4], ["--profile", "local-model"])
+        commands = [call.args[0] for call in self.docker.call_args_list]
+        self.assertEqual(len(commands), 4)
+        for workbench, demo in zip(commands[::2], commands[1::2], strict=True):
+            self.assertEqual(workbench[2:6], ["--profile", "local-model", "-f", COMPOSE_PATH])
+            self.assertEqual(demo[2:4], ["-f", "infra/compose.demo.yml"])
         digest = hashlib.sha256(self.jar.read_bytes()).hexdigest()
         with ZipFile(self.output) as packaged, ZipFile(fallback) as source:
             self.assertEqual(set(packaged.namelist()) - set(source.namelist()), {JAR_PATH})
-            self.assertEqual(len(source.namelist()), 5)
+            self.assertEqual(set(source.namelist()), {
+                COMPOSE_PATH, DEMO_PATH, "Start-Workbench.cmd", "scripts/start-workbench.py",
+                "scripts/transcribe-local.py", "infra/.env.workbench.example",
+            })
             helper = "scripts/transcribe-local.py"
             self.assertEqual(source.read(helper), (ROOT / helper).read_bytes())
             self.assertEqual(packaged.read(JAR_PATH), self.jar.read_bytes())
@@ -81,6 +105,13 @@ class PublicWorkbenchPackageTests(unittest.TestCase):
             for name in source.namelist():
                 if name != COMPOSE_PATH:
                     self.assertEqual(packaged.read(name), source.read(name))
+            render_demo = runpy.run_path(ROOT / "scripts/make-public-demo-compose.py")["render"]
+            self.assertEqual(source.read(DEMO_PATH), render_demo().encode())
+            demo = json.loads(source.read(DEMO_PATH))
+            demo_revision = (ROOT / "infra/demo-launch.revision").read_text(encoding="ascii").strip()
+            self.assertEqual(demo["name"], "livecut-demo-remote")
+            self.assertEqual(demo["services"]["demo"]["build"]["context"],
+                             f"https://github.com/Lshiii/LiveCut-AI.git#{demo_revision}")
             fast_config = json.loads(packaged.read(COMPOSE_PATH))
             source_config = json.loads(source.read(COMPOSE_PATH))
             self.assertEqual(fast_config["volumes"], source_config["volumes"])
@@ -117,9 +148,7 @@ class PublicWorkbenchPackageTests(unittest.TestCase):
         self.docker.assert_not_called()
 
     def test_local_model_must_remain_opt_in(self):
-        config = canonical_compose()
-        config["services"]["local-model"] = {**LOCAL_MODEL, "profiles": []}
-        self.docker.return_value.stdout = json.dumps(config)
+        self.compose["services"]["local-model"] = {**LOCAL_MODEL, "profiles": []}
         with self.assertRaisesRegex(ValueError, "services have changed"):
             PACKAGE(self.output, REVISION)
         self.assertFalse(self.output.exists())

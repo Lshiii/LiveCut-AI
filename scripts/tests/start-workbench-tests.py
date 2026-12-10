@@ -27,12 +27,13 @@ launcher = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(launcher)
 LOCAL_KEYS = ("LIVECUT_DB_PASSWORD", "LIVECUT_DB_ROOT_PASSWORD", "LIVECUT_WORKER_API_KEY")
 SECRET_MARKER = "test-secret-that-must-not-be-printed"
+DEMO_JOB = "c6645b14-bbde-4226-bdc4-553adf1abc85"
 
 
 class DockerCommands:
     def __init__(self, port="127.0.0.1:18181", *, engine="linux", context="unix:///var/run/docker.sock",
                  compose_version="2.39.0", unavailable_command=None, config_ok=True, config_json=None,
-                 text_result=None, text_returncode=0, text_error=None):
+                 text_result=None, text_returncode=0, text_error=None, demo_path=f"/?job={DEMO_JOB}"):
         self.port = port
         self.engine = engine
         self.context = context
@@ -43,6 +44,7 @@ class DockerCommands:
         self.text_result = text_result
         self.text_returncode = text_returncode
         self.text_error = text_error
+        self.demo_path = demo_path
         self.commands = []
         self.directories = []
         self.options = []
@@ -70,9 +72,11 @@ class DockerCommands:
             output = self.config_json(args, kwargs) if callable(self.config_json) else self.config_json
             output = output if isinstance(output, str) else json.dumps(output)
             code = int(not self.config_ok)
-        elif args[-3:] == ["port", "workbench", "8080"]:
+        elif args[-3:] in (["port", "workbench", "8080"], ["port", "demo", "8080"]):
             output = self.port + "\n"
-        elif args[-4:] == ["stop", "--timeout", "5", "local-model"]:
+        elif args[-5:] == ["exec", "-T", "demo", "cat", "/tmp/livecut-demo-ready"]:
+            output = self.demo_path + "\n"
+        elif args[-4:] == ["stop", "--timeout", "5", "local-model"] or args[-1] == "down":
             output = ""
         elif args[-5:] == ["up", "--build", "--wait", "--wait-timeout", "180"]:
             output = ""
@@ -193,6 +197,57 @@ class LauncherTests(unittest.TestCase):
         self.assertFalse(any("up" in args for args in docker.commands))
         self.assertFalse(any("exec" in args for args in docker.commands))
         self.assertEqual(opened, [])
+
+    def test_demo_launches_the_prepared_job_without_workbench_settings(self):
+        file = self.env_file.with_name("docker-demo.compose.json")
+        file.write_text("{}", encoding="utf-8")
+        job_path = f"/api/jobs/{DEMO_JOB}"
+        routes = {"/api/workbench-mode": (200, {"demo": True}),
+                  job_path: (200, {"id": DEMO_JOB, "status": "REVIEW_READY"})}
+        env = {"COMPOSE_PROJECT_NAME": "workbench", "COMPOSE_FILE": "other.yml", "COMPOSE_PROFILES": "other",
+               "LIVECUT_TEXT_API_KEY": SECRET_MARKER, "DASHSCOPE_API_KEY": SECRET_MARKER,
+               "OSS_ACCESS_KEY_SECRET": SECRET_MARKER, "LIVECUT_DEMO_HOST_PORT": "18189"}
+        with patch.object(launcher, "DEMO_COMPOSE_FILE", file), loopback(routes) as (port, requests):
+            docker = DockerCommands(port=f"127.0.0.1:{port}")
+            result, output, opened = self.invoke("--demo", docker=docker, env=env)
+        url = f"http://127.0.0.1:{port}/?job={DEMO_JOB}"
+        self.assertEqual(result, 0, output)
+        self.assertIn(url, output)
+        self.assertEqual(opened[0].args, (url,))
+        self.assertEqual(requests, ["/api/workbench-mode", job_path])
+        for command, options in zip(docker.commands[-3:], docker.options[-3:], strict=True):
+            self.assertEqual(command[:6], ["docker", "compose", "-p", "livecut-demo-remote", "-f", str(file)])
+            self.assertEqual(options["env"], {"COMPOSE_DISABLE_ENV_FILE": "1", "LIVECUT_DEMO_HOST_PORT": "18189"})
+        self.assertEqual(list(self.env_file.parent.iterdir()), [file])
+
+    def test_demo_never_opens_an_unverified_job(self):
+        file = self.env_file.with_name("docker-demo.compose.json")
+        file.write_text("{}", encoding="utf-8")
+        for binding, path, mode, job_status in (
+            ("0.0.0.0:18180", f"/?job={DEMO_JOB}", True, "REVIEW_READY"),
+            ("127.0.0.1:18180", "https://example.invalid/", True, "REVIEW_READY"),
+            ("127.0.0.1:18180", f"/?job={DEMO_JOB}", False, "REVIEW_READY"),
+            ("127.0.0.1:18180", f"/?job={DEMO_JOB}", True, "RUNNING"),
+        ):
+            with (self.subTest(binding=binding, path=path, mode=mode, job_status=job_status),
+                  patch.object(launcher, "DEMO_COMPOSE_FILE", file),
+                  patch.object(launcher, "get_snapshot", side_effect=[{"demo": mode}, {"id": DEMO_JOB, "status": job_status}])):
+                result, output, opened = self.invoke("--demo", docker=DockerCommands(port=binding, demo_path=path))
+                self.assertEqual(result, 1, output)
+                self.assertEqual(opened, [])
+                self.assertNotIn("example.invalid", output)
+
+    def test_stop_demo_only_stops_its_compose_project(self):
+        file = self.env_file.with_name("docker-demo.compose.json")
+        file.write_text("{}", encoding="utf-8")
+        docker = DockerCommands()
+        with patch.object(launcher, "DEMO_COMPOSE_FILE", file):
+            result, output, opened = self.invoke("--stop-demo", docker=docker)
+        self.assertEqual(result, 0, output)
+        self.assertEqual(opened, [])
+        self.assertEqual(len(docker.commands), 4)
+        self.assertEqual(docker.commands[-1], ["docker", "compose", "-p", "livecut-demo-remote", "-f", str(file), "down"])
+        self.assertFalse(self.env_file.exists())
 
     def diagnose(self, docker, *, env=None):
         with (patch("builtins.input", side_effect=AssertionError("Unexpected prompt")),
@@ -977,6 +1032,7 @@ class WindowsEntryTests(unittest.TestCase):
                    "infra/compose.workbench.yml", "infra/.env.workbench.example"}
         archive = os.environ.get("LIVECUT_TEST_WORKBENCH_ARCHIVE")
         if archive:
+            members.add("docker-demo.compose.json")
             with ZipFile(archive) as bundle:
                 if Path(archive).name == "livecut-workbench-fast.zip":
                     members.add("infra/prebuilt/livecut-workbench.jar")
@@ -1022,7 +1078,8 @@ class WindowsEntryTests(unittest.TestCase):
                                   ("--configure-text", ["--configure-text"]),
                                   ("--setup", ["--setup", "--require-browser"]),
                                   ("--select-local-model", ["--select-local-model", "--require-browser"]),
-                                  ("--use-hosted", ["--use-hosted", "--require-browser"])):
+                                  ("--use-hosted", ["--use-hosted", "--require-browser"]),
+                                  ("--demo", ["--demo", "--require-browser"]), ("--stop-demo", ["--stop-demo"])):
             for argument in (f" {option}", f' "{option}"'):
                 for expected in (0, 1, 2, 23):
                     with self.subTest(argument=argument, expected=expected):
@@ -1107,7 +1164,8 @@ class WindowsEntryTests(unittest.TestCase):
                          " --setup --no-browser", " --setup --init", " --configure-text --setup", ' --setup ""',
                          ' --setup "extra & echo CLI_MUST_NOT_RUN"', " --CHECK", " --check extra", ' --check ""',
                          " --DIAGNOSE", " --diagnose extra", " --diagnose --setup", " --check --diagnose",
-                         ' --diagnose ""', ' --diagnose "extra & echo CLI_MUST_NOT_RUN"'):
+                         ' --diagnose ""', ' --diagnose "extra & echo CLI_MUST_NOT_RUN"',
+                         " --demo extra", " --demo --stop-demo", " --stop-demo --setup"):
             with self.subTest(argument=argument):
                 process = self.launch(arg=argument)
                 self.assertEqual(process.returncode, 2, process.stdout + process.stderr)

@@ -135,6 +135,17 @@ flowchart LR
 
 启动带 Compose 的 **Docker**，使用 Linux 容器引擎。
 
+#### 从工作台 ZIP 启动免密钥演示
+
+解压当前的快速启动或源码构建 ZIP，在解压目录运行下面的命令。需要 Python 3.11+，首次启动需要联网。演示会打开本机 `127.0.0.1:18180`，使用合成素材和预置候选。复核、确认后可通过 FFmpeg 生成并下载独立 MP4。 [快速启动 ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip) · [源码构建 ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip)
+
+| 系统 | 启动演示 | 停止演示 |
+| --- | --- | --- |
+| Windows PowerShell | `.\Start-Workbench.cmd --demo` | `.\Start-Workbench.cmd --stop-demo` |
+| macOS 或 Linux | `python3 scripts/start-workbench.py --demo` | `python3 scripts/start-workbench.py --stop-demo` |
+
+演示使用独立的临时存储，`--stop-demo` 只停止这个演示。想保留成片时，停止前请先下载 MP4。需要用真实文本模型分析样片或自己的视频时，启动完整工作台。 [配置模型并启动工作台](#用-docker-处理自己的视频)
+
 #### 下载免登录启动文件
 
 下载 [docker-demo.compose.json](https://lshiii.github.io/LiveCut-AI/docker-demo.compose.json)，在文件所在目录执行。首次启动时 Docker 从固定的公开源码提交构建演示镜像，并拉取所需依赖。

@@ -2,7 +2,7 @@
 
 Analyze a local MP4 and export your first cut. The full workbench uses Simplified Chinese. The clip steps show the original labels with English translations.
 
-You can open the workbench before adding model keys. Analysis uses a hosted or local text model and can start from matching SRT or WebVTT subtitles or use automatic speech transcription. [Make your first Agent cut with the sample lesson](#first-agent-cut) · [Browser demo](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [Key-free Docker demo](../README.en.md#run-with-docker)
+You can open the workbench before adding model keys. Analysis uses a hosted or local text model and can start from matching SRT or WebVTT subtitles or use automatic speech transcription. [Make your first Agent cut with the sample lesson](#first-agent-cut) · [Browser demo](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [Key-free Docker demo](#try-the-workbench-without-a-model)
 
 ## Start with Docker
 
@@ -14,6 +14,17 @@ Install Python 3.11 or newer and Docker with Compose. The quick-start ZIP requir
 To verify the quick-start ZIP before extracting it, compare the output of `Get-FileHash .\livecut-workbench-fast.zip -Algorithm SHA256` in PowerShell with its checksum file. On Linux, save both files in the same directory and run `sha256sum --check livecut-workbench-fast.sha256`. Use the matching filenames if you chose the source-build ZIP.
 
 Extract the ZIP and open a terminal in the folder containing `scripts/` and `infra/`. Both current downloads use the same commands and model settings. The [archived preview release](https://github.com/Lshiii/LiveCut-AI/releases/tag/v0.1.0-preview.1) is available for reproducing that specific version.
+
+### Try the workbench without a model
+
+Both current ZIPs launch an isolated demo at `127.0.0.1:18180` using synthetic footage and prepared candidates. First launch needs internet access. Review and confirm a cut to render a real MP4 with FFmpeg. Download it before stopping the temporary demo. [Detailed demo steps](../README.en.md#run-with-docker)
+
+| System | Start the demo | Stop the demo |
+| --- | --- | --- |
+| Windows PowerShell | `.\Start-Workbench.cmd --demo` | `.\Start-Workbench.cmd --stop-demo` |
+| macOS or Linux | `python3 scripts/start-workbench.py --demo` | `python3 scripts/start-workbench.py --stop-demo` |
+
+### Start the full workbench
 
 | System | Configure and start a hosted model | Start with saved settings |
 | --- | --- | --- |

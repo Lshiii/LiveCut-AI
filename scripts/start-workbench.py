@@ -19,6 +19,9 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 ENV_TEMPLATE = ROOT / "infra" / ".env.workbench.example"
 COMPOSE_FILE = ROOT / "infra" / "compose.workbench.yml"
+DEMO_COMPOSE_FILE = ROOT / "docker-demo.compose.json"
+DEMO_SOURCE_FILE = ROOT / "infra" / "compose.demo.yml"
+DEMO_PROJECT = "livecut-demo-remote"
 DEFAULT_ENV_FILE = ROOT / ".env.workbench"
 LOCAL_SECRETS = ("LIVECUT_DB_PASSWORD", "LIVECUT_DB_ROOT_PASSWORD", "LIVECUT_WORKER_API_KEY")
 LOOPBACK = "127.0.0.1"
@@ -92,10 +95,11 @@ def initialize(path: Path) -> bool:
     return True
 
 
-def probe(command: list[str], message: str, *, code: str | None = None, env: dict[str, str] | None = None) -> str:
+def probe(command: list[str], message: str, *, code: str | None = None,
+          env: dict[str, str] | None = None, timeout: int = 12) -> str:
     try:
         result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True,
-                                encoding="utf-8", errors="replace", timeout=12, check=True, env=env)
+                                encoding="utf-8", errors="replace", timeout=timeout, check=True, env=env)
     except (OSError, subprocess.SubprocessError) as error:
         raise LaunchError(message, code) from error
     return result.stdout.strip()
@@ -435,19 +439,26 @@ def check_text(compose: list[str], env: dict[str, str], local_model: str | None 
     return snapshot
 
 
-def start(compose: list[str], env: dict[str, str]) -> int:
-    start_error = "The Workbench did not start. Check the Docker Compose progress above."
+def compose_up(compose: list[str], env: dict[str, str], start_error: str) -> None:
     try:
         subprocess.run([*compose, "up", "--build", "--wait", "--wait-timeout", "180"], cwd=ROOT, check=True, env=env)
     except (OSError, subprocess.SubprocessError) as error:
         raise LaunchError(start_error) from error
 
-    port_error = "Docker Compose did not publish a single Workbench port on 127.0.0.1."
-    binding = probe([*compose, "port", "workbench", "8080"], port_error, env=env)
+
+def published_port(compose: list[str], env: dict[str, str], service: str) -> int:
+    name = "Workbench" if service == "workbench" else "demo"
+    port_error = f"Docker Compose did not publish a single {name} port on 127.0.0.1."
+    binding = probe([*compose, "port", service, "8080"], port_error, env=env)
     match = re.fullmatch(r"127\.0\.0\.1:([1-9][0-9]{0,4})", binding)
     if not match or int(match[1]) > 65535:
         raise LaunchError(port_error)
     return int(match[1])
+
+
+def start(compose: list[str], env: dict[str, str]) -> int:
+    compose_up(compose, env, "The Workbench did not start. Check the Docker Compose progress above.")
+    return published_port(compose, env, "workbench")
 
 
 def get_snapshot(port: int, path: str) -> dict:
@@ -491,6 +502,49 @@ def status(states: dict, key: str) -> str:
     return value if isinstance(value, str) and value in READINESS_STATES else "UNKNOWN"
 
 
+def open_browser(url: str, args: argparse.Namespace, name: str) -> int:
+    if args.no_browser:
+        return 0
+    try:
+        opened = webbrowser.open(url)
+    except (OSError, webbrowser.Error):
+        opened = False
+    if not opened:
+        print(f"Open the {name} URL in your browser.")
+    return int(args.require_browser and not opened)
+
+
+def run_demo(args: argparse.Namespace) -> int:
+    file = DEMO_COMPOSE_FILE if DEMO_COMPOSE_FILE.is_file() else DEMO_SOURCE_FILE
+    if not file.is_file():
+        raise LaunchError("The demo configuration is missing. Extract the full current Workbench ZIP.")
+    preflight_engine()
+    compose = ["docker", "compose", "-p", DEMO_PROJECT, "-f", str(file)]
+    # Keep the demo independent of production profiles, settings, and model credentials.
+    env = {key: value for key, value in os.environ.items()
+           if not key.upper().startswith(("COMPOSE_", "LIVECUT_", "DASHSCOPE_", "OSS_"))}
+    env.update(COMPOSE_DISABLE_ENV_FILE="1", LIVECUT_DEMO_HOST_PORT=os.environ.get("LIVECUT_DEMO_HOST_PORT", "18180"))
+    if args.stop_demo:
+        probe([*compose, "down"], "Could not stop the isolated demo. Check Docker Compose.", env=env, timeout=60)
+        print("Stopped the isolated demo.")
+        return 0
+
+    print("Starting the isolated demo with the synthetic lesson and preset clip candidates.", flush=True)
+    compose_up(compose, env, "The isolated demo did not start. Check Docker Compose progress.")
+    port = published_port(compose, env, "demo")
+    invalid = "Could not verify the isolated demo and its prepared sample. Check Docker Compose logs."
+    path = probe([*compose, "exec", "-T", "demo", "cat", "/tmp/livecut-demo-ready"], invalid, env=env)
+    match = re.fullmatch(r"/\?job=([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})", path)
+    if not match or get_snapshot(port, "/api/workbench-mode") != {"demo": True}:
+        raise LaunchError(invalid)
+    job = get_snapshot(port, f"/api/jobs/{match[1]}")
+    if job.get("id") != match[1] or job.get("status") != "REVIEW_READY":
+        raise LaunchError(invalid)
+    url = f"http://{LOOPBACK}:{port}{path}"
+    print(f"Demo: {url}\nTo stop it, run the launcher with --stop-demo.", flush=True)
+    return open_browser(url, args, "demo")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     operations = parser.add_mutually_exclusive_group()
@@ -507,6 +561,8 @@ def main(argv: list[str] | None = None) -> int:
                             help="Choose a GGUF file interactively, start the Workbench, and remember the model.")
     operations.add_argument("--use-hosted", action="store_true",
                             help="Start with the saved hosted configuration and use it for future launches.")
+    operations.add_argument("--demo", action="store_true", help="Start the isolated demo with preset clip candidates.")
+    operations.add_argument("--stop-demo", action="store_true", help="Stop the isolated demo and discard its temporary state.")
     parser.add_argument("--local-model", type=Path, metavar="MODEL.GGUF",
                         help="Start with a local text model, or use with --check-text to check the running model.")
     parser.add_argument("--env-file", type=Path, default=DEFAULT_ENV_FILE,
@@ -518,13 +574,16 @@ def main(argv: list[str] | None = None) -> int:
     hosted = args.setup or args.use_hosted
     if args.local_model is not None and (
         args.init or args.check or args.diagnose or args.configure_text or hosted or args.select_local_model
+        or args.demo or args.stop_demo
     ):
         parser.error("--local-model can be used by itself or with --check-text")
-    settings = args.env_file.absolute()
-    preference = settings.with_name(settings.name + ".local-model.json")
-    compose = ["docker", "compose", "--env-file", str(settings), "-f", str(COMPOSE_FILE)]
-    env = compose_environment()
     try:
+        if args.demo or args.stop_demo:
+            return run_demo(args)
+        settings = args.env_file.absolute()
+        preference = settings.with_name(settings.name + ".local-model.json")
+        compose = ["docker", "compose", "--env-file", str(settings), "-f", str(COMPOSE_FILE)]
+        env = compose_environment()
         if args.diagnose:
             return diagnose(settings, compose, env)
         if args.configure_text:
@@ -596,16 +655,7 @@ def main(argv: list[str] | None = None) -> int:
         if status(states, "text") in {"MISSING", "INVALID"}:
             print("Run --setup for hosted text analysis or --select-local-model to use a local GGUF.")
         print("These states describe local configuration. Providers are contacted during analysis.", flush=True)
-        if not args.no_browser:
-            try:
-                opened = webbrowser.open(url)
-            except (OSError, webbrowser.Error):
-                opened = False
-            if not opened:
-                print("Open the Workbench URL in your browser.")
-                if args.require_browser:
-                    return 1
-        return 0
+        return open_browser(url, args, "Workbench")
     except LaunchError as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1

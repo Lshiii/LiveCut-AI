@@ -1288,8 +1288,15 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelSampleRe
             <div class="import-stage-body">
               <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M7 15V7h10m14 0h10v8M7 33v8h10m14 0h10v-8M24 31V17m-6 6 6-6 6 6"/></svg>
               <h1>导入第一条视频</h1><p>把一个 MP4 和可选的 SRT 或 WebVTT 字幕一起拖到这里，也可粘贴视频链接。</p>
-              <div><button class="primary" :disabled="!!pending" @click="chooseUpload">上传本地视频</button><button class="secondary" :disabled="!!pending" @click="chooseSourceImport">从链接导入</button><button id="workbench-import-sample" type="button" class="secondary" :disabled="sampleLoading || !canImportSample" aria-describedby="workbench-sample-help" @click="importWorkbenchSample">{{ sampleLoading ? '正在读取样片…' : '导入样片与字幕' }}</button></div>
-              <p id="workbench-sample-help" class="help">内置 25 秒合成视频和配套字幕。导入后手动创建分析，仍需配置文本模型，无需语音转写。</p>
+              <div><button class="primary" :disabled="!!pending" @click="chooseUpload">上传本地视频</button><button class="secondary" :disabled="!!pending" @click="chooseSourceImport">从链接导入</button></div>
+              <section class="import-stage-sample" aria-label="用样片开始">
+                <div><button id="workbench-import-sample" type="button" class="secondary" :disabled="sampleLoading || !canImportSample" aria-describedby="workbench-sample-help" @click="importWorkbenchSample">{{ sampleLoading ? '正在读取样片…' : '导入样片与字幕' }}</button></div>
+                <p id="workbench-sample-help" class="help">用配置好的文本模型分析 25 秒合成样片，配套字幕可跳过语音转写。</p>
+                <div class="import-stage-demo-links">
+                  <a href="https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&amp;case=short" target="_blank" rel="noopener noreferrer">在浏览器免密钥试剪</a>
+                  <a href="https://lshiii.github.io/LiveCut-AI/start.html#docker-demo" target="_blank" rel="noopener noreferrer">启动本机免密钥演示</a>
+                </div>
+              </section>
             </div>
             <AnalysisReadiness class="first-analysis-readiness" :state="setupExecutorState" compact />
           </section>
