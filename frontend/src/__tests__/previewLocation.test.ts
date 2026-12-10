@@ -8,6 +8,7 @@ import { flushHost, hostNode, hostRenderer } from './support/vueHost.ts'
 const root = 'https://lshiii.github.io/LiveCut-AI/'
 const short = ['stale-while-refresh', 'background']
 const complete = ['stale-while-refresh', 'same-schema', 'new-schema']
+const agent = ['same-schema', 'new-schema']
 
 test('the trial defaults to the browser language and accepts explicit shared presets', () => {
   assert.deepEqual(readPreviewLocation(root, 'zh-TW'), { locale: 'zh-CN', caseId: 'short', lineIds: short })
@@ -27,6 +28,38 @@ test('the share URL retains the deployment path, and a baseline selection needs 
   assert.equal(previewShareUrl(url, {
     locale: 'en', caseId: 'complete', lineIds: ['new-schema', 'stale-while-refresh', 'same-schema'],
   }), url)
+})
+
+test('the Agent replay shares exactly the two verified baseline cues and strips unrelated keys', () => {
+  const incoming = root + '?lang=zh-CN&case=agent&keep=new-schema,same-schema&campaign=example#unrelated'
+  const selection = { locale: 'zh-CN' as const, caseId: 'agent' as const, lineIds: agent }
+  assert.deepEqual(readPreviewLocation(root + '?lang=zh-CN&case=agent', 'en'), selection)
+  assert.deepEqual(readPreviewLocation(incoming, 'en'), selection)
+  assert.equal(previewShareUrl(incoming, selection), root + '?lang=zh-CN&case=agent')
+  for (const keep of ['keep=new-schema,bad-id', 'keep=new-schema,new-schema', 'keep=new-schema&keep=cache-hit']) {
+    assert.deepEqual(readPreviewLocation(root + '?lang=zh-CN&case=agent&' + keep, 'en'), selection)
+  }
+})
+
+test('explicit Agent replay edits and OCR selections remain shareable independently of the verified baseline', () => {
+  const edited = root + '?lang=en&case=agent&keep=new-schema,cache-hit&unrelated=value#fragment'
+  const selection = readPreviewLocation(edited, 'zh-CN')
+  assert.deepEqual(selection, { locale: 'en', caseId: 'agent', lineIds: ['cache-hit', 'new-schema'] })
+  const share = previewShareUrl(edited, selection)
+  assert.equal(share, root + '?lang=en&case=agent&keep=cache-hit%2Cnew-schema')
+  assert.deepEqual(readPreviewLocation(share, 'zh-CN'), selection)
+
+  const empty = root + '?lang=en&case=agent&keep='
+  assert.deepEqual(readPreviewLocation(empty, 'zh-CN').lineIds, [])
+  assert.equal(previewShareUrl(root, { locale: 'en', caseId: 'agent', lineIds: [] }), empty)
+
+  const ocr = root + '?lang=en&case=agent&mode=screen'
+  const screen = readPreviewLocation(ocr, 'zh-CN')
+  assert.deepEqual(screen, { locale: 'en', caseId: 'agent', screenMode: true, lineIds: [] })
+  assert.equal(previewShareUrl(root, screen), ocr)
+  const ocrSelection = readPreviewLocation(ocr + '&keep=same-schema&unrelated=value', 'zh-CN')
+  assert.deepEqual(ocrSelection, { ...screen, lineIds: ['same-schema'] })
+  assert.equal(previewShareUrl(root, ocrSelection), ocr + '&keep=same-schema')
 })
 
 test('custom keeps and an explicit empty selection round-trip in fixture order', () => {
@@ -141,6 +174,26 @@ test('edit replaces history, switching locale keeps the cut, and navigation and 
     state.selectLines(new Set(['same-schema']))
     assert.equal(href, root + '?lang=zh-CN&case=short&mode=screen&keep=same-schema')
     assert.equal(state.otherModeUrl.value, root + '?lang=zh-CN&case=short&keep=same-schema')
+
+    href = root + '?lang=zh-CN&case=agent'
+    events.dispatchEvent(new Event('popstate'))
+    assert.equal(state.caseId.value, 'agent')
+    assert.equal(state.screenMode.value, false)
+    assert.deepEqual(state.lineIds.value, agent)
+    state.selectLines(new Set(['new-schema']))
+    assert.equal(href, root + '?lang=zh-CN&case=agent&keep=new-schema')
+    state.resetCase()
+    assert.equal(href, root + '?lang=zh-CN&case=agent')
+    assert.deepEqual(state.lineIds.value, agent)
+
+    href = state.otherModeUrl.value
+    events.dispatchEvent(new Event('popstate'))
+    assert.equal(href, root + '?lang=zh-CN&case=agent&mode=screen&keep=same-schema%2Cnew-schema')
+    assert.equal(state.caseId.value, 'agent')
+    assert.equal(state.screenMode.value, true)
+    state.resetCase()
+    assert.equal(href, root + '?lang=zh-CN&case=short&mode=screen')
+    assert.deepEqual(state.lineIds.value, [])
   } finally {
     hostRenderer.render(null, host)
     for (const [key, descriptor] of oldGlobals) {

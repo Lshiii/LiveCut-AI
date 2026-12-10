@@ -1,6 +1,6 @@
 # LiveCut AI
 
-[**免密钥试剪样例**](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short) · [试跑 Agent 粗剪](https://lshiii.github.io/LiveCut-AI/start.html#first-agent-cut) · [搜画面文字](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&mode=screen) · [按需看图实测](https://lshiii.github.io/LiveCut-AI/start.html#focused-vision) · [手动剪自己的视频](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN) · [Docker 演示](#用-docker-启动) · [English](README.en.md)
+[**免密钥试剪样例**](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short) · [回放 Agent 实测结果](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=agent) · [试跑 Agent 粗剪](https://lshiii.github.io/LiveCut-AI/start.html#first-agent-cut) · [搜画面文字](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&mode=screen) · [按需看图实测](https://lshiii.github.io/LiveCut-AI/start.html#focused-vision) · [手动剪自己的视频](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN) · [Docker 演示](#用-docker-启动) · [English](README.en.md)
 
 **用一句话从长视频找片段，沿原句核对剪辑理由，再导出成片。**
 
@@ -14,7 +14,7 @@
 
 [![在浏览器回看原句，将漏掉的条件加入剪辑，再下载 14 秒 MP4](docs/images/readme/browser-demo-zh.gif)](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short)
 
-在线试剪使用合成课程和固定候选。原片定位、改剪和 MP4 导出都由浏览器实际执行。
+在线试剪使用同一份 25 秒合成课程，可打开预设候选，也可回放 DeepSeek Flash 实测选出的 **11.500 秒**区间。回放会载入那次选中的两句。原片定位、改剪和 MP4 导出在浏览器中执行，无需发起新的模型请求。 [回放 Agent 实测结果](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=agent)
 
 | 你想试什么 | 从这里开始 |
 | --- | --- |
@@ -309,7 +309,7 @@ uv run --frozen --no-sync python -m livecut check-text
 
 > Make one clip under 20 seconds explaining when a stale cache value is safe to reuse and what to do if its schema version changed. Keep the complete explanation.
 
-此前用同一份样片和配套字幕在浏览器实测，DeepSeek Flash 用两次粗剪文本请求生成了保留两句的方案。确认后下载的 MP4 时长为 **11.500 秒**。选段和耗时会随模型和运行环境变化。 [浏览器实测](docs/37-按需求检索与剪辑方案.md#first-cut-duration-run) · [本地 Qwen3-4B 实测](docs/38-文本请求自动恢复.md)
+此前用同一份样片和配套字幕在浏览器实测，DeepSeek Flash 用两次粗剪文本请求保留了 **00:13.500–00:25.000** 的两句。确认后下载的 MP4 时长为 **11.500 秒**。网页回放复用这次选段，无需新请求。后来从内置样片入口复测，模型还保留了前一句，导出成片为 **16.000 秒**。 [回放 11.500 秒结果](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=agent) · [两次浏览器实测](docs/37-按需求检索与剪辑方案.md#first-cut-duration-run) · [本地 Qwen3-4B 实测](docs/38-文本请求自动恢复.md)
 
 ### Windows 桌面快捷方式
 

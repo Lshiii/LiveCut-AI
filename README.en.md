@@ -1,6 +1,6 @@
 # LiveCut AI
 
-[**Try a sample edit without an API key**](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [Run an Agent rough cut](https://lshiii.github.io/LiveCut-AI/start.en.html#first-agent-cut) · [Search the screen](https://lshiii.github.io/LiveCut-AI/?lang=en&mode=screen) · [See a real vision run](https://lshiii.github.io/LiveCut-AI/start.en.html#focused-vision) · [Edit your own video manually](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) · [Docker demo](#run-with-docker) · [简体中文](README.md)
+[**Try a sample edit without an API key**](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [Replay an Agent run](https://lshiii.github.io/LiveCut-AI/?lang=en&case=agent) · [Run an Agent rough cut](https://lshiii.github.io/LiveCut-AI/start.en.html#first-agent-cut) · [Search the screen](https://lshiii.github.io/LiveCut-AI/?lang=en&mode=screen) · [See a real vision run](https://lshiii.github.io/LiveCut-AI/start.en.html#focused-vision) · [Edit your own video manually](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) · [Docker demo](#run-with-docker) · [简体中文](README.md)
 
 **Find the part of a long video you want to keep, check the quoted evidence, and export the cut.**
 
@@ -14,7 +14,7 @@ In a **2-hour, 3-minute** CS50 lecture, transcript retrieval found no eligible c
 
 [![Seek to the missing prerequisite, add it to the cut, and download a 14-second MP4](docs/images/readme/browser-demo-en.gif)](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short)
 
-The demo uses a synthetic lesson and fixed candidates. The browser seeks to the source, applies your edit, and renders the MP4.
+The browser demo uses a 25-second synthetic lesson. You can review a prepared candidate or replay the **11.500-second** range saved from a DeepSeek Flash run. The replay loads the two selected source sentences. Seeking, editing, and MP4 export run in your browser without new model requests. [Replay the Agent run](https://lshiii.github.io/LiveCut-AI/?lang=en&case=agent)
 
 | What you want to do | Where to start |
 | --- | --- |

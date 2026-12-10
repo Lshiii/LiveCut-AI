@@ -1,8 +1,8 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { demoCandidates, demoLines, type DemoLineId } from './demoFixture.ts'
+import { agentReplay, demoCandidate, demoLines, type DemoCandidate, type DemoLineId } from './demoFixture.ts'
 
 export type PreviewLocale = 'zh-CN' | 'en'
-export type PreviewCase = 'short' | 'complete'
+export type PreviewCase = DemoCandidate['id']
 interface PreviewAddress {
   locale: PreviewLocale
   caseId: PreviewCase
@@ -20,7 +20,7 @@ function orderedLines(ids: readonly string[]): DemoLineId[] | undefined {
 }
 
 function presetLines(caseId: PreviewCase, screenMode = false): readonly DemoLineId[] {
-  return screenMode ? [] : orderedLines(demoCandidates.find(candidate => candidate.id === caseId)!.lineIds)!
+  return screenMode ? [] : orderedLines(demoCandidate(caseId).lineIds)!
 }
 
 function sameLines(left: readonly DemoLineId[], right: readonly DemoLineId[]): boolean {
@@ -32,7 +32,8 @@ export function readPreviewLocation(href: string, browserLanguage: string): Prev
   const search = url.searchParams
   const lang = search.get('lang')
   const preferredLocale = /^zh(?:-|$)/i.test(browserLanguage) ? 'zh-CN' : 'en'
-  const caseId = search.get('case') === 'complete' ? 'complete' : 'short'
+  const requestedCase = search.get('case')
+  const caseId = requestedCase === 'complete' || requestedCase === agentReplay.id ? requestedCase : 'short'
   const modes = search.getAll('mode')
   const screenMode = modes.length === 1 && modes[0] === 'screen'
   const keep = search.getAll('keep')
@@ -107,7 +108,8 @@ export function usePreviewLocation() {
       select({ ...current.value, lineIds: selected }, true)
     },
     resetCase() {
-      select({ ...current.value, caseId: 'short', lineIds: presetLines('short', screenMode.value) }, caseId.value === 'short')
+      const nextCase = caseId.value === agentReplay.id && !screenMode.value ? agentReplay.id : 'short'
+      select({ ...current.value, caseId: nextCase, lineIds: presetLines(nextCase, screenMode.value) }, caseId.value === nextCase)
     },
   }
 }

@@ -421,6 +421,8 @@ jobs:
               assert [link for link in page.first_cut_links if link[0].startswith("./sample/")] == [
                   ("./sample/lesson.mp4", "lesson.mp4"), ("./sample/lesson.srt", "lesson.srt")
               ], (name, "First-cut instructions need explicit same-origin MP4 and matching SRT downloads")
+              replay = f"./?lang={lang}&case=agent"
+              assert page.links.count(replay) == 2 and (replay, None) in page.first_cut_links, (name, "Link to the localized recorded cut from the intro and setup guide")
               assert ("https://github.com/Lshiii/LiveCut-AI/issues/new?template=bug.yml", None) in page.first_cut_links, (name, "Keep startup feedback reachable from the first-cut anchor")
               assert page.focused_steps == [("locate", False), ("verify", True), ("export", False)], (name, "Only the verification step should start open")
               assert page.focused_summaries == {"locate": 1, "verify": 1, "export": 1}, (name, "Each native step needs one summary")

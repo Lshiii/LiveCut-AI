@@ -4,7 +4,7 @@ import CutScrubber from '../src/CutScrubber.vue'
 import { editSpans, editToSource } from '../src/editTimeline'
 import { SequencePreview, type SequencePreviewPart, type SequencePreviewState } from '../src/sequencePreview'
 import { topicTime } from '../src/topics'
-import { demoCandidates, demoDurationMs, demoLines, demoPoster, demoVideo, type DemoCandidate, type DemoLineId } from './demoFixture'
+import { agentReplay, demoCandidate, demoCandidates, demoDurationMs, demoLines, demoPoster, demoVideo, type DemoCandidate, type DemoLineId } from './demoFixture'
 import { loadVerifiedDemoVideo, prepareDemoHandoff } from './demoHandoff'
 import { searchDemoScreenText } from './demoScreenText'
 import { localDemoTransferUrl } from './localDemoTransfer'
@@ -15,7 +15,9 @@ import './preview.css'
 
 const { locale, caseId, lineIds, screenMode, shareUrl, otherModeUrl, selectLocale, selectCase, selectLines, resetCase } = usePreviewLocation()
 const t = computed(() => previewCopy[locale.value])
-const candidate = computed(() => demoCandidates.find(item => item.id === caseId.value)!)
+const candidate = computed(() => demoCandidate(caseId.value))
+const replayingAgent = computed(() => caseId.value === agentReplay.id && !screenMode.value)
+const agentEvidence = demoLines.filter(line => agentReplay.lineIds.some(id => id === line.id))
 const kept = computed(() => new Set(lineIds.value))
 const localRefineUrl = computed(() => localDemoTransferUrl(locale.value, lineIds.value))
 const player = ref<HTMLVideoElement | null>(null)
@@ -70,6 +72,7 @@ const total = computed(() => spans.value.at(-1)?.editEndMs ?? 0)
 const evidenceLine = computed(() => demoLines.find(line => line.id === candidate.value.evidenceId)!)
 const introduction = computed(() => {
   if (screenMode.value) return t.value.screenIntroduction
+  if (replayingAgent.value) return t.value.recordedIntroduction
   return caseId.value === 'short' && !kept.value.has(evidenceLine.value.id)
     ? t.value.firstEvidenceStep(topicTime(evidenceLine.value.start_ms))
     : t.value.introduction
@@ -95,7 +98,8 @@ function metadata(event: Event) {
   aspect.value = video.videoWidth / video.videoHeight
   ready.value = true
   mediaError.value = null
-  readPlayer()
+  if (replayingAgent.value) seekSource(evidenceLine.value.start_ms)
+  else readPlayer()
 }
 function stopPlayback() {
   playbackAttempt++
@@ -117,8 +121,8 @@ function seekCut(ms: number) {
   seekSource(position.sourceMs)
   positionMs.value = ms
 }
-function locateEvidence() {
-  seekSource(evidenceLine.value.start_ms)
+function locateEvidence(startMs: number) {
+  seekSource(startMs)
   player.value?.scrollIntoView({ block: 'nearest' })
 }
 async function playSource() {
@@ -172,7 +176,7 @@ function tryAgain() {
   player.value?.load()
 }
 function resetPreview() {
-  seekSource(0)
+  seekSource(replayingAgent.value ? evidenceLine.value.start_ms : 0)
   positionMs.value = 0
   draftTimeline.value++
 }
@@ -258,9 +262,9 @@ watch(shareUrl, () => {
   shareAttempt++
   if (feedback.value?.type === 'copied') feedback.value = null
 }, { flush: 'sync' })
-watch([locale, screenMode], ([value, withScreen]) => {
+watch([locale, screenMode, replayingAgent], ([value, withScreen, recorded]) => {
   document.documentElement.lang = value
-  document.title = 'LiveCut AI · ' + (withScreen ? previewCopy[value].screenLink : previewCopy[value].demo)
+  document.title = 'LiveCut AI · ' + (withScreen ? previewCopy[value].screenLink : recorded ? agentReplay.title[value] : previewCopy[value].demo)
 }, { immediate: true })
 async function downloadTimeline() {
   if (handoffJob || !parts.value.length) return
@@ -317,10 +321,13 @@ onBeforeUnmount(() => {
       <header class="preview-intro">
         <div>
           <p class="preview-kicker">{{ t.sample(demoDurationMs / 1000) }}</p>
-          <h1>{{ screenMode ? t.screenHeading : t.heading }}</h1>
+          <h1>{{ screenMode ? t.screenHeading : replayingAgent ? agentReplay.title[locale] : t.heading }}</h1>
           <p class="preview-description">{{ introduction }}</p>
           <p class="preview-intro-note">
-            <template v-if="!screenMode">{{ t.demoBoundary }} </template>
+            <template v-if="!screenMode && !replayingAgent">
+              {{ t.demoBoundary }} <a class="preview-link" :href="'./?lang=' + locale + '&case=agent'">{{ agentReplay.title[locale] }}</a>
+            </template>
+            <span v-if="!screenMode && !replayingAgent" aria-hidden="true"> · </span>
             <a class="preview-link" :href="t.overviewUrl + '#first-agent-cut'">{{ t.agentSetup }}</a>
           </p>
         </div>
@@ -384,7 +391,31 @@ onBeforeUnmount(() => {
           <div v-if="mediaError" class="preview-media-error" role="alert">{{ t[mediaError] }} <button class="preview-button" type="button" @click="tryAgain">{{ t.reload }}</button></div>
         </section>
 
-        <section v-if="!screenMode" class="preview-panel preview-review" aria-labelledby="preview-review-heading">
+        <section v-if="replayingAgent" id="preview-evidence" ref="evidenceArea" class="preview-panel preview-review preview-recorded"
+          aria-labelledby="preview-recorded-heading" tabindex="-1">
+          <header class="preview-panel-heading"><h2 id="preview-recorded-heading">{{ t.recordedRun }}</h2></header>
+          <div class="preview-recorded-body">
+            <div><h3>{{ t.recordedBrief }}</h3><p>{{ agentReplay.brief[locale] }}</p></div>
+            <div>
+              <h3>{{ t.recordedEvidence }}</h3>
+              <p>{{ agentReplay.reason[locale] }}</p>
+              <button v-for="line in agentEvidence" :key="line.id" class="preview-evidence-link" type="button"
+                :disabled="!ready" @click="locateEvidence(line.start_ms)">
+                <time>{{ topicTime(line.start_ms) }}–{{ topicTime(line.end_ms) }}</time><span>{{ line.text[locale] }}</span>
+              </button>
+            </div>
+            <div class="preview-evidence-next">
+              <span class="preview-included">{{ t.cutDuration(timeLabel(total)) }}</span>
+              <a class="preview-link preview-evidence-export" href="#preview-export" @click="focusSection($event, exportArea)">{{ t.goToExport }}</a>
+            </div>
+            <div class="preview-recorded-links">
+              <a class="preview-link" :href="agentReplay.recordUrl" target="_blank" rel="noopener noreferrer">{{ t.recordedSource }}</a>
+              <a class="preview-link" :href="'./?lang=' + locale + '&case=short'">{{ t.recordedPractice }}</a>
+            </div>
+          </div>
+        </section>
+
+        <section v-else-if="!screenMode" class="preview-panel preview-review" aria-labelledby="preview-review-heading">
           <header class="preview-panel-heading"><h2 id="preview-review-heading">{{ t.candidates }}</h2><span class="preview-panel-count">{{ t.candidateCount(demoCandidates.length) }}</span></header>
           <div class="preview-candidate-list" role="group" :aria-label="t.chooseCandidate">
             <button v-for="item in demoCandidates" :key="item.id" type="button" class="preview-candidate"
@@ -399,7 +430,7 @@ onBeforeUnmount(() => {
             <h3 id="preview-evidence-heading">{{ t.review }}</h3>
             <div class="preview-evidence-verdict">{{ t.reviewVerdict[candidate.verdict] }}</div>
             <p>{{ candidate.reason[locale] }}</p>
-            <button class="preview-evidence-link" type="button" :disabled="!ready" @click="locateEvidence">
+            <button class="preview-evidence-link" type="button" :disabled="!ready" @click="locateEvidence(evidenceLine.start_ms)">
               <time>{{ topicTime(evidenceLine.start_ms) }}</time><span>{{ evidenceLine.text[locale] }}</span>
             </button>
             <button v-if="!kept.has(evidenceLine.id)" type="button" class="preview-button preview-add-evidence" @click="keepEvidence">{{ t.keepEvidence }}</button>
@@ -427,7 +458,7 @@ onBeforeUnmount(() => {
         </section>
 
         <section class="preview-panel preview-timeline" aria-labelledby="preview-cut-heading">
-          <header class="preview-panel-heading"><h2 id="preview-cut-heading">{{ t.timeline }}</h2><span v-if="!screenMode" class="preview-panel-count">{{ touched ? t.edited : t.draft }}</span></header>
+          <header class="preview-panel-heading"><h2 id="preview-cut-heading">{{ t.timeline }}</h2><span v-if="!screenMode" class="preview-panel-count">{{ touched ? t.edited : replayingAgent ? t.recordedSelection : t.draft }}</span></header>
           <div class="preview-timeline-body">
             <CutScrubber v-if="total" :key="draftTimeline" :parts="parts" :position-ms="positionMs" :disabled="!ready" :locale="locale"
               :video-url="demoVideo" :source-aspect="aspect" @seek="seekCut" />
@@ -474,7 +505,7 @@ onBeforeUnmount(() => {
       </div>
 
       <footer class="preview-footer">
-        <p>{{ screenMode ? t.screenFooter : t.footer }}</p>
+        <p>{{ screenMode ? t.screenFooter : replayingAgent ? t.recordedOriginal(timeLabel(agentReplay.durationMs)) : t.footer }}</p>
         <div class="preview-footer-links">
           <a class="preview-link" :href="t.overviewUrl">{{ t.overview }}</a>
           <a class="preview-link" :href="t.dockerUrl">{{ t.docker }}</a>

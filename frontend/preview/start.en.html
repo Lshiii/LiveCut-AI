@@ -46,7 +46,7 @@
             <a class="button button-secondary" href="./local.html?lang=en">Manually cut a local video</a>
             <a class="button button-secondary" href="#own-video-ai">Use AI on your own video</a>
           </div>
-          <p class="hero-note">The browser demo uses prepared candidates and makes no model calls. To use your own brief, <a href="#first-agent-cut">start an Agent rough cut</a> in the full workbench with a configured text model.</p>
+          <p class="hero-note"><a href="./?lang=en&amp;case=agent">Replay an Agent result</a> in your browser without an API key. To use your own brief, <a href="#first-agent-cut">start an Agent rough cut</a> in the full workbench with a configured text model.</p>
           <div class="hero-proof-links">
             <a class="hero-proof-link text-link" href="#whole-course-cut">See the rough-cut test on a two-hour lecture</a>
             <a class="hero-proof-link text-link" href="#commerce-replay">See product explanations cut from a sales replay</a>
@@ -303,8 +303,10 @@
               <p id="first-agent-cut-brief-label">After analyzing the sample with its matching subtitles, click <strong>用样片要求试跑</strong> (try the sample brief) under Start editing, or paste the brief below. Review it, then click <strong>生成粗剪方案</strong> (generate a rough-cut plan).</p>
               <pre aria-labelledby="first-agent-cut-brief-label" id="first-agent-cut-brief"><code>Make one clip under 20 seconds explaining when a stale cache value is safe to reuse and what to do if its schema version changed. Keep the complete explanation.</code></pre>
               <p>Check that the candidate keeps both the reuse condition at <span class="timecode">00:13.500–00:18.500</span> and the schema-change handling at <span class="timecode">00:18.500–00:25.000</span>. Candidates and export duration may vary. Review the source before confirming.</p>
-              <p>In a test on this sample, DeepSeek Flash kept both sentences in two rough-cut requests. The confirmed MP4 ran for <strong>11.500 seconds</strong>. <a class="text-link" href="https://github.com/Lshiii/LiveCut-AI/blob/main/docs/37-按需求检索与剪辑方案.md#first-cut-duration-run">See the model run (Chinese)</a></p>
+              <p>In a test on this sample, DeepSeek Flash kept both sentences in two rough-cut requests. The confirmed MP4 ran for <strong>11.500 seconds</strong>. The browser replay loads that selection without new model requests.</p>
               <div class="run-option-actions">
+                <a class="text-link" href="./?lang=en&amp;case=agent">Replay the 11.500-second selection</a>
+                <a class="text-link" href="https://github.com/Lshiii/LiveCut-AI/blob/main/docs/37-按需求检索与剪辑方案.md#first-cut-duration-run">See the model run (Chinese)</a>
                 <a class="text-link" href="https://github.com/Lshiii/LiveCut-AI/blob/main/docs/quickstart.en.md#first-agent-cut">Follow the first agent cut walkthrough</a>
                 <a class="text-link" href="https://github.com/Lshiii/LiveCut-AI/issues/new?template=bug.yml">Report a setup or editing problem</a>
               </div>

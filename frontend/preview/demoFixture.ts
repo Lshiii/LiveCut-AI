@@ -16,15 +16,39 @@ export const demoLines = [
 export type DemoLine = typeof demoLines[number]
 export type DemoLineId = DemoLine['id']
 
-export const demoCandidates: readonly {
-  id: 'short' | 'complete'
+export type DemoCandidate = {
+  id: 'short' | 'complete' | 'agent'
   title: Translation
   description: Translation
   verdict: 'disputed' | 'supported'
   reason: Translation
   evidenceId: DemoLineId
   lineIds: readonly DemoLineId[]
-}[] = [
+}
+
+export const agentReplay = {
+  id: 'agent',
+  title: { 'zh-CN': '回看 Agent 实测结果', en: 'Replay a recorded Agent cut' },
+  description: {
+    'zh-CN': '回看 DeepSeek Flash 实测保留的两句。可以沿原片核对、调整并导出。',
+    en: 'Review the two sentences kept by DeepSeek Flash. Check the source, adjust the cut, or export it.',
+  },
+  verdict: 'supported',
+  reason: {
+    'zh-CN': '最初生成的方案保留了复用旧值的前提和版本变化时的处理。',
+    en: 'The initial plan kept the prerequisite for reusing a stale value and what to do when the version changes.',
+  },
+  evidenceId: 'same-schema',
+  lineIds: ['same-schema', 'new-schema'],
+  brief: {
+    'zh-CN': '剪一条 20 秒以内的片段，讲清何时可以复用过期缓存，以及结构版本变化时该怎么处理。保留完整解释。',
+    en: 'Make one clip under 20 seconds explaining when a stale cache value is safe to reuse and what to do if its schema version changed. Keep the complete explanation.',
+  },
+  durationMs: 11_500,
+  recordUrl: 'https://github.com/Lshiii/LiveCut-AI/blob/main/docs/37-按需求检索与剪辑方案.md#first-cut-duration-run',
+} as const satisfies DemoCandidate & { brief: Translation; durationMs: number; recordUrl: string }
+
+export const demoCandidates: readonly DemoCandidate[] = [
   {
     id: 'short',
     title: { 'zh-CN': '缓存过期时怎么回', en: 'Serving stale cache data' },
@@ -51,4 +75,6 @@ export const demoCandidates: readonly {
   },
 ] as const
 
-export type DemoCandidate = typeof demoCandidates[number]
+export function demoCandidate(id: DemoCandidate['id']): DemoCandidate {
+  return id === agentReplay.id ? agentReplay : demoCandidates.find(candidate => candidate.id === id)!
+}
