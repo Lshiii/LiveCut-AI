@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content="Turn a brief into a reviewable cut from a long video. Check the source, try the browser demo, and see how LiveCut AI was tested on a two-hour lecture." />
     <meta name="theme-color" content="#101b17" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self' data:; media-src https://cdn.cs50.net; base-uri 'none'; form-action 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self' data:; media-src 'self' https://cdn.cs50.net; base-uri 'none'; form-action 'none'" />
     <link rel="canonical" href="https://lshiii.github.io/LiveCut-AI/start.en.html" />
     <link rel="alternate" hreflang="zh-CN" href="https://lshiii.github.io/LiveCut-AI/start.html" />
     <link rel="alternate" hreflang="en" href="https://lshiii.github.io/LiveCut-AI/start.en.html" />
@@ -297,11 +297,24 @@
               </ol>
               <section id="local-text-model" class="first-agent-cut" aria-labelledby="local-text-model-title" tabindex="-1">
                 <h5 id="local-text-model-title">Run a rough cut with a local model and no text API key</h5>
+                <p>In a Linux container, Qwen3-4B used the 25-second lesson and its matching SRT. One topic request and two planning requests kept both cues at <strong>00:13.500–00:25.000</strong> and produced an 11.500-second MP4.</p>
+                <details class="focused-step local-model-result">
+                  <summary id="local-model-result-title">Play the 11.500-second export from the local model run</summary>
+                  <div class="focused-step-body">
+                    <video controls preload="none" playsinline width="960" height="540" aria-labelledby="local-model-result-title">
+                      <source src="./sample/local-agent-cut.mp4" type="video/mp4" />
+                    </video>
+                    <div class="run-option-actions">
+                      <a class="text-link" href="./sample/local-agent-cut.mp4" download="local-agent-cut.mp4">Download the exported MP4</a>
+                      <a class="text-link" href="https://github.com/Lshiii/LiveCut-AI/actions/runs/48573626707">See the Docker test log</a>
+                    </div>
+                  </div>
+                </details>
                 <p>Extract the <a class="text-link" href="./livecut-workbench-fast.zip" download="livecut-workbench-fast.zip">current quick-start ZIP</a> and open a terminal in that folder. Prepare a single-file, instruction-tuned GGUF model that can return JSON. Replace the example path with the path to your model file.</p>
                 <pre aria-label="Windows PowerShell"><code>py -3.11 scripts/start-workbench.py --local-model "C:\path\model.gguf"</code></pre>
                 <pre aria-label="macOS or Linux"><code>python3 scripts/start-workbench.py --local-model "/path/model.gguf"</code></pre>
                 <p>The first run pulls the inference container image. The model runs on your CPU. Pass <code>--local-model</code> each time you want to use it. Once the workbench opens, you can add <code>--check-text</code> to the same command to make at most one connection check.</p>
-                <p><a class="text-link" href="https://github.com/Lshiii/LiveCut-AI/blob/main/docs/quickstart.en.md#use-a-local-gguf-model-with-docker">Local model setup and an earlier native CPU test</a></p>
+                <p><a class="text-link" href="https://github.com/Lshiii/LiveCut-AI/blob/main/docs/quickstart.en.md#use-a-local-gguf-model-with-docker">Local model setup and how to reproduce the Docker run</a></p>
               </section>
               <p>Once the workbench opens, click <strong>导入样片与字幕</strong> (import sample and subtitles) on the start screen or in the media library to upload the 25-second silent lesson and select its matching SRT. If it is already in the library, click <strong>选用内置样片</strong> (use built-in sample) to open it and continue any existing analysis. For a new analysis, check <strong>已有字幕</strong> (existing subtitles) and click <strong>创建分析任务</strong> (create analysis). The speech transcription budget is zero.</p>
               <div class="run-option-actions">

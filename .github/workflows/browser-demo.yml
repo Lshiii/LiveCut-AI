@@ -21,6 +21,7 @@ on:
       - 'scripts/start-workbench.py'
       - 'Start-Workbench.cmd'
       - '.gitattributes'
+      - '.gitignore'
       - 'scripts/tests/start-workbench-tests.py'
       - 'scripts/tests/make-public-workbench-tests.py'
       - 'scripts/tests/compose-workbench-smoke.py'
@@ -39,6 +40,7 @@ on:
       - 'scripts/start-workbench.py'
       - 'Start-Workbench.cmd'
       - '.gitattributes'
+      - '.gitignore'
       - 'scripts/tests/start-workbench-tests.py'
       - 'scripts/tests/make-public-workbench-tests.py'
       - 'scripts/tests/compose-workbench-smoke.py'
@@ -71,6 +73,7 @@ jobs:
       image_sha256: ${{ steps.artifact.outputs.image_sha256 }}
       lesson_sha256: ${{ steps.artifact.outputs.lesson_sha256 }}
       lesson_srt_sha256: ${{ steps.artifact.outputs.lesson_srt_sha256 }}
+      local_cut_sha256: ${{ steps.artifact.outputs.local_cut_sha256 }}
       blue_poster_sha256: ${{ steps.artifact.outputs.blue_poster_sha256 }}
       editor_poster_sha256: ${{ steps.artifact.outputs.editor_poster_sha256 }}
       focused_red_sha256: ${{ steps.artifact.outputs.focused_red_sha256 }}
@@ -151,7 +154,7 @@ jobs:
           docker compose down
           docker compose up --no-build --wait --wait-timeout 120 mysql
           docker compose run --rm --no-deps --pull never demo --smoke
-      # Only the exact cited course stills accompany the browser bundle and synthetic lesson.
+      # Pin the cited course stills and the export produced from the synthetic lesson.
       - name: Verify the Pages artifact
         id: artifact
         run: |
@@ -183,6 +186,8 @@ jobs:
           editor_poster = "visual-proof/editor.jpg"
           focused_red = "visual-proof/focused-red.jpg"
           focused_blue = "visual-proof/focused-blue.jpg"
+          local_cut = "sample/local-agent-cut.mp4"
+          local_cut_test = "https://github.com/Lshiii/LiveCut-AI/actions/runs/48573626707"
           proof_image_digests = {
               # Exact public CS50 Week 0 frames used in the real paired review.
               blue_poster: "e9bfc99f382f6203bd37468cc229ec793c472f31454f4b6acda944691fa8c25f",  # f0002 at 01:29:45.333
@@ -215,6 +220,8 @@ jobs:
                   self.attribution_link = None
                   self.evidence_tag = None
                   self.video_sources = None
+                  self.local_section = False
+                  self.local_video = []
 
               def handle_starttag(self, tag, attributes):
                   attrs = dict(attributes)
@@ -225,6 +232,10 @@ jobs:
                       assert tag == "section" and attrs.get("aria-labelledby") == "commerce-replay-title", "Label the commerce proof section"
                   if tag == "section":
                       section_id = attrs.get("id")
+                      if section_id == "local-text-model":
+                          assert self.first_cut_level is not None and not self.local_section
+                          section = section_id
+                          self.local_section = True
                       if "hero" in attrs.get("class", "").split():
                           assert self.hero_level is None, "Nested hero section"
                           self.hero_level = len(self.sections) + 1
@@ -282,14 +293,21 @@ jobs:
                       assert section and self.video_sources is None, "Unexpected proof video"
                       assert "autoplay" not in attrs, "Proof media must not autoplay"
                       assert {"controls", "playsinline"} <= attrs.keys() and attrs.get("preload", "").lower() == "none", section
-                      self.posters[section].append(attrs.get("poster"))
+                      if section == "local-text-model":
+                          assert attrs.get("aria-labelledby") == "local-model-result-title"
+                      else:
+                          self.posters[section].append(attrs.get("poster"))
                       self.video_sources = 0
                       if section == "focused-vision":
                           assert self.focused_step == "export", "Focused replay belongs in the export step"
                           assert attrs.get("aria-labelledby") == "focused-source-label" and attrs.get("aria-describedby") == "focused-source-note", "Label the official source excerpt separately from the rendered MP4"
                   if tag in {"video", "source"} and "src" in attrs:
                       assert section and self.video_sources is not None, "Unexpected media source"
-                      self.references[section].append(attrs["src"])
+                      if section == "local-text-model":
+                          assert tag == "source" and attrs.get("type") == "video/mp4"
+                          self.local_video.append(attrs["src"])
+                      else:
+                          self.references[section].append(attrs["src"])
                       self.video_sources += 1
                   if tag == "img" and section == "focused-vision":
                       self.focus_images.append(attrs)
@@ -419,8 +437,10 @@ jobs:
                   ("./livecut-workbench.sha256", None), (f"./?lang={lang}&case=short", None),
               ], (name, "Put both Workbench downloads, checksums and the browser trial inside the first-cut anchor")
               assert [link for link in page.first_cut_links if link[0].startswith("./sample/")] == [
-                  ("./sample/lesson.mp4", "lesson.mp4"), ("./sample/lesson.srt", "lesson.srt")
-              ], (name, "First-cut instructions need explicit same-origin MP4 and matching SRT downloads")
+                  (f"./{local_cut}", "local-agent-cut.mp4"), ("./sample/lesson.mp4", "lesson.mp4"), ("./sample/lesson.srt", "lesson.srt")
+              ], (name, "First-cut instructions need same-origin downloads of the result and its inputs")
+              assert page.local_video == [f"./{local_cut}"] and (local_cut_test, None) in page.first_cut_links, (
+                  name, "The local result must link the exact same-origin export and its CI run")
               replay = f"./?lang={lang}&case=agent"
               assert page.links.count(replay) == 2 and (replay, None) in page.first_cut_links, (name, "Link to the localized recorded cut from the intro and setup guide")
               assert ("https://github.com/Lshiii/LiveCut-AI/issues/new?template=bug.yml", None) in page.first_cut_links, (name, "Keep startup feedback reachable from the first-cut anchor")
@@ -445,14 +465,14 @@ jobs:
               csp = {item[0].lower(): item[1:] for item in parts}
               assert len(csp) == len(parts) and csp.get("default-src") == ["'none'"], (name, "CSP must retain default deny")
               media = csp.get("media-src", [])
-              assert "https://cdn.cs50.net" in media and set(media) <= {"'self'", "https://cdn.cs50.net"}, (name, "Unexpected media CSP source")
+              assert set(media) == {"'self'", "https://cdn.cs50.net"}, (name, "Keep same-origin sample and cited course media playable")
               assert all(csp.get(kind, ["'none'"]) == ["'none'"] for kind in ("script-src", "frame-src")), name
 
           root = Path("preview/dist")
           worker = "local-offline-worker.js"
           required = {"index.html", "local.html", "start.html", "start.en.html", "docker-demo.compose.json", "livecut-workbench.zip", "livecut-workbench.sha256",
                       "livecut-workbench-fast.zip", "livecut-workbench-fast.sha256",
-                      "sitemap.xml", worker, "THIRD-PARTY-NOTICES.md", "sample/lesson.mp4", "sample/lesson.srt", "social-preview.jpg",
+                      "sitemap.xml", worker, "THIRD-PARTY-NOTICES.md", "sample/lesson.mp4", "sample/lesson.srt", "social-preview.jpg", local_cut,
                       *proof_image_digests}
           for name in required:
               assert (root / name).is_file() and (root / name).stat().st_size, name
@@ -476,6 +496,7 @@ jobs:
                                  for index, (_, start, end, text) in enumerate(cues, 1)) + "\n"
           assert (root / "sample/lesson.srt").read_bytes() == authored.encode("utf-8"), "Published SRT must match the exact five authored cues and timestamps"
           assert hashlib.sha256((root / "sample/lesson.mp4").read_bytes()).hexdigest() == fixture_value("SOURCE_SHA256"), "Published MP4 must match the authored-cue source"
+          assert hashlib.sha256((root / local_cut).read_bytes()).hexdigest() == "a3e3cf760f7c33fc0a144d504e190c2a5a0d63f6bb926e1ac49a6af542073e8f", "Use the unmodified export from the recorded Docker run"
           jar_entry = "infra/prebuilt/livecut-workbench.jar"
           for fast in (False, True):
               name = "livecut-workbench-fast.zip" if fast else "livecut-workbench.zip"
@@ -589,6 +610,7 @@ jobs:
                   ("image_sha256", "social-preview.jpg"),
                   ("lesson_sha256", "sample/lesson.mp4"),
                   ("lesson_srt_sha256", "sample/lesson.srt"),
+                  ("local_cut_sha256", local_cut),
                   ("blue_poster_sha256", blue_poster),
                   ("editor_poster_sha256", editor_poster),
                   ("focused_red_sha256", focused_red),
@@ -729,6 +751,7 @@ jobs:
           IMAGE_SHA256: ${{ needs.build.outputs.image_sha256 }}
           LESSON_SHA256: ${{ needs.build.outputs.lesson_sha256 }}
           LESSON_SRT_SHA256: ${{ needs.build.outputs.lesson_srt_sha256 }}
+          LOCAL_CUT_SHA256: ${{ needs.build.outputs.local_cut_sha256 }}
           BLUE_POSTER_SHA256: ${{ needs.build.outputs.blue_poster_sha256 }}
           EDITOR_POSTER_SHA256: ${{ needs.build.outputs.editor_poster_sha256 }}
           FOCUSED_RED_SHA256: ${{ needs.build.outputs.focused_red_sha256 }}
@@ -750,6 +773,7 @@ jobs:
                curl --fail --silent --show-error --compressed --max-time 8 "${base}social-preview.jpg?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/demo-cover.jpg" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}sample/lesson.mp4?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/demo-lesson.mp4" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}sample/lesson.srt?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/demo-lesson.srt" &&
+               curl --fail --silent --show-error --compressed --max-time 8 "${base}sample/local-agent-cut.mp4?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/local-agent-cut.mp4" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}visual-proof/blue-page.jpg?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/blue-page.jpg" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}visual-proof/editor.jpg?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/editor.jpg" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}visual-proof/focused-red.jpg?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/focused-red.jpg" &&
@@ -764,6 +788,7 @@ jobs:
                  "$OFFLINE_WORKER_SHA256" "$RUNNER_TEMP/local-offline-worker.js" \
                  "$IMAGE_SHA256" "$RUNNER_TEMP/demo-cover.jpg" "$LESSON_SHA256" "$RUNNER_TEMP/demo-lesson.mp4" \
                  "$LESSON_SRT_SHA256" "$RUNNER_TEMP/demo-lesson.srt" \
+                 "$LOCAL_CUT_SHA256" "$RUNNER_TEMP/local-agent-cut.mp4" \
                  "$BLUE_POSTER_SHA256" "$RUNNER_TEMP/blue-page.jpg" "$EDITOR_POSTER_SHA256" "$RUNNER_TEMP/editor.jpg" \
                  "$FOCUSED_RED_SHA256" "$RUNNER_TEMP/focused-red.jpg" "$FOCUSED_BLUE_SHA256" "$RUNNER_TEMP/focused-blue.jpg" | sha256sum --check; then
               exit 0

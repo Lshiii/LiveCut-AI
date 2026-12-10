@@ -1,12 +1,12 @@
 # LiveCut AI
 
-[**Try a sample edit without an API key**](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [Replay an Agent run](https://lshiii.github.io/LiveCut-AI/?lang=en&case=agent) · [Run an Agent rough cut](https://lshiii.github.io/LiveCut-AI/start.en.html#first-agent-cut) · [Search the screen](https://lshiii.github.io/LiveCut-AI/?lang=en&mode=screen) · [See a real vision run](https://lshiii.github.io/LiveCut-AI/start.en.html#focused-vision) · [Edit your own video manually](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) · [Docker demo](#run-with-docker) · [简体中文](README.md)
-
 **Find the part of a long video you want to keep, check the quoted evidence, and export the cut.**
+
+[**Try a sample edit without an API key**](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [Run the Agent with a local model](https://lshiii.github.io/LiveCut-AI/start.en.html#local-text-model) · [Edit your own video manually](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) · [简体中文](README.md)
 
 Given a brief with no timestamps, LiveCut found the nested-list selector comparison and Sass success-message example in a **2-hour, 3-minute** CS50 lecture. It reused the official subtitles and existing chapter analysis, made **two live text-model requests**, and exported a **113.917-second** MP4 after confirmation. [Watch the two source excerpts](https://lshiii.github.io/LiveCut-AI/start.en.html#whole-course-cut) · [Verification and reproduction](docs/37-按需求检索与剪辑方案.md#whole-course-bridge-run-en)
 
-In a **2-hour, 3-minute** CS50 lecture, transcript retrieval found no eligible cut in the requested window. LiveCut proposed a short interval from the source timestamps. The agent used two text requests and **one vision request** with two screenshots to verify that the webpage turned blue. Human review and confirmation produced a **6.250-second** MP4. [Inspect the two source frames](https://lshiii.github.io/LiveCut-AI/start.en.html#focused-vision) · [Verify the media without an API key](docs/87-按需视觉粗剪公开复现.md#local-verification) · [Compare two candidates](https://lshiii.github.io/LiveCut-AI/start.en.html#visual-comparison)
+The Docker workbench ran **Qwen3-4B on CPU** with matching SRT subtitles for the 25-second sample. **One chapter-analysis request and two rough-cut requests** kept both sentences about when stale cache data can be reused and what to do if the schema changes. The exported MP4 ran for **11.500 seconds**, with no cloud API key required. [Local model setup](https://lshiii.github.io/LiveCut-AI/start.en.html#local-text-model) · [CI verification](https://github.com/Lshiii/LiveCut-AI/actions/runs/48573626707)
 
 **Try it on a sample.** Open **Review evidence**, then select **00:13.500** to jump to the source. Choose **Keep this sentence** to grow the cut from **9 to 14 seconds**. Select **Go to export** to render an MP4, or **Refine this sample cut** to adjust the same ranges in the browser editor. [Open the interactive demo](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short)
 
@@ -23,6 +23,8 @@ The browser demo uses a 25-second synthetic lesson. You can review a prepared ca
 | Use AI to find moments in your own video | Start the full workbench with Docker. Try the browser sample with its matching SRT, or upload your own MP4 up to 2 GiB by default, configurable up to 8 GiB. [Make your first Agent cut](docs/quickstart.en.md#first-agent-cut) · [Download quick-start ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip) · [Setup guide](docs/quickstart.en.md#start-with-docker) |
 
 ## What you can do
+
+In a **2-hour, 3-minute** CS50 lecture, transcript retrieval found no eligible cut in the requested window. LiveCut proposed a short interval from the source timestamps. The agent used two text requests and **one vision request** with two screenshots to verify that the webpage turned blue. Human review and confirmation produced a **6.250-second** MP4. [Inspect the two source frames](https://lshiii.github.io/LiveCut-AI/start.en.html#focused-vision) · [Verify the media without an API key](docs/87-按需视觉粗剪公开复现.md#local-verification) · [Compare two candidates](https://lshiii.github.io/LiveCut-AI/start.en.html#visual-comparison)
 
 | Task | How it works |
 | --- | --- |
@@ -135,7 +137,7 @@ Install Python 3.11+ and Docker with a local Linux container engine. Use Compose
 
 To configure AI and launch in one step, run `.\Start-Workbench.cmd --setup` on Windows or `python3 scripts/start-workbench.py --setup` on macOS or Linux. Setup checks the running local engine, hides key input, saves the provider settings, and opens the workbench once it is ready. A regular double-click on Windows or a launch without flags uses saved settings and can open the workbench without keys. The provider check is a separate `--check-text` command. [English quickstart](docs/quickstart.en.md)
 
-To reproduce a specific version, download the preview archives, SHA-256 checksums, and bilingual release notes from GitHub Releases. [v0.1.0-preview.1](https://github.com/Lshiii/LiveCut-AI/releases/tag/v0.1.0-preview.1)
+To reproduce a specific version, download the preview archives, SHA-256 checksums, and bilingual release notes from GitHub Releases. For local GGUF support, download the current build above. [v0.1.0-preview.1](https://github.com/Lshiii/LiveCut-AI/releases/tag/v0.1.0-preview.1)
 
 In the full workbench, click **导入样片与字幕** (import sample and subtitles) on the start screen or in the media library. If the 25-second lesson is already in your library, click **选用内置样片** (use built-in sample) to open it and continue any existing analysis. To start a new analysis, check the matching SRT under **已有字幕** (existing subtitles), then click **创建分析任务** (create analysis). The workflow uses your configured text model and makes zero speech transcription calls. [Get the input files and brief](docs/quickstart.en.md#first-agent-cut)
 

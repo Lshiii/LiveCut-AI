@@ -91,7 +91,7 @@ uv run --frozen --no-sync python -m livecut check-text
 
 ### Use a local GGUF model with Docker
 
-Start from a current Pages download or source checkout and use your own single-file, instruction-tuned GGUF model that supports JSON output. The first run pulls the inference container image. Prepare your GGUF before startup. The model runs on your CPU and needs no text API key. An earlier native CPU test used Qwen3-4B-Instruct-2507 Q4_K_M with the built-in lesson. [Example model weights](https://huggingface.co/bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF) · [Native CPU test record](38-文本请求自动恢复.md#同机对照记录)
+Start from a current Pages download or source checkout and use your own single-file, instruction-tuned GGUF model that supports JSON output. The first run pulls the inference container image. Prepare your GGUF before startup. The model runs on your CPU and needs no text API key. A Docker run on the bundled lesson used Qwen3-4B-Instruct-2507 Q4_K_M and exported an **11.500-second** MP4 after one chapter analysis request and two rough-cut requests. The supplied SRT skipped speech transcription. [Example model weights](https://huggingface.co/bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF) · [Play the exported clip](https://lshiii.github.io/LiveCut-AI/sample/local-agent-cut.mp4) · [Docker run and reproduction steps](38-文本请求自动恢复.md#docker-local-model-run)
 
 | System | Start with the local model | Check the running local model |
 | --- | --- | --- |
@@ -199,7 +199,7 @@ Use the 25-second silent synthetic lesson from the browser demo to generate a ne
 
 > Make one clip under 20 seconds explaining when a stale cache value is safe to reuse and what to do if its schema version changed. Keep the complete explanation.
 
-The recorded browser replay opens the **11.500-second** selection from an earlier DeepSeek Flash run, covering **00:13.500–00:25.000**. It sends no new model requests. In a later test from the built-in sample entry, one topic analysis request and two rough-cut requests selected **00:09.000–00:25.000**. The exported **16.000-second** MP4 passed full decoding. That test also recovered the paired subtitles after reloading the page. [Replay the earlier selection](https://lshiii.github.io/LiveCut-AI/?lang=en&case=agent) · [Both browser runs](37-按需求检索与剪辑方案.md#first-cut-duration-run) · [Local Qwen3-4B run](38-文本请求自动恢复.md)
+The recorded browser replay opens the **11.500-second** selection from an earlier DeepSeek Flash run, covering **00:13.500–00:25.000**. It sends no new model requests. In a later test from the built-in sample entry, one topic analysis request and two rough-cut requests selected **00:09.000–00:25.000**. The exported **16.000-second** MP4 passed full decoding. That test also recovered the paired subtitles after reloading the page. [Replay the earlier selection](https://lshiii.github.io/LiveCut-AI/?lang=en&case=agent) · [Both browser runs](37-按需求检索与剪辑方案.md#first-cut-duration-run) · [Docker Qwen3-4B run](38-文本请求自动恢复.md#docker-local-model-run)
 
 ## Export your first clip
 

@@ -5,4 +5,5 @@ Start-Workbench.cmd text eol=crlf
 *.jpeg binary
 *.webp binary
 *.gif binary
+*.mp4 binary
 *.pdf binary

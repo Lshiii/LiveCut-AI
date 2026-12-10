@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content="用一句话粗剪长视频，按原句或画面回看候选片段，核对后导出。在线体验剪辑流程，查看 LiveCut AI 的长视频实测。" />
     <meta name="theme-color" content="#101b17" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self' data:; media-src https://cdn.cs50.net; base-uri 'none'; form-action 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self' data:; media-src 'self' https://cdn.cs50.net; base-uri 'none'; form-action 'none'" />
     <link rel="canonical" href="https://lshiii.github.io/LiveCut-AI/start.html" />
     <link rel="alternate" hreflang="zh-CN" href="https://lshiii.github.io/LiveCut-AI/start.html" />
     <link rel="alternate" hreflang="en" href="https://lshiii.github.io/LiveCut-AI/start.en.html" />
@@ -297,11 +297,24 @@
               </ol>
               <section id="local-text-model" class="first-agent-cut" aria-labelledby="local-text-model-title" tabindex="-1">
                 <h5 id="local-text-model-title">用本地模型生成粗剪，无需文本 API 密钥</h5>
+                <p>在 Linux 容器中用 Qwen3-4B 处理这条 25 秒样片，复用配套字幕。1 次章节分析、2 次粗剪请求，保留 <strong>00:13.500–00:25.000</strong> 的两句，导出 11.500 秒 MP4。</p>
+                <details class="focused-step local-model-result">
+                  <summary id="local-model-result-title">播放本地模型导出的 11.500 秒成片</summary>
+                  <div class="focused-step-body">
+                    <video controls preload="none" playsinline width="960" height="540" aria-labelledby="local-model-result-title">
+                      <source src="./sample/local-agent-cut.mp4" type="video/mp4" />
+                    </video>
+                    <div class="run-option-actions">
+                      <a class="text-link" href="./sample/local-agent-cut.mp4" download="local-agent-cut.mp4">下载实测 MP4</a>
+                      <a class="text-link" href="https://github.com/Lshiii/LiveCut-AI/actions/runs/48573626707">查看 Docker 实测日志</a>
+                    </div>
+                  </div>
+                </details>
                 <p>解压<a class="text-link" href="./livecut-workbench-fast.zip" download="livecut-workbench-fast.zip">当前快速启动 ZIP</a>，在解压目录打开终端。准备支持 JSON 输出的单文件 GGUF 指令模型，把下面的示例路径替换为模型文件的实际路径。</p>
                 <pre aria-label="Windows PowerShell"><code>py -3.11 scripts/start-workbench.py --local-model "C:\path\model.gguf"</code></pre>
                 <pre aria-label="macOS 或 Linux"><code>python3 scripts/start-workbench.py --local-model "/path/model.gguf"</code></pre>
                 <p>首次启动会拉取容器镜像，模型使用本机 CPU 推理。每次使用本地模型时都加上 <code>--local-model</code>。工作台打开后，可用同一路径加上 <code>--check-text</code>，发送最多一次连接检查请求。</p>
-                <p><a class="text-link" href="https://huggingface.co/bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF">Qwen3-4B Instruct Q4_K_M 模型文件</a> · <a class="text-link" href="https://github.com/Lshiii/LiveCut-AI/blob/main/docs/38-文本请求自动恢复.md#同机对照记录">原生 CPU 验收记录</a></p>
+                <p><a class="text-link" href="https://huggingface.co/bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF">Qwen3-4B Instruct Q4_K_M 模型文件</a> · <a class="text-link" href="https://github.com/Lshiii/LiveCut-AI/blob/main/docs/38-文本请求自动恢复.md#docker-local-model-run">复跑 Docker 验收</a></p>
               </section>
               <p>工作台打开后，在首页或左侧素材库点「导入样片与字幕」，上传 25 秒无声样片并选用配套 SRT。已入库时点「选用内置样片」，可接着用已有分析。首次分析请核对「已有字幕」，再点「创建分析任务」。语音转写调用额度为 0。</p>
               <div class="run-option-actions">

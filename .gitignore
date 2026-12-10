@@ -47,6 +47,7 @@ logs/
 *.sqlite*
 *.mp4
 !/frontend/preview/public/sample/lesson.mp4
+!/frontend/preview/public/sample/local-agent-cut.mp4
 *.mov
 *.mkv
 *.avi
