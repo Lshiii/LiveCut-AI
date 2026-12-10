@@ -2,6 +2,7 @@ import type { AnalysisJob, ExportJob } from './api'
 import { parseDiagnostic } from './diagnostics.ts'
 import { parseTextProgress } from './textProgress.ts'
 import { SRT_ASR_MODEL, SRT_TRANSCRIPT_SOURCE } from './srtAnalysis.ts'
+import { CHUNKED_ASR_MAX_SUBMISSIONS, CHUNKED_ASR_STRATEGY } from './chunkedAsr.ts'
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
 const STAGE_STATUS = new Set(['BLOCKED', 'READY', 'RUNNING', 'RETRY_WAIT', 'SUCCEEDED', 'FAILED', 'CANCELLED', 'SKIPPED'])
@@ -46,6 +47,10 @@ export function parseAnalysisSnapshot(raw: unknown, id: string): AnalysisJob {
     && (raw.config.transcript_source !== SRT_TRANSCRIPT_SOURCE || raw.config.asr_model !== SRT_ASR_MODEL
       || raw.config.analysis_mode !== 'topics' || typeof raw.config.subtitle_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(raw.config.subtitle_sha256)
       || budget.max_asr_submissions !== 0 || budget.asr_calls_reserved !== 0)) invalid()
+  if (object(raw.config) && raw.config.asr_strategy !== undefined
+    && (raw.config.asr_strategy !== CHUNKED_ASR_STRATEGY || raw.config.analysis_mode !== 'topics'
+      || raw.config.transcript_source !== undefined || raw.config.subtitle_sha256 !== undefined || raw.resumed_from_job_id != null
+      || raw.config.max_asr_submissions !== CHUNKED_ASR_MAX_SUBMISSIONS || budget.max_asr_submissions !== CHUNKED_ASR_MAX_SUBMISSIONS)) invalid()
   const stages = raw.stages.map(stage => {
     const { diagnostic: rawDiagnostic, text_progress: rawProgress, ...rest } = stage
     const diagnostic = parseDiagnostic(rawDiagnostic, stage.attempt, stage.error_code)

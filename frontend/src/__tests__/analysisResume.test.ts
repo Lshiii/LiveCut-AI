@@ -4,6 +4,7 @@ import type { AnalysisJob } from '../api.ts'
 import { analysisCanResume, analysisResumeReceipt, analysisRetryExplanation, analysisSubtitleRecovery, newestAnalysisSnapshot, parseResumedAnalysisSnapshot } from '../analysisResume.ts'
 import { isAnalysisTerminal, parseAnalysisSnapshot, SnapshotError, SnapshotStream } from '../snapshotStream.ts'
 import { SRT_TRANSCRIPT_SOURCE } from '../srtAnalysis.ts'
+import { CHUNKED_ASR_STRATEGY } from '../chunkedAsr.ts'
 
 const id = (value: number) => `00000000-0000-4000-8000-${String(value).padStart(12, '0')}`
 function source(): AnalysisJob {
@@ -122,6 +123,41 @@ test('subtitle recovery distinguishes silent media, invalid uploaded subtitles, 
   assert.equal(analysisSubtitleRecovery(failedPreparation('MEDIA', 'INVALID_MEDIA')), null)
   assert.equal(analysisSubtitleRecovery(source()), null)
   assert.equal(analysisSubtitleRecovery({ ...failedPreparation('ASR', 'UNKNOWN_OUTCOME'), status: 'RUNNING' }), null)
+})
+
+test('split failures explain the segment outcome without implying a reusable full transcript', () => {
+  for (const [code, message] of [
+    ['TASK_FAILED', /至少一段失败/], ['SUBTASK_FAILED', /至少一段失败/], ['ASR_CHUNK_TASK_FAILED', /至少一段失败/],
+    ['ASR_CHUNK_LIMIT_EXCEEDED', /超出分段转写的 150 分钟上限/],
+    ['ASR_REPLACEMENT_NOT_ALLOWED', /无法再次提交.*已完成的分段保留/],
+    ['ASR_REPLACEMENT_BUDGET_INSUFFICIENT', /尚未首次提交的分段.*额度不足以补交失败分段.*已完成的分段保留/],
+    ['MODEL_BUDGET_EXHAUSTED', /提交额度已用尽.*已完成的分段保留/],
+  ] as const) {
+    const failed = failedPreparation('ASR', code)
+    failed.config = { ...failed.config, asr_strategy: CHUNKED_ASR_STRATEGY }
+    assert.match(analysisSubtitleRecovery(failed)!.message, message)
+  }
+})
+
+test('split replacement budget holds capacity for first submissions even when the ledger still has quota', () => {
+  const failed = failedPreparation('ASR', 'ASR_REPLACEMENT_BUDGET_INSUFFICIENT')
+  failed.config = { ...failed.config, asr_strategy: CHUNKED_ASR_STRATEGY }
+  failed.budget = { ...failed.budget, max_asr_submissions: 10, asr_calls_reserved: 2 }
+  const recovery = analysisSubtitleRecovery(failed)!
+  assert.doesNotMatch(recovery.message, /额度已用尽/)
+  assert.match(recovery.message, /SRT 或 WebVTT.*ASR 调用为 0 次/)
+  assert.doesNotMatch(analysisSubtitleRecovery({ ...failed, config: source().config })!.message, /额度需预留/)
+})
+
+test('split mode is frozen for one job and is absent in its derived zero-ASR analysis', () => {
+  const old = source()
+  old.config = { ...old.config, asr_strategy: CHUNKED_ASR_STRATEGY, max_asr_submissions: 10 }
+  old.budget.max_asr_submissions = 10
+  assert.throws(() => newestAnalysisSnapshot(old, { ...old, config: { ...old.config, asr_strategy: undefined } }), SnapshotError)
+  assert.equal(parseResumedAnalysisSnapshot(resumed(), old, 12).config?.asr_strategy, undefined)
+  const derivedWithStrategy = resumed()
+  derivedWithStrategy.config = { ...derivedWithStrategy.config, asr_strategy: CHUNKED_ASR_STRATEGY }
+  assert.throws(() => parseResumedAnalysisSnapshot(derivedWithStrategy, old, 12), SnapshotError)
 })
 
 test('unknown POST results reuse a receipt only for exactly the same source and text budget', () => {

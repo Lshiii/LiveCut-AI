@@ -211,6 +211,34 @@ class JobProtocolIntegrationTests {
     }
 
     @Test
+    void chunkedAsrUsesProtocol31AndCanBeReusedWithoutAnyNewAsrCalls() {
+        var capability = send("GET", "/api/job-capabilities/chunked-asr", null, null, null);
+        assertEquals(200, capability.statusCode());
+        assertEquals(JSON.valueToTree(Map.of("chunked_asr_supported", true, "worker_protocol", 31)), json(capability));
+        JsonNode chunked = create("chunked-asr-" + UUID.randomUUID(), Map.of("asr_strategy", "fixed_15min_v1", "max_asr_submissions", 10));
+        String sourceId = chunked.path("id").asText();
+        JsonNode media = claim(stage(chunked, "MEDIA").path("id").asText(), "chunked-media", UUID.randomUUID().toString());
+        assertEquals(200, worker("POST", stagePath(media, "complete"), completion(media)).statusCode());
+        JsonNode ready = get(sourceId);
+        error(worker("POST", "/internal/stages/claim", workerClaim(ready, "ASR", List.of(1, 30))), 409, "WORKER_PROTOCOL_MISMATCH");
+        JsonNode asr = claimRegistered(ready, "ASR", 31);
+        assertEquals(31, asr.path("required_worker_protocol").asInt());
+        assertEquals("fixed_15min_v1", asr.path("config").path("asr_strategy").asText());
+        assertEquals(200, worker("POST", stagePath(asr, "complete"), completion(asr)).statusCode());
+        assertEquals(200, send("POST", "/api/jobs/" + sourceId + "/cancel", null, null, null).statusCode());
+
+        JsonNode resumed = resumed(sourceId, Map.of("max_text_calls", 3), UUID.randomUUID().toString());
+        assertFalse(resumed.path("config").has("asr_strategy"));
+        assertEquals(0, resumed.path("budget").path("max_asr_submissions").asInt());
+        JsonNode copied = claim(stage(resumed, "MEDIA").path("id").asText(), "chunked-copy", UUID.randomUUID().toString());
+        assertEquals(200, worker("POST", stagePath(copied, "complete"), completion(copied)).statusCode());
+        JsonNode copiedAsr = claim(stage(get(resumed.path("id").asText()), "ASR").path("id").asText(), "chunked-copy", UUID.randomUUID().toString());
+        assertFalse(copiedAsr.has("required_worker_protocol"));
+        assertEquals(sourceId, copiedAsr.path("config").path("preparation_reuse").path("source_job_id").asText());
+        assertEquals(0, jdbc().queryForObject("SELECT COUNT(*) FROM model_call WHERE job_id IN (?,?)", Integer.class, sourceId, resumed.path("id").asText()));
+    }
+
+    @Test
     void resumeEligibilityIsMetadataOnlyButEveryNewRoundReverifiesPreparationFiles() throws Exception {
         JsonNode source = preparedFailure("TEXT_RETRIES_EXHAUSTED", Map.of());
         String sourceId = source.path("id").asText();

@@ -16,6 +16,8 @@ import type { ExecutorState } from './executors'
 import VideoAliasEditor from './VideoAliasEditor.vue'
 import { createVideoAliases, videoSearchName } from './videoAliases'
 import { DEFAULT_OCR_MAX_FRAMES, newAnalysisConfig, samplingLabel } from './sampling'
+import { CHUNKED_ASR_CAPABILITY, CHUNKED_ASR_MAX_SUBMISSIONS, CHUNKED_ASR_STRATEGY, chunkedAsrReceiptKey, cloudAnalysisResponseMatches,
+  cloudAnalysisSettings, supportsChunkedAsr, type CloudAnalysisSettings } from './chunkedAsr'
 import { SnapshotError, SnapshotStream, isAnalysisTerminal, parseAnalysisSnapshot, streamLabels, type StreamMode } from './snapshotStream'
 import { analysisCanResume, analysisResumeInput, analysisResumeReceipt, analysisRetryExplanation, analysisSubtitleRecovery,
   matchingAnalysisReceipt, newestAnalysisSnapshot, parseResumedAnalysisSnapshot, type AnalysisResumeReceipt } from './analysisResume'
@@ -57,6 +59,7 @@ const fullWorkbench = computed(() => demoMode.value === false)
 const workbenchModeRequest = new AbortController()
 const visualProvider = ref<'ocr' | 'none'>('none'), maxTextCalls = ref(24), maxOcrFrames = ref(DEFAULT_OCR_MAX_FRAMES)
 const transcriptMode = ref<'asr' | 'srt'>('asr')
+const splitAsr = ref(false)
 const selectedSourceVideo = computed(() => videos.value.find(video => video.id === selectedVideoId.value))
 const srtFileInput = ref<HTMLInputElement | null>(null)
 const selectedSrt = shallowRef<AnalysisSrt | null>(null), srtReceipt = shallowRef<SrtAnalysisReceipt | null>(null)
@@ -71,6 +74,7 @@ watch(transcriptMode, () => {
 }, { flush: 'sync' })
 watch([selectedVideoId, () => selectedSourceVideo.value?.content_hash], (_current, _previous, onCleanup) => {
   srtReadVersion++; selectedSrt.value = null; srtError.value = ''; srtReading.value = false; transcriptMode.value = 'asr'
+  splitAsr.value = false
   syncSrtReceipt()
   cancelImportedSubtitleRead()
   importedSubtitle.value = null; importedSubtitleFailed.value = false
@@ -201,7 +205,7 @@ const analysisIssues = computed(() => analysisStartIssues(setupExecutorState.val
 let analysisSetupVersion = 0
 // Getters keep ordinary refreshes with the same input and issues from clearing the review.
 watch([selectedVideoId, () => currentVideo.value?.content_hash, () => selectedJob.value?.id,
-  () => selectedJob.value?.state_version, activeTab, fullWorkbench, online, transcriptMode, visualProvider,
+  () => selectedJob.value?.state_version, activeTab, fullWorkbench, online, transcriptMode, splitAsr, visualProvider,
   maxOcrFrames, maxTextCalls, recoveryBudget, () => selectedSrt.value, srtReading, () => srtReceipt.value, editorsDirty, editorsPending,
   () => JSON.stringify(analysisIssues.value)], () => {
   analysisSetupVersion++
@@ -261,6 +265,8 @@ function skipAnalysisOcr() {
 }
 const topicMode = computed(() => selectedJob.value?.config?.analysis_mode === 'topics')
 const srtAnalysisJob = computed(() => selectedJob.value?.config?.transcript_source === SRT_TRANSCRIPT_SOURCE)
+const splitAsrJob = computed(() => selectedJob.value?.config?.asr_strategy === CHUNKED_ASR_STRATEGY)
+const splitAsrFailed = computed(() => splitAsrJob.value && selectedJob.value?.stages.some(stage => stage.stage_type === 'ASR' && stage.status === 'FAILED'))
 const subtitleRecovery = computed(() => analysisSubtitleRecovery(selectedJob.value))
 const completeCount = computed(() => selectedJob.value?.stages.filter(s => ['SUCCEEDED', 'SKIPPED'].includes(s.status)).length ?? 0)
 const retryExplanation = computed(() => analysisRetryExplanation(selectedJob.value))
@@ -381,6 +387,7 @@ function openNewAnalysis(useSrt = false) {
   selectVideo()
   if (selectedJob.value) return
   activeTab.value = 'task'; newRunSettings.value = true; closeTasks()
+  splitAsr.value = false
   if (useSrt) {
     const videoId = selectedVideoId.value
     transcriptMode.value = 'srt'
@@ -472,6 +479,7 @@ function formatError(error: unknown) {
     JOB_NOT_CANCELLABLE: '任务当前不可取消，请刷新状态。',
     INVALID_SERVER_RESPONSE: '任务返回的数据不完整或不匹配，已保留上次有效状态。',
     JOB_SRT_UNAVAILABLE: '当前服务未提供字幕分析。可保留已选字幕，更新服务后重试。',
+    JOB_CHUNKED_ASR_UNAVAILABLE: '当前服务未提供分段转写。可更新工作台后重试，也可取消勾选改用整段转写。',
     JOB_SRT_RECEIPT_PENDING: '这条素材有待核对的字幕分析提交，请先核对原提交。',
     INVALID_SUBTITLE_SRT: '这份字幕未通过校验。请检查 UTF-8 编码和时间码，确保字幕按时间排列、各段互不重叠。',
   }
@@ -897,30 +905,56 @@ async function createJob(reviewed?: AnalysisStartReview) {
   if (srtReceipt.value) { showError(new ApiError('JOB_SRT_RECEIPT_PENDING')); return }
   if (transcriptMode.value === 'srt') { await submitSrtJob(false, reviewed); return }
   if (!Number.isInteger(maxTextCalls.value) || maxTextCalls.value < 1 || maxTextCalls.value > 100) { errorMessage.value = '文本请求上限须为 1～100 的整数。'; return }
-  let config: ReturnType<typeof newAnalysisConfig>
-  try { config = newAnalysisConfig(visualProvider.value, maxTextCalls.value, maxOcrFrames.value) }
+  let config: CloudAnalysisSettings
+  try { config = cloudAnalysisSettings(newAnalysisConfig(visualProvider.value, maxTextCalls.value, maxOcrFrames.value), splitAsr.value) }
   catch (error) { errorMessage.value = error instanceof RangeError ? error.message : '画面取样配置无效。'; return }
   const videoId = selectedVideoId.value
   const payload = { video_id: videoId, config }
   const inputKey = JSON.stringify(payload)
+  const storageKey = config.asr_strategy ? chunkedAsrReceiptKey(videoId, inputKey) : 'livecut-pending-create'
   let saved: unknown
-  try { saved = JSON.parse(localStorage.getItem('livecut-pending-create') ?? 'null') } catch { /* discard invalid browser state */ }
+  try { saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null') } catch { /* discard invalid browser state */ }
   const existing = matchingAnalysisReceipt(saved, inputKey, /^[A-Za-z0-9_.:-]{1,128}$/)
   if (!allowAnalysisStart('create', inputKey, reviewed, !!existing)) return
+  const setupVersion = analysisSetupVersion
   detailRecovery.cancel(); detailConnectionError.value = ''
   const version = ++selectionVersion
   pending.value = 'create'; errorMessage.value = ''; notice.value = ''
   try {
+    const verifyCurrentInput = () => {
+      if (stopped || version !== selectionVersion) return false
+      if (setupVersion === analysisSetupVersion) return true
+      notice.value = '分析前检查或输入已变化，请核对后重新创建任务。'
+      return false
+    }
+    let raw: AnalysisJob | undefined
+    if (config.asr_strategy && existing) {
+      raw = await api<AnalysisJob>(`/api/jobs/submissions/${encodeURIComponent(existing.key)}`).catch(error => {
+        if (error instanceof ApiError && error.status === 404 && error.code === 'JOB_SUBMISSION_NOT_FOUND') return undefined
+        throw error
+      })
+      if (!verifyCurrentInput()) return
+    } else if (config.asr_strategy) {
+      const capability = await api<unknown>(CHUNKED_ASR_CAPABILITY).catch(error => {
+        if (error instanceof ApiError && error.status === 404) throw new ApiError('JOB_CHUNKED_ASR_UNAVAILABLE')
+        throw error
+      })
+      if (!verifyCurrentInput()) return
+      if (!supportsChunkedAsr(capability)) throw new ApiError('JOB_CHUNKED_ASR_UNAVAILABLE')
+    }
     const key = existing?.key ?? crypto.randomUUID()
-    localStorage.setItem('livecut-pending-create', JSON.stringify({ input: inputKey, key }))
-    const raw = await post<AnalysisJob>('/api/jobs', payload, { 'Idempotency-Key': key })
+    if (raw === undefined) {
+      localStorage.setItem(storageKey, JSON.stringify({ input: inputKey, key }))
+      raw = await post<AnalysisJob>('/api/jobs', payload, { 'Idempotency-Key': key })
+    }
     if (stopped) return
     const job = parseAnalysisSnapshot(raw, raw.id)
-    if (job.video_id !== videoId) throw new ApiError('INVALID_SERVER_RESPONSE')
-    localStorage.removeItem('livecut-pending-create')
+    if (!cloudAnalysisResponseMatches(job, videoId, config)) throw new ApiError('INVALID_SERVER_RESPONSE')
+    if (!config.asr_strategy || matchingAnalysisReceipt(JSON.parse(localStorage.getItem(storageKey) ?? 'null'), inputKey)?.key === key)
+      localStorage.removeItem(storageKey)
     if (version === selectionVersion && selectedVideoId.value === videoId && !editorsDirty.value && !editorsPending.value) {
       await loadDetail(job.id, false, true)
-      notice.value = '任务已创建。计算 Worker 在线后会自动领取。'
+      notice.value = existing && config.asr_strategy ? '已核对分段转写任务。' : '任务已创建。计算 Worker 在线后会自动领取。'
     } else notice.value = '任务已创建。当前选择和审核内容保持不变，可在任务列表中打开。'
     await refresh()
   } catch (error) { showError(error) }
@@ -1117,6 +1151,7 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelSampleRe
                 <dl v-if="currentVideo && !selectedJob" class="asset-facts"><dt>文件大小</dt><dd>{{ (currentVideo.size_bytes / 1024 / 1024).toFixed(1) }} MB</dd><dt>入库时间</dt><dd>{{ date(currentVideo.created_at) }}</dd></dl>
               <template v-if="selectedJob">
                 <p class="help" aria-label="画面取证策略">{{ samplingLabel(selectedJob.config) }}</p>
+                <p v-if="splitAsrJob" class="help">分段转写 · 每段最长 15 分钟 · 共 {{ CHUNKED_ASR_MAX_SUBMISSIONS }} 次提交额度，含重试</p>
                 <p v-if="selectedJob.resumed_from_job_id" class="help">本次分析继续自任务 #{{ selectedJob.resumed_from_job_id.slice(0, 8) }}。将复用已完成的{{ srtAnalysisJob ? '媒体准备与已有字幕' : '音频与转写' }}。文本分析与预算独立，ASR 调用为 0 次。</p>
                 <div class="detail-status"><span class="status" :class="selectedJob.status.toLowerCase()">{{ names[selectedJob.status] ?? selectedJob.status }}</span><span>{{ completeCount }} / {{ selectedJob.stages.length }} 阶段完成</span></div>
                 <progress v-if="selectedJob.stages.length" class="stage-progress" :value="completeCount" :max="selectedJob.stages.length" aria-label="分析阶段完成进度"></progress>
@@ -1130,7 +1165,7 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelSampleRe
 
                 <template v-if="fullWorkbench">
                 <p v-if="selectedJob.status === 'FAILED' && !selectedJob.actions?.can_retry" class="help" role="status">{{ retryExplanation }}</p>
-                <p v-else-if="selectedJob.actions?.can_retry" class="help">重试仅恢复失败阶段，每阶段最多执行 {{ selectedJob.actions.max_attempts }} 次；模型请求仍受本任务原预算限制。</p>
+                <p v-else-if="selectedJob.actions?.can_retry" class="help"><template v-if="splitAsrFailed">重试沿用本任务。已完成的分段保留，已接单且有任务 ID 的分段会继续查询；结果未确认的分段不会重复提交。额度还够时，每个经服务商确认失败的分段最多补提交一次。</template><template v-else>重试仅恢复失败阶段，每阶段最多执行 {{ selectedJob.actions.max_attempts }} 次；模型请求仍受本任务原预算限制。</template></p>
                 <div v-if="selectedJob.actions?.can_resume_from_asr" class="analysis-recovery">
                   <label class="field-label" for="recovery-text-budget">新文本请求上限</label><div class="number-field"><input id="recovery-text-budget" v-model.number="recoveryBudget" type="number" min="1" max="100" step="1" :disabled="!!pending"><span>次 / 新分析</span></div>
                   <p class="help">将复用已完成的{{ srtAnalysisJob ? '媒体准备与已有字幕' : '音频与转写' }}。使用当前文本模型重新分析，按新上限计数。ASR 调用为 0 次，原任务、审核、导出与调用记录保留。</p>
@@ -1178,6 +1213,10 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelSampleRe
                   <label><input v-model="transcriptMode" type="radio" name="analysis-transcript-mode" value="asr">自动语音转写</label>
                   <label><input v-model="transcriptMode" type="radio" name="analysis-transcript-mode" value="srt">已有字幕</label>
                 </fieldset>
+                <div v-if="transcriptMode === 'asr' && !srtReceipt" class="analysis-srt-file">
+                  <label><input v-model="splitAsr" type="checkbox" :disabled="!!pending" aria-describedby="analysis-split-asr-help"> 按 15 分钟分段转写</label>
+                  <p id="analysis-split-asr-help" class="help">可选，适合长视频。最多处理 150 分钟，实际段数按原片时长计算，两小时约分 8 段。总预算 {{ CHUNKED_ASR_MAX_SUBMISSIONS }} 次提交，包含首次提交和重试。</p>
+                </div>
                 <div v-if="canUseSampleSubtitle" class="analysis-srt-file">
                   <p class="help">这是内置合成样片，可重新选用配套字幕，无需语音转写。分析仍需配置文本模型。</p>
                   <button type="button" class="secondary" @click="useSampleSubtitle">使用样片字幕</button>
@@ -1210,7 +1249,7 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelSampleRe
                   <label class="field-label" for="ocr-frame-budget">画面取样上限</label><div class="number-field"><input id="ocr-frame-budget" v-model.number="maxOcrFrames" type="number" min="1" max="120" step="1" :disabled="!!pending || !!srtReceipt"><span>帧 / 本次分析</span></div>
                   <p class="help">按视频时长在整段取样，用画面文字辅助内容判断。提高上限会增加本地识别耗时，也可能增加模型输入。</p>
                 </template>
-                <label class="field-label" for="text-budget">文本请求上限</label><div class="number-field"><input id="text-budget" v-model.number="maxTextCalls" type="number" min="1" max="100" step="1" :disabled="!!pending || !!srtReceipt"><span>次 / 本次分析</span></div><p class="help">每 10 分钟转写窗口通常需要 1 次文本请求，自动恢复和格式修复计入上限。默认 24 次。{{ transcriptMode === 'srt' || srtReceipt ? '本次 ASR 上限为 0 次。' : 'ASR 默认最多提交 1 次。' }}</p>
+                <label class="field-label" for="text-budget">文本请求上限</label><div class="number-field"><input id="text-budget" v-model.number="maxTextCalls" type="number" min="1" max="100" step="1" :disabled="!!pending || !!srtReceipt"><span>次 / 本次分析</span></div><p class="help">每 10 分钟转写窗口通常需要 1 次文本请求，自动恢复和格式修复计入上限。默认 24 次。{{ transcriptMode === 'srt' || srtReceipt ? '本次 ASR 上限为 0 次。' : splitAsr ? `分段 ASR 最多提交 ${CHUNKED_ASR_MAX_SUBMISSIONS} 次，含重试。` : '整段 ASR 最多提交 1 次。' }}</p>
                 </details>
                 <AnalysisReadiness v-if="currentVideo && online" :state="setupExecutorState"
                   :use-ocr="(srtReceipt?.config.visual_provider ?? visualProvider) === 'ocr'" :reuse-asr="transcriptMode === 'srt' || !!srtReceipt"

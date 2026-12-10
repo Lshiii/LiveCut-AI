@@ -6,6 +6,11 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 class JobCapabilityController {
+    @GetMapping("/api/job-capabilities/chunked-asr")
+    Map<String, Object> chunkedAsr() {
+        return Map.of("chunked_asr_supported", true, "worker_protocol", ChunkedAsr.PROTOCOL);
+    }
+
     @GetMapping("/api/job-capabilities/srt-transcript")
     Map<String, Object> subtitleTranscript() {
         return Map.of("srt_transcript_supported", true, "worker_protocol", UploadedSubtitles.PROTOCOL);

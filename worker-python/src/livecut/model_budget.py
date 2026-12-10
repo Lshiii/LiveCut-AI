@@ -22,6 +22,7 @@ from .asr import (
     _task_id,
     file_asr_parameters,
 )
+from .asr_chunk_protocol import CHUNKED_ASR_PROTOCOL, CHUNKED_ASR_STRATEGY
 from .clip_vision_provider import (
     VISUAL_ROUGH_CUT_PROTOCOLS,
     VISUAL_ROUGH_CUT_STAGE,
@@ -322,11 +323,17 @@ class BudgetTransport(httpx.BaseTransport):
     def _asr_identity(self, url: httpx.URL, model: str, parameters: object) -> dict:
         # Temporary upload URLs are deliberately excluded. Keep the existing
         # billable identity so an attempt can recover receipts from old builds.
-        return {"kind": "ASR", "source_hash": self.context.lease.source_hash,
-                "audio_sha256": self.context.provider_input_hash,
-                "stage_input_hash": self.context.lease.input_hash,
-                "endpoint": {"scheme": url.scheme, "host": url.host, "port": url.port, "path": url.path},
-                "model": model, "parameters": parameters}
+        identity = {"kind": "ASR", "source_hash": self.context.lease.source_hash,
+                    "audio_sha256": self.context.provider_input_hash,
+                    "stage_input_hash": self.context.lease.input_hash,
+                    "endpoint": {"scheme": url.scheme, "host": url.host, "port": url.port, "path": url.path},
+                    "model": model, "parameters": parameters}
+        if self.context.lease.required_worker_protocol == CHUNKED_ASR_PROTOCOL:
+            if self.context.asr_chunk is None:
+                raise ModelBudgetError("INVALID_ASR_CHUNK_IDENTITY")
+            index, start_frame, end_frame, _ = self.context.asr_chunk
+            identity["chunk"] = [CHUNKED_ASR_STRATEGY, index, start_frame, end_frame]
+        return identity
 
     def _reservation_payload(self, kind: str, model: str, identity: dict) -> dict:
         serialized = json.dumps(identity, ensure_ascii=False, sort_keys=True,
@@ -334,6 +341,9 @@ class BudgetTransport(httpx.BaseTransport):
         input_hash = hashlib.sha256(serialized).hexdigest()
         operation_key = ("clip-vision" if self.clip_vision else kind.lower()) + "-" + input_hash
         stage = self.context.lease
+        if kind == "ASR" and stage.required_worker_protocol == CHUNKED_ASR_PROTOCOL:
+            index, _, _, round_number = self.context.asr_chunk
+            operation_key = f"asr-chunk-{index}-{round_number}-{input_hash}"
         request_id = hashlib.sha256((stage.stage_id + ":" + operation_key).encode()).hexdigest()
         return {"stage_id": stage.stage_id, **stage.credentials, "request_id": request_id,
                 "input_hash": input_hash, "operation_key": operation_key, "model_id": model, "kind": kind}
@@ -341,20 +351,38 @@ class BudgetTransport(httpx.BaseTransport):
     def recover_asr_task(self, endpoint: str, model: str) -> str | None:
         """Resolve an exact prior ASR submit before contacting upload storage."""
         self.context.guard.check()
-        if self.context.lease.stage_type != "ASR" or self.clip_vision:
+        stage = self.context.lease
+        if stage.stage_type != "ASR" or self.clip_vision:
             raise ModelBudgetError("MODEL_OPERATION_NOT_ALLOWED")
         identity = self._asr_identity(httpx.URL(endpoint + ASR_SUBMIT_PATH), model, file_asr_parameters())
         payload = self._reservation_payload("ASR", model, identity)
         try:
             result = self.client.lookup_asr_call(payload)
         except WorkerClientError as error:
-            if error.status_code == 404 and error.code == "RESOURCE_NOT_FOUND":
+            if stage.required_worker_protocol != CHUNKED_ASR_PROTOCOL and error.status_code == 404 and error.code == "RESOURCE_NOT_FOUND":
                 # This dedicated route is absent on pre-upgrade Java. Keep
                 # its existing reserve/replay guard and do not weaken dispatch.
                 self.context.guard.check()
                 return None
             raise
         self.context.guard.check()
+        status = self._read_asr_lookup(result, payload)
+        if status is None:
+            if stage.required_worker_protocol == CHUNKED_ASR_PROTOCOL:
+                # Bind budget and any explicit replacement authorization before
+                # sending audio. Dispatch still requires the separate grant.
+                reservation = self.client.reserve_call(payload)
+                self.context.guard.check()
+                call = reservation.get("call") if isinstance(reservation, dict) else None
+                if (not isinstance(call, dict) or reservation.get("outcome") not in {"RESERVED", "EXISTING"}
+                        or call.get("status") != "RESERVED" or call.get("provider_task_id") is not None
+                        or any(call.get(key) != payload[key] for key in
+                               ("stage_id", "request_id", "operation_key", "input_hash", "model_id", "kind"))):
+                    raise ModelBudgetError("INVALID_BUDGET_RESPONSE")
+            return None
+        return status
+
+    def _read_asr_lookup(self, result: object, payload: dict) -> str | None:
         if not isinstance(result, dict) or set(result) != {"outcome", "call"}:
             raise ModelBudgetError("INVALID_BUDGET_RESPONSE")
         if result["outcome"] == "NOT_FOUND" and result["call"] is None:
@@ -372,7 +400,9 @@ class BudgetTransport(httpx.BaseTransport):
             if task_id is None:
                 raise ModelBudgetError("ASR_SUBMISSION_REJECTED")
             if valid_task_id:
-                raise ModelBudgetError("TASK_FAILED")
+                # This code is emitted only from an exact durable FAIL record.
+                code = "ASR_CHUNK_TASK_FAILED" if self.context.lease.required_worker_protocol == CHUNKED_ASR_PROTOCOL else "TASK_FAILED"
+                raise ModelBudgetError(code)
             raise ModelBudgetError("INVALID_BUDGET_RESPONSE")
         if status in ("SUBMITTED", "SUCCEEDED", "UNKNOWN_OUTCOME") and valid_task_id:
             if status == "SUCCEEDED":

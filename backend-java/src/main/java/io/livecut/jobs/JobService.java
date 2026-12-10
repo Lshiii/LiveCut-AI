@@ -41,7 +41,7 @@ import tools.jackson.databind.ObjectMapper;
 @EnableScheduling
 public class JobService {
     private static final List<String> FLOW = List.of("MEDIA", "ASR", "SEGMENT", "TIMELINE");
-    private static final Set<String> CONFIG_FIELDS = Set.of("asr_model", "text_model", "text_fallback_models", "visual_provider", "max_text_calls", "max_asr_submissions", "ocr_sampling", "ocr_max_frames", "analysis_mode");
+    private static final Set<String> CONFIG_FIELDS = Set.of("asr_model", "text_model", "text_fallback_models", "visual_provider", "max_text_calls", "max_asr_submissions", "ocr_sampling", "ocr_max_frames", "analysis_mode", ChunkedAsr.CONFIG_KEY);
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final RowMapper<StageRow> STAGE = (row, index) -> new StageRow(
             row.getString("id"), row.getString("job_id"), row.getString("stage_type"), row.getString("shard_key"),
@@ -102,7 +102,9 @@ public class JobService {
         String key = identifier(idempotencyKey, "idempotency key");
         Map<String, Object> config = config(request.config());
         UploadedSubtitles subtitles = request.subtitleSrt() == null ? null : UploadedSubtitles.parse(request.subtitleSrt());
+        boolean chunkedAsr = config.containsKey(ChunkedAsr.CONFIG_KEY);
         if (subtitles != null) {
+            if (chunkedAsr) throw bad("INVALID_ARGUMENT", "Chunked ASR cannot be combined with uploaded subtitles");
             config.put("asr_model", UploadedSubtitles.MODEL);
             config.put("max_asr_submissions", 0);
             config.put("transcript_source", UploadedSubtitles.SOURCE);
@@ -128,7 +130,7 @@ public class JobService {
                             id, sourceHash, subtitles.sha256(), JSON.writeValueAsString(subtitles.cues()));
                 }
                 for (String type : FLOW) {
-                    int protocol = subtitles == null ? 1 : switch (type) {
+                    int protocol = subtitles == null ? (chunkedAsr && "ASR".equals(type) ? ChunkedAsr.PROTOCOL : 1) : switch (type) {
                         case "MEDIA" -> UploadedSubtitles.SILENT_MEDIA_PROTOCOL;
                         case "ASR" -> UploadedSubtitles.PROTOCOL;
                         default -> 1;
@@ -202,6 +204,7 @@ public class JobService {
                 nextConfig.put("text_fallback_models", defaults.get("text_fallback_models"));
                 nextConfig.put("max_text_calls", budget);
                 nextConfig.put("max_asr_submissions", 0);
+                nextConfig.remove(ChunkedAsr.CONFIG_KEY);
                 // Preserve published transcript identity when the new attempt copies preparation.
                 Object transcriptSource = nextConfig.remove("transcript_source");
                 Object subtitleHash = nextConfig.remove("subtitle_sha256");
@@ -295,7 +298,7 @@ public class JobService {
                         : "Only failed jobs with failed stages can be retried";
                 throw conflict(actions.retryBlockReason(), message);
             }
-            jdbc.update("UPDATE job_stage SET status='READY',run_token=NULL,worker_id=NULL,worker_session_id=NULL,lease_until=NULL,hard_deadline_at=NULL,next_run_at=CURRENT_TIMESTAMP(6),error_code=NULL,diagnostic_json=NULL,updated_at=CURRENT_TIMESTAMP(6) WHERE job_id=? AND owner_type='ANALYSIS' AND status='FAILED'", id);
+            jdbc.update("UPDATE job_stage SET status='READY',run_token=NULL,worker_id=NULL,worker_session_id=NULL,lease_until=NULL,hard_deadline_at=NULL,next_run_at=CURRENT_TIMESTAMP(6),error_code=NULL,diagnostic_json=NULL,asr_replacement_authorized_attempt=CASE WHEN required_worker_protocol=? THEN attempt+1 ELSE NULL END,updated_at=CURRENT_TIMESTAMP(6) WHERE job_id=? AND owner_type='ANALYSIS' AND status='FAILED'", ChunkedAsr.PROTOCOL, id);
             touch(id, "RUNNING");
             wakeups.readyForJob(id);
             return snapshot(job(id, true));
@@ -408,6 +411,7 @@ public class JobService {
         if (request == null) { throw bad("INVALID_ARGUMENT", "A checkpoint request is required"); }
         return transaction.execute(status -> {
             LockedStage locked = lockActiveStage(stageId, request.credential());
+            if (locked.stage().requiredWorkerProtocol() == ChunkedAsr.PROTOCOL && !locked.stage().leaseUntil().isAfter(locked.dbNow())) throw stale();
             artifactKey(locked.stage(), request.checkpointKey(), false);
             hash(request.checkpointHash(), "INVALID_MANIFEST_HASH");
             if (request.checkpointKey().equals(locked.stage().checkpointKey())) {
@@ -936,6 +940,11 @@ public class JobService {
         result.put("ocr_max_frames", ((Number) frames).intValue());
         result.put("max_text_calls", quota(result.get("max_text_calls"), 100));
         result.put("max_asr_submissions", quota(result.get("max_asr_submissions"), 10));
+        if (result.containsKey(ChunkedAsr.CONFIG_KEY)
+                && (!ChunkedAsr.STRATEGY.equals(result.get(ChunkedAsr.CONFIG_KEY)) || !"topics".equals(mode)
+                    || !Integer.valueOf(ChunkedAsr.MAX_SUBMISSIONS).equals(result.get("max_asr_submissions")))) {
+            throw bad("INVALID_ARGUMENT", "Chunked ASR requires the fixed 15-minute strategy, topics mode, and an ASR submission limit of 10");
+        }
         return Map.copyOf(result).entrySet().stream().collect(java.util.stream.Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue, (a, b) -> a, TreeMap::new));
     }
 

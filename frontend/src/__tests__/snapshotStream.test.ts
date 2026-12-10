@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { SnapshotError, SnapshotStream, isAnalysisTerminal, isExportTerminal, newestSnapshot, parseAnalysisSnapshot, parseExportSnapshot, type SnapshotEventSource, type StreamClock } from '../snapshotStream.ts'
+import { CHUNKED_ASR_STRATEGY } from '../chunkedAsr.ts'
 
 const id = (value: number) => `00000000-0000-4000-8000-${String(value).padStart(12, '0')}`
 function job(value = 1, version = 1, status = 'RUNNING') {
@@ -77,6 +78,19 @@ test('strict snapshots accept real revision zero and stable product identifiers,
   assert.throws(() => parseExportSnapshot(batch(), id(10), id(2)), SnapshotError)
   const foreignUrl = batch(); foreignUrl.clips[0]!.status = 'SUCCEEDED'; foreignUrl.clips[0]!.content_url = 'https://other.example/video' as never
   assert.throws(() => parseExportSnapshot(foreignUrl, id(10)), SnapshotError)
+})
+
+test('only a fresh topic analysis with its fixed ten-submit budget can declare split ASR', () => {
+  const ordinary = job()
+  const config = { asr_strategy: CHUNKED_ASR_STRATEGY, analysis_mode: 'topics', max_asr_submissions: 10 }
+  const split = { ...ordinary, config, budget: { ...ordinary.budget, max_asr_submissions: 10 } }
+  assert.equal(parseAnalysisSnapshot(split, split.id).config?.asr_strategy, CHUNKED_ASR_STRATEGY)
+  for (const update of [
+    { config: { ...config, asr_strategy: null } }, { config: { ...config, asr_strategy: 'other' } },
+    { config: { ...config, analysis_mode: 'commerce' } }, { config: { ...config, max_asr_submissions: 1 } },
+    { config: { ...config, transcript_source: 'uploaded_srt_v1' } }, { config: { ...config, subtitle_sha256: 'a'.repeat(64) } },
+    { resumed_from_job_id: id(3) }, { budget: { ...split.budget, max_asr_submissions: 9 } },
+  ]) assert.throws(() => parseAnalysisSnapshot({ ...split, ...update }, split.id), SnapshotError)
 })
 
 test('only a valid snapshot establishes live state; versions never regress and equal-version actions remain fresh', async () => {

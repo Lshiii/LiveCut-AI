@@ -8,6 +8,8 @@ import { analysisStartIssues } from '../analysisStart.ts'
 import { analysisCanResume, analysisResumeInput, analysisResumeReceipt, matchingAnalysisReceipt } from '../analysisResume.ts'
 import { EXECUTOR_STAGES, parseExecutorSnapshot, type ExecutorSnapshot, type ExecutorState } from '../executors.ts'
 import { newAnalysisConfig } from '../sampling.ts'
+import { CHUNKED_ASR_CAPABILITY, CHUNKED_ASR_STRATEGY, chunkedAsrReceiptKey, cloudAnalysisResponseMatches, cloudAnalysisSettings, supportsChunkedAsr } from '../chunkedAsr.ts'
+import { parseAnalysisSnapshot } from '../snapshotStream.ts'
 import { parseSrtAnalysisReceipt, srtAnalysisStorageKey, supportsSrtAnalysis } from '../srtAnalysis.ts'
 
 type Readiness = NonNullable<ExecutorSnapshot['analysis_readiness']>
@@ -93,9 +95,18 @@ const jobId = '22222222-2222-4222-8222-222222222222'
 const originalKey = '33333333-3333-4333-8333-333333333333'
 const source = { id: videoId, content_hash: 'a'.repeat(64) }
 const subtitle = { name: 'source.srt', sha256: 'b'.repeat(64), text: '1\n00:00:00,000 --> 00:00:01,000\nOriginal words\n' }
+class ApiError extends Error {
+  readonly code: string
+  readonly status?: number
+  constructor(code: string, _requestId?: string, status?: number) {
+    super(code)
+    this.code = code
+    this.status = status
+  }
+}
 
 /** Run actual Workbench guards, receipt handling and entry methods; no unrelated editor mount or provider. */
-function coordinator(t: TestContext, capability?: () => Promise<unknown>) {
+function coordinator(t: TestContext, capability?: (path: string) => Promise<unknown>, response?: (...args: unknown[]) => unknown) {
   const script = parse(readFileSync(new URL('../Workbench.vue', import.meta.url), 'utf8')).descriptor.scriptSetup!.content
   const ast = ts.createSourceFile('Workbench.ts', script, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TS)
   const declarations = ['selectedSourceVideo', 'currentVideo', 'setupExecutorState', 'analysisStartReview',
@@ -118,11 +129,12 @@ function coordinator(t: TestContext, capability?: () => Promise<unknown>) {
   let uuidCalls = 0
   const context: Record<string, any> = {
     computed, ref, shallowRef, watch, nextTick, analysisStartIssues, analysisCanResume, analysisResumeInput,
-    analysisResumeReceipt, matchingAnalysisReceipt, newAnalysisConfig, ApiError: Error, parseSrtAnalysisReceipt,
+    analysisResumeReceipt, matchingAnalysisReceipt, newAnalysisConfig, ApiError, parseSrtAnalysisReceipt,
+    CHUNKED_ASR_CAPABILITY, chunkedAsrReceiptKey, cloudAnalysisSettings, supportsChunkedAsr, cloudAnalysisResponseMatches, parseAnalysisSnapshot,
     srtAnalysisStorageKey, supportsSrtAnalysis, navigator: {}, stopped: false, selectionVersion: 0,
     fullWorkbench: ref(true), online: ref(true), activeTab: ref('task'), selectedVideoId: ref(videoId),
     videos: ref([{ ...source }]), selectedJob: ref(null), executorScope: ref({ jobId: null, state: state(missing) }),
-    transcriptMode: ref('asr'), visualProvider: ref('none'), maxTextCalls: ref(24), maxOcrFrames: ref(120),
+    transcriptMode: ref('asr'), splitAsr: ref(false), visualProvider: ref('none'), maxTextCalls: ref(24), maxOcrFrames: ref(120),
     recoveryBudget: ref(12), selectedSrt: shallowRef(null), srtReading: ref(false), srtReceipt: shallowRef(null),
     absentSrtKey: ref(''), editorsDirty: ref(false), editorsPending: ref(false), pending: ref(''),
     errorMessage: ref(''), detailConnectionError: ref(''), notice: ref(''), pendingResumes: new Map(),
@@ -133,8 +145,9 @@ function coordinator(t: TestContext, capability?: () => Promise<unknown>) {
       setItem: (key: string, value: string) => { writes.push(key); storage.set(key, value) },
       removeItem: (key: string) => { writes.push(key); storage.delete(key) },
     },
-    post: async (...args: unknown[]) => { posts.push(args); throw new Error('Simulated unknown POST result') },
-    api: async (path: string) => { gets.push(path); return capability ? capability() : { srt_transcript_supported: true, worker_protocol: 12 } },
+    post: async (...args: unknown[]) => { posts.push(args); if (response) return response(...args); throw new Error('Simulated unknown POST result') },
+    api: async (path: string) => { gets.push(path); return capability ? capability(path) : { srt_transcript_supported: true, worker_protocol: 12 } },
+    loadDetail: async () => {}, refresh: async () => {},
     showError: (error: Error) => { context.errorMessage.value = error.message },
   }
   const code = ts.transpileModule([...declarations, invalidation.getText(ast), ...methods,
@@ -167,10 +180,89 @@ test('new ASR analysis first reviews known problems without writing an identity,
   assert.equal(ui.actions.review.value, null)
 })
 
+test('split ASR is explicit, capability-gated, and a changed strategy invalidates a readiness approval', async t => {
+  const ui = coordinator(t, async path => {
+    if (path !== CHUNKED_ASR_CAPABILITY) throw new ApiError('JOB_SUBMISSION_NOT_FOUND', undefined, 404)
+    return { chunked_asr_supported: true, worker_protocol: 31 }
+  })
+  await ui.actions.createJob()
+  const oldReview = ui.actions.review.value
+  ui.context.splitAsr.value = true
+  assert.equal(ui.actions.review.value, null)
+  await ui.actions.createJob(oldReview)
+  assert.deepEqual(ui.posts, []); assert.deepEqual(ui.gets, []); assert.deepEqual(ui.writes, [])
+  await ui.actions.createJob()
+  const splitReview = ui.actions.review.value
+  assert.ok(splitReview.usesAsr)
+  assert.deepEqual(ui.posts, []); assert.deepEqual(ui.gets, []); assert.deepEqual(ui.writes, [])
+  await ui.actions.createJob(splitReview)
+  assert.deepEqual(ui.gets, [CHUNKED_ASR_CAPABILITY]); assert.equal(ui.posts.length, 1)
+  assert.deepEqual(ui.posts[0][1], { video_id: videoId,
+    config: { ...newAnalysisConfig('none', 24), asr_strategy: CHUNKED_ASR_STRATEGY, max_asr_submissions: 10 } })
+  const requestHeaders = ui.posts[0][2]
+  await ui.actions.createJob()
+  assert.equal(ui.posts.length, 2); assert.deepEqual(ui.posts[1][2], requestHeaders)
+  assert.deepEqual(ui.gets, [CHUNKED_ASR_CAPABILITY, `/api/jobs/submissions/${requestHeaders['Idempotency-Key']}`]); assert.equal(ui.uuidCalls(), 1)
+})
+
+test('unsupported or changed split capability attempt preserves the form without spending or writing a receipt', async t => {
+  for (const capability of [null, { chunked_asr_supported: false, worker_protocol: 31 },
+    { chunked_asr_supported: true, worker_protocol: 30 }, { chunked_asr_supported: true, worker_protocol: 31, escaped: true }]) {
+    const ui = coordinator(t, async () => capability)
+    ui.context.splitAsr.value = true
+    ui.context.executorScope.value = { jobId: null, state: state(configured) }
+    await ui.actions.createJob()
+    assert.deepEqual(ui.gets, [CHUNKED_ASR_CAPABILITY]); assert.deepEqual(ui.posts, []); assert.deepEqual(ui.writes, [])
+    assert.equal(ui.context.errorMessage.value, 'JOB_CHUNKED_ASR_UNAVAILABLE'); assert.ok(ui.context.splitAsr.value)
+  }
+  let complete!: (value: unknown) => void
+  const ui = coordinator(t, () => new Promise(resolve => { complete = resolve }))
+  ui.context.splitAsr.value = true
+  ui.context.executorScope.value = { jobId: null, state: state(configured) }
+  const start = ui.actions.createJob()
+  ui.context.maxTextCalls.value = 25
+  complete({ chunked_asr_supported: true, worker_protocol: 31 })
+  await start
+  assert.deepEqual(ui.posts, []); assert.deepEqual(ui.writes, [])
+})
+
+test('only the exact split response clears a possibly committed request identity', async t => {
+  const config = cloudAnalysisSettings(newAnalysisConfig('none', 24), true)
+  const storageKey = chunkedAsrReceiptKey(videoId, JSON.stringify({ video_id: videoId, config }))
+  const snapshot = {
+    id: jobId, video_id: videoId, generation: 1, status: 'QUEUED', state_version: 1, created_at: '2026-12-10T00:00:00Z', config,
+    stages: ['MEDIA', 'ASR', 'SEGMENT', 'TIMELINE'].map((stage_type, i) => ({ id: `44444444-4444-4444-8444-00000000000${i}`,
+      stage_type, status: i === 0 ? 'READY' : 'BLOCKED', attempt: 0, error_code: null })),
+    budget: { max_text_calls: 24, text_calls_reserved: 0, max_asr_submissions: 10, asr_calls_reserved: 0 },
+    actions: { can_cancel: true, can_retry: false, retry_block_reason: 'JOB_NOT_RETRYABLE', max_attempts: 3 },
+  }
+  for (const update of [{ visual_provider: 'ocr' }, { asr_strategy: undefined }, { max_asr_submissions: 2 }, { max_text_calls: 25 }, {}]) {
+    const ui = coordinator(t, async () => ({ chunked_asr_supported: true, worker_protocol: 31 }),
+      () => ({ ...snapshot, config: { ...config, ...update } }))
+    ui.context.splitAsr.value = true
+    ui.context.executorScope.value = { jobId: null, state: state(configured) }
+    await ui.actions.createJob()
+    assert.equal(ui.posts.length, 1)
+    assert.equal(ui.storage.has(storageKey), Object.keys(update).length > 0)
+  }
+  const ui = coordinator(t, async path => {
+    assert.equal(path, `/api/jobs/submissions/${originalKey}`)
+    return snapshot
+  })
+  const input = JSON.stringify({ video_id: videoId, config })
+  ui.storage.set(storageKey, JSON.stringify({ input, key: originalKey }))
+  ui.storage.set('livecut-pending-create', 'untouched ordinary request')
+  ui.context.splitAsr.value = true
+  await ui.actions.createJob()
+  assert.deepEqual(ui.posts, []); assert.equal(ui.uuidCalls(), 0)
+  assert.equal(ui.storage.has(storageKey), false)
+  assert.equal(ui.storage.get('livecut-pending-create'), 'untouched ordinary request')
+})
+
 test('new subtitle and resumed analysis review text without ASR and do not pre-create receipts', async t => {
   for (const kind of ['srt', 'resume'] as const) {
     const ui = coordinator(t)
-    if (kind === 'srt') { ui.context.transcriptMode.value = 'srt'; ui.context.selectedSrt.value = subtitle }
+    if (kind === 'srt') { ui.context.splitAsr.value = true; ui.context.transcriptMode.value = 'srt'; ui.context.selectedSrt.value = subtitle }
     else ui.resumeSource()
     const start = kind === 'srt' ? ui.actions.createJob : ui.actions.resumeFromAsr
     await start()
@@ -184,6 +276,7 @@ test('new subtitle and resumed analysis review text without ASR and do not pre-c
     if (kind === 'srt') {
       assert.equal(ui.posts[0][1].subtitle_srt, subtitle.text)
       assert.equal(ui.posts[0][1].config.max_asr_submissions, 0)
+      assert.equal(Object.hasOwn(ui.posts[0][1].config, 'asr_strategy'), false)
     } else {
       assert.equal(ui.posts[0][0], `/api/jobs/${jobId}/resume-from-asr`)
       assert.deepEqual(ui.posts[0][1], { max_text_calls: 12 })

@@ -17,6 +17,7 @@ from datetime import datetime
 from typing import Callable
 from uuid import UUID
 
+from .asr_chunk_protocol import CHUNKED_ASR_PROTOCOL
 from .clip_rough_cut_protocol import MAX_WORKER_PROTOCOL, ROUGH_CUT_CHAPTER_PROTOCOLS
 from .clip_vision_provider import (
     VISUAL_ROUGH_CUT_PROTOCOLS,
@@ -60,7 +61,7 @@ def validate_wakeup(raw: bytes, *, key: bytes | None = None) -> dict:
                 or type(value["required_worker_protocol"]) is not int
                 or not 1 <= value["required_worker_protocol"] <= MAX_WORKER_PROTOCOL
                 or (value["required_worker_protocol"] in VISUAL_ROUGH_CUT_PROTOCOLS) != (value["stage_type"] == VISUAL_ROUGH_CUT_STAGE)
-                or value["required_worker_protocol"] == UPLOADED_SRT_PROTOCOL and value["stage_type"] != "ASR"
+                or value["required_worker_protocol"] in {UPLOADED_SRT_PROTOCOL, CHUNKED_ASR_PROTOCOL} and value["stage_type"] != "ASR"
                 or value["required_worker_protocol"] == SILENT_SRT_PROTOCOL and value["stage_type"] not in {"MEDIA", "ASR"}
                 or value["required_worker_protocol"] in ROUGH_CUT_CHAPTER_PROTOCOLS and value["stage_type"] != "SEGMENT"
                 or value["reason"] not in {"READY", "CAPACITY_RELEASED"}):

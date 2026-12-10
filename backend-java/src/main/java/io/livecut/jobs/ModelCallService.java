@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -30,6 +31,7 @@ import tools.jackson.databind.ObjectMapper;
 @Service
 public class ModelCallService {
     private static final Set<String> STATES = Set.of("DISPATCHING", "SUBMITTED", "SUCCEEDED", "FAILED", "UNKNOWN_OUTCOME");
+    private static final Pattern CHUNK_OPERATION = Pattern.compile(ChunkedAsr.OPERATION_PREFIX + "([0-9])-([01])-([a-f0-9]{64})");
     private static final Map<String, Set<String>> TRANSITIONS = Map.of(
             "RESERVED", Set.of("DISPATCHING", "FAILED"),
             "DISPATCHING", Set.of("SUBMITTED", "SUCCEEDED", "FAILED", "UNKNOWN_OUTCOME"),
@@ -87,16 +89,20 @@ public class ModelCallService {
             if (!expectedStage.equals(active.stage().stageType())&&!captionText&&!anchorText&&!visualStage) {
                 throw error(HttpStatus.CONFLICT, "MODEL_KIND_CONFLICT", "Model operation is not allowed in this stage");
             }
-            String configJson = jdbc.queryForObject("SELECT config_json FROM analysis_job WHERE id = ?", String.class, active.jobId());
-            if ("ASR".equals(request.kind()) && UploadedSubtitles.SOURCE.equals(json.readTree(configJson).path("transcript_source").asText())) {
-                throw error(HttpStatus.CONFLICT, "MODEL_CALL_FORBIDDEN", "Uploaded subtitles do not permit cloud ASR");
+            var config = json.readTree(jdbc.queryForObject("SELECT config_json FROM analysis_job WHERE id = ?", String.class, active.jobId()));
+            boolean chunkedAsr = active.stage().requiredWorkerProtocol() == ChunkedAsr.PROTOCOL;
+            if (chunkedAsr) requireLiveAsrLease(active);
+            if ("ASR".equals(request.kind()) && (UploadedSubtitles.SOURCE.equals(config.path("transcript_source").asText())
+                    || chunkedAsr && Boolean.TRUE.equals(jdbc.queryForObject("SELECT preparation_source_json IS NOT NULL FROM analysis_job WHERE id=?", Boolean.class, active.jobId())))) {
+                throw error(HttpStatus.CONFLICT, "MODEL_CALL_FORBIDDEN", "This analysis uses existing transcript evidence");
             }
+            AsrChunkOperation chunk = validateAsrOperation(request, chunkedAsr, config.path(ChunkedAsr.CONFIG_KEY).asText(), false);
             String modelField = "TEXT".equals(request.kind()) ? "text_model" : "asr_model";
-            String expectedModel=ownedText?jdbc.queryForObject("SELECT text_model_id FROM "+textTable+" WHERE id=?",String.class,active.stage().ownerId()):json.readTree(configJson).path(modelField).asText();
+            String expectedModel=ownedText?jdbc.queryForObject("SELECT text_model_id FROM "+textTable+" WHERE id=?",String.class,active.stage().ownerId()):config.path(modelField).asText();
             List<String> fallbackModels=List.of();
             if("TEXT".equals(request.kind())){
                 if(ownedText)fallbackModels=TextExecutionPolicy.storedFallbacks(jdbc.queryForObject("SELECT text_fallback_models_json FROM "+textTable+" WHERE id=?",String.class,active.stage().ownerId()));
-                else {var configured=json.readTree(configJson).path("text_fallback_models");if(configured.isArray())fallbackModels=TextExecutionPolicy.fallbackModels(json.readValue(configured.toString(),List.class));}
+                else {var configured=config.path("text_fallback_models");if(configured.isArray())fallbackModels=TextExecutionPolicy.fallbackModels(json.readValue(configured.toString(),List.class));}
             }
             if(Set.of("AGENT_VISUAL","AGENT_VISUAL_FOCUS","AGENT_EVIDENCE").contains(active.stage().stageType())&&(!agentTurn||!fallbackModels.isEmpty()
                     ||!active.stage().stageType().equals(io.livecut.agent.AgentFocus.stage(jdbc.queryForMap("SELECT visual_mode,focus_timestamp_ms,evidence_mode FROM agent_turn WHERE id=?",active.stage().ownerId())))
@@ -126,6 +132,7 @@ public class ModelCallService {
                 checkSameInput(byOperation.getFirst(), request);
                 return new CallResponse("EXISTING", view(byOperation.getFirst()));
             }
+            if (chunk != null) requireNewAsrChunk(active.stage(), chunk, request);
             boolean visualReserved=visualStage&&Boolean.TRUE.equals(jdbc.queryForObject(
                 "SELECT EXISTS(SELECT 1 FROM model_call WHERE stage_id=? AND operation_key LIKE 'clip-vision-%')",
                 Boolean.class,active.stage().id()));
@@ -180,11 +187,6 @@ public class ModelCallService {
         if (!"ASR".equals(request.kind())) {
             throw error(HttpStatus.CONFLICT, "MODEL_KIND_CONFLICT", "Only ASR calls may use ASR recovery");
         }
-        String operation = "asr-" + request.inputHash();
-        if (!operation.equals(request.operationKey())
-                || !tokenHash(request.stageId() + ":" + operation).equals(request.requestId())) {
-            throw error(HttpStatus.CONFLICT, "MODEL_CALL_INPUT_CONFLICT", "ASR recovery requires its exact operation identity");
-        }
         return transactions.execute(transaction -> {
             JobModels.LockedStage active;
             try {
@@ -194,9 +196,7 @@ public class ModelCallService {
                 // Only an absent HTTP route, not an absent stage, allows an old-server fallback.
                 throw error(HttpStatus.CONFLICT, "STALE_ATTEMPT", "ASR recovery requires an active stage");
             }
-            if (!active.stage().leaseUntil().isAfter(active.dbNow())) {
-                throw error(HttpStatus.CONFLICT, "STALE_ATTEMPT", "ASR recovery requires an active stage");
-            }
+            requireLiveAsrLease(active);
             if (!"ANALYSIS".equals(active.stage().ownerType()) || !"ASR".equals(active.stage().stageType())) {
                 throw error(HttpStatus.CONFLICT, "MODEL_KIND_CONFLICT", "Only active analysis ASR stages may recover ASR tasks");
             }
@@ -205,6 +205,8 @@ public class ModelCallService {
             if (UploadedSubtitles.SOURCE.equals(config.path("transcript_source").asText()) || job.get("preparation_source_json") != null) {
                 throw error(HttpStatus.CONFLICT, "MODEL_CALL_FORBIDDEN", "This analysis uses existing transcript evidence");
             }
+            validateAsrOperation(request, active.stage().requiredWorkerProtocol() == ChunkedAsr.PROTOCOL,
+                    config.path(ChunkedAsr.CONFIG_KEY).asText(), true);
             if (!request.modelId().equals(config.path("asr_model").asText())) {
                 throw error(HttpStatus.CONFLICT, "MODEL_CONFIG_CONFLICT", "Model must match the immutable job configuration");
             }
@@ -217,6 +219,52 @@ public class ModelCallService {
             }
             return new CallResponse("EXISTING", view(row));
         });
+    }
+
+    private record AsrChunkOperation(String index, String round) {
+        String prefix(String selectedRound) {
+            return ChunkedAsr.OPERATION_PREFIX + index + "-" + selectedRound + "-";
+        }
+    }
+
+    private static AsrChunkOperation validateAsrOperation(ReserveRequest request, boolean chunked,
+                                                           String configuredStrategy, boolean lookup) {
+        if (!chunked && !lookup && !request.operationKey().startsWith(ChunkedAsr.OPERATION_PREFIX)) return null;
+        var operation = CHUNK_OPERATION.matcher(request.operationKey());
+        boolean exact = tokenHash(request.stageId() + ":" + request.operationKey()).equals(request.requestId());
+        if (chunked && "ASR".equals(request.kind()) && ChunkedAsr.STRATEGY.equals(configuredStrategy)
+                && exact && operation.matches() && request.inputHash().equals(operation.group(3))) {
+            return new AsrChunkOperation(operation.group(1), operation.group(2));
+        }
+        if (!chunked && lookup && exact && request.operationKey().equals("asr-" + request.inputHash())) return null;
+        throw error(HttpStatus.CONFLICT, "MODEL_CALL_INPUT_CONFLICT", "ASR requires its exact operation identity");
+    }
+
+    private void requireNewAsrChunk(StageRow stage, AsrChunkOperation chunk, ReserveRequest request) {
+        if (!find("stage_id = ? AND operation_key LIKE ?", stage.id(), chunk.prefix(chunk.round()) + "%").isEmpty()) {
+            throw error(HttpStatus.CONFLICT, "MODEL_CALL_INPUT_CONFLICT", "ASR chunk input cannot change within the same rotation");
+        }
+        if ("0".equals(chunk.round())) return;
+        Integer authorized = jdbc.queryForObject("SELECT asr_replacement_authorized_attempt FROM job_stage WHERE id=?", Integer.class, stage.id());
+        if (authorized == null || authorized != stage.attempt()) throw replacementNotAllowed();
+        List<CallRow> prior = find("stage_id = ? AND operation_key = ?", stage.id(), chunk.prefix("0") + request.inputHash());
+        if (prior.isEmpty()) throw replacementNotAllowed();
+        CallRow first = prior.getFirst();
+        if (!"ASR".equals(first.kind()) || !request.inputHash().equals(first.inputHash()) || !request.modelId().equals(first.modelId())
+                || !"FAILED".equals(first.status()) || first.providerTaskId() == null || first.dispatchAttempt() == null
+                || first.originAttempt() >= stage.attempt() || first.dispatchAttempt() >= stage.attempt()) {
+            throw replacementNotAllowed();
+        }
+    }
+
+    private static VideoApiException replacementNotAllowed() {
+        return error(HttpStatus.CONFLICT, "ASR_REPLACEMENT_NOT_ALLOWED", "A replacement requires an explicit retry and its exact failed task from an earlier ASR attempt");
+    }
+
+    private static void requireLiveAsrLease(JobModels.LockedStage active) {
+        if (!active.stage().leaseUntil().isAfter(active.dbNow())) {
+            throw error(HttpStatus.CONFLICT, "STALE_ATTEMPT", "ASR recovery requires an active stage");
+        }
     }
 
     public CallResponse update(String requestId, UpdateRequest request) {
@@ -238,8 +286,9 @@ public class ModelCallService {
                 String ownerTable="CLIP_REQUEST".equals(ownerType)?"clip_request":"agent_turn";
                 jdbc.queryForObject("SELECT id FROM "+ownerTable+" WHERE id=? FOR UPDATE",String.class,owner);
             }
-            Map<String, Object> stage = jdbc.queryForMap("SELECT status, attempt, run_token FROM job_stage WHERE id = ? FOR UPDATE", hint.stageId());
+            Map<String, Object> stage = jdbc.queryForMap("SELECT status, attempt, run_token, required_worker_protocol FROM job_stage WHERE id = ? FOR UPDATE", hint.stageId());
             CallRow current = find("request_id = ?", requestId).getFirst();
+            boolean chunkedAsr = ((Number) stage.get("required_worker_protocol")).intValue() == ChunkedAsr.PROTOCOL;
             boolean dispatchedOwner = current.dispatchAttempt() != null
                     && current.dispatchAttempt().equals(request.attempt())
                     && constantEquals(current.dispatchTokenHash(), tokenHash(request.runToken()));
@@ -251,7 +300,8 @@ public class ModelCallService {
             }
             if ("DISPATCHING".equals(request.status())) {
                 // An expired attempt may settle its own bill, never initiate a new call.
-                jobs.lockActiveStage(request.stageId(), new JobModels.Credential(request.attempt(), request.runToken()));
+                var active = jobs.lockActiveStage(request.stageId(), new JobModels.Credential(request.attempt(), request.runToken()));
+                if (chunkedAsr) requireLiveAsrLease(active);
                 if ("DISPATCHING".equals(current.status())) {
                     // Only RESERVED -> DISPATCHING grants network permission.
                     // Metadata must never turn a duplicate acknowledgement into a new grant.
@@ -261,6 +311,10 @@ public class ModelCallService {
             if (!current.status().equals(request.status())
                     && !TRANSITIONS.get(current.status()).contains(request.status())) {
                 throw error(HttpStatus.CONFLICT, "MODEL_CALL_STATE_CONFLICT", "Model request cannot move to that state");
+            }
+            if (chunkedAsr && "FAILED".equals(request.status()) && current.providerTaskId() == null
+                    && request.providerTaskId() != null) {
+                throw error(HttpStatus.CONFLICT, "MODEL_TASK_CONFLICT", "Failed ASR must reference a previously recorded provider task");
             }
             String providerId = mergeProviderId(current.providerTaskId(), request.providerTaskId());
             String responseKey = current.responseKey();

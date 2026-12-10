@@ -296,6 +296,104 @@ class ModelCallIntegrationTests {
     }
 
     @Test
+    void chunkedAsrConfigFreezesOnlyAsrProtocolAndRequiresExplicitBudget() {
+        var jobs = context.getBean(JobService.class);
+        String video = uploadFixtureVideo();
+        Map<String, Object> config = Map.of("asr_strategy", "fixed_15min_v1", "max_asr_submissions", 10);
+        var request = new JobModels.CreateJobRequest(video, config, null);
+        String key = UUID.randomUUID().toString();
+        var chunked = jobs.create(request, key);
+        jobIds.add(chunked.id());
+        assertEquals(chunked.id(), jobs.create(request, key).id());
+        assertEquals(10, chunked.budget().maxAsrSubmissions());
+        assertEquals(List.of(31, 1, 1, 1), jdbc.queryForList(
+                "SELECT required_worker_protocol FROM job_stage WHERE job_id=? ORDER BY stage_type", Integer.class, chunked.id()));
+        assertCode("IDEMPOTENCY_CONFLICT", () -> jobs.create(new JobModels.CreateJobRequest(video, Map.of(), null), key));
+        for (Map<String, Object> invalid : List.<Map<String, Object>>of(
+                Map.of("asr_strategy", "fixed_15min_v1"),
+                Map.of("asr_strategy", "fixed_15min_v1", "max_asr_submissions", 9),
+                Map.of("asr_strategy", "fixed_15min_v1", "max_asr_submissions", 10, "analysis_mode", "commerce"),
+                Map.of("asr_strategy", "unknown", "max_asr_submissions", 10))) {
+            assertCode("INVALID_ARGUMENT", () -> jobs.create(new JobModels.CreateJobRequest(video, invalid, null), UUID.randomUUID().toString()));
+        }
+        String srt = "1\n00:00:00,000 --> 00:00:01,000\nTest.\n";
+        assertCode("INVALID_ARGUMENT", () -> jobs.create(new JobModels.CreateJobRequest(video, config, srt), UUID.randomUUID().toString()));
+    }
+
+    @Test
+    void chunkedAsrReplacementRequiresExplicitRetryAndOriginalConfirmedFailure() {
+        var jobs = context.getBean(JobService.class);
+        Fixture fixture = chunkedAsrFixture();
+        var first = canonicalAsrRequest(fixture, 1, TOKEN, "asr-chunk-0-0-" + INPUT_HASH, INPUT_HASH);
+        var prematureReplacement = canonicalAsrRequest(fixture, 1, TOKEN, "asr-chunk-0-1-" + INPUT_HASH, INPUT_HASH);
+        assertEquals("NOT_FOUND", calls.lookupAsr(first).outcome());
+        assertEquals("RESERVED", calls.reserve(first).outcome());
+        update(fixture, first.requestId(), "DISPATCHING", null, Map.of());
+        update(fixture, first.requestId(), "SUBMITTED", "cloud-chunk-1", Map.of());
+        update(fixture, first.requestId(), "FAILED", "cloud-chunk-1", Map.of());
+        assertCode("ASR_REPLACEMENT_NOT_ALLOWED", () -> calls.reserve(prematureReplacement));
+
+        // A reclaimed lease without a user action may inspect the same task, but cannot replace it.
+        reclaim(fixture);
+        var automaticReplacement = canonicalAsrRequest(fixture, 2, NEXT_TOKEN, prematureReplacement.operationKey(), INPUT_HASH);
+        assertCode("ASR_REPLACEMENT_NOT_ALLOWED", () -> calls.reserve(automaticReplacement));
+        String secondInput = "b".repeat(64);
+        var changedFirst = canonicalAsrRequest(fixture, 2, NEXT_TOKEN, "asr-chunk-0-0-" + secondInput, secondInput);
+        assertCode("MODEL_CALL_INPUT_CONFLICT", () -> calls.reserve(changedFirst));
+        assertCode("MODEL_CALL_INPUT_CONFLICT", () -> calls.lookupAsr(canonicalAsrLookup(fixture, 2, NEXT_TOKEN)));
+
+        jobs.fail(fixture.stageId(), new JobModels.FailRequest(2, NEXT_TOKEN, "TASK_FAILED", false, null));
+        jobs.retry(fixture.jobId());
+        assertEquals(3, jdbc.queryForObject("SELECT asr_replacement_authorized_attempt FROM job_stage WHERE id=?", Integer.class, fixture.stageId()));
+        jdbc.update("UPDATE job_stage SET status='RUNNING',attempt=3,run_token=?,lease_until=DATE_ADD(CURRENT_TIMESTAMP(6), INTERVAL 60 SECOND),hard_deadline_at=DATE_ADD(CURRENT_TIMESTAMP(6), INTERVAL 1800 SECOND) WHERE id=?", TOKEN, fixture.stageId());
+        var wrongReplacement = canonicalAsrRequest(fixture, 3, TOKEN, "asr-chunk-0-1-" + secondInput, secondInput);
+        assertCode("ASR_REPLACEMENT_NOT_ALLOWED", () -> calls.reserve(wrongReplacement));
+        var replacement = canonicalAsrRequest(fixture, 3, TOKEN, prematureReplacement.operationKey(), INPUT_HASH);
+        assertEquals("RESERVED", calls.reserve(replacement).outcome());
+        assertEquals("EXISTING", calls.reserve(replacement).outcome());
+        assertEquals("EXISTING", calls.lookupAsr(replacement).outcome());
+        assertEquals(2, asrReserved(fixture));
+    }
+
+    @Test
+    void chunkedAsrUsesOneSharedTenCallBudgetAndKeepsOutcomesForEachChunk() {
+        Fixture fixture = chunkedAsrFixture();
+        var missingSource = canonicalAsrRequest(fixture, 1, TOKEN, "asr-chunk-0-1-" + INPUT_HASH, INPUT_HASH);
+        assertCode("ASR_REPLACEMENT_NOT_ALLOWED", () -> calls.reserve(missingSource));
+        for (int chunk = 0; chunk < 10; chunk++) {
+            var request = canonicalAsrRequest(fixture, 1, TOKEN, "asr-chunk-" + chunk + "-0-" + INPUT_HASH, INPUT_HASH);
+            assertEquals("RESERVED", calls.reserve(request).outcome());
+            assertEquals("EXISTING", calls.lookupAsr(request).outcome());
+        }
+        assertEquals(10, asrReserved(fixture));
+        assertCode("MODEL_CALL_INPUT_CONFLICT", () -> calls.reserve(canonicalAsrRequest(
+                fixture, 1, TOKEN, "asr-chunk-10-0-" + INPUT_HASH, INPUT_HASH)));
+        assertCode("MODEL_CALL_INPUT_CONFLICT", () -> calls.reserve(canonicalAsrRequest(
+                fixture("ASR", 2), 1, TOKEN, "asr-chunk-0-0-" + INPUT_HASH, INPUT_HASH)));
+    }
+
+    @Test
+    void chunkedAsrFencesExpiredWorkAndCannotRetroactivelyInventTaskIdentity() {
+        Fixture fixture = chunkedAsrFixture();
+        var original = canonicalAsrRequest(fixture, 1, TOKEN, "asr-chunk-0-0-" + INPUT_HASH, INPUT_HASH);
+        var undispatched = canonicalAsrRequest(fixture, 1, TOKEN, "asr-chunk-1-0-" + INPUT_HASH, INPUT_HASH);
+        calls.reserve(original);
+        calls.reserve(undispatched);
+        update(fixture, original.requestId(), "DISPATCHING", null, Map.of());
+        assertCode("MODEL_TASK_CONFLICT", () -> update(fixture, original.requestId(), "FAILED", "invented-task", Map.of()));
+        update(fixture, original.requestId(), "FAILED", null, Map.of());
+        assertCode("MODEL_TASK_CONFLICT", () -> update(fixture, original.requestId(), "FAILED", "invented-task", Map.of()));
+        assertNull(calls.lookupAsr(original).call().providerTaskId());
+
+        jdbc.update("UPDATE job_stage SET lease_until=DATE_SUB(CURRENT_TIMESTAMP(6), INTERVAL 1 SECOND) WHERE id=?", fixture.stageId());
+        assertCode("STALE_ATTEMPT", () -> calls.reserve(canonicalAsrRequest(fixture, 1, TOKEN, "asr-chunk-2-0-" + INPUT_HASH, INPUT_HASH)));
+        assertCode("STALE_ATTEMPT", () -> update(fixture, undispatched.requestId(), "DISPATCHING", null, Map.of()));
+        assertCode("STALE_ATTEMPT", () -> context.getBean(JobService.class).checkpoint(fixture.stageId(),
+                new JobModels.CheckpointRequest(1, TOKEN, "expired-checkpoint.json", INPUT_HASH)));
+        assertEquals(2, asrReserved(fixture));
+    }
+
+    @Test
     void usageAndProviderIdentityCannotBeOverwritten() {
         Fixture fixture = fixture("ASR", 2);
         calls.reserve(reserve(fixture, "identity", "asr-op", "ASR"));
@@ -372,15 +470,11 @@ class ModelCallIntegrationTests {
     }
 
     private Fixture fixture(String stageType, int textLimit) {
-        byte[] header = ByteBuffer.allocate(32).putInt(24).put("ftypisom".getBytes(StandardCharsets.US_ASCII))
-                .putInt(0).put("isomiso2".getBytes(StandardCharsets.US_ASCII)).putInt(8)
-                .put("free".getBytes(StandardCharsets.US_ASCII)).array();
-        var asset = context.getBean(VideoService.class).upload(new MockMultipartFile("file", "synthetic.mp4", "video/mp4", header));
-        videoIds.add(asset.id());
+        String video = uploadFixtureVideo();
         String jobId = UUID.randomUUID().toString();
         String stageId = UUID.randomUUID().toString();
         jdbc.update("INSERT INTO analysis_job (id,video_id,generation,idempotency_key,request_hash,config_hash,config_json,status,max_text_calls,max_asr_submissions) VALUES (?, ?, 1, ?, ?, ?, ?, 'RUNNING', ?, 1)",
-                jobId, asset.id(), UUID.randomUUID().toString(), INPUT_HASH, INPUT_HASH,
+                jobId, video, UUID.randomUUID().toString(), INPUT_HASH, INPUT_HASH,
                 "{\"asr_model\":\"paraformer-v2\",\"text_model\":\"qwen-plus\",\"visual_provider\":\"ocr\"}", textLimit);
         jobIds.add(jobId);
         jdbc.update("INSERT INTO job_stage (id,job_id,stage_type,status,attempt,run_token,worker_id,lease_until,hard_deadline_at,input_hash) VALUES (?, ?, ?, 'RUNNING', 1, ?, 'budget-tests', DATE_ADD(CURRENT_TIMESTAMP(6), INTERVAL 60 SECOND), DATE_ADD(CURRENT_TIMESTAMP(6), INTERVAL 1800 SECOND), ?)",
@@ -388,15 +482,34 @@ class ModelCallIntegrationTests {
         return new Fixture(jobId, stageId);
     }
 
+    private String uploadFixtureVideo() {
+        byte[] header = ByteBuffer.allocate(32).putInt(24).put("ftypisom".getBytes(StandardCharsets.US_ASCII))
+                .putInt(0).put("isomiso2".getBytes(StandardCharsets.US_ASCII)).putInt(8)
+                .put("free".getBytes(StandardCharsets.US_ASCII)).array();
+        var asset = context.getBean(VideoService.class).upload(new MockMultipartFile("file", "synthetic.mp4", "video/mp4", header));
+        videoIds.add(asset.id());
+        return asset.id();
+    }
+
+    private Fixture chunkedAsrFixture() {
+        Fixture fixture = fixture("ASR", 2);
+        jdbc.update("UPDATE job_stage SET required_worker_protocol=31,owner_id=? WHERE id=?", fixture.jobId(), fixture.stageId());
+        jdbc.update("UPDATE analysis_job SET config_json=JSON_SET(config_json,'$.asr_strategy','fixed_15min_v1'), max_asr_submissions=10 WHERE id=?", fixture.jobId());
+        return fixture;
+    }
+
     private ReserveRequest reserve(Fixture fixture, String id, String operation, String kind) {
         return new ReserveRequest(fixture.stageId(), 1, TOKEN, id, INPUT_HASH, operation, "ASR".equals(kind) ? "paraformer-v2" : "qwen-plus", kind);
     }
     private static ReserveRequest canonicalAsrLookup(Fixture fixture, int attempt, String token) {
-        String operation = "asr-" + INPUT_HASH;
+        return canonicalAsrRequest(fixture, attempt, token, "asr-" + INPUT_HASH, INPUT_HASH);
+    }
+
+    private static ReserveRequest canonicalAsrRequest(Fixture fixture, int attempt, String token, String operation, String inputHash) {
         try {
             String requestId = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                     .digest((fixture.stageId() + ":" + operation).getBytes(StandardCharsets.UTF_8)));
-            return new ReserveRequest(fixture.stageId(), attempt, token, requestId, INPUT_HASH, operation, "paraformer-v2", "ASR");
+            return new ReserveRequest(fixture.stageId(), attempt, token, requestId, inputHash, operation, "paraformer-v2", "ASR");
         } catch (NoSuchAlgorithmException failure) {
             throw new AssertionError(failure);
         }

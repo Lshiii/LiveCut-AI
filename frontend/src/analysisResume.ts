@@ -1,6 +1,7 @@
 import type { AnalysisJob } from './api'
 import { newestSnapshot, parseAnalysisSnapshot, SnapshotError } from './snapshotStream.ts'
 import { SRT_TRANSCRIPT_SOURCE } from './srtAnalysis.ts'
+import { CHUNKED_ASR_STRATEGY } from './chunkedAsr.ts'
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 function validBudget(value: number) { return Number.isSafeInteger(value) && value >= 1 && value <= 100 }
@@ -38,6 +39,7 @@ export function parseResumedAnalysisSnapshot(raw: unknown, source: AnalysisJob, 
   if (value.id === source.id || value.video_id !== source.video_id || value.resumed_from_job_id !== source.id
     || value.generation <= source.generation || value.config?.analysis_mode !== 'topics'
     || value.config?.transcript_source !== source.config?.transcript_source || value.config?.subtitle_sha256 !== source.config?.subtitle_sha256
+    || value.config?.asr_strategy !== undefined
     || value.budget.max_text_calls !== maxTextCalls || value.budget.max_asr_submissions !== 0
     || value.budget.asr_calls_reserved !== 0) throw new SnapshotError()
   return value
@@ -48,6 +50,7 @@ export function newestAnalysisSnapshot(known: AnalysisJob | null | undefined, in
   if (known?.id === incoming.id && (known.video_id !== incoming.video_id || known.generation !== incoming.generation
     || known.resumed_from_job_id !== incoming.resumed_from_job_id || known.budget.max_text_calls !== incoming.budget.max_text_calls
     || known.config?.transcript_source !== incoming.config?.transcript_source || known.config?.subtitle_sha256 !== incoming.config?.subtitle_sha256
+    || known.config?.asr_strategy !== incoming.config?.asr_strategy
     || known.budget.max_asr_submissions !== incoming.budget.max_asr_submissions)) throw new SnapshotError()
   return newestSnapshot(known, incoming)
 }
@@ -71,15 +74,24 @@ export function analysisSubtitleRecovery(job: AnalysisJob | null) {
   if (!failedAsr) return null
 
   const code = failedAsr.error_code ?? ''
+  const chunked = job.config?.asr_strategy === CHUNKED_ASR_STRATEGY
   let message = '本次未能生成转写。'
   if (unverifiedAsrCodes.has(code)) {
     message = '原转写任务的状态尚未核实。工作台不会自动再次提交这次转写。'
   } else if (code === 'POLL_TIMEOUT' || code === 'QUERY_TIMEOUT') {
     message = '转写服务查询超时。已有任务 ID 时，恢复执行会查询原任务。'
-  } else if (code === 'TASK_FAILED' || code === 'SUBTASK_FAILED') {
-    message = '转写服务报告任务失败，当前没有可复用的转写。'
+  } else if (code === 'TASK_FAILED' || code === 'SUBTASK_FAILED' || (chunked && code === 'ASR_CHUNK_TASK_FAILED')) {
+    message = chunked ? '转写服务报告至少一段失败，整片转写尚未完成。' : '转写服务报告任务失败，当前没有可复用的转写。'
   } else if (code === 'ASR_SUBMISSION_REJECTED') {
     message = '这次语音转写提交已失败，未取得可查询的任务 ID。'
+  } else if (chunked && code === 'ASR_CHUNK_LIMIT_EXCEEDED') {
+    message = '原片超出分段转写的 150 分钟上限。'
+  } else if (chunked && code === 'ASR_REPLACEMENT_NOT_ALLOWED') {
+    message = '这个分段当前无法再次提交。已完成的分段保留。'
+  } else if (chunked && code === 'ASR_REPLACEMENT_BUDGET_INSUFFICIENT') {
+    message = '本次提交额度需预留给尚未首次提交的分段，额度不足以补交失败分段。已完成的分段保留。'
+  } else if (chunked && code === 'MODEL_BUDGET_EXHAUSTED') {
+    message = '本次分段转写的提交额度已用尽。已完成的分段保留。'
   }
   return { kind: 'automatic-asr', message: `${message} 有匹配的 SRT 或 WebVTT 时，可用同一原片新建分析，ASR 调用为 0 次。原任务和调用记录保留。` }
 }

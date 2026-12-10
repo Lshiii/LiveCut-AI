@@ -26,6 +26,7 @@ from uuid import uuid4
 import httpx
 
 from .asr import transcribe_file
+from .asr_chunk_protocol import CHUNKED_ASR_PROTOCOL, chunked_asr_claim_matches
 from .clip_rough_cut_protocol import (
     MAX_WORKER_PROTOCOL,
     ROUGH_CUT_BRIDGE_PROTOCOL,
@@ -207,6 +208,8 @@ class Lease:
     artifacts: list[dict]
     input_hash: str | None = None
     required_worker_protocol: int | None = None
+    checkpoint_key: str | None = None
+    checkpoint_hash: str | None = None
 
     @classmethod
     def parse(cls, value: dict, *, validate_export: bool = True) -> Lease:
@@ -243,6 +246,7 @@ class Lease:
         paper = isinstance(turn, dict) and turn.get("kind") == "PAPER_CUT"
         if (type(protocol) is not int or not 1 <= protocol <= MAX_WORKER_PROTOCOL
                 or "required_worker_protocol" in value and protocol == 1
+                or not chunked_asr_claim_matches(value["config"], value["stage_type"], protocol)
                 or not srt_claim_matches(value["config"], value["stage_type"], protocol)
                 or has_output_policy and output_policy not in ("single_montage_v1", "whole_video_rough_cut_v1", VISUAL_ROUGH_CUT_POLICY)
                 or protocol == 7 and output_policy != "single_montage_v1"
@@ -358,6 +362,8 @@ class StageContext:
     provider_input_hash: str | None = None
     render_progress: Callable[[dict], None] | None = None
     source_client: WorkerClient | None = None
+    publish_checkpoint: Callable[[Path], None] | None = None
+    asr_chunk: tuple[int, int, int, int] | None = None
 
     def source_path(self, *, verify: bool = True) -> Path:
         lease, guard = self.lease, self.guard.check
@@ -891,6 +897,7 @@ class StageWorker:
         if getattr(self.executor, "asr_reuse_source", None) is None:
             if "ASR" in capabilities:
                 job_probes.append((UPLOADED_SRT_PROTOCOL, "srt_transcript_supported"))
+                job_probes.append((CHUNKED_ASR_PROTOCOL, "chunked_asr_supported"))
             if {"MEDIA", "ASR"}.intersection(capabilities):
                 job_probes.append((SILENT_SRT_PROTOCOL, "silent_srt_transcript_supported"))
         for protocol, probe_name in job_probes:
@@ -1133,7 +1140,7 @@ class StageWorker:
                         if (type(protocol) is not int or protocol not in (self._protocol_versions or (1,))
                                 or "required_worker_protocol" in row and not 2 <= protocol <= MAX_WORKER_PROTOCOL
                                 or (protocol in VISUAL_ROUGH_CUT_PROTOCOLS) != (row.get("stage_type") == VISUAL_ROUGH_CUT_STAGE)
-                                or protocol == UPLOADED_SRT_PROTOCOL and row.get("stage_type") != "ASR"
+                                or protocol in {UPLOADED_SRT_PROTOCOL, CHUNKED_ASR_PROTOCOL} and row.get("stage_type") != "ASR"
                                 or protocol == SILENT_SRT_PROTOCOL and row.get("stage_type") not in {"MEDIA", "ASR"}
                                 or protocol in ROUGH_CUT_CHAPTER_PROTOCOLS and row.get("stage_type") != "SEGMENT"):
                             raise WorkerError("INVALID_WORKER_PROTOCOL")
@@ -1235,6 +1242,21 @@ class StageWorker:
             guard.check()
 
         context.render_progress = render_progress
+        if lease.required_worker_protocol == CHUNKED_ASR_PROTOCOL:
+            def publish_checkpoint(path):
+                reference = context.artifact("asr_checkpoint", path)
+                with self._client_scope(guard=guard.check):
+                    receipt = self.client.callback("checkpoint", lease.stage_id, {
+                        **lease.credentials, "checkpoint_key": reference["key"], "checkpoint_hash": reference["sha256"],
+                    })
+                row = receipt.get("stage", {})
+                if (receipt.get("outcome") not in {"ACCEPTED", "ALREADY_APPLIED"}
+                        or row.get("id") != lease.stage_id or row.get("attempt") != lease.attempt
+                        or row.get("checkpoint_key") != reference["key"]):
+                    raise WorkerError("INVALID_ASR_CHECKPOINT_RECEIPT")
+                guard.check()
+
+            context.publish_checkpoint = publish_checkpoint
         callback_path = self.journal_dir / "pending-callback.json"
         result_path = directory / "worker-result.json"
         if _native_path(result_path).exists():
@@ -1918,7 +1940,7 @@ class AnalysisStageExecutor:
         lease, directory = context.lease, context.directory
         config = lease.config
         protocol = 1 if lease.required_worker_protocol is None else lease.required_worker_protocol
-        if not srt_claim_matches(config, lease.stage_type, protocol):
+        if not srt_claim_matches(config, lease.stage_type, protocol) or not chunked_asr_claim_matches(config, lease.stage_type, protocol):
             raise WorkerError("INVALID_WORKER_PROTOCOL")
         if "preparation_reuse" in config and self.asr_reuse_source is not None:
             raise WorkerError("PREPARATION_REUSE_CONFLICT")
@@ -1979,6 +2001,13 @@ class AnalysisStageExecutor:
             rows = validate_srt_rows(config[UPLOADED_SRT_CUES], media.get("duration_ms"))
             output = directory / "asr" / "transcript.json"
             _write(output, rows, guard=context.guard.check)
+            artifacts = [context.artifact("transcript", output)]
+        elif lease.stage_type == "ASR" and protocol == CHUNKED_ASR_PROTOCOL:
+            from .asr_chunks import transcribe_chunks
+
+            if self.asr_reuse_source is not None or self.transport_factory is None:
+                raise WorkerError("DURABLE_BUDGET_REQUIRED")
+            output = transcribe_chunks(context, self.transport_factory)
             artifacts = [context.artifact("transcript", output)]
         elif lease.stage_type == "ASR":
             audio = context.predecessor("MEDIA", "audio")

@@ -15,6 +15,7 @@ from uuid import UUID
 import httpx
 
 from .analysis_readiness import ANALYSIS_READINESS_KEYS, ANALYSIS_READINESS_STATES
+from .asr_chunk_protocol import CHUNKED_ASR_PROTOCOL
 from .clip_rough_cut_protocol import (
     MAX_WORKER_PROTOCOL,
     ROUGH_CUT_BRIDGE_PROTOCOL,
@@ -348,6 +349,9 @@ class WorkerClient:
 
     def silent_srt_transcript_supported(self) -> bool:
         return self._context_capability("/api/job-capabilities/silent-srt-transcript", "silent_srt_transcript_supported", SILENT_SRT_PROTOCOL)
+
+    def chunked_asr_supported(self) -> bool:
+        return self._context_capability("/api/job-capabilities/chunked-asr", "chunked_asr_supported", CHUNKED_ASR_PROTOCOL)
 
     def independent_clip_review_supported(self) -> bool:
         try:
