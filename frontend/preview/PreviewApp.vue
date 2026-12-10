@@ -9,7 +9,7 @@ import { loadVerifiedDemoVideo, prepareDemoHandoff } from './demoHandoff'
 import { searchDemoScreenText } from './demoScreenText'
 import { localDemoTransferUrl } from './localDemoTransfer'
 import { previewCopy } from './previewCopy'
-import { downloadBlob, useMp4Export } from './useMp4Export'
+import { downloadBlob, useMp4Export } from '../src/useMp4Export'
 import { usePreviewLocation } from './previewLocation'
 import './preview.css'
 

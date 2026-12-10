@@ -47,8 +47,8 @@ function mount(t: TestContext, filename: string, locale: 'zh-CN' | 'en') {
     Object.defineProperty(globalThis, key, { value, configurable: true })
     t.after(() => original ? Object.defineProperty(globalThis, key, original) : Reflect.deleteProperty(globalThis, key))
   }
-  const useExport = compile(readFileSync(new URL('../../preview/useMp4Export.ts', import.meta.url), 'utf8'), {
-    '../src/editTimeline': editTimeline,
+  const useExport = compile(readFileSync(new URL('../useMp4Export.ts', import.meta.url), 'utf8'), {
+    './editTimeline': editTimeline,
     './localMp4': { localMp4Available: () => true, maxLocalMp4Ms: 180000, LocalMp4Error: class extends Error {},
       renderLocalMp4: () => new Promise<Blob>((a, b) => { resolve = a; reject = b }) },
   }).useMp4Export

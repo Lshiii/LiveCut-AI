@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { localVideoMime, webmTailContainsEnd } from '../../preview/localVideo.ts'
+import { localVideoMime, webmTailContainsEnd } from '../localVideo.ts'
 
 test('local native-player MIME hints accept MP4, QuickTime MOV and WebM without changing filenames', () => {
   for (const filename of ['source.mp4', '手机录屏 😀 #100%.MOV', 'untyped.Mp4']) {

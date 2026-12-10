@@ -29,6 +29,9 @@ public final class WorkbenchDistValidator {
     private static final Pattern SAMPLE_VIDEO = Pattern.compile("assets/lesson-[A-Za-z0-9_-]{8,}\\.mp4");
     private static final int SAMPLE_VIDEO_BYTES = 251028;
     private static final String SAMPLE_VIDEO_SHA256 = "1ae04ea82aed61bbc344195ba2264869ef17c0113ffaeb6d393df08235e5282e";
+    private static final String MEDIABUNNY_SHA256 = "42d6f069c9a96836f97be3a93a5c4fdceb3695217e04a07bf345ae597c0dc9c4";
+    private static final String MEDIABUNNY = "assets/mediabunny-" + MEDIABUNNY_SHA256.substring(0, 12) + ".js";
+    private static final String MEDIABUNNY_NOTICE = "assets/mediabunny-NOTICE.md";
     private static final String QUOTED = "(['\"`])([^'\"`\\r\\n]*)\\1";
     private static final String GAP = "(?:\\s|/\\*[\\s\\S]*?\\*/|//[^\\r\\n]*(?:\\r?\\n|$))*";
     private static final Pattern LITERAL = Pattern.compile(QUOTED);
@@ -125,6 +128,11 @@ public final class WorkbenchDistValidator {
                 int starts = 0; var attributes = HTML_REF_START.matcher(html); while (attributes.find()) starts++;
                 if (starts != references || Pattern.compile("(?i)\\bsrcset\\s*=").matcher(html).find()) throw invalid("Unsupported HTML resource reference syntax");
                 collectCss(html, key, files, pending);
+            } else if (key.equals(MEDIABUNNY)) {
+                // The pinned npm bundle contains its own decoder Workers and is verified byte for byte.
+                if (!verifiedDigest(bytes, MEDIABUNNY_SHA256) || !files.containsKey(MEDIABUNNY_NOTICE)) {
+                    throw invalid("Mediabunny requires the pinned npm bundle and its license notice");
+                }
             } else if (key.endsWith(".js")) {
                 String javascript = utf8(bytes);
                 boolean[] code = new JavascriptCode(javascript).positions();
@@ -332,7 +340,7 @@ public final class WorkbenchDistValidator {
     }
 
     private static void validMember(String key) {
-        if (key.equals("index.html") || key.equals("favicon.svg")) return;
+        if (key.equals("index.html") || key.equals("favicon.svg") || key.equals(MEDIABUNNY_NOTICE)) return;
         if (key.length() <= 512 && SAMPLE_VIDEO.matcher(key).matches()) return;
         if (!key.startsWith("assets/") || key.length() > 512 || key.split("/").length > 9) throw invalid("Only index, favicon and the assets tree may be packaged");
         for (String part : key.split("/", -1)) {
@@ -345,8 +353,11 @@ public final class WorkbenchDistValidator {
     }
 
     private static boolean verifiedSampleVideo(byte[] bytes) {
-        if (bytes.length != SAMPLE_VIDEO_BYTES) return false;
-        try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)).equals(SAMPLE_VIDEO_SHA256); }
+        return bytes.length == SAMPLE_VIDEO_BYTES && verifiedDigest(bytes, SAMPLE_VIDEO_SHA256);
+    }
+
+    private static boolean verifiedDigest(byte[] bytes, String expected) {
+        try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)).equals(expected); }
         catch (NoSuchAlgorithmException unavailable) { throw new IllegalStateException("SHA-256 is required", unavailable); }
     }
 

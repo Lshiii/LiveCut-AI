@@ -1,4 +1,4 @@
-/** A native-player Blob MIME hint, not a decoder or codec support guarantee. */
+/** MIME hint for the browser's native media player. */
 export function localVideoMime(filename: unknown): 'video/mp4' | 'video/webm' | null {
   if (typeof filename !== 'string' || /[/\\\p{Cc}\p{Surrogate}]/u.test(filename)) return null
   const extension = /\.(mp4|mov|webm)$/i.exec(filename)?.[1]?.toLowerCase()

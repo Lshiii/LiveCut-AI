@@ -1,7 +1,7 @@
 import { MAX_DRAFT_DOWNLOAD_BYTES } from '../src/browserDrafts.ts'
 import type { SequencePreviewPart } from '../src/sequencePreview.ts'
 import { maxSrtCues, parseLocalSrt, type LocalCue } from './localCut.ts'
-import { localVideoMime } from './localVideo.ts'
+import { localVideoMime } from '../src/localVideo.ts'
 import { manualCutRange } from './manualCut.ts'
 
 export interface LocalDraftEdit {

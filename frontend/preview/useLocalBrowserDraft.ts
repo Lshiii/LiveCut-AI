@@ -1,7 +1,7 @@
 import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
 import { decodeLocalBrowserDraft, draftFitsDuration, encodeLocalBrowserDraft, maxLocalDraftBytes, type LocalDraftEdit } from './localBrowserDraft'
 import { hashLocalDraftSource } from './localDraftHash'
-import { downloadBlob } from './useMp4Export'
+import { downloadBlob } from '../src/useMp4Export'
 
 type ParsedDraft = ReturnType<typeof decodeLocalBrowserDraft>
 type Action = 'save' | 'restore'

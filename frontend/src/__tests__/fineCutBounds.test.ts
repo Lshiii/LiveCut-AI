@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createRenderer, h } from 'vue'
+import { createRenderer, h, ref } from 'vue'
 import * as timeline from '../editTimeline.ts'
 import * as draft from '../fineCutDraft.ts'
 import * as project from '../fineCutProject.ts'
@@ -41,6 +41,9 @@ const bounds = compileHostComponent(new URL('../FineCutBounds.vue', import.meta.
 const editor = compileHostComponent(new URL('../FineCutEditor.vue', import.meta.url), {
   './FineCutBounds.vue':bounds, './CutScrubber.vue':{render:()=>null}, './editTimeline':timeline, './fineCutDraft':draft,
   './fineCutProject':project, './sequencePreview':preview, './topics':topics,
+  './fineCutMedia': { fineCutMedia: () => ({}) }, './localMp4': { maxLocalMp4Ms: 180_000 },
+  './useMp4Export': { downloadBlob() {}, useMp4Export: () => ({ supported: true, progress: ref(null), loadingSource: ref(false),
+    stopping: ref(false), feedback: ref(null), start() {}, cancel() {} }) },
 })
 async function mount() {
   const old = { document:globalThis.document, window:globalThis.window, localStorage:globalThis.localStorage }
@@ -72,6 +75,7 @@ test('invalid or uncommitted boundary text blocks download and part switching; a
       await flushHost()
       assert.equal(input.props['aria-invalid'],true)
       assert.equal(download.props.disabled,true)
+      assert.equal(ui.button('导出精剪 MP4').props.disabled, true)
       assert.equal(ui.segment().props.disabled,true)
       assert.equal(input.props.disabled,false)
       for (const name of lockedControls) {
@@ -90,6 +94,7 @@ test('invalid or uncommitted boundary text blocks download and part switching; a
       assert.equal(ui.get(name).props.disabled,false,name)
     }
     assert.equal(download.props.disabled,false)
+    assert.equal(ui.button('导出精剪 MP4').props.disabled, false)
     input.props.onInput({target:{value:'00:04.999'}})
     await flushHost()
     assert.equal(input.props['aria-invalid'],false)

@@ -6,7 +6,7 @@ import { SequencePreview } from '../sequencePreview.ts'
 import { topicTime } from '../topics.ts'
 import * as webVtt from '../webVtt.ts'
 import * as localCut from '../../preview/localCut.ts'
-import { localVideoMime } from '../../preview/localVideo.ts'
+import { localVideoMime } from '../localVideo.ts'
 import { manualCutParts } from '../../preview/manualCut.ts'
 import { useLocalOtioImport } from '../../preview/useLocalOtioImport.ts'
 import { allHostNodes, compileHostComponent, flushHost, hostNode, hostRenderer, hostText } from './support/vueHost.ts'
@@ -41,8 +41,8 @@ const component = compileHostComponent(new URL('../../preview/LocalCutApp.vue', 
   './demoOtio': {},
   './localCut': localCut,
   './localDemoTransfer': { readLocalDemoTransfer: () => null },
-  './localMp4': { maxLocalMp4Ms: 180_000 },
-  './localVideo': { localVideoMime },
+  '../src/localMp4': { maxLocalMp4Ms: 180_000 },
+  '../src/localVideo': { localVideoMime },
   './manualCut': { manualCutParts },
   './useLocalOtioImport': { useLocalOtioImport },
   './useLocalBrowserDraft': {
@@ -51,7 +51,7 @@ const component = compileHostComponent(new URL('../../preview/LocalCutApp.vue', 
       cancel: () => {},
     }),
   },
-  './useMp4Export': {
+  '../src/useMp4Export': {
     useMp4Export: () => ({ supported: false, progress: ref(null), stopping: ref(false), feedback: ref(null), cancel: () => {} }),
   },
   './preview.css': {},

@@ -8,7 +8,7 @@ import * as webVtt from '../webVtt.ts'
 import * as demoOtio from '../../preview/demoOtio.ts'
 import { decodeLocalBrowserDraft, encodeLocalBrowserDraft, type LocalDraftEdit } from '../../preview/localBrowserDraft.ts'
 import * as localCut from '../../preview/localCut.ts'
-import { localVideoMime } from '../../preview/localVideo.ts'
+import { localVideoMime } from '../localVideo.ts'
 import { manualCutParts, type ManualCutEntry } from '../../preview/manualCut.ts'
 import { useLocalOtioImport } from '../../preview/useLocalOtioImport.ts'
 import { allHostNodes, compileHostComponent, flushHost, hostNode, hostRenderer, hostText } from './support/vueHost.ts'
@@ -78,15 +78,15 @@ async function fixture(t: TestContext, locale: keyof typeof labels = 'en') {
     './LocalManualRanges.vue': { default: manual, __esModule: true },
     './LocalOfflinePanel.vue': { default: empty, __esModule: true },
     './LocalOtioPanel.vue': { default: empty, __esModule: true },
-    './demoOtio': demoOtio, './localCut': localCut, './manualCut': { manualCutParts }, './localVideo': { localVideoMime },
+    './demoOtio': demoOtio, './localCut': localCut, './manualCut': { manualCutParts }, '../src/localVideo': { localVideoMime },
     './localDemoTransfer': { readLocalDemoTransfer: () => null },
-    './localMp4': { maxLocalMp4Ms: 180_000, prepareLocalMp4: async () => {} },
+    '../src/localMp4': { maxLocalMp4Ms: 180_000, prepareLocalMp4: async () => {} },
     './useLocalOtioImport': { useLocalOtioImport },
     './useLocalBrowserDraft': { useLocalBrowserDraft: () => ({
       pending: shallowRef(null), reading: ref(false), feedback: shallowRef(null), progress: ref(0), cancel: () => {},
       save: (file: File, duration: number, edit: LocalDraftEdit) => drafts.push({ file, duration, edit: structuredClone(edit) }),
     }) },
-    './useMp4Export': { downloadBlob: (blob: Blob, filename: string) => exports.push({ blob, filename }),
+    '../src/useMp4Export': { downloadBlob: (blob: Blob, filename: string) => exports.push({ blob, filename }),
       useMp4Export: () => ({ supported: true, progress: ref(null), stopping: ref(false), feedback: ref(null),
         cancel: () => {}, start: (request: typeof renders[number]) => renders.push(request) }) },
     './preview.css': {}, './local-cut.css': {},

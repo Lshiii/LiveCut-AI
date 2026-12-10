@@ -1,7 +1,7 @@
 import type { CanvasSink, Output, VideoSample, VideoSampleSource } from 'mediabunny'
-import { editSpans, type EditSpan } from '../src/editTimeline'
-import type { SequencePreviewPart } from '../src/sequencePreview'
-import { webmTailContainsEnd } from './localVideo'
+import { editSpans, type EditSpan } from './editTimeline.ts'
+import type { SequencePreviewPart } from './sequencePreview'
+import { webmTailContainsEnd } from './localVideo.ts'
 
 export const maxLocalMp4Ms = 180_000
 
@@ -9,12 +9,20 @@ const framesPerSecond = 30
 const videoBitrate = 4_000_000
 const audioBitrate = 128_000
 
-type LocalMp4ErrorCode = 'MP4_UNSUPPORTED_VIDEO' | 'MP4_UNSUPPORTED_AUDIO' | 'MP4_INVALID_CUT'
+type LocalMp4ErrorCode = 'MP4_UNSUPPORTED_VIDEO' | 'MP4_UNSUPPORTED_AUDIO' | 'MP4_INVALID_CUT' | 'MP4_SOURCE_ERROR'
+
+export interface RangedMp4Source {
+  getSize(signal: AbortSignal): Promise<number>
+  read(start: number, end: number, signal: AbortSignal): Promise<Uint8Array>
+}
 
 export class LocalMp4Error extends Error {
-  constructor(readonly code: LocalMp4ErrorCode, message: string, options?: ErrorOptions) {
+  readonly code: LocalMp4ErrorCode
+
+  constructor(code: LocalMp4ErrorCode, message: string, options?: ErrorOptions) {
     super(message, options)
     this.name = 'LocalMp4Error'
+    this.code = code
   }
 }
 
@@ -85,7 +93,7 @@ async function writeVideo(
 }
 
 export async function renderLocalMp4(
-  file: Blob,
+  file: Blob | RangedMp4Source,
   parts: readonly SequencePreviewPart[],
   { includeAudio, signal, onProgress }: { includeAudio: boolean; signal: AbortSignal; onProgress?: (percent: number) => void },
 ): Promise<Blob> {
@@ -105,10 +113,19 @@ export async function renderLocalMp4(
 
     const [media, { writeLocalMp4Audio }] = await loadModules()
     signal.throwIfAborted()
-    const input = new media.Input({ formats: [media.MP4, media.QTFF, media.WEBM], source: new media.BlobSource(file) })
+    const reads = new AbortController()
+    const input = file instanceof Blob
+      ? new media.Input({ formats: [media.MP4, media.QTFF, media.WEBM], source: new media.BlobSource(file) })
+      : new media.Input({ formats: [media.MP4], source: new media.CustomSource({
+        getSize: () => file.getSize(reads.signal),
+        read: (start, end) => file.read(start, end, reads.signal),
+        prefetchProfile: 'fileSystem',
+        handleUnhandledError: () => reads.abort(),
+      }) })
     let output: Output | undefined
     let cleanup: Promise<void> | undefined
     stop = () => {
+      reads.abort()
       input.dispose()
       if (!cleanup && output && output.state !== 'finalized') cleanup = output.cancel()
       return cleanup ?? Promise.resolve()
@@ -174,6 +191,7 @@ export async function renderLocalMp4(
       producers.push(writeLocalMp4Audio(audioTrack, audio, spans, signal)
         .then(() => { audio.close() })
         .catch((error: unknown) => {
+          if (error instanceof LocalMp4Error && error.code === 'MP4_SOURCE_ERROR') throw error
           throw new LocalMp4Error('MP4_UNSUPPORTED_AUDIO', 'The original audio could not be rendered.', { cause: error })
         }))
     }

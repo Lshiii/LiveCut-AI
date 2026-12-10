@@ -1,7 +1,7 @@
 import { editSpans } from '../src/editTimeline.ts'
 import type { SequencePreviewPart } from '../src/sequencePreview.ts'
 import { demoDurationMs, demoMediaFilename } from './demoFixture.ts'
-import { localVideoMime } from './localVideo.ts'
+import { localVideoMime } from '../src/localVideo.ts'
 
 function time(value: number) {
   return { OTIO_SCHEMA: 'RationalTime.1', value, rate: 1000 }

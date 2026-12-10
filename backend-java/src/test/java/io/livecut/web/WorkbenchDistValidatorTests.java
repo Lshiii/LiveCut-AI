@@ -63,6 +63,17 @@ class WorkbenchDistValidatorTests {
         sample(dist, "assets/lesson-Abcd1234.mp4", changed, true);
         rejected(dist, root.resolve("output"), project());
     }
+    @Test void rejectsASubstitutedMediabunnyBundleEvenWithItsExactPathAndNotice() throws Exception {
+        Path dist = distribution();
+        write(dist, "index.html", Files.readString(dist.resolve("index.html"))
+                + "<link rel=\"license\" href=\"/assets/mediabunny-NOTICE.md\">");
+        write(dist, "assets/mediabunny-NOTICE.md", "Synthetic license notice");
+        write(dist, "assets/index-12345678.js", Files.readString(dist.resolve("assets/index-12345678.js"))
+                + "import('/assets/mediabunny-42d6f069c9a9.js');");
+        write(dist, "assets/mediabunny-42d6f069c9a9.js", "export const replacement = true;");
+        var failure = assertThrows(IllegalArgumentException.class, () -> validate(dist, root.resolve("output"), project()));
+        assertTrue(failure.getMessage().contains("pinned npm bundle"), failure.getMessage());
+    }
     @Test void rejectsTruncatedLessonAndAllOtherMediaNames() throws Exception {
         for (String key : new String[]{"assets/lesson-Abcd1234.mp4", "assets/other-Abcd1234.mp4",
                 "assets/lesson.mp4", "assets/nested/lesson-Abcd1234.mp4", "sample/lesson.mp4", "assets/lesson-Abcd1234.srt"}) {

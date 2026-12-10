@@ -1,5 +1,5 @@
 import { AudioSample, AudioSampleSink, EncodedPacketSink, type AudioSampleSource, type EncodedPacket, type InputAudioTrack } from 'mediabunny'
-import type { EditSpan } from '../src/editTimeline'
+import type { EditSpan } from './editTimeline'
 
 interface AudioLayout { sampleRate: number; numberOfChannels: number }
 const metadataOnly = { metadataOnly: true }

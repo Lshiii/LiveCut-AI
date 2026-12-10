@@ -48,7 +48,7 @@ function mountPreview(t: TestContext, locale: 'en' | 'zh-CN') {
     './previewLocation': { usePreviewLocation }, './preview.css': {},
     './demoHandoff': { loadVerifiedDemoVideo: t.mock.fn(), prepareDemoHandoff: downloadTimeline },
     './localDemoTransfer': { localDemoTransferUrl },
-    './useMp4Export': { downloadBlob: t.mock.fn(), useMp4Export: () => ({
+    '../src/useMp4Export': { downloadBlob: t.mock.fn(), useMp4Export: () => ({
       supported: true, progress: ref(null), loadingSource: ref(false), stopping: ref(false), feedback: ref(null),
       start: startEncoding, cancel: () => {},
     }) },

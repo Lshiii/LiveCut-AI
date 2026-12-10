@@ -1,5 +1,5 @@
 import type { SequencePreviewPart } from '../src/sequencePreview.ts'
-import { localVideoMime } from './localVideo.ts'
+import { localVideoMime } from '../src/localVideo.ts'
 
 export const maxLocalOtioBytes = 16 * 1024 * 1024
 export interface LocalOtioTimeline {

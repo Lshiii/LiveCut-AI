@@ -1,12 +1,13 @@
 import { onBeforeUnmount, ref, shallowRef } from 'vue'
-import { editSpans } from '../src/editTimeline'
-import type { SequencePreviewPart } from '../src/sequencePreview'
-import { LocalMp4Error, localMp4Available, maxLocalMp4Ms, prepareLocalMp4, renderLocalMp4 } from './localMp4'
+import { editSpans } from './editTimeline'
+import type { SequencePreviewPart } from './sequencePreview'
+import { LocalMp4Error, localMp4Available, maxLocalMp4Ms, prepareLocalMp4, renderLocalMp4, type RangedMp4Source } from './localMp4'
 
 const errorKeys = {
   MP4_UNSUPPORTED_VIDEO: 'mp4VideoError',
   MP4_UNSUPPORTED_AUDIO: 'mp4AudioError',
   MP4_INVALID_CUT: 'mp4CutError',
+  MP4_SOURCE_ERROR: 'mp4SourceError',
 } as const
 
 type CancelKey = 'mp4Canceled' | 'mp4DraftChanged'
@@ -15,9 +16,9 @@ export type Mp4Feedback = {
   error?: true
 }
 
-type SourceLoader = (signal: AbortSignal) => Promise<Blob>
+type SourceLoader = (signal: AbortSignal) => Promise<Blob | RangedMp4Source>
 interface Mp4ExportRequest {
-  source: Blob | SourceLoader
+  source: Blob | RangedMp4Source | SourceLoader
   parts: readonly SequencePreviewPart[]
   includeAudio: boolean
   filename: string
@@ -33,7 +34,7 @@ export function downloadBlob(blob: Blob, filename: string) {
   try { link.click() } finally { link.remove() }
 }
 
-async function loadSource(loader: SourceLoader, signal: AbortSignal): Promise<Blob> {
+async function loadSource(loader: SourceLoader, signal: AbortSignal): Promise<Blob | RangedMp4Source> {
   signal.throwIfAborted()
   let abort: (() => void) | undefined
   const interrupted = new Promise<never>((_, reject) => {
@@ -83,7 +84,7 @@ export function useMp4Export() {
     feedback.value = null
     progress.value = 0
     try {
-      let file: Blob
+      let file: Blob | RangedMp4Source
       if (typeof source === 'function') {
         loadingSource.value = true
         void prepareLocalMp4().catch(() => {})
