@@ -458,8 +458,11 @@ def _local_prompt_profile(context: StageContext, checkpoint: str) -> str | None:
     if checkpoint not in ("intent", "topics"):
         raise WorkerError("INVALID_LOCAL_PROMPT_PROFILE")
     from .text_circuit import atomic_state, read_state, stage_state_directory
+    from .text_resilience import _MANAGED_LOCAL_MODEL
 
     profiles = ("legacy", "compact-v1", "compact-v2") if checkpoint == "intent" else ("legacy", "compact-v1")
+    model = os.environ.get("LIVECUT_TEXT_MODEL", "")
+    default_profile = "compact-v2" if checkpoint == "intent" and _MANAGED_LOCAL_MODEL.fullmatch(model) else "legacy"
     context.guard.check()
     try:
         path = stage_state_directory(context, "text-prompt-profiles") / f"{checkpoint}.json"
@@ -468,7 +471,7 @@ def _local_prompt_profile(context: StageContext, checkpoint: str) -> str | None:
         except FileNotFoundError:
             context.guard.check()
             try:
-                atomic_state(path, {"version": 1, "profile": "legacy"}, create_only=True)
+                atomic_state(path, {"version": 1, "profile": default_profile}, create_only=True)
             except FileExistsError:
                 pass
             state = read_state(path)

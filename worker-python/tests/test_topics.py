@@ -140,12 +140,14 @@ def test_legacy_local_checkpoint_keeps_its_prompt_and_wire_identity(tmp_path, mo
 
 
 @pytest.mark.parametrize("checkpoint", ["intent", "topics"])
+@pytest.mark.parametrize("managed_model", [False, True])
 @pytest.mark.parametrize(("first_attempt", "existing_checkpoint"), [
     (1, False), (2, False), (1, True),
 ])
 def test_local_prompt_profile_is_frozen_across_worker_attempts(
-        tmp_path, monkeypatch, checkpoint, first_attempt, existing_checkpoint):
+        tmp_path, monkeypatch, checkpoint, first_attempt, existing_checkpoint, managed_model):
     monkeypatch.setenv("LIVECUT_TEXT_API_STYLE", "local-openai")
+    monkeypatch.setenv("LIVECUT_TEXT_MODEL", "livecut-local-" + "a" * 64 if managed_model else "native-model")
 
     def context(attempt):
         lease = Lease.parse(claim(stage_type="SEGMENT", attempt=attempt, run_token=f"token-{attempt}"))
@@ -156,10 +158,12 @@ def test_local_prompt_profile_is_frozen_across_worker_attempts(
         stage_state = initial.directory / checkpoint / "state.json"
         stage_state.parent.mkdir(parents=True)
         stage_state.write_text("{}", encoding="utf-8")
-    assert _local_prompt_profile(initial, checkpoint) == "legacy"
-    assert _local_prompt_profile(context(first_attempt + 1), checkpoint) == "legacy"
+    expected = "compact-v2" if managed_model and checkpoint == "intent" else "legacy"
+    assert _local_prompt_profile(initial, checkpoint) == expected
+    monkeypatch.setenv("LIVECUT_TEXT_MODEL", "native-model")
+    assert _local_prompt_profile(context(first_attempt + 1), checkpoint) == expected
     marker, = tmp_path.glob(f"jobs/*/stages/*/text-prompt-profiles/{checkpoint}.json")
-    assert json.loads(marker.read_text(encoding="utf-8")) == {"version": 1, "profile": "legacy"}
+    assert json.loads(marker.read_text(encoding="utf-8")) == {"version": 1, "profile": expected}
     marker.write_text('{"version":1,"profile":"unknown"}', encoding="utf-8")
     with pytest.raises(WorkerError, match="INVALID_LOCAL_PROMPT_PROFILE"):
         _local_prompt_profile(context(first_attempt + 1), checkpoint)

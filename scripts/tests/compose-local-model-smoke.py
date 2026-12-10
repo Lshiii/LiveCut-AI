@@ -49,9 +49,18 @@ def run(model: Path, output: Path, directory: Path):
                               stdout=subprocess.PIPE if capture else None, timeout=timeout).stdout
 
     def expect(path, success, failed, *, seconds=300):
+        previous = None
+
         def status():
+            nonlocal previous
             snapshot = api(path)
-            assert snapshot["status"] not in failed, (path, snapshot["status"], snapshot.get("error_code"), snapshot.get("budget"))
+            stage = snapshot.get("stage") or next((item for item in snapshot.get("stages", [])
+                                                    if item["status"] in {"RUNNING", "FAILED", "RETRY_WAIT"}), {})
+            summary = {"status": snapshot["status"], "stage_error": stage.get("error_code"), "budget": snapshot.get("budget")}
+            if summary != previous:
+                print(path, json.dumps(summary), flush=True)
+                previous = summary
+            assert snapshot["status"] not in failed, (path, summary, stage.get("diagnostic"), stage.get("text_progress"))
             return snapshot if snapshot["status"] == success else None
 
         return wait_for(status, success, seconds=seconds)
