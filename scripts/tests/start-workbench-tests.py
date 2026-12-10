@@ -123,18 +123,21 @@ class LauncherTests(unittest.TestCase):
     def invoke(self, *args, docker=None, env=None, browser_ok=True):
         stdout, stderr = io.StringIO(), io.StringIO()
         with (patch.dict(os.environ, env or {}, clear=True), patch.object(subprocess, "run", side_effect=docker),
-              patch.object(shutil, "which", return_value="docker"), patch.object(webbrowser, "open", return_value=browser_ok) as opened,
+              patch.object(shutil, "which", return_value="docker"),
+              patch.object(webbrowser, "open", return_value=browser_ok,
+                           side_effect=browser_ok if callable(browser_ok) else None) as opened,
               contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr)):
             if docker is None:
                 subprocess.run.side_effect = AssertionError("Unexpected Docker call")
             result = launcher.main(["--env-file", str(self.env_file), *args])
         return result, stdout.getvalue() + stderr.getvalue(), opened.call_args_list
 
-    def configure(self, answers, *, key=SECRET_MARKER, docker=None, env=None):
+    def configure(self, answers, *, key=SECRET_MARKER, docker=None, env=None, operation="--configure-text",
+                  launch_options=(), browser_ok=True):
         with (patch("builtins.input", side_effect=answers),
               patch("getpass.getpass", side_effect=key if isinstance(key, BaseException) or callable(key) else None,
                     return_value=key) as secure):
-            result = self.invoke("--configure-text", docker=docker, env=env)
+            result = self.invoke(operation, *launch_options, docker=docker, env=env, browser_ok=browser_ok)
         return (*result, secure.call_count)
 
     @staticmethod
@@ -359,6 +362,121 @@ class LauncherTests(unittest.TestCase):
         self.assertNotIn(SECRET_MARKER, output)
         self.assertEqual(opened, [])
         self.assertFalse(Path(docker.commands[0][docker.commands[0].index("--env-file") + 1]).exists())
+
+    def test_setup_validates_then_starts_once_and_opens_the_ready_workbench(self):
+        key = SECRET_MARKER + "$"
+        routes = {
+            "/actuator/health": (200, {"status": "UP"}),
+            "/api/executors": (200, {
+                "workers": [{"worker_id": "workbench-worker", "status": "ONLINE"}],
+                "analysis_readiness": {"text": "CONFIGURED", "asr": "MISSING"},
+            }),
+        }
+        engine_probes = [
+            ["compose", "version", "--short"],
+            ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
+            ["info", "--format", "{{.OSType}}"],
+        ]
+
+        def hidden_key(_prompt):
+            self.assertEqual([args[1:] for args in docker.commands], engine_probes)
+            self.assertFalse(self.env_file.exists())
+            return key
+
+        def render(args, options):
+            candidate = Path(args[args.index("--env-file") + 1])
+            self.assertNotEqual(candidate, self.env_file)
+            self.assertNotIn(SECRET_MARKER.encode(), self.env_file.read_bytes())
+            self.assertIn(f"{SECRET_MARKER}$$".encode(), candidate.read_bytes())
+            self.assertTrue(options["capture_output"])
+            return self.configured_worker("openai", "https://api.deepseek.com", "deepseek-flash", key)
+
+        with loopback(routes) as (port, requests):
+            def open_when_ready(_url):
+                self.assertEqual(requests, ["/actuator/health", "/api/executors"])
+                return True
+
+            docker = DockerCommands(port=f"127.0.0.1:{port}", config_json=render)
+            status, output, opened, prompted = self.configure(["2", ""], key=hidden_key, docker=docker,
+                                                              operation="--setup", browser_ok=open_when_ready)
+
+        self.assertEqual(status, 0, output)
+        self.assertEqual(prompted, 1)
+        self.assertEqual([args[1:] for args in docker.commands[:3]], engine_probes)
+        staged, validated, started, published = docker.commands[3:]
+        self.assertEqual(staged[-3:], ["config", "--format", "json"])
+        self.assertFalse(Path(staged[staged.index("--env-file") + 1]).exists())
+        self.assertEqual(validated[-2:], ["config", "--quiet"])
+        self.assertEqual(started[-5:], ["up", "--build", "--wait", "--wait-timeout", "180"])
+        self.assertEqual(published[-3:], ["port", "workbench", "8080"])
+        for args in (validated, started, published):
+            self.assertEqual(args[args.index("--env-file") + 1], str(self.env_file))
+        self.assertEqual(requests, ["/actuator/health", "/api/executors"])
+        self.assertEqual([call.args for call in opened], [(f"http://127.0.0.1:{port}/",)])
+        self.assertIn("Text analysis: CONFIGURED", output)
+        self.assertIn("Automatic transcription: MISSING", output)
+        self.assertNotIn(SECRET_MARKER, output)
+        self.assertNotIn(SECRET_MARKER, repr(docker.commands))
+        self.assertIn(b"DASHSCOPE_API_KEY=\n", self.env_file.read_bytes())
+
+    def test_setup_failure_never_starts_the_workbench(self):
+        self.assertEqual(self.invoke("--init")[0], 0)
+        original = self.env_file.read_bytes()
+        overridden = self.configured_worker("openai", "https://api.deepseek.com", "different-model")
+        cases = [
+            ("remote DOCKER_HOST", {"DOCKER_HOST": "tcp://192.0.2.1:2375"}, DockerCommands(),
+             AssertionError("Unexpected prompt"), SECRET_MARKER, 1, 0, 0),
+            ("remote context", {}, DockerCommands(context="ssh://remote.invalid"),
+             AssertionError("Unexpected prompt"), SECRET_MARKER, 1, 0, 2),
+            ("non-Linux engine", {}, DockerCommands(engine="windows"),
+             AssertionError("Unexpected prompt"), SECRET_MARKER, 1, 0, 3),
+            ("cancel", {}, DockerCommands(), ["2", ""], KeyboardInterrupt(), 130, 1, 3),
+            ("bad URL", {}, DockerCommands(), ["3", f"http://provider.invalid/?key={SECRET_MARKER}"],
+             SECRET_MARKER, 1, 0, 3),
+            ("invalid composed configuration", {}, DockerCommands(config_ok=False),
+             ["2", ""], SECRET_MARKER, 1, 1, 4),
+            ("effective override", {}, DockerCommands(config_json=overridden),
+             ["2", ""], SECRET_MARKER, 1, 1, 4),
+        ]
+        for name, env, docker, answers, key, expected, key_prompts, command_count in cases:
+            with self.subTest(name=name):
+                status, output, opened, prompted = self.configure(answers, key=key, docker=docker, env=env,
+                                                                  operation="--setup")
+                self.assertEqual(status, expected, output)
+                self.assertEqual(prompted, key_prompts)
+                self.assertEqual(len(docker.commands), command_count)
+                self.assertFalse(any("up" in args or "exec" in args for args in docker.commands))
+                self.assertEqual(opened, [])
+                self.assertEqual(self.env_file.read_bytes(), original)
+                self.assertNotIn(SECRET_MARKER, output)
+                self.assertEqual(list(self.env_file.parent.glob(".env.workbench-*")), [])
+
+    def test_setup_preserves_saved_configuration_when_browser_cannot_open(self):
+        routes = {
+            "/actuator/health": (200, {"status": "UP"}),
+            "/api/executors": (200, {"workers": [{"worker_id": "workbench-worker", "status": "ONLINE"}]}),
+        }
+        with loopback(routes) as (port, requests):
+            docker = DockerCommands(port=f"127.0.0.1:{port}",
+                                    config_json=self.configured_worker("dashscope", "", "qwen-plus"))
+            status, output, opened, _ = self.configure(["1", ""], docker=docker, operation="--setup",
+                                                       launch_options=("--require-browser",), browser_ok=False)
+
+        self.assertEqual(status, 1, output)
+        url = f"http://127.0.0.1:{port}/"
+        self.assertEqual([call.args for call in opened], [(url,)])
+        self.assertEqual(requests, ["/actuator/health", "/api/executors"])
+        self.assertIn(url, output)
+        self.assertIn("Open the Workbench URL in your browser.", output)
+        self.assertIn(SECRET_MARKER.encode(), self.env_file.read_bytes())
+        self.assertNotIn(SECRET_MARKER, output)
+
+    def test_setup_is_mutually_exclusive_with_other_operations(self):
+        for operation in ("--init", "--check", "--check-text", "--configure-text"):
+            with self.subTest(operation=operation), self.assertRaises(SystemExit) as raised:
+                self.invoke("--setup", operation)
+            self.assertEqual(raised.exception.code, 2)
+        self.assertFalse(self.env_file.exists())
 
     def test_text_check_requires_existing_settings_without_initializing_or_starting(self):
         status, output, opened = self.invoke("--check-text")
@@ -619,25 +737,27 @@ class WindowsEntryTests(unittest.TestCase):
                                  {"args": ["--require-browser"], "auto_install": "false"})
 
     def test_terminal_operations_pass_only_their_constant_argument_without_pausing(self):
-        for option in ("--check-text", "--init", "--configure-text"):
+        for option, forwarded in (("--check-text", ["--check-text"]), ("--init", ["--init"]),
+                                  ("--configure-text", ["--configure-text"]),
+                                  ("--setup", ["--setup", "--require-browser"])):
             for argument in (f" {option}", f' "{option}"'):
                 for expected in (0, 1, 2, 23):
                     with self.subTest(argument=argument, expected=expected):
                         process = self.launch(status=expected, arg=argument)
                         self.assertEqual(process.returncode, expected, process.stdout + process.stderr)
                         self.assertEqual(json.loads(self.record.read_text(encoding="utf-8")),
-                                         {"args": [option], "auto_install": "false"})
+                                             {"args": forwarded, "auto_install": "false"})
                         self.assertEqual(process.stdout, b"")
                         self.assertEqual(process.stderr, b"")
 
     def test_terminal_operation_dependency_failures_also_do_not_pause(self):
-        for option in ("--check-text", "--init", "--configure-text"):
+        for option in ("--check-text", "--init", "--configure-text", "--setup"):
             process = self.launch(path="", arg=f" {option}")
             self.assertEqual(process.returncode, 1)
             self.assertIn(b"Python 3.11 or newer", process.stderr)
             self.assertEqual(process.stdout, b"")
         (self.root / "infra/compose.workbench.yml").unlink()
-        for option in ("--check-text", "--init", "--configure-text"):
+        for option in ("--check-text", "--init", "--configure-text", "--setup"):
             process = self.launch(arg=f" {option}")
             self.assertEqual(process.returncode, 1)
             self.assertIn(b"Extract the entire LiveCut Workbench ZIP", process.stderr)
@@ -680,14 +800,16 @@ class WindowsEntryTests(unittest.TestCase):
         environment = {"PYLAUNCHER_ALLOW_INSTALL": "1", "PYLAUNCHER_ALWAYS_INSTALL": "1",
                        "PYTHON_MANAGER_AUTOMATIC_INSTALL": "true"}
         for default, expected in (("3.0", 0), ("3.0", 23), ("3.10", 0), ("3.10", 23)):
-            for argument in ("", " --check-text", " --init", " --configure-text"):
+            for argument in ("", " --check-text", " --init", " --configure-text", " --setup"):
                 with self.subTest(default=default, expected=expected, argument=argument):
                     process = self.launch(path=str(directory), status=expected, arg=argument,
                                           extra_env=environment | {"PY_PYTHON3": default, "PY_PYTHON": default})
                     self.assertEqual(process.returncode, expected, process.stdout + process.stderr)
+                    forwarded = argument.split() or ["--require-browser"]
+                    if argument == " --setup":
+                        forwarded.append("--require-browser")
                     self.assertEqual(json.loads(self.record.read_text(encoding="utf-8")),
-                                     {"args": [argument.strip() if argument else "--require-browser"],
-                                      "auto_install": "false"})
+                                     {"args": forwarded, "auto_install": "false"})
                     if argument:
                         self.assertEqual(process.stdout, b"")
                         self.assertEqual(process.stderr, b"")
@@ -698,7 +820,9 @@ class WindowsEntryTests(unittest.TestCase):
                          ' --check-text "extra & echo CLI_MUST_NOT_RUN"', " --INIT", " --CONFIGURE-TEXT",
                          " --init extra", " --configure-text extra", " --configure-text --check-text",
                          " --init --configure-text", ' --init ""', ' --configure-text ""',
-                         ' --configure-text "extra & echo CLI_MUST_NOT_RUN"'):
+                         ' --configure-text "extra & echo CLI_MUST_NOT_RUN"', " --SETUP", " --setup extra",
+                         " --setup --no-browser", " --setup --init", " --configure-text --setup", ' --setup ""',
+                         ' --setup "extra & echo CLI_MUST_NOT_RUN"'):
             with self.subTest(argument=argument):
                 process = self.launch(arg=argument)
                 self.assertEqual(process.returncode, 2, process.stdout + process.stderr)

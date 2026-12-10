@@ -190,7 +190,6 @@ def configure_text(settings: Path) -> None:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
     print(f"Text provider saved in {settings}.")
-    print("Run the launcher to apply it. After startup, use --check-text to test the connection.")
     print("Speech transcription uses a separate setting.")
 
 
@@ -199,7 +198,7 @@ def is_local_engine(endpoint: str) -> bool:
                              endpoint, flags=re.IGNORECASE))
 
 
-def preflight(compose: list[str]) -> None:
+def preflight_engine() -> None:
     local_required = "Choose a local Docker context using a Unix socket or Windows named pipe."
     if os.environ.get("DOCKER_HOST") and not is_local_engine(os.environ["DOCKER_HOST"]):
         raise LaunchError(local_required)
@@ -210,6 +209,9 @@ def preflight(compose: list[str]) -> None:
     engine_required = "Start the local Docker engine in Linux container mode, then try again."
     if probe(["docker", "info", "--format", "{{.OSType}}"], engine_required) != "linux":
         raise LaunchError(engine_required)
+
+
+def preflight_config(compose: list[str]) -> None:
     probe([*compose, "config", "--quiet"], "Invalid Workbench Compose settings. Check the settings file and local credential fields.")
 
 
@@ -332,6 +334,8 @@ def main(argv: list[str] | None = None) -> int:
                             help="Explicitly test the running Worker's text provider (at most one request; no startup).")
     operations.add_argument("--configure-text", action="store_true",
                             help="Set up a hosted text provider interactively without starting services.")
+    operations.add_argument("--setup", action="store_true",
+                            help="Configure a hosted text provider and start the Workbench without a model test request.")
     parser.add_argument("--env-file", type=Path, default=DEFAULT_ENV_FILE,
                         help="Settings file (defaults to .env.workbench in the repository root).")
     browser = parser.add_mutually_exclusive_group()
@@ -343,8 +347,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.configure_text:
             configure_text(settings)
+            print("Run the launcher to apply it. After startup, use --check-text to test the connection.")
             return 0
-        if args.check or args.check_text:
+        if args.setup:
+            preflight_engine()
+            configure_text(settings)
+        elif args.check or args.check_text:
             if not settings.is_file():
                 raise LaunchError("The settings file is missing. Create it with --init first.")
         else:
@@ -353,7 +361,9 @@ def main(argv: list[str] | None = None) -> int:
             if args.init:
                 return 0
 
-        preflight(compose)
+        if not args.setup:
+            preflight_engine()
+        preflight_config(compose)
         if args.check:
             print("Docker Compose and the Linux engine are ready. Workbench configuration is valid.")
             return 0
@@ -374,7 +384,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Automatic transcription: {status(states, 'asr')}")
         print(f"Screen-text analysis (OCR + text): {status(states, 'ocr')}")
         if status(states, "text") in {"MISSING", "INVALID"}:
-            print("Run the launcher with --configure-text to set up text analysis.")
+            print("Run the launcher with --setup to configure text analysis and apply the settings.")
         print("These states describe local configuration. Providers are contacted during analysis.", flush=True)
         if not args.no_browser:
             try:

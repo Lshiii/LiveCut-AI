@@ -49,7 +49,7 @@ for (const status of ['MISSING', 'INVALID', 'NO_EXECUTOR'] as const) {
     }[status])
     assert.equal(ui.nodes().filter(node => node.type === 'a').length, 1, 'Compact guidance shows one priority path')
     if (status !== 'NO_EXECUTOR') {
-      assert.match(ui.text(), /启动目录.*--configure-text/)
+      assert.match(ui.text(), /启动目录.*--setup/)
       assert.equal(ui.nodes().find(node => node.type === 'a')?.props.href, 'https://github.com/Lshiii/LiveCut-AI#test-text-model')
     }
     assert.equal(ui.button('使用已有字幕'), undefined)
@@ -214,7 +214,7 @@ test('configuration and Worker setup guidance remains accessible as real documen
     if (link.props.target === '_blank') assert.match(link.props.rel, /noopener/)
   }
   assert.match(ui.text(), /Docker/)
-  assert.match(ui.text(), /--configure-text/)
+  assert.match(ui.text(), /--setup/)
   assert.match(ui.text(), /LIVECUT_TEXT_API_STYLE=openai/)
   assert.match(ui.text(), /\.env\.workbench/)
   assert.match(ui.text(), /原生运行/)

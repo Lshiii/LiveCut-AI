@@ -15,18 +15,18 @@ To verify the quick-start ZIP before extracting it, compare the output of `Get-F
 
 Extract the ZIP and open a terminal in the folder containing `scripts/` and `infra/`. Both downloads use the same commands and model settings.
 
-| System | 1. Configure the text model | 2. Start the workbench |
+| System | Configure and start | Start with saved settings |
 | --- | --- | --- |
-| Windows PowerShell | `.\Start-Workbench.cmd --configure-text` | `.\Start-Workbench.cmd` |
-| macOS or Linux | `python3 scripts/start-workbench.py --configure-text` | `python3 scripts/start-workbench.py` |
+| Windows PowerShell | `.\Start-Workbench.cmd --setup` | Double-click `Start-Workbench.cmd` or run `.\Start-Workbench.cmd` |
+| macOS or Linux | `python3 scripts/start-workbench.py --setup` | `python3 scripts/start-workbench.py` |
 
 The Windows entry selects an installed Python 3.11+ runtime. You can also use `py -3.11 scripts/start-workbench.py` with the options above. On macOS or Linux, check `python3 --version` first.
 
-`--configure-text` creates `.env.workbench` if it is absent, with independent credentials for the application database account, the database administrator, and the worker. It offers **DashScope qwen-plus**, **DeepSeek deepseek-flash**, or a custom **HTTPS OpenAI-compatible service**. API-key input is hidden. The wizard saves text-provider settings in a dedicated comment block in the same `.env.workbench` and validates the configuration with Docker Compose. It does not build images, start services, or send provider requests.
+`--setup` checks that the local Linux container engine is running, then opens the provider wizard in your terminal. Choose **DashScope qwen-plus**, **DeepSeek deepseek-flash**, or a custom **HTTPS OpenAI-compatible service**. API-key input is hidden. The wizard creates a missing `.env.workbench` with separate database and worker credentials, validates the provider settings with Docker Compose, and saves them before starting the workbench. Setup sends no model requests. Use `--configure-text` to save the provider settings without starting services. Use `--check-text` separately to test the running worker's connection.
 
 Text generation and speech transcription are separate settings: the wizard does not configure an ASR key. Matching SRT or WebVTT subtitles let you choose **已有字幕** (existing subtitles) and skip ASR. To transcribe audio automatically, edit `.env.workbench` and set `DASHSCOPE_API_KEY` separately. [Environment variables](../infra/.env.workbench.example) · [Test your text model](#test-text-model)
 
-Finally, double-click `Start-Workbench.cmd` on Windows or run the startup command in the table. Once ready, it opens `http://127.0.0.1:18181/`. If the browser cannot open, the launch window keeps the address visible. You can open the workbench before configuring a model; complete the settings before analysis. Rerun the launcher after changing settings so the worker loads them. Set `LIVECUT_WORKBENCH_PORT` in `.env.workbench` if that port is busy.
+The workbench opens at `http://127.0.0.1:18181/` once it is ready. If the browser cannot open, use the address printed in the terminal. You can start with saved settings or open the workbench before configuring a model. Rerun the launcher after changing settings so the worker loads them. Set `LIVECUT_WORKBENCH_PORT` in `.env.workbench` if that port is busy.
 
 - `--check` reads the existing configuration and runs a read-only Docker and Compose preflight.
 - `--no-browser` starts the stack and prints the address. `--env-file PATH` selects a custom configuration file.

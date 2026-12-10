@@ -213,20 +213,20 @@ uv run --frozen --no-sync python scripts/demo-workbench.py --jar $jar
 
 两个包的启动和模型配置步骤相同。解压后，在包含 `scripts/` 和 `infra/` 的目录打开终端。要在解压前校验下载，可在 PowerShell 运行 `Get-FileHash .\livecut-workbench-fast.zip -Algorithm SHA256`，将结果与对应的校验文件比较。使用源码包时，换成它的文件名和校验文件。
 
-按操作系统依次运行：
+首次要用 AI 分析时，在终端运行 `--setup`。启动器先检查本机运行中的 Docker Linux 引擎，再用向导配置文本模型。保存配置后启动工作台，服务就绪即打开浏览器。此流程不请求模型服务。
 
-| 系统 | ① 配置文本模型 | ② 启动工作台 |
+| 系统 | 配置并启动 | 直接启动 |
 | --- | --- | --- |
-| Windows PowerShell | `.\Start-Workbench.cmd --configure-text` | `.\Start-Workbench.cmd` |
-| macOS 或 Linux | `python3 scripts/start-workbench.py --configure-text` | `python3 scripts/start-workbench.py` |
+| Windows PowerShell | `.\Start-Workbench.cmd --setup` | 双击 `Start-Workbench.cmd`，或运行 `.\Start-Workbench.cmd` |
+| macOS 或 Linux | `python3 scripts/start-workbench.py --setup` | `python3 scripts/start-workbench.py` |
 
 Windows 入口会选择已安装的 Python 3.11+；也可用 `py -3.11 scripts/start-workbench.py` 运行脚本及上述选项。macOS 或 Linux 可先用 `python3 --version` 核对版本。
 
-`--configure-text` 会在 `.env.workbench` 尚不存在时创建它，并分别生成数据库应用密码、数据库管理员密码和 Worker 口令。向导提供百炼 **qwen-plus**、DeepSeek **deepseek-flash** 和自定义 **HTTPS OpenAI 兼容服务**三个选项，密钥输入不回显。它把文本服务设置写入同一 `.env.workbench` 的专用注释块，并用 Docker Compose 校验配置；不会构建镜像、启动服务或请求模型供应商。
+向导会在 `.env.workbench` 尚不存在时创建它，并分别生成数据库应用密码、数据库管理员密码和 Worker 口令。可选百炼 **qwen-plus**、DeepSeek **deepseek-flash** 或自定义 **HTTPS OpenAI 兼容服务**。密钥输入不回显，经 Docker Compose 校验后保存在 `.env.workbench`。只修改设置时，用同一入口的 `--configure-text`。需要验证当前 Worker 能否连接模型时，单独运行 `--check-text`。
 
 文本模型和自动语音转写分别配置：向导不会替你设置 ASR 密钥。使用匹配的 SRT 或 WebVTT 时，选择「已有字幕」即可跳过 ASR；需要自动转写时，再用本地编辑器填写 `.env.workbench` 的 `DASHSCOPE_API_KEY`。 [环境变量示例](infra/.env.workbench.example) · [检查文本模型](#test-text-model)
 
-最后双击 `Start-Workbench.cmd`，或运行表中的启动命令。服务就绪后默认打开 `http://127.0.0.1:18181/`。如果系统未能打开浏览器，启动窗口会保留地址供手动打开。可以先不配模型打开工作台；创建分析前再完成配置。修改设置后重跑启动命令，让运行中的 Worker 加载新配置。端口占用时，在 `.env.workbench` 中修改 `LIVECUT_WORKBENCH_PORT`。
+直接启动会复用已保存的设置，也可以先在没有密钥时打开工作台。服务就绪后默认打开 `http://127.0.0.1:18181/`。如果系统未能打开浏览器，可以从终端复制地址打开。修改设置后重跑启动命令，让运行中的 Worker 加载新配置。端口占用时，在 `.env.workbench` 中修改 `LIVECUT_WORKBENCH_PORT`。
 
 - `--check` 读取已有配置并检查 Docker 和 Compose，不启动容器。
 - `--no-browser` 启动后在终端查看地址。`--env-file PATH` 使用指定配置文件。

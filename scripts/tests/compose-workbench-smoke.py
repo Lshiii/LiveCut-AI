@@ -22,6 +22,7 @@ WORKER_ID = "workbench-worker"
 FIXTURE_NAME = "synthetic-silent-compose-smoke.mp4"
 BUDGET = {"max_asr_submissions": 0, "asr_calls_reserved": 0, "max_text_calls": 0, "text_calls_reserved": 0}
 SUBTITLES = "1\r\n00:00:00,250 --> 00:00:01,750\r\nKeep this evidence.\r\n\r\n2\r\n00:00:02,000 --> 00:00:03,500\r\n保留这一句。\r\n"
+SETUP_KEY = "livecut-ci-placeholder-never-dispatched"
 
 
 def sha256(data):
@@ -83,12 +84,25 @@ def cold_configuration(configured):
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
-def launcher(config, environment, port, *, check=False, text="CONFIGURED",
+def launcher(config, environment, port, *, check=False, setup=False, text="CONFIGURED",
              launcher_path=ROOT / "scripts" / "start-workbench.py", prebuilt=False):
     args = [sys.executable, str(launcher_path),
             "--env-file", str(config.resolve()), "--check" if check else "--no-browser"]
+    if setup:
+        # Supply synthetic answers in the child only. The real launcher still runs Compose
+        # validation, persists settings, starts the stack, and verifies loopback readiness.
+        answers = (
+            "import builtins, getpass, runpy, sys\n"
+            "answers = iter(('3', 'https://planner.invalid/v1', 'qwen-plus'))\n"
+            "builtins.input = lambda prompt: next(answers)\n"
+            f"getpass.getpass = lambda prompt: {SETUP_KEY!r}\n"
+            "sys.argv = sys.argv[1:]\n"
+            "runpy.run_path(sys.argv[0], run_name='__main__')\n"
+        )
+        args[1:1] = ["-c", answers]
+        args.append("--setup")
     result = subprocess.run(args, env=environment, timeout=90 if check else 650,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT if prebuilt and not check else None)
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT if setup or prebuilt and not check else None)
     lines = result.stdout.decode("utf-8", errors="replace").splitlines()
     if result.returncode:
         print("\n".join(lines), file=sys.stderr)
@@ -103,6 +117,10 @@ def launcher(config, environment, port, *, check=False, text="CONFIGURED",
     else:
         summary = [f"Workbench: http://127.0.0.1:{port}/", f"Text analysis: {text}", "Automatic transcription: MISSING"]
         assert all(line in lines for line in summary), "Launcher did not report the expected verified URL and readiness"
+        if setup:
+            saved = f"Text provider saved in {config.resolve()}."
+            assert saved in lines and lines.index(saved) < lines.index(summary[0])
+            assert not any(line.startswith("Text check:") for line in lines)
         print("\n".join(summary), flush=True)
     return lines
 
@@ -340,9 +358,10 @@ def main():
         cold_image = command(["docker", "inspect", "--format", "{{.Image}}", cold_ids["worker"]]).strip()
         assert not api("/api/videos")["items"] and not api("/api/jobs")["items"], "Cold startup must not seed synthetic jobs"
         assert env_file.read_bytes() == original_configuration, "Launcher changed the supplied configured env file"
-        # A user reruns the launcher after editing the same settings file; the image build stays cached.
-        cold_file.write_bytes(original_configuration)
-        launch(cold_file)
+        # Configure and apply settings to this same stack without replacing its local credentials.
+        cold_contents = cold_file.read_bytes()
+        launch(cold_file, setup=True)
+        assert cold_file.read_bytes().startswith(cold_contents), "Setup changed the prior credential or settings lines"
         check_packaged_ui(request, api)
         readiness = check_startup(api)
         old_ids, volumes = inspect_services()
@@ -400,7 +419,7 @@ def main():
     assert headers["Content-Range"] == f"bytes 0-63/{len(film)}"
     print(json.dumps({"silent_srt_import": "SUCCEEDED", "silent_resume": "SUCCEEDED",
                       "source_import": "idle", "cold_startup_readiness": cold_readiness, "startup_readiness": readiness,
-                      "launcher_check": "READ_ONLY", "cold_then_configured_image_unchanged": True,
+                      "launcher_check": "READ_ONLY", "launcher_setup": "CONFIGURED", "cold_then_configured_image_unchanged": True,
                       "reservations": BUDGET, "persistent_volume_count": len(volumes),
                       "verified_video_sha256": sha256(full), "containers_recreated": True}))
     assert env_file.read_bytes() == original_configuration, "Smoke must leave the supplied env file unchanged"
