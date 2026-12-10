@@ -24,7 +24,7 @@ The Windows entry selects an installed Python 3.11+ runtime. You can also use `p
 
 `--setup` checks that the local Linux container engine is running, then opens the hosted provider wizard in your terminal. Choose **DashScope qwen-plus**, **DeepSeek deepseek-flash**, or a custom **HTTPS OpenAI-compatible service**. API-key input is hidden. The wizard creates a missing `.env.workbench` with separate database and worker credentials, validates the provider settings with Docker Compose, and saves them before starting the workbench. Setup sends no model requests. Use `--configure-text` to save the provider settings without starting services. Use `--check-text` separately to test the running worker's connection. [Start with a local GGUF instead](#use-a-local-gguf-model-with-docker)
 
-Text generation and speech transcription are separate settings: the wizard does not configure an ASR key. Matching SRT or WebVTT subtitles let you choose **已有字幕** (existing subtitles) and skip ASR. To transcribe audio automatically, edit `.env.workbench` and set `DASHSCOPE_API_KEY` separately. [Environment variables](../infra/.env.workbench.example) · [Test your text model](#test-text-model)
+Text generation and speech transcription are configured separately. Matching SRT or WebVTT subtitles let you choose **已有字幕** (existing subtitles). You can generate an SRT locally with Whisper, or set `DASHSCOPE_API_KEY` in `.env.workbench` for automatic cloud transcription. [Generate subtitles locally](#local-subtitles) · [Test your text model](#test-text-model)
 
 The workbench opens at `http://127.0.0.1:18181/` once it is ready. If the browser cannot open, use the address printed in the terminal. You can start with saved settings or open the workbench before configuring a model. Rerun the launcher after changing settings so the worker loads them. Set `LIVECUT_WORKBENCH_PORT` in `.env.workbench` if that port is busy.
 
@@ -111,6 +111,21 @@ RapidOCR ships the default recognition weights in its locked package. The image 
 ### Use existing subtitles
 
 Select or drop one MP4 and its matching subtitle file together. The analysis form switches to **已有字幕** (existing subtitles) after the video upload completes. Check the subtitle filename and click **创建分析任务** (create analysis). You can also add subtitles in the analysis form after uploading an MP4. Use a UTF-8 SRT or WebVTT file up to 1 MiB with ordered, non-overlapping timestamps aligned to the video. The browser converts WebVTT to plain SRT before submission. The text provider receives subtitle passages to build chapters and find clips. The speech transcription budget is zero, including for silent recordings. Missing subtitle intervals leave gaps in the evidence.
+
+<a id="local-subtitles"></a>
+
+### Generate subtitles locally with Whisper
+
+Install Python 3.11+, FFmpeg with ffprobe, and the official whisper.cpp `whisper-cli`. Download the multilingual `ggml-base.bin` model. Put the programs on `PATH`, or pass their executable paths with `--whisper`, `--ffmpeg`, or `--ffprobe`. If your Windows device enforces application control, use a Whisper executable approved by your administrator. [Whisper setup and releases](https://github.com/ggml-org/whisper.cpp#quick-start) · [Multilingual model](https://huggingface.co/ggerganov/whisper.cpp/blob/0b364b566045a405be7225ee1e415a073e04da77/ggml-base.bin) · [FFmpeg downloads](https://ffmpeg.org/download.html)
+
+Open a terminal in the extracted current Workbench ZIP or the source checkout. Replace both example paths with your files. [Download the current Workbench](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip)
+
+| System | Command |
+| --- | --- |
+| Windows PowerShell | `py -3.11 scripts/transcribe-local.py "C:\path\video.mp4" --model "C:\path\ggml-base.bin"` |
+| macOS or Linux | `python3 scripts/transcribe-local.py "/path/video.mp4" --model "/path/ggml-base.bin"` |
+
+The command processes an MP4 with audio up to 150 minutes. Use `--language en` or `--language zh` to specify the source language. The SRT is written next to the MP4 by default. You can give a different destination with `--output`. Existing files are protected. Transcription runs on your device without an API key. Review the text and timestamps in the SRT and then import it manually as **已有字幕**. For local text analysis and rough cuts, start the Workbench with `--local-model`. [Use a local GGUF model](#use-a-local-gguf-model-with-docker)
 
 ## Native development setup on Windows
 

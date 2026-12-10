@@ -1,0 +1,49 @@
+name: Local subtitles smoke
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.11'
+      - run: bash .github/scripts/install-ffmpeg.sh
+      - name: Verify a pinned Whisper runtime, model, and speech sample
+        run: |
+          assets="$RUNNER_TEMP/local-subtitles-assets"
+          mkdir -p "$assets/whisper"
+          curl --fail --silent --show-error --location --retry 3 --retry-max-time 240 \
+            https://github.com/ggml-org/whisper.cpp/releases/download/v1.8.7/whisper-bin-ubuntu-x64.tar.gz -o "$assets/whisper.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 --retry-max-time 240 \
+            https://huggingface.co/ggerganov/whisper.cpp/resolve/0b364b566045a405be7225ee1e415a073e04da77/ggml-base.bin -o "$assets/ggml-base.bin"
+          curl --fail --silent --show-error --location --retry 3 --retry-max-time 90 \
+            https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.8.7/samples/jfk.wav -o "$assets/jfk.wav"
+          printf '%s  %s\n' \
+            c7d73f9fd2f007d8a5dca7f63c57e88d394b0c5e08eee761d5c07b3c003f6ea8 "$assets/whisper.tar.gz" \
+            60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe "$assets/ggml-base.bin" \
+            59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e "$assets/jfk.wav" | sha256sum --check
+          tar -xzf "$assets/whisper.tar.gz" -C "$assets/whisper"
+      - name: Generate and import a local SRT with the packaged Workbench
+        run: |
+          assets="$RUNNER_TEMP/local-subtitles-assets"
+          cli="$(find "$assets/whisper" -name whisper-cli -type f -print -quit)"
+          test -x "$cli"
+          python scripts/tests/local-subtitles-smoke.py \
+            --whisper "$cli" --model "$assets/ggml-base.bin" --audio "$assets/jfk.wav" \
+            --output-dir "$RUNNER_TEMP/local-subtitles-proof"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: local-subtitles-proof
+          path: ${{ runner.temp }}/local-subtitles-proof
+          if-no-files-found: error
+          retention-days: 14

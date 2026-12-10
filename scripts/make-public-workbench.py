@@ -14,7 +14,7 @@ from typing import BinaryIO
 ROOT = Path(__file__).resolve().parents[1]
 ORIGIN = "https://github.com/Lshiii/LiveCut-AI.git"
 COMPOSE_PATH = "infra/compose.workbench.yml"
-COPIED_PATHS = ("Start-Workbench.cmd", "scripts/start-workbench.py", "infra/.env.workbench.example")
+COPIED_PATHS = ("Start-Workbench.cmd", "scripts/start-workbench.py", "scripts/transcribe-local.py", "infra/.env.workbench.example")
 APP_SERVICES = ("workbench", "worker", "source-import")
 JAR_PATH = "infra/prebuilt/livecut-workbench.jar"
 MAX_JAR_BYTES = 96 * 1024 * 1024

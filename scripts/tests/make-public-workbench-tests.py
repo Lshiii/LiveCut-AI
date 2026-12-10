@@ -73,7 +73,9 @@ class PublicWorkbenchPackageTests(unittest.TestCase):
         digest = hashlib.sha256(self.jar.read_bytes()).hexdigest()
         with ZipFile(self.output) as packaged, ZipFile(fallback) as source:
             self.assertEqual(set(packaged.namelist()) - set(source.namelist()), {JAR_PATH})
-            self.assertEqual(len(source.namelist()), 4)
+            self.assertEqual(len(source.namelist()), 5)
+            helper = "scripts/transcribe-local.py"
+            self.assertEqual(source.read(helper), (ROOT / helper).read_bytes())
             self.assertEqual(packaged.read(JAR_PATH), self.jar.read_bytes())
             self.assertEqual(packaged.getinfo(JAR_PATH).compress_type, ZIP_STORED)
             for name in source.namelist():

@@ -121,6 +121,9 @@ for (const status of ['MISSING', 'INVALID'] as const) {
   test(`explicit ${status} ASR offers subtitles only when the parent permits it`, async t => {
     const ui = mount(t, { state: state({ ...configured, asr: status }) })
     assert.equal(ui.button('使用已有字幕'), undefined)
+    const localGuide = () => ui.nodes().find(node => node.type === 'a' && hostText(node).trim() === '在本机生成字幕')
+    assert.equal(localGuide()?.props.href, 'https://github.com/Lshiii/LiveCut-AI#local-subtitles')
+    assert.deepEqual(ui.emitted, [])
     await ui.update({ canUseSubtitles: true })
     const action = ui.button('使用已有字幕')
     assert.ok(action)
@@ -129,6 +132,11 @@ for (const status of ['MISSING', 'INVALID'] as const) {
     assert.deepEqual(ui.emitted, ['use-subtitles'])
     await ui.update({ reuseAsr: true })
     assert.equal(ui.button('使用已有字幕'), undefined)
+    assert.equal(localGuide(), undefined)
+    await ui.update({ compact: true, reuseAsr: false })
+    assert.equal(localGuide()?.props.href, 'https://github.com/Lshiii/LiveCut-AI#local-subtitles')
+    assert.equal(ui.nodes().filter(node => node.type === 'a').length, 1)
+    assert.deepEqual(ui.emitted, ['use-subtitles'])
   })
 }
 

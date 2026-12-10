@@ -15,9 +15,11 @@ on:
       - 'scripts/run-workbench.ps1'
       - 'scripts/demo-workbench.py'
       - 'scripts/start-workbench.py'
+      - 'scripts/transcribe-local.py'
       - 'scripts/tests/compose-workbench-smoke.py'
       - 'scripts/tests/compose-workbench-ocr-smoke.py'
       - 'scripts/tests/start-workbench-tests.py'
+      - 'scripts/tests/transcribe-local-tests.py'
       - 'worker-python/src/**'
       - 'pyproject.toml'
       - 'uv.lock'
@@ -37,9 +39,11 @@ on:
       - 'scripts/run-workbench.ps1'
       - 'scripts/demo-workbench.py'
       - 'scripts/start-workbench.py'
+      - 'scripts/transcribe-local.py'
       - 'scripts/tests/compose-workbench-smoke.py'
       - 'scripts/tests/compose-workbench-ocr-smoke.py'
       - 'scripts/tests/start-workbench-tests.py'
+      - 'scripts/tests/transcribe-local-tests.py'
       - 'worker-python/src/**'
       - 'pyproject.toml'
       - 'uv.lock'
@@ -106,6 +110,8 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - name: Verify launcher initialization and local-only status probes
         run: python3 scripts/tests/start-workbench-tests.py
+      - name: Test local subtitle generation helpers
+        run: python3 scripts/tests/transcribe-local-tests.py
       - name: Prepare isolated synthetic credentials
         run: |
           python3 scripts/start-workbench.py --init --env-file "$RUNNER_TEMP/livecut-workbench-ci.env"

@@ -147,7 +147,7 @@ If cloud transcription fails, choose **使用已有字幕新建分析** in the t
 
 For long videos without matching subtitles, select **按 15 分钟分段转写** (transcribe in 15-minute chunks) when creating an analysis. Whole-file transcription is the default. Chunked transcription supports videos up to 150 minutes. Once the first chunk is saved, the ASR row in Task Details shows the saved and total chunk counts. When every chunk is saved, the worker publishes a merged transcript with source timestamps before topic analysis begins. A manual stage retry keeps the saved progress, skips those chunks, and checks the provider's original task when its ID is known. An unknown submission outcome stops further submission. If the provider confirmed failure and the remaining budget covers every first submission, the retry can submit that chunk one more time. Each analysis allows at most 10 submissions. A fixed chunk boundary can split a sentence.
 
-With existing subtitles, the Docker Workbench can use a single-file GGUF on your CPU for topic analysis and transcript-based rough cuts. Launch with `--local-model`, then import the sample video and its matching SRT. [Run a local GGUF model in Docker](docs/quickstart.en.md#use-a-local-gguf-model-with-docker)
+If your video has no subtitle file, generate an SRT on your computer with Whisper and import it alongside the video. The Docker Workbench can use a separate GGUF model on your CPU for topic analysis and transcript-based rough cuts. [Generate subtitles locally](docs/quickstart.en.md#local-subtitles) · [Run a local GGUF model in Docker](docs/quickstart.en.md#use-a-local-gguf-model-with-docker)
 
 ## Implementation and verification
 

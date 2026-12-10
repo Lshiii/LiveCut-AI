@@ -228,7 +228,7 @@ Windows 入口会选择已安装的 Python 3.11+；也可用 `py -3.11 scripts/s
 
 向导会在 `.env.workbench` 尚不存在时创建它，并分别生成数据库应用密码、数据库管理员密码和 Worker 口令。可选百炼 **qwen-plus**、DeepSeek **deepseek-flash** 或自定义 **HTTPS OpenAI 兼容服务**。密钥输入不回显，经 Docker Compose 校验后保存在 `.env.workbench`。只修改设置时，用同一入口的 `--configure-text`。需要验证当前 Worker 能否连接模型时，单独运行 `--check-text`。
 
-文本模型和自动语音转写分别配置：向导不会替你设置 ASR 密钥。使用匹配的 SRT 或 WebVTT 时，选择「已有字幕」即可跳过 ASR；需要自动转写时，再用本地编辑器填写 `.env.workbench` 的 `DASHSCOPE_API_KEY`。 [环境变量示例](infra/.env.workbench.example) · [检查文本模型](#test-text-model)
+文本模型和语音转写分别配置。使用匹配的 SRT 或 WebVTT 时，选择「已有字幕」。没有字幕时，可在本机用 Whisper 生成 SRT，或填写 `.env.workbench` 的 `DASHSCOPE_API_KEY`，在工作台选择「自动语音转写」。 [在本机生成字幕](#local-subtitles) · [检查文本模型](#test-text-model)
 
 #### 在 Docker 中使用本地 GGUF 模型
 
@@ -312,6 +312,24 @@ uv run --frozen --no-sync python -m livecut check-text
 #### 用已有 SRT 直接进入 AI 剪辑
 
 可同时选择或拖入 **一个 MP4 和一份配套字幕**。上传完成后，工作台会把字幕带到「已有字幕」，核对后点击「创建分析任务」。也可以先上传 MP4，再在「新建分析」选择字幕。字幕支持 UTF-8 `.srt` 或 `.vtt`，文件上限 1 MiB。WebVTT 会在浏览器转成纯文本 SRT，保留原句时间码。时间码需与原片对齐，按顺序排列且互不重叠。有音轨的视频和无音轨录屏都可使用。章节分析和粗剪使用文本模型，语音转写调用额度为 0。无音轨原片导出的 MP4 和 OTIO 时间线只含画面轨道。 [剪辑流程](docs/37-按需求检索与剪辑方案.md#从已有字幕开始)
+
+<a id="local-subtitles"></a>
+
+#### 用 Whisper 在本机生成字幕
+
+没有配套字幕时，可以在原片所在的电脑上生成 SRT，再导入工作台。先准备 Python 3.11+、FFmpeg 和 ffprobe，安装官方 whisper.cpp 的 `whisper-cli`，并保存多语种 `ggml-base.bin` 模型。将命令行程序加入 `PATH`，或在命令中用 `--whisper`、`--ffmpeg`、`--ffprobe` 指定对应程序的路径。 [Whisper 安装说明与发行包](https://github.com/ggml-org/whisper.cpp#quick-start) · [多语种模型](https://huggingface.co/ggerganov/whisper.cpp/blob/0b364b566045a405be7225ee1e415a073e04da77/ggml-base.bin) · [FFmpeg 下载](https://ffmpeg.org/download.html)
+
+从当前下载包的解压目录或源码根目录运行命令，将示例路径换成实际文件。Windows 上若有应用控制策略，请使用管理员批准的 Whisper 可执行文件。 [下载当前工作台](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip)
+
+```powershell
+py -3.11 scripts/transcribe-local.py "C:\path\video.mp4" --model "C:\path\ggml-base.bin"
+```
+
+```sh
+python3 scripts/transcribe-local.py "/path/video.mp4" --model "/path/ggml-base.bin"
+```
+
+脚本在本机处理最长 150 分钟的有声 MP4。需要手动指定语言时可加 `--language zh` 或 `--language en`。字幕默认保存为原片旁的同名 `.srt`，也可用 `--output` 指定新文件，已有字幕文件会保留。模型和工具需要提前准备，运行命令无需密钥。先核对字幕内容与时间，再和原片一起导入，或在「已有字幕」里选用。章节分析和粗剪可继续使用本地 GGUF 文本模型。 [启动本地文本模型](#在-docker-中使用本地-gguf-模型)
 
 <a id="first-agent-cut"></a>
 

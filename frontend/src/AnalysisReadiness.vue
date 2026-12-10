@@ -37,6 +37,7 @@ const canTurnOffOcr = computed(() => !props.compact && props.canSkipOcr && needs
 const canTestText = computed(() => !props.compact && props.state.status === 'fresh'
   && checks.value.some(check => check.key === 'text' && check.status === 'CONFIGURED'))
 const configGuide = 'https://github.com/Lshiii/LiveCut-AI#本地启动'
+const localSubtitlesGuide = 'https://github.com/Lshiii/LiveCut-AI#local-subtitles'
 const textGuide = 'https://github.com/Lshiii/LiveCut-AI#test-text-model'
 const workerGuide = 'https://github.com/Lshiii/LiveCut-AI#开发模式与计算-worker'
 const dockerOcrGuide = 'https://github.com/Lshiii/LiveCut-AI#docker-local-ocr'
@@ -60,7 +61,7 @@ function turnOffOcr() { if (canTurnOffOcr.value) emit('skip-ocr') }
       <p v-if="nextSteps.text && !nextSteps.worker">Docker 版可在启动目录用 <code>--setup</code> 配置文本模型并应用设置。原生运行请更新 Worker 的环境配置并重启。</p>
       <a v-if="nextSteps.worker" :href="workerGuide" target="_blank" rel="noopener noreferrer">查看 Worker 启动方法</a>
       <a v-else-if="nextSteps.text" :href="textGuide" target="_blank" rel="noopener noreferrer">查看文本模型配置</a>
-      <a v-else-if="nextSteps.asr" :href="configGuide" target="_blank" rel="noopener noreferrer">查看语音转写配置</a>
+      <a v-else-if="nextSteps.asr" :href="localSubtitlesGuide" target="_blank" rel="noopener noreferrer">在本机生成字幕</a>
       <a v-else :href="dockerOcrGuide" target="_blank" rel="noopener noreferrer">查看 Docker OCR 设置</a>
     </template>
     <p v-else-if="state.status === 'loading'">正在读取执行服务状态…</p>
@@ -88,6 +89,7 @@ function turnOffOcr() { if (canTurnOffOcr.value) emit('skip-ocr') }
         <div class="readiness-links">
           <a v-if="nextSteps.text" :href="textGuide" target="_blank" rel="noopener noreferrer">查看文本模型配置</a>
           <a v-if="nextSteps.asr" :href="configGuide" target="_blank" rel="noopener noreferrer">查看语音转写配置</a>
+          <a v-if="nextSteps.asr" :href="localSubtitlesGuide" target="_blank" rel="noopener noreferrer">在本机生成字幕</a>
           <a v-if="needsOcrSetup" :href="dockerOcrGuide" target="_blank" rel="noopener noreferrer">查看 Docker OCR 设置</a>
           <a v-if="nextSteps.worker || needsOcrSetup" :href="workerGuide" target="_blank" rel="noopener noreferrer">查看 Worker 启动方法</a>
         </div>

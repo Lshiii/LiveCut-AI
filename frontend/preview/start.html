@@ -280,7 +280,7 @@
         <div class="run-options">
           <article id="own-video-ai" tabindex="-1" aria-labelledby="own-video-ai-title">
             <h3 id="own-video-ai-title">用 AI 粗剪自己的视频</h3>
-            <p>导入 MP4 并描述想保留的内容。提供同一原片的 SRT 或 WebVTT 可跳过语音转写；自动转写和按需核验画面分别需要 ASR 和视觉模型配置。</p>
+            <p>导入 MP4 并描述想保留的内容。可以提供同一原片的 SRT 或 WebVTT，也可以在本机用 Whisper 生成 SRT。工作台内的自动语音转写和按需画面核验分别需要配置 ASR 和视觉服务。 <a class="text-link" href="https://github.com/Lshiii/LiveCut-AI#local-subtitles">在本机生成字幕</a></p>
             <section id="first-agent-cut" class="first-agent-cut" aria-labelledby="first-agent-cut-title" tabindex="-1">
               <h4 id="first-agent-cut-title">用这份样片跑一次 Agent 粗剪</h4>
               <p>准备 Docker 的 Linux 容器引擎、Compose 2.17+、Python 3.11+，再选用云端文本模型或已有的本地 GGUF 模型。快速包内含已打包的网页与 Java 服务，首次启动仍需联网获取运行镜像、Worker 源码和依赖。</p>

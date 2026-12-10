@@ -1256,6 +1256,7 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelSampleRe
                   <input id="analysis-srt-file" ref="srtFileInput" :key="selectedVideoId" type="file" accept=".srt,.vtt,application/x-subrip,text/vtt"
                     :disabled="!!pending" hidden @change="selectSrtFile">
                   <p id="analysis-srt-help" class="help">选择与原片时间对应的 UTF-8 字幕，最大 1 MiB。WebVTT 会在本机转为 SRT，分析用的字幕需按时间顺序排列且互不重叠。有音轨和无音轨的 MP4 都可以使用，ASR 调用为 0 次。</p>
+                  <p v-if="!selectedSrt && !srtReceipt" class="help">还没有字幕？<a href="https://github.com/Lshiii/LiveCut-AI#local-subtitles" target="_blank" rel="noopener noreferrer">用 Whisper 在本机生成 SRT</a></p>
                   <p v-if="srtError" class="help" role="alert">{{ srtError }}</p>
                 </div>
                 <details v-if="!srtReceipt" class="analysis-options"><summary id="analysis-options-toggle">分析选项 <span>{{ transcriptMode === 'srt' ? '已有字幕' : '语音转写' }}{{ visualProvider === 'ocr' ? ' + 画面文字' : '' }} · 文本上限 {{ maxTextCalls }} 次</span></summary>
