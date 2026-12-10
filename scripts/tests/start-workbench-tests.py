@@ -30,10 +30,13 @@ SECRET_MARKER = "test-secret-that-must-not-be-printed"
 
 class DockerCommands:
     def __init__(self, port="127.0.0.1:18181", *, engine="linux", context="unix:///var/run/docker.sock",
-                 config_ok=True, config_json=None, text_result=None, text_returncode=0, text_error=None):
+                 compose_version="2.39.0", unavailable_command=None, config_ok=True, config_json=None,
+                 text_result=None, text_returncode=0, text_error=None):
         self.port = port
         self.engine = engine
         self.context = context
+        self.compose_version = compose_version
+        self.unavailable_command = unavailable_command
         self.config_ok = config_ok
         self.config_json = config_json
         self.text_result = text_result
@@ -48,9 +51,11 @@ class DockerCommands:
         self.commands.append(args)
         self.directories.append(Path(kwargs["cwd"]))
         self.options.append(kwargs)
+        if self.unavailable_command is not None and args[1] == self.unavailable_command:
+            raise OSError(SECRET_MARKER)
         code = 0
         if args[1:3] == ["compose", "version"]:
-            output = "2.39.0\n"
+            output = self.compose_version + "\n"
         elif args[1:3] == ["context", "inspect"]:
             output = self.context + "\n"
         elif args[1:3] == ["context", "show"]:
@@ -184,6 +189,138 @@ class LauncherTests(unittest.TestCase):
         self.assertFalse(any("up" in args for args in docker.commands))
         self.assertFalse(any("exec" in args for args in docker.commands))
         self.assertEqual(opened, [])
+
+    def diagnose(self, docker, *, env=None):
+        with (patch("builtins.input", side_effect=AssertionError("Unexpected prompt")),
+              patch("getpass.getpass", side_effect=AssertionError("Unexpected key prompt")),
+              patch.object(launcher, "get_snapshot", side_effect=AssertionError("Unexpected API call"))):
+            exit_code, output, opened = self.invoke("--diagnose", docker=docker, env=env)
+        self.assertEqual(opened, [])
+        self.assertNotIn(SECRET_MARKER, output)
+        self.assertNotIn(str(self.env_file.parent), output)
+        self.assertEqual(len(output.splitlines()), 1, output)
+        report = json.loads(output)
+        self.assertEqual(set(report), {"schema", "platform", "python_version", "workbench_revision", "compose_version",
+                                       "docker_engine", "settings", "result"})
+        self.assertEqual(report["schema"], 1)
+        self.assertEqual(report["python_version"], ".".join(map(str, sys.version_info[:3])))
+        self.assertEqual(report["platform"], {"win32": "windows", "darwin": "macos", "linux": "linux"}.get(sys.platform, "other"))
+        self.assertFalse(any("up" in args or "exec" in args for args in docker.commands))
+        return exit_code, report
+
+    def test_diagnose_is_shareable_and_read_only_with_missing_or_existing_settings(self):
+        docker = DockerCommands(compose_version="v5.0.2", context="npipe:////./pipe/dockerDesktopLinuxEngine")
+        exit_code, report = self.diagnose(docker, env={"LIVECUT_TEXT_API_KEY": SECRET_MARKER})
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(report["result"], "SETTINGS_MISSING")
+        self.assertEqual(report["settings"], "MISSING")
+        self.assertEqual(report["docker_engine"], "LINUX")
+        self.assertEqual(report["compose_version"], "5.0.2")
+        self.assertIsNone(report["workbench_revision"])
+        self.assertEqual([args[1] for args in docker.commands], ["compose", "context", "info"])
+        self.assertFalse(self.env_file.exists())
+        self.assertEqual(list(self.env_file.parent.iterdir()), [])
+
+        self.assertEqual(self.invoke("--init")[0], 0)
+        original = self.env_file.read_bytes() + f"\nLIVECUT_TEXT_API_KEY={SECRET_MARKER}\n".encode()
+        self.env_file.write_bytes(original)
+        for valid in (True, False):
+            with self.subTest(valid=valid):
+                docker = DockerCommands(compose_version="2.39.4-desktop.1", config_ok=valid)
+                exit_code, report = self.diagnose(docker)
+                self.assertEqual(exit_code, 0 if valid else 1)
+                self.assertEqual(report["result"], "READY" if valid else "SETTINGS_INVALID")
+                self.assertEqual(report["settings"], "VALID" if valid else "INVALID")
+                self.assertEqual(report["docker_engine"], "LINUX")
+                self.assertEqual(report["compose_version"], "2.39.4")
+                self.assertEqual(docker.commands[-1][-2:], ["config", "--quiet"])
+                self.assertEqual(docker.commands[-1][docker.commands[-1].index("--env-file") + 1], str(self.env_file))
+                self.assertEqual(len(docker.commands), 4)
+                self.assertEqual(self.env_file.read_bytes(), original)
+                self.assertEqual(list(self.env_file.parent.iterdir()), [self.env_file])
+
+    def test_diagnose_distinguishes_setup_blockers_without_leaking_subprocess_or_shell_values(self):
+        cases = [
+            ("missing Compose", {"unavailable_command": "compose"}, {}, "COMPOSE_UNAVAILABLE", None, "NOT_CHECKED", 1),
+            ("unrecognized version", {"compose_version": f"2.17.0 {SECRET_MARKER}"}, {},
+             "COMPOSE_VERSION_UNKNOWN", None, "NOT_CHECKED", 1),
+            ("old version", {"compose_version": "v2.16.9"}, {}, "COMPOSE_TOO_OLD", "2.16.9", "NOT_CHECKED", 1),
+            ("explicit remote override", {}, {"DOCKER_HOST": f"ssh://{SECRET_MARKER}.invalid"},
+             "DOCKER_NON_LOCAL", None, "NON_LOCAL", 0),
+            ("remote active context", {"context": f"ssh://{SECRET_MARKER}.invalid"}, {},
+             "DOCKER_NON_LOCAL", "2.39.0", "NON_LOCAL", 2),
+            ("context access failure", {"unavailable_command": "context"}, {},
+             "DOCKER_CONTEXT_UNAVAILABLE", "2.39.0", "UNAVAILABLE", 2),
+            ("engine not running", {"unavailable_command": "info"}, {},
+             "DOCKER_ENGINE_UNAVAILABLE", "2.39.0", "UNAVAILABLE", 3),
+            ("Windows containers", {"engine": "windows"}, {}, "DOCKER_NOT_LINUX", "2.39.0", "WINDOWS", 3),
+            ("unrecognized Docker engine", {"engine": SECRET_MARKER}, {},
+             "DOCKER_NOT_LINUX", "2.39.0", "UNKNOWN", 3),
+        ]
+        for existing in (False, True):
+            original = f"# local configuration\nLIVECUT_TEXT_API_KEY={SECRET_MARKER}\n".encode() if existing else None
+            if original:
+                self.env_file.write_bytes(original)
+            for name, options, env, result, version, engine, command_count in cases:
+                with self.subTest(name=name, existing=existing):
+                    docker = DockerCommands(**options)
+                    exit_code, report = self.diagnose(docker, env=env)
+                    self.assertEqual(exit_code, 1)
+                    self.assertEqual(report["result"], result)
+                    self.assertEqual(report["compose_version"], version)
+                    self.assertEqual(report["docker_engine"], engine)
+                    self.assertEqual(report["settings"], "NOT_CHECKED" if existing else "MISSING")
+                    self.assertEqual(len(docker.commands), command_count)
+                    self.assertEqual(self.env_file.read_bytes() if self.env_file.exists() else None, original)
+
+    def test_diagnose_only_discloses_a_commit_pinned_to_the_official_workbench_build_context(self):
+        path = self.env_file.parent / "compose.workbench.yml"
+        revision = "a90f74a3b7d8711ccea48744b01b5782047863e7"
+        official = "https://github.com/Lshiii/LiveCut-AI.git"
+        contexts = [
+            (f"{official}#{revision}", revision, revision),
+            (f"{official}#{revision}", "c" * 40, None),
+            ("..", revision, None),
+            (f"{official}#main", revision, None),
+            (f"{official}#{revision}:subdirectory", revision, None),
+            (f"{official}#{revision.upper()}", revision.upper(), None),
+            (f"{official}.invalid#{revision}", revision, None),
+            (f"https://{SECRET_MARKER}@github.com/Lshiii/LiveCut-AI.git#{revision}", revision, None),
+        ]
+        with patch.object(launcher, "COMPOSE_FILE", path):
+            for context, label, expected in contexts:
+                with self.subTest(context=context, label=label):
+                    build = {"context": context, "labels": {"org.opencontainers.image.revision": label}}
+                    config = {"services": {"workbench": {"build": build}}}
+                    path.write_text(json.dumps(config), encoding="utf-8")
+                    exit_code, report = self.diagnose(DockerCommands())
+                    self.assertEqual(exit_code, 0)
+                    self.assertEqual(report["workbench_revision"], expected)
+            path.write_text(f"invalid: {SECRET_MARKER}", encoding="utf-8")
+            _, report = self.diagnose(DockerCommands())
+            self.assertIsNone(report["workbench_revision"])
+
+    def test_compose_minimum_applies_before_model_prompt_configuration_or_start(self):
+        self.assertEqual(self.invoke("--init")[0], 0)
+        original = self.env_file.read_bytes()
+        for arguments in [("--setup",), ("--check",), ("--check-text",), ()]:
+            with self.subTest(arguments=arguments):
+                docker = DockerCommands(compose_version="2.16.9")
+                with patch("builtins.input", side_effect=AssertionError("Unexpected prompt")):
+                    exit_code, output, opened = self.invoke(*arguments, docker=docker)
+                self.assertEqual(exit_code, 1)
+                self.assertIn("2.17", output)
+                self.assertEqual(len(docker.commands), 1)
+                self.assertEqual(docker.commands[0][1:], ["compose", "version", "--short"])
+                self.assertEqual(opened, [])
+                self.assertEqual(self.env_file.read_bytes(), original)
+
+    def test_diagnose_is_mutually_exclusive_with_other_operations(self):
+        for operation in ("--init", "--check", "--check-text", "--configure-text", "--setup"):
+            with self.subTest(operation=operation), self.assertRaises(SystemExit) as raised:
+                self.invoke("--diagnose", operation)
+            self.assertEqual(raised.exception.code, 2)
+        self.assertFalse(self.env_file.exists())
 
     def test_configure_text_initializes_missing_settings_and_validates_once_without_starting(self):
         staged = []
@@ -738,6 +875,7 @@ class WindowsEntryTests(unittest.TestCase):
 
     def test_terminal_operations_pass_only_their_constant_argument_without_pausing(self):
         for option, forwarded in (("--check-text", ["--check-text"]), ("--init", ["--init"]),
+                                  ("--check", ["--check"]), ("--diagnose", ["--diagnose"]),
                                   ("--configure-text", ["--configure-text"]),
                                   ("--setup", ["--setup", "--require-browser"])):
             for argument in (f" {option}", f' "{option}"'):
@@ -751,13 +889,13 @@ class WindowsEntryTests(unittest.TestCase):
                         self.assertEqual(process.stderr, b"")
 
     def test_terminal_operation_dependency_failures_also_do_not_pause(self):
-        for option in ("--check-text", "--init", "--configure-text", "--setup"):
+        for option in ("--check-text", "--init", "--configure-text", "--setup", "--check", "--diagnose"):
             process = self.launch(path="", arg=f" {option}")
             self.assertEqual(process.returncode, 1)
             self.assertIn(b"Python 3.11 or newer", process.stderr)
             self.assertEqual(process.stdout, b"")
         (self.root / "infra/compose.workbench.yml").unlink()
-        for option in ("--check-text", "--init", "--configure-text", "--setup"):
+        for option in ("--check-text", "--init", "--configure-text", "--setup", "--check", "--diagnose"):
             process = self.launch(arg=f" {option}")
             self.assertEqual(process.returncode, 1)
             self.assertIn(b"Extract the entire LiveCut Workbench ZIP", process.stderr)
@@ -800,7 +938,7 @@ class WindowsEntryTests(unittest.TestCase):
         environment = {"PYLAUNCHER_ALLOW_INSTALL": "1", "PYLAUNCHER_ALWAYS_INSTALL": "1",
                        "PYTHON_MANAGER_AUTOMATIC_INSTALL": "true"}
         for default, expected in (("3.0", 0), ("3.0", 23), ("3.10", 0), ("3.10", 23)):
-            for argument in ("", " --check-text", " --init", " --configure-text", " --setup"):
+            for argument in ("", " --check-text", " --init", " --configure-text", " --setup", " --check", " --diagnose"):
                 with self.subTest(default=default, expected=expected, argument=argument):
                     process = self.launch(path=str(directory), status=expected, arg=argument,
                                           extra_env=environment | {"PY_PYTHON3": default, "PY_PYTHON": default})
@@ -815,14 +953,16 @@ class WindowsEntryTests(unittest.TestCase):
                         self.assertEqual(process.stderr, b"")
 
     def test_arguments_do_not_start_the_workbench(self):
-        for argument in (" --check", " --CHECK-TEXT", " --check-text extra", " --check-text --check-text",
+        for argument in (" --CHECK-TEXT", " --check-text extra", " --check-text --check-text",
                          " --check-text --no-browser", ' --check-text ""', ' ""', ' "--check-text --no-browser"',
                          ' --check-text "extra & echo CLI_MUST_NOT_RUN"', " --INIT", " --CONFIGURE-TEXT",
                          " --init extra", " --configure-text extra", " --configure-text --check-text",
                          " --init --configure-text", ' --init ""', ' --configure-text ""',
                          ' --configure-text "extra & echo CLI_MUST_NOT_RUN"', " --SETUP", " --setup extra",
                          " --setup --no-browser", " --setup --init", " --configure-text --setup", ' --setup ""',
-                         ' --setup "extra & echo CLI_MUST_NOT_RUN"'):
+                         ' --setup "extra & echo CLI_MUST_NOT_RUN"', " --CHECK", " --check extra", ' --check ""',
+                         " --DIAGNOSE", " --diagnose extra", " --diagnose --setup", " --check --diagnose",
+                         ' --diagnose ""', ' --diagnose "extra & echo CLI_MUST_NOT_RUN"'):
             with self.subTest(argument=argument):
                 process = self.launch(arg=argument)
                 self.assertEqual(process.returncode, 2, process.stdout + process.stderr)

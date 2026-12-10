@@ -23,6 +23,7 @@ LOCAL_SECRETS = ("LIVECUT_DB_PASSWORD", "LIVECUT_DB_ROOT_PASSWORD", "LIVECUT_WOR
 LOOPBACK = "127.0.0.1"
 READINESS_STATES = {"CONFIGURED", "MISSING", "INVALID", "UNKNOWN"}
 MAX_RESPONSE_BYTES = 1024 * 1024
+MIN_COMPOSE_VERSION = (2, 17, 0)
 TEXT_CHECK_TIMEOUT = 30
 TEXT_CONFIG_BEGIN = "# BEGIN LiveCut text provider (managed by --configure-text)"
 TEXT_CONFIG_END = "# END LiveCut text provider"
@@ -45,6 +46,10 @@ TEXT_CHECK_HINTS = {
 
 class LaunchError(Exception):
     """A startup error safe to print without displaying subprocess output."""
+
+    def __init__(self, message: str, code: str | None = None):
+        super().__init__(message)
+        self.code = code
 
 
 def initialize(path: Path) -> bool:
@@ -84,12 +89,12 @@ def initialize(path: Path) -> bool:
     return True
 
 
-def probe(command: list[str], message: str) -> str:
+def probe(command: list[str], message: str, *, code: str | None = None) -> str:
     try:
         result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True,
                                 encoding="utf-8", errors="replace", timeout=12, check=True)
     except (OSError, subprocess.SubprocessError) as error:
-        raise LaunchError(message) from error
+        raise LaunchError(message, code) from error
     return result.stdout.strip()
 
 
@@ -198,21 +203,77 @@ def is_local_engine(endpoint: str) -> bool:
                              endpoint, flags=re.IGNORECASE))
 
 
-def preflight_engine() -> None:
+def preflight_engine(report: dict | None = None) -> None:
     local_required = "Choose a local Docker context using a Unix socket or Windows named pipe."
     if os.environ.get("DOCKER_HOST") and not is_local_engine(os.environ["DOCKER_HOST"]):
-        raise LaunchError(local_required)
-    probe(["docker", "compose", "version", "--short"], "Docker with Compose is required.")
-    endpoint = probe(["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], local_required)
+        raise LaunchError(local_required, "DOCKER_NON_LOCAL")
+    version = probe(["docker", "compose", "version", "--short"], "Docker with Compose is required.",
+                    code="COMPOSE_UNAVAILABLE")
+    match = re.fullmatch(r"v?([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})(?:[-+][A-Za-z0-9.+-]{1,48})?", version)
+    if not match:
+        raise LaunchError("Could not identify the Docker Compose version. Use Compose 2.17 or newer.", "COMPOSE_VERSION_UNKNOWN")
+    numbers = tuple(map(int, match.groups()))
+    if report is not None:
+        report["compose_version"] = ".".join(map(str, numbers))
+    if numbers < MIN_COMPOSE_VERSION:
+        raise LaunchError("Docker Compose is too old. Install Compose 2.17 or newer.", "COMPOSE_TOO_OLD")
+    endpoint = probe(["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], local_required,
+                     code="DOCKER_CONTEXT_UNAVAILABLE")
     if not is_local_engine(endpoint):
-        raise LaunchError(local_required)
+        raise LaunchError(local_required, "DOCKER_NON_LOCAL")
     engine_required = "Start the local Docker engine in Linux container mode, then try again."
-    if probe(["docker", "info", "--format", "{{.OSType}}"], engine_required) != "linux":
-        raise LaunchError(engine_required)
+    engine = probe(["docker", "info", "--format", "{{.OSType}}"], engine_required, code="DOCKER_ENGINE_UNAVAILABLE")
+    if report is not None:
+        report["docker_engine"] = {"linux": "LINUX", "windows": "WINDOWS"}.get(engine, "UNKNOWN")
+    if engine != "linux":
+        raise LaunchError(engine_required, "DOCKER_NOT_LINUX")
 
 
 def preflight_config(compose: list[str]) -> None:
-    probe([*compose, "config", "--quiet"], "Invalid Workbench Compose settings. Check the settings file and local credential fields.")
+    probe([*compose, "config", "--quiet"], "Invalid Workbench Compose settings. Check the settings file and local credential fields.",
+          code="SETTINGS_INVALID")
+
+
+def packaged_revision() -> str | None:
+    # The published launcher bundles include normalized Compose JSON. A checkout uses YAML.
+    try:
+        with COMPOSE_FILE.open("rb") as stream:
+            raw = stream.read(MAX_RESPONSE_BYTES + 1)
+        if len(raw) > MAX_RESPONSE_BYTES:
+            return None
+        build = json.loads(raw)["services"]["workbench"]["build"]
+        context = build["context"]
+        label = build["labels"]["org.opencontainers.image.revision"]
+        if isinstance(context, str):
+            match = re.fullmatch(r"https://github\.com/Lshiii/LiveCut-AI\.git#([a-f0-9]{40})", context)
+            if match and match[1] == label:
+                return match[1]
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        pass
+    return None
+
+
+def diagnose(settings: Path, compose: list[str]) -> int:
+    platform = {"win32": "windows", "darwin": "macos", "linux": "linux"}.get(sys.platform, "other")
+    has_settings = settings.is_file()
+    report = {"schema": 1, "platform": platform, "python_version": ".".join(map(str, sys.version_info[:3])),
+              "workbench_revision": packaged_revision(), "compose_version": None, "docker_engine": "NOT_CHECKED",
+              "settings": "NOT_CHECKED" if has_settings else "MISSING", "result": "SETTINGS_MISSING"}
+    try:
+        preflight_engine(report)
+        if has_settings:
+            preflight_config(compose)
+            report.update(settings="VALID", result="READY")
+    except LaunchError as error:
+        report["result"] = error.code
+        if error.code == "SETTINGS_INVALID":
+            report["settings"] = "INVALID"
+        elif error.code == "DOCKER_NON_LOCAL":
+            report["docker_engine"] = "NON_LOCAL"
+        elif error.code in {"DOCKER_CONTEXT_UNAVAILABLE", "DOCKER_ENGINE_UNAVAILABLE"}:
+            report["docker_engine"] = "UNAVAILABLE"
+    print(json.dumps(report))
+    return 0 if report["result"] in {"READY", "SETTINGS_MISSING"} else 1
 
 
 def check_text(compose: list[str]) -> dict:
@@ -330,6 +391,7 @@ def main(argv: list[str] | None = None) -> int:
     operations = parser.add_mutually_exclusive_group()
     operations.add_argument("--init", action="store_true", help="Create the settings file if it is missing.")
     operations.add_argument("--check", action="store_true", help="Check Docker and the existing settings file.")
+    operations.add_argument("--diagnose", action="store_true", help="Print a shareable local setup report without starting services.")
     operations.add_argument("--check-text", action="store_true",
                             help="Explicitly test the running Worker's text provider (at most one request; no startup).")
     operations.add_argument("--configure-text", action="store_true",
@@ -345,6 +407,8 @@ def main(argv: list[str] | None = None) -> int:
     settings = args.env_file.absolute()
     compose = ["docker", "compose", "--env-file", str(settings), "-f", str(COMPOSE_FILE)]
     try:
+        if args.diagnose:
+            return diagnose(settings, compose)
         if args.configure_text:
             configure_text(settings)
             print("Run the launcher to apply it. After startup, use --check-text to test the connection.")

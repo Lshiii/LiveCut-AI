@@ -230,6 +230,7 @@ Windows 入口会选择已安装的 Python 3.11+；也可用 `py -3.11 scripts/s
 
 直接启动会复用已保存的设置，也可以先在没有密钥时打开工作台。服务就绪后默认打开 `http://127.0.0.1:18181/`。如果系统未能打开浏览器，可以从终端复制地址打开。修改设置后重跑启动命令，让运行中的 Worker 加载新配置。端口占用时，在 `.env.workbench` 中修改 `LIVECUT_WORKBENCH_PORT`。
 
+- 启动报错时，用当前下载页的安装包在 Windows 运行 `.\Start-Workbench.cmd --diagnose`，或在 macOS / Linux 运行 `python3 scripts/start-workbench.py --diagnose`。可把一行 JSON 贴到 Issue。它只报告版本和检查状态，配置文件缺失也能运行。 [反馈指南](CONTRIBUTING.md)
 - `--check` 读取已有配置并检查 Docker 和 Compose，不启动容器。
 - `--no-browser` 启动后在终端查看地址。`--env-file PATH` 使用指定配置文件。
 

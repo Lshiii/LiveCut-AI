@@ -48,3 +48,17 @@ body:
     attributes:
       label: 复现材料 / Reproduction details
       description: 可选。贴脱敏后的几行日志、截图，或可公开分享的最小复现链接。视频问题可以只给时长、分辨率、编码和出错时间点。
+  - type: textarea
+    id: startup_diagnostics
+    attributes:
+      label: 启动诊断 / Startup diagnostics
+      description: |
+        可选。在解压后的目录运行当前试用包的 `.\Start-Workbench.cmd --diagnose`（Windows PowerShell）或 `python3 scripts/start-workbench.py --diagnose`（macOS/Linux），粘贴诊断报告。它检查本机环境和配置，不启动服务，也不包含日志或密钥。
+        Optional. From the extracted trial bundle, run `.\Start-Workbench.cmd --diagnose` (Windows PowerShell) or `python3 scripts/start-workbench.py --diagnose` (macOS/Linux) and paste the report. For `v0.1.0-preview.1`, see the `--check` steps in the [contribution guide](https://github.com/Lshiii/LiveCut-AI/blob/main/CONTRIBUTING.md#启动失败时).
+  - type: textarea
+    id: sample_cut
+    attributes:
+      label: 公开样例链接与时间点 / Public sample link and timestamp
+      description: |
+        可选。用内置样例复现剪辑问题时，可粘贴「分享这个试剪」生成的链接，并标明时间点、片段或句子，以及你希望保留或去掉的内容。
+        Optional. For a built-in sample, paste the link from “Share this demo” and identify the timestamp, range, or line that should be included or removed. Keep private media out of the report.

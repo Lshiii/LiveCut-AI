@@ -338,8 +338,20 @@ def main():
     request, api = api_client(args.port)
     with tempfile.TemporaryDirectory(prefix="livecut-cold-workbench-") as directory:
         cold_file = Path(directory) / "cold.env"
-        cold_file.write_bytes(cold_configuration(original_configuration))
+        cold_contents = cold_configuration(original_configuration)
         before_check = compose("ps", "--all", "-q")
+        diagnostic = [sys.executable, str(launcher_path), "--env-file", str(cold_file), "--diagnose"]
+        for result, settings in (("SETTINGS_MISSING", "MISSING"), ("READY", "VALID")):
+            report = json.loads(command(diagnostic, timeout=60, env=environment))
+            assert report["schema"] == 1 and report["platform"] == "linux" and report["docker_engine"] == "LINUX"
+            assert report["workbench_revision"] == args.source_revision
+            assert report["result"] == result and report["settings"] == settings
+            assert re.fullmatch(r"\d+\.\d+\.\d+", report["compose_version"])
+            assert compose("ps", "--all", "-q") == before_check, "Launcher --diagnose changed the disposable containers"
+            if settings == "MISSING":
+                assert not cold_file.exists(), "Launcher --diagnose created a settings file"
+                cold_file.write_bytes(cold_contents)
+        assert cold_file.read_bytes() == cold_contents, "Launcher --diagnose changed the settings file"
         launch(cold_file, check=True)
         assert compose("ps", "--all", "-q") == before_check, "Launcher --check changed the disposable containers"
         launch(cold_file, text="MISSING")
@@ -419,7 +431,8 @@ def main():
     assert headers["Content-Range"] == f"bytes 0-63/{len(film)}"
     print(json.dumps({"silent_srt_import": "SUCCEEDED", "silent_resume": "SUCCEEDED",
                       "source_import": "idle", "cold_startup_readiness": cold_readiness, "startup_readiness": readiness,
-                      "launcher_check": "READ_ONLY", "launcher_setup": "CONFIGURED", "cold_then_configured_image_unchanged": True,
+                      "launcher_check": "READ_ONLY", "launcher_diagnose": "READ_ONLY", "launcher_setup": "CONFIGURED",
+                      "cold_then_configured_image_unchanged": True,
                       "reservations": BUDGET, "persistent_volume_count": len(volumes),
                       "verified_video_sha256": sha256(full), "containers_recreated": True}))
     assert env_file.read_bytes() == original_configuration, "Smoke must leave the supplied env file unchanged"

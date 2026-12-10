@@ -4,6 +4,25 @@
 
 公开反馈请省略 API 密钥、Cookie、带签名的链接、未公开的视频和完整配置文件。视频问题可用分辨率、编码、时长和出错时间点复现，也可使用一段可分享的合成素材。
 
+用内置样例复现剪辑问题时，可以附上「分享这个试剪」生成的链接，指出哪个时间点、片段或句子出了问题，并写明你希望保留或去掉什么。
+
+### 启动失败时
+
+[试用页](https://lshiii.github.io/LiveCut-AI/start.html) 提供持续更新的工作台 ZIP。使用支持 `--diagnose` 的版本时，在解压目录按系统运行命令，把诊断结果贴到问题报告。即使还未生成 `.env.workbench` 也能运行。报告以固定字段显示本地 Docker、Compose 和配置的检查结果，能识别打包提交时会列出提交号。诊断运行在本机，报告里没有密钥或服务日志。
+
+| 系统 | 命令 |
+| --- | --- |
+| Windows PowerShell | `.\Start-Workbench.cmd --diagnose` |
+| macOS 或 Linux | `python3 scripts/start-workbench.py --diagnose` |
+
+- `SETTINGS_MISSING`：Docker 检查已通过。可直接启动工作台，首次配置文本模型时可用 `--setup`。
+- `COMPOSE_TOO_OLD`：当前启动器需要 Compose 2.17 或更新版本。
+- `DOCKER_ENGINE_UNAVAILABLE` 或 `DOCKER_NOT_LINUX`：启动本机 Docker 的 Linux 容器引擎后再试。
+- `SETTINGS_INVALID`：检查 `.env.workbench` 或 `--env-file` 指定的文件。
+- `READY`：本地配置检查已通过。仍有问题时，请附上失败的操作和报错。
+
+如果用的是 GitHub Releases 上的 `v0.1.0-preview.1`，且已有 `.env.workbench`，可在 Windows 运行 `py -3.11 scripts/start-workbench.py --check`，或在 macOS/Linux 运行 `python3 scripts/start-workbench.py --check`。这个旧版检查只核对配置和 Docker 环境。请在反馈里注明版本，并摘取脱敏后的报错。配置文件还未生成时，可直接提供系统、启动方式和报错。
+
 ## 先复现再改
 
 第一次使用可以跑[免模型密钥演示](README.md#免模型密钥演示)。它使用合成视频和固定模型响应，实际运行工作台、MySQL 和 Python Worker，并用 FFmpeg 导出 MP4。添加 `--smoke` 可自动验证成片并退出。需要处理自己的视频时，按[本地启动](README.md#本地启动)配置数据库与服务。

@@ -28,6 +28,7 @@ Text generation and speech transcription are separate settings: the wizard does 
 
 The workbench opens at `http://127.0.0.1:18181/` once it is ready. If the browser cannot open, use the address printed in the terminal. You can start with saved settings or open the workbench before configuring a model. Rerun the launcher after changing settings so the worker loads them. Set `LIVECUT_WORKBENCH_PORT` in `.env.workbench` if that port is busy.
 
+- If startup fails, run `.\Start-Workbench.cmd --diagnose` on Windows or `python3 scripts/start-workbench.py --diagnose` on macOS or Linux with a current Pages download. You can paste the resulting JSON into an issue. It reports versions and setup status, even if `.env.workbench` is missing. [Reporting problems](../CONTRIBUTING.md)
 - `--check` reads the existing configuration and runs a read-only Docker and Compose preflight.
 - `--no-browser` starts the stack and prints the address. `--env-file PATH` selects a custom configuration file.
 
