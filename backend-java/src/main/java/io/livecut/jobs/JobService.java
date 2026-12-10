@@ -50,7 +50,8 @@ public class JobService {
             row.getString("input_hash"), row.getString("checkpoint_key"), row.getString("checkpoint_hash"),
             row.getString("manifest_key"), row.getString("manifest_hash"), row.getString("error_code"),
             row.getString("owner_type"), row.getString("owner_id"),
-            StageDiagnostics.read(row.getString("diagnostic_json"), row.getString("error_code"), row.getInt("attempt")),TextExecutionPolicy.readProgress(row.getString("text_progress_json")),row.getInt("required_worker_protocol"));
+            StageDiagnostics.read(row.getString("diagnostic_json"), row.getString("error_code"), row.getInt("attempt")),TextExecutionPolicy.readProgress(row.getString("text_progress_json")),row.getInt("required_worker_protocol"),
+            row.getObject("asr_completed_chunks") == null ? null : new AsrChunkProgress(row.getInt("asr_completed_chunks"), row.getInt("asr_total_chunks")));
     private final StageWakeups wakeups;
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transaction;
@@ -411,20 +412,28 @@ public class JobService {
         if (request == null) { throw bad("INVALID_ARGUMENT", "A checkpoint request is required"); }
         return transaction.execute(status -> {
             LockedStage locked = lockActiveStage(stageId, request.credential());
-            if (locked.stage().requiredWorkerProtocol() == ChunkedAsr.PROTOCOL && !locked.stage().leaseUntil().isAfter(locked.dbNow())) throw stale();
-            artifactKey(locked.stage(), request.checkpointKey(), false);
+            StageRow stage = locked.stage();
+            boolean chunkedAsr = stage.requiredWorkerProtocol() == ChunkedAsr.PROTOCOL;
+            if (chunkedAsr && !stage.leaseUntil().isAfter(locked.dbNow())) throw stale();
+            artifactKey(stage, request.checkpointKey(), false);
             hash(request.checkpointHash(), "INVALID_MANIFEST_HASH");
-            if (request.checkpointKey().equals(locked.stage().checkpointKey())) {
-                if (!request.checkpointHash().equals(locked.stage().checkpointHash())) { throw conflict("CHECKPOINT_CONFLICT", "An immutable checkpoint has a different hash"); }
-                artifactVerifier.verifyCheckpoint(request.checkpointKey(), request.checkpointHash(),
-                        artifactIdentity(locked.stage(), job(locked.jobId(), false)));
-                return action("ALREADY_APPLIED", locked.stage().id());
+            var identity = artifactIdentity(stage, job(locked.jobId(), false));
+            if (request.checkpointKey().equals(stage.checkpointKey())) {
+                if (!request.checkpointHash().equals(stage.checkpointHash())) { throw conflict("CHECKPOINT_CONFLICT", "An immutable checkpoint has a different hash"); }
+                artifactVerifier.verifyCheckpoint(request.checkpointKey(), request.checkpointHash(), identity);
+                return action("ALREADY_APPLIED", stage.id());
             }
-            artifactVerifier.verifyCheckpoint(request.checkpointKey(), request.checkpointHash(),
-                    artifactIdentity(locked.stage(), job(locked.jobId(), false)));
-            jdbc.update("UPDATE job_stage SET checkpoint_key=?,checkpoint_hash=?,updated_at=CURRENT_TIMESTAMP(6) WHERE id=?", request.checkpointKey(), request.checkpointHash(), locked.stage().id());
-            touchParent(locked.stage(), null);
-            return action("ACCEPTED", locked.stage().id());
+            if (chunkedAsr) {
+                AsrChunkProgress progress = artifactVerifier.verifyAsrChunkCheckpoint(request.checkpointKey(), request.checkpointHash(),
+                        identity, stage.inputHash(), stage.checkpointKey(), stage.checkpointHash());
+                jdbc.update("UPDATE job_stage SET checkpoint_key=?,checkpoint_hash=?,asr_completed_chunks=?,asr_total_chunks=?,updated_at=CURRENT_TIMESTAMP(6) WHERE id=?",
+                        request.checkpointKey(), request.checkpointHash(), progress.completedChunks(), progress.totalChunks(), stage.id());
+            } else {
+                artifactVerifier.verifyCheckpoint(request.checkpointKey(), request.checkpointHash(), identity);
+                jdbc.update("UPDATE job_stage SET checkpoint_key=?,checkpoint_hash=?,updated_at=CURRENT_TIMESTAMP(6) WHERE id=?", request.checkpointKey(), request.checkpointHash(), stage.id());
+            }
+            touchParent(stage, null);
+            return action("ACCEPTED", stage.id());
         });
     }
     public StageActionResult textProgress(String stageId,TextProgressRequest request){
@@ -774,7 +783,7 @@ public class JobService {
         return new StageSnapshot(row.id(), row.stageType(), row.shardKey(), row.status(), row.attempt(),
                 row.leaseUntil(), row.hardDeadlineAt(), row.nextRunAt(), row.inputHash(),
                 publicView ? null : row.checkpointKey(), publicView ? null : row.manifestKey(), row.manifestHash(), row.errorCode(), row.diagnostic(),
-                row.textProgress());
+                row.textProgress(), row.asrChunkProgress());
     }
 
     private StageActionResult action(String outcome, String stageId) { return new StageActionResult(outcome, stageSnapshot(stage(stageId, true), false)); }

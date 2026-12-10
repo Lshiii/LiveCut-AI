@@ -51,11 +51,17 @@ export function parseAnalysisSnapshot(raw: unknown, id: string): AnalysisJob {
     && (raw.config.asr_strategy !== CHUNKED_ASR_STRATEGY || raw.config.analysis_mode !== 'topics'
       || raw.config.transcript_source !== undefined || raw.config.subtitle_sha256 !== undefined || raw.resumed_from_job_id != null
       || raw.config.max_asr_submissions !== CHUNKED_ASR_MAX_SUBMISSIONS || budget.max_asr_submissions !== CHUNKED_ASR_MAX_SUBMISSIONS)) invalid()
+  const splitAsr = object(raw.config) && raw.config.asr_strategy === CHUNKED_ASR_STRATEGY
   const stages = raw.stages.map(stage => {
-    const { diagnostic: rawDiagnostic, text_progress: rawProgress, ...rest } = stage
+    const { diagnostic: rawDiagnostic, text_progress: rawProgress, asr_chunk_progress: rawChunkProgress, ...rest } = stage
     const diagnostic = parseDiagnostic(rawDiagnostic, stage.attempt, stage.error_code)
     const progress = stage.stage_type === 'SEGMENT' ? parseTextProgress(rawProgress) : undefined
-    return { ...rest, ...(diagnostic ? { diagnostic } : {}), ...(progress ? { text_progress: progress } : {}) }
+    const chunks = splitAsr && stage.stage_type === 'ASR' && object(rawChunkProgress)
+      && integer(rawChunkProgress.completed_chunks, 1) && integer(rawChunkProgress.total_chunks, rawChunkProgress.completed_chunks)
+      && rawChunkProgress.total_chunks <= CHUNKED_ASR_MAX_SUBMISSIONS
+      ? { completed_chunks: rawChunkProgress.completed_chunks, total_chunks: rawChunkProgress.total_chunks } : undefined
+    return { ...rest, ...(diagnostic ? { diagnostic } : {}), ...(progress ? { text_progress: progress } : {}),
+      ...(chunks ? { asr_chunk_progress: chunks } : {}) }
   })
   const { resumed_from_job_id: resumedFrom, ...value } = raw
   return { ...value, ...(typeof resumedFrom === 'string' ? { resumed_from_job_id: resumedFrom } : {}), stages,

@@ -10,7 +10,11 @@ export interface VideoAsset {
   media_validation_status: string
   created_at: string
 }
-export interface Stage { id: string; stage_type: string; status: string; attempt: number; error_code: string | null; diagnostic?: StageDiagnostic; text_progress?: TextProgress }
+export interface AsrChunkProgress { completed_chunks: number; total_chunks: number }
+export interface Stage {
+  id: string; stage_type: string; status: string; attempt: number; error_code: string | null
+  diagnostic?: StageDiagnostic; text_progress?: TextProgress; asr_chunk_progress?: AsrChunkProgress
+}
 export interface JobActions {
   can_cancel: boolean
   can_retry: boolean

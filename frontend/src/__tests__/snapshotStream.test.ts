@@ -93,6 +93,30 @@ test('only a fresh topic analysis with its fixed ten-submit budget can declare s
   ]) assert.throws(() => parseAnalysisSnapshot({ ...split, ...update }, split.id), SnapshotError)
 })
 
+test('only the ASR stage of a split job exposes bounded saved-chunk progress', () => {
+  const ordinary = job()
+  const split = { ...ordinary, config: { asr_strategy: CHUNKED_ASR_STRATEGY, analysis_mode: 'topics', max_asr_submissions: 10 },
+    budget: { ...ordinary.budget, max_asr_submissions: 10, asr_calls_reserved: 4 } }
+  const pair = { completed_chunks: 2, total_chunks: 8 }
+  const withProgress = (snapshot: typeof ordinary, progress: unknown, status = 'RUNNING') => ({ ...snapshot,
+    stages: snapshot.stages.map(stage => ({ ...stage, status: stage.stage_type === 'ASR' ? status : stage.status,
+      asr_chunk_progress: progress })) })
+  for (const status of ['RUNNING', 'FAILED', 'READY', 'RETRY_WAIT', 'CANCELLED', 'SUCCEEDED']) {
+    const value = withProgress(split, { ...pair, provider_task_id: 'private-task' }, status)
+    const accepted = parseAnalysisSnapshot(value, value.id)
+    assert.deepEqual(accepted.stages.find(stage => stage.stage_type === 'ASR')?.asr_chunk_progress, pair)
+    assert.ok(accepted.stages.filter(stage => stage.stage_type !== 'ASR').every(stage => !Object.hasOwn(stage, 'asr_chunk_progress')))
+  }
+  for (const input of [ordinary, split, withProgress(ordinary, pair), ...[
+    null, { completed_chunks: 0, total_chunks: 8 }, { completed_chunks: 1, total_chunks: 0 },
+    { completed_chunks: 2, total_chunks: 1 }, { completed_chunks: 10, total_chunks: 11 },
+    { completed_chunks: 0.5, total_chunks: 1 }, { completed_chunks: 1, total_chunks: '8' },
+    { completed_chunks: true, total_chunks: 8 }, { completed_chunks: 2 }, [2, 8],
+  ].map(progress => withProgress(split, progress))]) {
+    assert.ok(parseAnalysisSnapshot(input, input.id).stages.every(stage => !Object.hasOwn(stage, 'asr_chunk_progress')))
+  }
+})
+
 test('only a valid snapshot establishes live state; versions never regress and equal-version actions remain fresh', async () => {
   const { stream, sources, snapshots, polls, clock, urls } = setup()
   stream.select(id(1), job()); assert.equal(urls[0], `/api/jobs/${id(1)}/events`)

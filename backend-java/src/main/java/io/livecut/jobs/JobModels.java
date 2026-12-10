@@ -62,19 +62,22 @@ public final class JobModels {
                                  @JsonProperty("manifest_hash") String manifestHash,
                                  @JsonProperty("error_code") String errorCode,
                                  @JsonInclude(JsonInclude.Include.NON_NULL) Map<String, Object> diagnostic,
-                                 @JsonProperty("text_progress") @JsonInclude(JsonInclude.Include.NON_NULL) Map<String,Object> textProgress) {
+                                 @JsonProperty("text_progress") @JsonInclude(JsonInclude.Include.NON_NULL) Map<String,Object> textProgress,
+                                 @JsonProperty("asr_chunk_progress") @JsonInclude(JsonInclude.Include.NON_NULL) AsrChunkProgress asrChunkProgress) {
         public StageSnapshot(String id,String stageType,String shardKey,String status,int attempt,
                 Instant leaseUntil,Instant hardDeadlineAt,Instant nextRunAt,String inputHash,
                 String checkpointKey,String manifestKey,String manifestHash,String errorCode,Map<String,Object> diagnostic){
-            this(id,stageType,shardKey,status,attempt,leaseUntil,hardDeadlineAt,nextRunAt,inputHash,checkpointKey,manifestKey,manifestHash,errorCode,diagnostic,null);
+            this(id,stageType,shardKey,status,attempt,leaseUntil,hardDeadlineAt,nextRunAt,inputHash,checkpointKey,manifestKey,manifestHash,errorCode,diagnostic,null,null);
         }
         public StageSnapshot(String id, String stageType, String shardKey, String status, int attempt,
                              Instant leaseUntil, Instant hardDeadlineAt, Instant nextRunAt, String inputHash,
                              String checkpointKey, String manifestKey, String manifestHash, String errorCode) {
             this(id, stageType, shardKey, status, attempt, leaseUntil, hardDeadlineAt, nextRunAt, inputHash,
-                    checkpointKey, manifestKey, manifestHash, errorCode, null,null);
+                    checkpointKey, manifestKey, manifestHash, errorCode, null,null,null);
         }
     }
+    public record AsrChunkProgress(@JsonProperty("completed_chunks") int completedChunks,
+                                   @JsonProperty("total_chunks") int totalChunks) {}
     public record BudgetSnapshot(@JsonProperty("max_text_calls") int maxTextCalls,
                                   @JsonProperty("text_calls_reserved") int textCallsReserved,
                                   @JsonProperty("max_asr_submissions") int maxAsrSubmissions,
@@ -138,12 +141,13 @@ public final class JobModels {
                            Instant hardDeadlineAt, Instant nextRunAt, String inputHash,
                            String checkpointKey, String checkpointHash, String manifestKey,
                            String manifestHash, String errorCode, String ownerType, String ownerId,
-                            Map<String, Object> diagnostic,Map<String,Object> textProgress,int requiredWorkerProtocol) {
+                            Map<String, Object> diagnostic,Map<String,Object> textProgress,int requiredWorkerProtocol,
+                            AsrChunkProgress asrChunkProgress) {
         public StageRow(String id,String jobId,String stageType,String shardKey,String status,int attempt,
                 String runToken,String workerId,Instant leaseUntil,Instant hardDeadlineAt,Instant nextRunAt,String inputHash,
                 String checkpointKey,String checkpointHash,String manifestKey,String manifestHash,String errorCode,
                 String ownerType,String ownerId,Map<String,Object> diagnostic,Map<String,Object> textProgress){
-            this(id,jobId,stageType,shardKey,status,attempt,runToken,workerId,leaseUntil,hardDeadlineAt,nextRunAt,inputHash,checkpointKey,checkpointHash,manifestKey,manifestHash,errorCode,ownerType,ownerId,diagnostic,textProgress,1);
+            this(id,jobId,stageType,shardKey,status,attempt,runToken,workerId,leaseUntil,hardDeadlineAt,nextRunAt,inputHash,checkpointKey,checkpointHash,manifestKey,manifestHash,errorCode,ownerType,ownerId,diagnostic,textProgress,1,null);
         }
         public StageRow(String id,String jobId,String stageType,String shardKey,String status,int attempt,
                 String runToken,String workerId,Instant leaseUntil,Instant hardDeadlineAt,Instant nextRunAt,String inputHash,

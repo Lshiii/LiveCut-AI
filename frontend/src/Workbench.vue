@@ -1160,7 +1160,22 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelSampleRe
                   :source="waitingRoughCutScope" :status="selectedJob.status" :blocked="!!pending"
                   @continue="brief => setTab('clips', brief)" />
                 <button v-if="resultsAvailable && !topicMode" class="primary create-button" @click="setTab(topicMode ? 'clips' : 'topics')">打开片段审核 →</button>
-                <ol class="stages"><li v-for="(stage, index) in orderedStages" :key="stage.id" :class="stage.status.toLowerCase()"><span class="step">{{ stage.status === 'SUCCEEDED' ? '✓' : index + 1 }}</span><div><b>{{ stageLabel(stage.stage_type) }}</b><small>{{ names[stage.status] ?? stage.status }}<template v-if="stage.attempt"> · 第 {{ stage.attempt }} 次执行</template></small><TextRequestProgress v-if="stage.stage_type === 'SEGMENT'" :progress="stage.text_progress" :terminal="['SUCCEEDED', 'FAILED', 'CANCELLED', 'SKIPPED'].includes(stage.status)" text-configuration /><p v-if="stage.error_code === 'INVALID_SRT_TRANSCRIPT'" class="help">请检查这份字幕是否对应当前 MP4，且所有时间码都在原片时长内。修正后新建分析再提交。</p><FailureDiagnostic :diagnostic="stage.diagnostic" :error-code="stage.error_code" :attempt="stage.attempt" :text-configuration="stage.stage_type === 'SEGMENT'" /></div></li></ol>
+                <ol class="stages">
+                  <li v-for="(stage, index) in orderedStages" :key="stage.id" :class="stage.status.toLowerCase()">
+                    <span class="step">{{ stage.status === 'SUCCEEDED' ? '✓' : index + 1 }}</span>
+                    <div>
+                      <b>{{ stageLabel(stage.stage_type) }}</b>
+                      <small>{{ names[stage.status] ?? stage.status }}<template v-if="stage.attempt"> · 第 {{ stage.attempt }} 次执行</template></small>
+                      <template v-if="stage.asr_chunk_progress">
+                        <small role="status">已保存 {{ stage.asr_chunk_progress.completed_chunks }} / {{ stage.asr_chunk_progress.total_chunks }} 段转写<template v-if="stage.status === 'RUNNING' && stage.asr_chunk_progress.completed_chunks === stage.asr_chunk_progress.total_chunks"> · 等待整片转写完成</template></small>
+                        <progress class="stage-progress" :value="stage.asr_chunk_progress.completed_chunks" :max="stage.asr_chunk_progress.total_chunks" aria-label="已保存的分段转写进度"></progress>
+                      </template>
+                      <TextRequestProgress v-if="stage.stage_type === 'SEGMENT'" :progress="stage.text_progress" :terminal="['SUCCEEDED', 'FAILED', 'CANCELLED', 'SKIPPED'].includes(stage.status)" text-configuration />
+                      <p v-if="stage.error_code === 'INVALID_SRT_TRANSCRIPT'" class="help">请检查这份字幕是否对应当前 MP4，且所有时间码都在原片时长内。修正后新建分析再提交。</p>
+                      <FailureDiagnostic :diagnostic="stage.diagnostic" :error-code="stage.error_code" :attempt="stage.attempt" :text-configuration="stage.stage_type === 'SEGMENT'" />
+                    </div>
+                  </li>
+                </ol>
                 <div class="budget"><span>已预留模型请求</span><b>文本 {{ selectedJob.budget.text_calls_reserved }}/{{ selectedJob.budget.max_text_calls }} <i>·</i> ASR {{ selectedJob.budget.asr_calls_reserved }}/{{ selectedJob.budget.max_asr_submissions }}</b><small>次数上限，不代表人民币费用</small></div>
 
                 <template v-if="fullWorkbench">

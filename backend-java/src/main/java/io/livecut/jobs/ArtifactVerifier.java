@@ -13,9 +13,11 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import io.livecut.captions.CaptionRenderSpec;
 import io.livecut.clips.ClipRequestService;
 
@@ -37,6 +39,12 @@ public class ArtifactVerifier {
     private static final String UUID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
     private static final String ATTEMPT_PREFIX = "jobs/" + UUID_PATTERN + "/stages/" + UUID_PATTERN
             + "/attempts/[1-9][0-9]*/[A-Za-z0-9_-]{16,64}/";
+    private static final int MAX_ASR_CHUNK_CHECKPOINT_BYTES = 16 * 1024;
+    private static final int MAX_ASR_CHUNK_TRANSCRIPT_BYTES = 4 * 1024 * 1024;
+    private static final long ASR_CHUNK_MS = 15L * 60 * 1000;
+    private static final int ASR_FRAMES_PER_MS = 16;
+    private static final Set<String> ASR_CHECKPOINT_FIELDS = Set.of("strategy", "video_sha256", "audio_sha256", "stage_input_hash",
+            "duration_ms", "frame_count", "chunk_count", "completed");
     private static final Map<String, Set<String>> REQUIRED_KINDS = Map.ofEntries(
             Map.entry("MEDIA",Set.of("media_info","audio")), Map.entry("ASR",Set.of("transcript")),
             Map.entry("SEGMENT",Set.of("analysis_result")), Map.entry("TIMELINE",Set.of("analysis_result")),
@@ -325,6 +333,76 @@ public class ArtifactVerifier {
     public void verifyCheckpoint(String key, String expectedHash, ManifestIdentity expected) {
         if (expected == null) { throw invalidReference(); }
         verifyFile(key, expectedHash, expected.attemptPrefix(), MAX_CHECKPOINT_BYTES);
+    }
+
+    JobModels.AsrChunkProgress verifyAsrChunkCheckpoint(String key, String expectedHash, ManifestIdentity expected,
+                                                        String stageInputHash, String previousKey, String previousHash) {
+        String stagePrefix = "jobs/" + expected.jobId() + "/stages/" + expected.stageId() + "/attempts/";
+        String checkpointDirectory = expected.attemptPrefix() + "asr-chunks/";
+        if (!key.matches(Pattern.quote(checkpointDirectory) + "checkpoint-[a-f0-9]{32}\\.json")) {
+            throw invalidAsrCheckpoint();
+        }
+        JsonNode checkpoint = readAsrCheckpoint(key, expectedHash, checkpointDirectory, expected.sourceHash(), stageInputHash);
+        JsonNode completed = checkpoint.path("completed");
+        int accepted = 0;
+        if (previousKey != null) {
+            if (!previousKey.matches(Pattern.quote(stagePrefix) + "[1-9][0-9]*/[A-Za-z0-9_-]{16,64}/asr-chunks/checkpoint-[a-f0-9]{32}\\.json")) {
+                throw invalidAsrCheckpoint();
+            }
+            JsonNode previous = readAsrCheckpoint(previousKey, previousHash, stagePrefix, expected.sourceHash(), stageInputHash);
+            for (String field : ASR_CHECKPOINT_FIELDS) {
+                if (!"completed".equals(field) && !checkpoint.path(field).equals(previous.path(field))) throw invalidAsrCheckpoint();
+            }
+            JsonNode existing = previous.path("completed");
+            accepted = existing.size();
+            for (int index = 0; index < accepted; index++) {
+                if (!existing.path(index).equals(completed.path(index))) throw invalidAsrCheckpoint();
+            }
+        }
+        if (completed.size() != accepted + 1) throw invalidAsrCheckpoint();
+        JsonNode appended = completed.path(accepted);
+        String chunkDirectory = checkpointDirectory + String.format(Locale.ROOT, "c_%03d/", accepted + 1);
+        String artifactKey = appended.path("key").asText();
+        if (!artifactKey.matches(Pattern.quote(chunkDirectory) + "completed-[a-f0-9]{32}\\.json")) throw invalidAsrCheckpoint();
+        verifyFile(artifactKey, appended.path("sha256").asText(), chunkDirectory, MAX_ASR_CHUNK_TRANSCRIPT_BYTES);
+        return new JobModels.AsrChunkProgress(completed.size(), checkpoint.path("chunk_count").intValue());
+    }
+
+    private JsonNode readAsrCheckpoint(String key, String hash, String prefix, String sourceHash, String stageInputHash) {
+        JsonNode document;
+        try { document = JSON.readTree(verifiedBytes(key, hash, prefix, MAX_ASR_CHUNK_CHECKPOINT_BYTES)); }
+        catch (JobException failure) { throw failure; }
+        catch (RuntimeException failure) { throw invalidAsrCheckpoint(); }
+        if (document == null || !document.isObject() || !document.propertyNames().equals(ASR_CHECKPOINT_FIELDS)
+                || !text(document, "strategy", ChunkedAsr.STRATEGY) || !text(document, "video_sha256", sourceHash)
+                || !text(document, "stage_input_hash", stageInputHash) || !validAsrDigest(document.path("audio_sha256"))) {
+            throw invalidAsrCheckpoint();
+        }
+        JsonNode duration = document.path("duration_ms"), frames = document.path("frame_count"), count = document.path("chunk_count");
+        if (!duration.isIntegralNumber() || !duration.canConvertToLong() || duration.longValue() < 1
+                || duration.longValue() > ASR_CHUNK_MS * ChunkedAsr.MAX_SUBMISSIONS
+                || !frames.isIntegralNumber() || !frames.canConvertToLong() || frames.longValue() < 1
+                || !count.isIntegralNumber() || !count.canConvertToInt()) throw invalidAsrCheckpoint();
+        long coveredFrames = Math.min(frames.longValue(), duration.longValue() * ASR_FRAMES_PER_MS);
+        long chunkFrames = ASR_CHUNK_MS * ASR_FRAMES_PER_MS;
+        JsonNode completed = document.path("completed");
+        if (count.intValue() != (coveredFrames - 1) / chunkFrames + 1 || !completed.isArray()
+                || completed.size() < 1 || completed.size() > count.intValue()) throw invalidAsrCheckpoint();
+        for (int index = 0; index < completed.size(); index++) {
+            JsonNode reference = completed.path(index);
+            if (!reference.isObject() || !reference.propertyNames().equals(Set.of("index", "round", "key", "sha256"))
+                    || !integer(reference, "index", index) || !(integer(reference, "round", 0) || integer(reference, "round", 1))
+                    || !reference.path("key").isString() || !validAsrDigest(reference.path("sha256"))) throw invalidAsrCheckpoint();
+        }
+        return document;
+    }
+
+    private static boolean validAsrDigest(JsonNode value) {
+        return value.isString() && value.asText().matches("[a-f0-9]{64}");
+    }
+
+    private static JobException invalidAsrCheckpoint() {
+        return new JobException(HttpStatus.CONFLICT, "INVALID_ASR_CHUNK_CHECKPOINT", "ASR checkpoint must append one verified chunk for the same audio plan");
     }
 
     public Path verifiedArtifactPath(String key, String expectedHash, ManifestIdentity expected) {

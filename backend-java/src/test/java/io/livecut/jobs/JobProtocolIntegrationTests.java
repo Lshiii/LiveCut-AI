@@ -239,6 +239,75 @@ class JobProtocolIntegrationTests {
     }
 
     @Test
+    void chunkedAsrProgressExposesOnlyAcceptedCountsAndSurvivesRetry() throws Exception {
+        JsonNode job = create("asr-progress-" + UUID.randomUUID(), Map.of("asr_strategy", "fixed_15min_v1", "max_asr_submissions", 10));
+        String jobId = job.path("id").asText();
+        JsonNode media = claim(stage(job, "MEDIA").path("id").asText(), "progress-media", UUID.randomUUID().toString());
+        assertEquals(200, worker("POST", stagePath(media, "complete"), completion(media)).statusCode());
+        JsonNode first = claimRegistered(get(jobId), "ASR", 31);
+        JsonNode initial = get(jobId);
+        assertFalse(stage(initial, "ASR").has("asr_chunk_progress"));
+        var firstReference = chunkReference(first, 0);
+        var firstCheckpoint = chunkProgressCheckpoint(first, List.of(firstReference), 2);
+        var accepted = worker("POST", stagePath(first, "checkpoint"), firstCheckpoint);
+        assertEquals(200, accepted.statusCode(), text(accepted));
+        assertEquals("ACCEPTED", json(accepted).path("outcome").asText());
+        JsonNode saved = get(jobId);
+        assertEquals(initial.path("state_version").asLong() + 1, saved.path("state_version").asLong());
+        assertEquals(JSON.valueToTree(Map.of("completed_chunks", 1, "total_chunks", 2)), stage(saved, "ASR").path("asr_chunk_progress"));
+        assertTrue(stage(saved, "ASR").path("checkpoint_key").isNull());
+        assertFalse(saved.toString().contains("asr-chunks/"));
+        var replay = worker("POST", stagePath(first, "checkpoint"), firstCheckpoint);
+        assertEquals(200, replay.statusCode(), text(replay));
+        assertEquals("ALREADY_APPLIED", json(replay).path("outcome").asText());
+        assertEquals(saved, get(jobId));
+
+        var rewritten = chunkProgressCheckpoint(first, List.of(chunkReference(first, 0)), 2);
+        error(worker("POST", stagePath(first, "checkpoint"), rewritten), 409, "INVALID_ASR_CHUNK_CHECKPOINT");
+        var changedTotal = chunkProgressCheckpoint(first, List.of(firstReference, chunkReference(first, 1)), 3);
+        error(worker("POST", stagePath(first, "checkpoint"), changedTotal), 409, "INVALID_ASR_CHUNK_CHECKPOINT");
+        assertEquals(saved, get(jobId));
+
+        assertEquals(200, worker("POST", stagePath(first, "fail"), withCredential(first, "error_code", "TASK_FAILED", "retryable", false)).statusCode());
+        var retry = send("POST", "/api/jobs/" + jobId + "/retry", null, null, null);
+        assertEquals(200, retry.statusCode(), text(retry));
+        assertEquals(stage(saved, "ASR").path("asr_chunk_progress"), stage(json(retry), "ASR").path("asr_chunk_progress"));
+        JsonNode next = claimRegistered(get(jobId), "ASR", 31);
+        assertEquals(firstCheckpoint.get("checkpoint_key"), next.path("checkpoint_key").asText());
+        var secondReference = chunkReference(next, 1);
+        Files.delete(storageRoot.resolve((String) secondReference.get("key")));
+        var missing = chunkProgressCheckpoint(next, List.of(firstReference, secondReference), 2);
+        error(worker("POST", stagePath(next, "checkpoint"), missing), 409, "ARTIFACT_NOT_FOUND");
+        var secondCheckpoint = chunkProgressCheckpoint(next, List.of(firstReference, chunkReference(next, 1)), 2);
+        var advanced = worker("POST", stagePath(next, "checkpoint"), secondCheckpoint);
+        assertEquals(200, advanced.statusCode(), text(advanced));
+        var latest = stage(get(jobId), "ASR");
+        assertEquals(JSON.valueToTree(Map.of("completed_chunks", 2, "total_chunks", 2)), latest.path("asr_chunk_progress"));
+        assertEquals("RUNNING", latest.path("status").asText());
+        assertEquals("BLOCKED", stage(get(jobId), "SEGMENT").path("status").asText());
+        assertEquals(0, get(jobId).path("budget").path("asr_calls_reserved").asInt());
+    }
+
+    private Map<String, Object> chunkReference(JsonNode claim, int index) throws Exception {
+        String key = attemptPrefix(claim) + "asr-chunks/c_00" + (index + 1) + "/completed-" + UUID.randomUUID().toString().replace("-", "") + ".json";
+        Path path = storageRoot.resolve(key);
+        Files.createDirectories(path.getParent());
+        Files.writeString(path, "{\"rows\":[]}");
+        return Map.of("index", index, "round", 0, "key", key, "sha256", fileHash(path));
+    }
+
+    private Map<String, Object> chunkProgressCheckpoint(JsonNode claim, List<Map<String, Object>> references, int total) throws Exception {
+        String key = attemptPrefix(claim) + "asr-chunks/checkpoint-" + UUID.randomUUID().toString().replace("-", "") + ".json";
+        Path path = storageRoot.resolve(key);
+        Files.createDirectories(path.getParent());
+        long duration = (total - 1) * 900_000L + 2000;
+        Files.write(path, JSON.writeValueAsBytes(Map.of("strategy", "fixed_15min_v1", "video_sha256", claim.path("source_hash").asText(),
+                "audio_sha256", "0".repeat(64), "stage_input_hash", claim.path("input_hash").asText(), "duration_ms", duration,
+                "frame_count", duration * 16, "chunk_count", total, "completed", references)));
+        return withCredential(claim, "checkpoint_key", key, "checkpoint_hash", fileHash(path));
+    }
+
+    @Test
     void resumeEligibilityIsMetadataOnlyButEveryNewRoundReverifiesPreparationFiles() throws Exception {
         JsonNode source = preparedFailure("TEXT_RETRIES_EXHAUSTED", Map.of());
         String sourceId = source.path("id").asText();
