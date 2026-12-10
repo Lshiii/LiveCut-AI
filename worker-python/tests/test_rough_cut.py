@@ -356,6 +356,10 @@ def test_managed_local_model_uses_small_source_bound_response_without_duplicate_
     assert _direct_local_rows({"outputs": [row]}, [row]) == [
         {**row, "excluded": [], "evidence_utterance_ids": ["u4", "u5"]},
     ]
+    with_exclusions = {**row, "excluded": [{"utterance_id": "u2", "reason": "Unrequested background"}]}
+    assert _direct_local_rows({"outputs": [with_exclusions]}, [with_exclusions], record_exclusions=True) == [
+        {**with_exclusions, "evidence_utterance_ids": ["u4", "u5"]},
+    ]
 
 
 def test_opening_context_adds_one_source_bound_option_without_an_extra_planning_request(tmp_path, monkeypatch):
