@@ -16,6 +16,14 @@ REVISION = "a" * 40
 JAR_PATH = "infra/prebuilt/livecut-workbench.jar"
 COMPOSE_PATH = "infra/compose.workbench.yml"
 SERVICES = ("workbench", "worker", "source-import")
+LOCAL_MODEL = {
+    "profiles": ["local-model"],
+    "image": "ghcr.io/ggml-org/llama.cpp:server-b13151@sha256:a43fd2e2f8bb0caf7cf5ba80cbd017e4ba350ee72cfa91dcde8777b6950b444b",
+    "network_mode": "service:workbench",
+    "command": ["--alias", "${LIVECUT_LOCAL_MODEL_ALIAS:-livecut-local-gguf}"],
+    "volumes": [{"type": "bind", "source": "${LIVECUT_LOCAL_MODEL_FILE:-./.missing-local-model.gguf}",
+                 "target": "/models/livecut.gguf", "read_only": True, "bind": {"create_host_path": False}}],
+}
 
 
 def canonical_compose():
@@ -25,6 +33,10 @@ def canonical_compose():
         "args": {"LIVECUT_WORKBENCH_OCR": "${LIVECUT_WORKBENCH_OCR:-0}"},
     }
     services["mysql"] = {"image": "mysql:example"}
+    services["workbench"]["depends_on"] = {
+        "mysql": {"condition": "service_healthy", "restart": True, "required": True},
+    }
+    services["local-model"] = LOCAL_MODEL
     return {"name": "livecut-workbench", "services": services,
             "networks": {"database": {"name": "livecut-workbench_database"}},
             "volumes": {"workbench-data": {"name": "livecut-workbench_workbench-data"}}}
@@ -56,6 +68,8 @@ class PublicWorkbenchPackageTests(unittest.TestCase):
         fallback = self.root / "source.zip"
         PACKAGE(self.output, REVISION, self.jar)
         PACKAGE(fallback, REVISION)
+        for call in self.docker.call_args_list:
+            self.assertEqual(call.args[0][2:4], ["--profile", "local-model"])
         digest = hashlib.sha256(self.jar.read_bytes()).hexdigest()
         with ZipFile(self.output) as packaged, ZipFile(fallback) as source:
             self.assertEqual(set(packaged.namelist()) - set(source.namelist()), {JAR_PATH})
@@ -68,6 +82,11 @@ class PublicWorkbenchPackageTests(unittest.TestCase):
             fast_config = json.loads(packaged.read(COMPOSE_PATH))
             source_config = json.loads(source.read(COMPOSE_PATH))
             self.assertEqual(fast_config["volumes"], source_config["volumes"])
+            self.assertEqual(fast_config["services"]["local-model"], LOCAL_MODEL)
+            self.assertEqual(source_config["services"]["local-model"], LOCAL_MODEL)
+            for config in (fast_config, source_config):
+                self.assertEqual(config["services"]["workbench"]["depends_on"]["mysql"],
+                                 {"condition": "service_healthy", "restart": True})
             for name in SERVICES:
                 self.assertEqual(source_config["services"][name]["image"], f"livecut-ai-workbench:source-{REVISION}")
                 self.assertEqual(fast_config["services"][name]["image"], f"livecut-ai-workbench:packaged-{REVISION}")
@@ -94,6 +113,14 @@ class PublicWorkbenchPackageTests(unittest.TestCase):
             PACKAGE(self.output, REVISION, self.jar)
         self.assertFalse(self.output.exists())
         self.docker.assert_not_called()
+
+    def test_local_model_must_remain_opt_in(self):
+        config = canonical_compose()
+        config["services"]["local-model"] = {**LOCAL_MODEL, "profiles": []}
+        self.docker.return_value.stdout = json.dumps(config)
+        with self.assertRaisesRegex(ValueError, "services have changed"):
+            PACKAGE(self.output, REVISION)
+        self.assertFalse(self.output.exists())
 
     def test_existing_output_is_not_overwritten(self):
         self.output.write_bytes(b"existing package")

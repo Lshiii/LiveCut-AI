@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -71,9 +72,12 @@ class DockerCommands:
             code = int(not self.config_ok)
         elif args[-3:] == ["port", "workbench", "8080"]:
             output = self.port + "\n"
+        elif args[-4:] == ["stop", "--timeout", "5", "local-model"]:
+            output = ""
         elif args[-5:] == ["up", "--build", "--wait", "--wait-timeout", "180"]:
             output = ""
-        elif args[-7:] == ["exec", "-T", "worker", "/app/.venv/bin/python", "-m", "livecut", "check-text"]:
+        elif args[-8:-4] == ["exec", "-T", "worker", "/app/.venv/bin/python"] or args[-7:] == [
+                "exec", "-T", "worker", "/app/.venv/bin/python", "-m", "livecut", "check-text"]:
             if self.text_error is not None:
                 raise self.text_error
             output = self.text_result
@@ -540,10 +544,11 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(status, 0, output)
         self.assertEqual(prompted, 1)
         self.assertEqual([args[1:] for args in docker.commands[:3]], engine_probes)
-        staged, validated, started, published = docker.commands[3:]
+        staged, validated, stopped, started, published = docker.commands[3:]
         self.assertEqual(staged[-3:], ["config", "--format", "json"])
         self.assertFalse(Path(staged[staged.index("--env-file") + 1]).exists())
         self.assertEqual(validated[-2:], ["config", "--quiet"])
+        self.assertEqual(stopped[-6:], ["--profile", "local-model", "stop", "--timeout", "5", "local-model"])
         self.assertEqual(started[-5:], ["up", "--build", "--wait", "--wait-timeout", "180"])
         self.assertEqual(published[-3:], ["port", "workbench", "8080"])
         for args in (validated, started, published):
@@ -621,6 +626,94 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("--init", output)
         self.assertFalse(self.env_file.exists())
         self.assertEqual(opened, [])
+
+    def test_local_start_uses_the_selected_model_without_editing_the_saved_provider(self):
+        launcher.initialize(self.env_file)
+        original = self.env_file.read_bytes()
+        path = self.env_file.with_name("my local model.gguf")
+        path.write_bytes(b"GGUFmodel test fixture")
+        alias = "livecut-local-" + hashlib.sha256(path.read_bytes()).hexdigest()
+        docker = DockerCommands()
+
+        def handle(args, **kwargs):
+            if "--profile" in args:
+                overlay = Path(args[args.index("--profile") - 1])
+                worker = json.loads(overlay.read_text(encoding="utf-8"))["services"]["worker"]
+                self.assertEqual(worker["depends_on"], {"local-model": {"condition": "service_healthy", "restart": True}})
+            return docker(args, **kwargs)
+
+        with (patch.object(launcher, "readiness", return_value={"text": "CONFIGURED"}),
+              patch("getpass.getpass", side_effect=AssertionError("Unexpected key prompt"))):
+            status, output, opened = self.invoke("--local-model", str(path), docker=handle, env={
+                "COMPOSE_PROFILES": "other-profile", "LIVECUT_TEXT_MODEL": "cloud", "LIVECUT_TEXT_API_KEY": SECRET_MARKER,
+                "LIVECUT_TEXT_FALLBACK_MODELS": "cloud-fallback", "LIVECUT_TEXT_FALLBACK_API_KEY": SECRET_MARKER,
+            })
+        self.assertEqual(status, 0, output)
+        self.assertEqual(self.env_file.read_bytes(), original)
+        self.assertEqual([call.args for call in opened], [("http://127.0.0.1:18181/",)])
+        self.assertNotIn(SECRET_MARKER, output)
+        stages = [(args, kw["env"]) for args, kw in zip(docker.commands, docker.options, strict=True) if "--profile" in args]
+        self.assertEqual(len(stages), 3)
+        for args, env in stages:
+            self.assertEqual(args[args.index("--profile") + 1], "local-model")
+            for key, expected in {
+                "COMPOSE_PROFILES": "", "LIVECUT_LOCAL_MODEL_FILE": str(path.resolve()), "LIVECUT_LOCAL_MODEL_ALIAS": alias,
+                "LIVECUT_TEXT_API_STYLE": "local-openai", "LIVECUT_TEXT_BASE_URL": "http://127.0.0.1:11434/v1",
+                "LIVECUT_TEXT_MODEL": alias, "LIVECUT_TEXT_API_KEY": "", "LIVECUT_TEXT_FALLBACK_MODELS": "",
+                "LIVECUT_TEXT_FALLBACKS_JSON": "[]", "LIVECUT_TEXT_FALLBACK_API_KEY": "",
+            }.items():
+                self.assertEqual(env[key], expected)
+            self.assertNotIn("exec", args)
+            self.assertNotIn("stop", args)
+
+    def test_invalid_local_model_cannot_start_docker_or_create_settings(self):
+        model = self.env_file.with_name("wrong.gguf")
+        model.write_bytes(b"other file")
+        shard = self.env_file.with_name("model-00001-of-00002.gguf")
+        shard.write_bytes(b"GGUF")
+        for path in (model, shard, self.env_file.parent, self.env_file.with_name("missing.gguf")):
+            with self.subTest(path=path):
+                status, output, opened = self.invoke("--local-model", str(path))
+                self.assertEqual(status, 1)
+                self.assertIn("single-file .gguf", output)
+                self.assertFalse(self.env_file.exists())
+                self.assertFalse(opened)
+
+    def test_local_text_check_dispatches_only_when_the_running_worker_matches(self):
+        launcher.initialize(self.env_file)
+        path = self.env_file.with_name("model.gguf")
+        path.write_bytes(b"GGUF test")
+        alias = "livecut-local-" + hashlib.sha256(path.read_bytes()).hexdigest()
+        for matches in (True, False):
+            with self.subTest(matches=matches):
+                docker = DockerCommands(text_result=json.dumps({"status": "ok", "code": "READY", "attempts": 1, "http_status": 200}),
+                                        text_returncode=0 if matches else 3)
+                status, output, opened = self.invoke("--local-model", str(path), "--check-text", docker=docker)
+                args = docker.commands[-1]
+                self.assertEqual(args[-8:-3], ["exec", "-T", "worker", "/app/.venv/bin/python", "-c"])
+                self.assertEqual(args[-2:], ["http://127.0.0.1:11434/v1", alias])
+                self.assertEqual(status, 0 if matches else 1, output)
+                self.assertIn("READY (1 request(s)" if matches else "Start with --local-model first", output)
+                self.assertFalse(any("up" in args or "stop" in args for args in docker.commands))
+                self.assertFalse(opened)
+
+    def test_default_start_stops_existing_local_model_and_ignores_ambient_profile(self):
+        with patch.object(launcher, "readiness", return_value={"text": "MISSING"}):
+            docker = DockerCommands()
+            status, output, opened = self.invoke("--no-browser", docker=docker, env={
+                "COMPOSE_PROFILES": "local-model", "LIVECUT_LOCAL_MODEL_FILE": "ignored.gguf",
+                "LIVECUT_LOCAL_MODEL_ALIAS": "ignored", "LIVECUT_TEXT_API_STYLE": "openai",
+            })
+        self.assertEqual(status, 0, output)
+        self.assertFalse(opened)
+        stopped, startup = docker.commands[-3:-1]
+        self.assertEqual(stopped[-6:], ["--profile", "local-model", "stop", "--timeout", "5", "local-model"])
+        self.assertNotIn("--profile", startup)
+        env = docker.options[-2]["env"]
+        self.assertEqual(env["COMPOSE_PROFILES"], "")
+        self.assertEqual(env["LIVECUT_LOCAL_MODEL_FILE"], "")
+        self.assertEqual(env["LIVECUT_LOCAL_MODEL_ALIAS"], "")
+        self.assertEqual(env["LIVECUT_TEXT_API_STYLE"], "openai")
 
     def test_text_check_runs_once_in_the_existing_worker_with_a_bounded_timeout(self):
         self.assertEqual(self.invoke("--init")[0], 0)

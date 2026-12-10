@@ -43,6 +43,7 @@ _TRANSIENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout,
               httpx.WriteTimeout, httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError)
 _SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
 _MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\Z")
+_MANAGED_LOCAL_MODEL = re.compile(r"livecut-local-[a-f0-9]{64}\Z")
 
 
 def _provider_failure(status: int, raw: object, partial: bool) -> tuple[str, bool] | None:
@@ -508,6 +509,11 @@ class ResilientTextTransport(httpx.BaseTransport):
                 raise ValueError
         except (ValueError, KeyError, TypeError):
             raise ModelBudgetError("INVALID_PROVIDER_REQUEST") from None
+        configured_model = os.environ.get("LIVECUT_TEXT_MODEL", "")
+        managed_request = _MANAGED_LOCAL_MODEL.fullmatch(model) is not None
+        managed_local_endpoint = local and _MANAGED_LOCAL_MODEL.fullmatch(configured_model) is not None
+        if (managed_request or managed_local_endpoint) and (not local or model != configured_model):
+            raise ModelBudgetError("MODEL_CONFIG_CONFLICT")
         style = LOCAL_TEXT_STYLE if local else "openai" if request.url.path.endswith("/chat/completions") else "dashscope"
         primary = _Profile("primary", local_endpoint if local else str(request.url), style, model)
         clip_request = self.context.lease.config.get("clip_request")

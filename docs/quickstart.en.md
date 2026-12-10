@@ -2,7 +2,7 @@
 
 Analyze a local MP4 and export your first cut. The full workbench uses Simplified Chinese. The clip steps show the original labels with English translations.
 
-You can open the workbench before adding model keys. Analysis uses a text model and can start from matching SRT or WebVTT subtitles or use automatic speech transcription. [Make your first Agent cut with the sample lesson](#first-agent-cut) · [Browser demo](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [Key-free Docker demo](../README.en.md#run-with-docker)
+You can open the workbench before adding model keys. Analysis uses a hosted or local text model and can start from matching SRT or WebVTT subtitles or use automatic speech transcription. [Make your first Agent cut with the sample lesson](#first-agent-cut) · [Browser demo](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [Key-free Docker demo](../README.en.md#run-with-docker)
 
 ## Start with Docker
 
@@ -22,7 +22,7 @@ Extract the ZIP and open a terminal in the folder containing `scripts/` and `inf
 
 The Windows entry selects an installed Python 3.11+ runtime. You can also use `py -3.11 scripts/start-workbench.py` with the options above. On macOS or Linux, check `python3 --version` first.
 
-`--setup` checks that the local Linux container engine is running, then opens the provider wizard in your terminal. Choose **DashScope qwen-plus**, **DeepSeek deepseek-flash**, or a custom **HTTPS OpenAI-compatible service**. API-key input is hidden. The wizard creates a missing `.env.workbench` with separate database and worker credentials, validates the provider settings with Docker Compose, and saves them before starting the workbench. Setup sends no model requests. Use `--configure-text` to save the provider settings without starting services. Use `--check-text` separately to test the running worker's connection.
+`--setup` checks that the local Linux container engine is running, then opens the hosted provider wizard in your terminal. Choose **DashScope qwen-plus**, **DeepSeek deepseek-flash**, or a custom **HTTPS OpenAI-compatible service**. API-key input is hidden. The wizard creates a missing `.env.workbench` with separate database and worker credentials, validates the provider settings with Docker Compose, and saves them before starting the workbench. Setup sends no model requests. Use `--configure-text` to save the provider settings without starting services. Use `--check-text` separately to test the running worker's connection. [Start with a local GGUF instead](#use-a-local-gguf-model-with-docker)
 
 Text generation and speech transcription are separate settings: the wizard does not configure an ASR key. Matching SRT or WebVTT subtitles let you choose **已有字幕** (existing subtitles) and skip ASR. To transcribe audio automatically, edit `.env.workbench` and set `DASHSCOPE_API_KEY` separately. [Environment variables](../infra/.env.workbench.example) · [Test your text model](#test-text-model)
 
@@ -52,7 +52,7 @@ LIVECUT_UPLOAD_MAX_RESERVED_BYTES=25769803776
 Use `docker compose --env-file .env.workbench -f infra/compose.workbench.yml logs -f` to see startup or job logs. The following command stops the stack and keeps your videos, jobs, and exports in Docker volumes for the next start. To update the launcher, replace the ZIP contents in the same directory and keep your `.env.workbench`. If you previously ran the workbench from a checkout, copy its `.env.workbench` to the extracted folder before launch to continue using your existing database and media.
 
 ```sh
-docker compose --env-file .env.workbench -f infra/compose.workbench.yml down
+docker compose --env-file .env.workbench -f infra/compose.workbench.yml --profile local-model down
 ```
 
 <a id="test-text-model"></a>
@@ -88,6 +88,17 @@ If the terminal already has all the worker's text model settings, you can also r
 ```sh
 uv run --frozen --no-sync python -m livecut check-text
 ```
+
+### Use a local GGUF model with Docker
+
+Start from a current Pages download or source checkout and use your own single-file, instruction-tuned GGUF model that supports JSON output. The first run pulls the inference container image. Prepare your GGUF before startup. The model runs on your CPU and needs no text API key. An earlier native CPU test used Qwen3-4B-Instruct-2507 Q4_K_M with the built-in lesson. [Example model weights](https://huggingface.co/bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF) · [Native CPU test record](38-文本请求自动恢复.md#同机对照记录)
+
+| System | Start with the local model | Check the running local model |
+| --- | --- | --- |
+| Windows PowerShell | `py -3.11 scripts/start-workbench.py --local-model "C:\path\model.gguf"` | `py -3.11 scripts/start-workbench.py --local-model "C:\path\model.gguf" --check-text` |
+| macOS or Linux | `python3 scripts/start-workbench.py --local-model "/path/model.gguf"` | `python3 scripts/start-workbench.py --local-model "/path/model.gguf" --check-text` |
+
+Replace the quoted example with the actual model path. On Windows, if you installed Python 3.11 or later without `py`, use `python` in place of `py -3.11`. Once the launcher opens the workbench, the optional check sends at most one fixed request to the loaded model. Import the built-in lesson with its matching SRT and follow the [first Agent cut walkthrough](#first-agent-cut). Matching subtitles skip automatic speech transcription. Select the transcript-based rough cut to run the sample with local text inference. The local-model option applies to the current launch. Pass it each time you want to use that model. Start normally to use saved hosted settings.
 
 ### Docker local OCR
 
@@ -180,7 +191,7 @@ LIVECUT_TEXT_MODEL=livecut-qwen3-4b
 
 ## Make your first Agent cut with the sample
 
-Use the 25-second silent synthetic lesson from the browser demo to generate a new plan in the full workbench. Configure a text model and use the paired subtitles for analysis. [Start the workbench](#start-with-docker) · [Configure and test the text model](#test-text-model) · [Download MP4](https://lshiii.github.io/LiveCut-AI/sample/lesson.mp4) · [Download matching SRT](https://lshiii.github.io/LiveCut-AI/sample/lesson.srt)
+Use the 25-second silent synthetic lesson from the browser demo to generate a new plan in the full workbench. Start with a hosted or local text model and use the paired subtitles for analysis. [Start the workbench](#start-with-docker) · [Test a hosted text model](#test-text-model) · [Use a local GGUF model](#use-a-local-gguf-model-with-docker) · [Download MP4](https://lshiii.github.io/LiveCut-AI/sample/lesson.mp4) · [Download matching SRT](https://lshiii.github.io/LiveCut-AI/sample/lesson.srt)
 
 1. Click **导入样片与字幕** (import sample and subtitles) on the start screen or in the media library. If the lesson is already in the library, click **选用内置样片** (use built-in sample). If you have already analyzed it with the matching SRT, continue to the next step. For a new analysis, check the file under **已有字幕** (existing subtitles), click **创建分析任务** (create analysis), and wait for **解析完成** (analysis complete). You can also select or drop the downloaded MP4 and SRT together. The speech transcription budget is zero.
 2. After analyzing the sample with its matching subtitles, open **开始剪辑** (start editing) and click **用样片要求试跑** (try the sample brief) to open the whole-video rough-cut form with an editable brief. You can also choose **生成一条粗剪** (make one rough cut) and paste the brief below. Check the model request limit, then click **生成粗剪方案** (generate a rough-cut plan).

@@ -46,7 +46,7 @@
             <a class="button button-secondary" href="./local.html?lang=zh-CN">手动剪本机视频</a>
             <a class="button button-secondary" href="#own-video-ai">AI 剪自己的视频</a>
           </div>
-          <p class="hero-note">可在浏览器免密钥<a href="./?lang=zh-CN&amp;case=agent">回放 Agent 实测选段</a>。要提交自己的要求，可在完整工作台配置文本模型后<a href="#first-agent-cut">试跑 Agent 粗剪</a>。</p>
+          <p class="hero-note">可在浏览器免密钥<a href="./?lang=zh-CN&amp;case=agent">回放 Agent 实测选段</a>。想用自己的要求试跑粗剪，可以<a href="#first-agent-cut">配置云端模型</a>或<a href="#local-text-model">使用本地文本模型</a>。</p>
           <div class="hero-proof-links">
             <a class="hero-proof-link text-link" href="#whole-course-cut">查看两小时课程的整片粗剪实测</a>
             <a class="hero-proof-link text-link" href="#commerce-replay">看直播回放如何剪出商品讲解</a>
@@ -283,19 +283,27 @@
             <p>导入 MP4 并描述想保留的内容。提供同一原片的 SRT 或 WebVTT 可跳过语音转写；自动转写和按需核验画面分别需要 ASR 和视觉模型配置。</p>
             <section id="first-agent-cut" class="first-agent-cut" aria-labelledby="first-agent-cut-title" tabindex="-1">
               <h4 id="first-agent-cut-title">用这份样片跑一次 Agent 粗剪</h4>
-              <p>准备 Docker 的 Linux 容器引擎、Compose 2.17+、Python 3.11+ 和文本模型密钥。快速包内含已打包的网页与 Java 服务，首次启动仍需联网获取运行镜像、Worker 源码和依赖。</p>
+              <p>准备 Docker 的 Linux 容器引擎、Compose 2.17+、Python 3.11+，再选用云端文本模型或已有的本地 GGUF 模型。快速包内含已打包的网页与 Java 服务，首次启动仍需联网获取运行镜像、Worker 源码和依赖。</p>
               <div class="run-option-actions">
                 <a class="button button-primary" href="./livecut-workbench-fast.zip" download="livecut-workbench-fast.zip">下载快速启动 ZIP</a>
                 <a class="text-link" href="./livecut-workbench-fast.sha256">快速包 SHA-256</a>
               </div>
               <p>也可从固定版本的源码构建工作台，启动和配置步骤相同。<a class="text-link" href="./livecut-workbench.zip" download="livecut-workbench.zip">下载源码构建 ZIP</a> · <a class="text-link" href="./livecut-workbench.sha256">源码包 SHA-256</a></p>
-              <p><a class="text-link" href="./?lang=zh-CN&amp;case=short">先免密钥试剪</a></p>
+              <p>使用云端文本模型时，准备对应服务的 API 密钥，按以下步骤启动。<a class="text-link" href="./?lang=zh-CN&amp;case=short">先免密钥试剪</a></p>
               <ol>
                 <li>解压 ZIP，在包含 <code>Start-Workbench.cmd</code> 和 <code>scripts/</code> 的目录打开终端。Windows 运行 <code>.\Start-Workbench.cmd --setup</code>。macOS 或 Linux 运行 <code>python3 scripts/start-workbench.py --setup</code>。</li>
                 <li>启动器检查本机运行中的 Docker Linux 引擎后，会询问文本模型配置。密钥输入不回显。保存后自动启动，工作台就绪即打开浏览器。这一步不请求模型服务。</li>
                 <li>后续可直接双击 <code>Start-Workbench.cmd</code>，或运行不带参数的 Python 启动命令，复用配置。没有密钥也可以先打开工作台。创建分析前可单独<a href="https://github.com/Lshiii/LiveCut-AI#test-text-model">检查文本模型连接</a>，这会发送最多一次检查请求。</li>
               </ol>
-              <p>在首页或左侧素材库点「导入样片与字幕」，上传 25 秒无声样片并选用配套 SRT。已入库时点「选用内置样片」，可接着用已有分析。首次分析请核对「已有字幕」，再点「创建分析任务」。语音转写调用额度为 0。</p>
+              <section id="local-text-model" class="first-agent-cut" aria-labelledby="local-text-model-title" tabindex="-1">
+                <h5 id="local-text-model-title">用本地模型生成粗剪，无需文本 API 密钥</h5>
+                <p>解压<a class="text-link" href="./livecut-workbench-fast.zip" download="livecut-workbench-fast.zip">当前快速启动 ZIP</a>，在解压目录打开终端。准备支持 JSON 输出的单文件 GGUF 指令模型，把下面的示例路径替换为模型文件的实际路径。</p>
+                <pre aria-label="Windows PowerShell"><code>py -3.11 scripts/start-workbench.py --local-model "C:\path\model.gguf"</code></pre>
+                <pre aria-label="macOS 或 Linux"><code>python3 scripts/start-workbench.py --local-model "/path/model.gguf"</code></pre>
+                <p>首次启动会拉取容器镜像，模型使用本机 CPU 推理。每次使用本地模型时都加上 <code>--local-model</code>。工作台打开后，可用同一路径加上 <code>--check-text</code>，发送最多一次连接检查请求。</p>
+                <p><a class="text-link" href="https://huggingface.co/bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF">Qwen3-4B Instruct Q4_K_M 模型文件</a> · <a class="text-link" href="https://github.com/Lshiii/LiveCut-AI/blob/main/docs/38-文本请求自动恢复.md#同机对照记录">原生 CPU 验收记录</a></p>
+              </section>
+              <p>工作台打开后，在首页或左侧素材库点「导入样片与字幕」，上传 25 秒无声样片并选用配套 SRT。已入库时点「选用内置样片」，可接着用已有分析。首次分析请核对「已有字幕」，再点「创建分析任务」。语音转写调用额度为 0。</p>
               <div class="run-option-actions">
                 <a class="text-link" href="./sample/lesson.mp4" download="lesson.mp4">下载样片 MP4</a>
                 <a class="text-link" href="./sample/lesson.srt" download="lesson.srt">下载配套 SRT</a>

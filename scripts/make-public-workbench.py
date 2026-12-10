@@ -27,14 +27,20 @@ def render(revision: str, jar_digest: str | None = None) -> str:
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith("COMPOSE_")}
     env["COMPOSE_DISABLE_ENV_FILE"] = "1"
     result = subprocess.run(
-        ["docker", "compose", "-f", COMPOSE_PATH, "config", "--no-interpolate",
+        ["docker", "compose", "--profile", "local-model", "-f", COMPOSE_PATH, "config", "--no-interpolate",
          "--no-path-resolution", "--format", "json"],
         cwd=ROOT, env=env, capture_output=True, encoding="utf-8", check=True, timeout=30,
     )
     compose = json.loads(result.stdout)
     services = compose["services"]
-    if compose["name"] != "livecut-workbench" or set(services) != {"mysql", "workbench", "worker", "source-import"}:
+    if (compose["name"] != "livecut-workbench" or set(services) != {*APP_SERVICES, "mysql", "local-model"}
+            or services["local-model"].get("profiles") != ["local-model"]):
         raise ValueError("The canonical Workbench project or services have changed")
+    # Modern Compose serializes this default, which Compose 2.17 does not accept.
+    for service in services.values():
+        for dependency in service.get("depends_on", {}).values():
+            if dependency.get("required") is True:
+                dependency.pop("required")
     build = services["workbench"]["build"]
     if (build.get("context") != ".." or build.get("dockerfile") != "infra/docker-demo.Dockerfile"
             or build.get("target") != "workbench"

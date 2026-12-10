@@ -2,6 +2,7 @@
 
 import argparse
 import getpass
+import hashlib
 import http.client
 import json
 import os
@@ -21,6 +22,8 @@ COMPOSE_FILE = ROOT / "infra" / "compose.workbench.yml"
 DEFAULT_ENV_FILE = ROOT / ".env.workbench"
 LOCAL_SECRETS = ("LIVECUT_DB_PASSWORD", "LIVECUT_DB_ROOT_PASSWORD", "LIVECUT_WORKER_API_KEY")
 LOOPBACK = "127.0.0.1"
+LOCAL_MODEL_SERVICE = "local-model"
+LOCAL_MODEL_URL = f"http://{LOOPBACK}:11434/v1"
 READINESS_STATES = {"CONFIGURED", "MISSING", "INVALID", "UNKNOWN"}
 MAX_RESPONSE_BYTES = 1024 * 1024
 MIN_COMPOSE_VERSION = (2, 17, 0)
@@ -89,10 +92,10 @@ def initialize(path: Path) -> bool:
     return True
 
 
-def probe(command: list[str], message: str, *, code: str | None = None) -> str:
+def probe(command: list[str], message: str, *, code: str | None = None, env: dict[str, str] | None = None) -> str:
     try:
         result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True,
-                                encoding="utf-8", errors="replace", timeout=12, check=True)
+                                encoding="utf-8", errors="replace", timeout=12, check=True, env=env)
     except (OSError, subprocess.SubprocessError) as error:
         raise LaunchError(message, code) from error
     return result.stdout.strip()
@@ -229,9 +232,52 @@ def preflight_engine(report: dict | None = None) -> None:
         raise LaunchError(engine_required, "DOCKER_NOT_LINUX")
 
 
-def preflight_config(compose: list[str]) -> None:
+def preflight_config(compose: list[str], env: dict[str, str] | None = None) -> None:
     probe([*compose, "config", "--quiet"], "Invalid Workbench Compose settings. Check the settings file and local credential fields.",
-          code="SETTINGS_INVALID")
+          code="SETTINGS_INVALID", env=env)
+
+
+def compose_environment() -> dict[str, str]:
+    # Keep the inference service opt-in even if a shell or dotenv file enables profiles.
+    return {**os.environ, "COMPOSE_PROFILES": "", "LIVECUT_LOCAL_MODEL_FILE": "", "LIVECUT_LOCAL_MODEL_ALIAS": ""}
+
+
+def local_model_settings(model: Path) -> tuple[Path, str]:
+    invalid = "Choose a readable, single-file .gguf chat model with JSON response support."
+    try:
+        source = model.expanduser().resolve(strict=True)
+        if (not source.is_file() or source.suffix.lower() != ".gguf"
+                or re.search(r"-\d{5}-of-\d{5}\.gguf$", source.name, re.IGNORECASE)):
+            raise LaunchError(invalid)
+        with source.open("rb") as stream:
+            before = os.fstat(stream.fileno())
+            if stream.read(4) != b"GGUF":
+                raise LaunchError(invalid)
+            stream.seek(0)
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            after = source.stat()
+        if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) != (
+                after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns):
+            raise LaunchError("The GGUF file changed while reading it. Try again after it has finished downloading.")
+    except (OSError, RuntimeError, ValueError) as error:
+        raise LaunchError(invalid) from error
+    return source, "livecut-local-" + digest
+
+
+def start_with_local_model(compose: list[str], env: dict[str, str], source: Path, model: str) -> int:
+    env = {**env, "LIVECUT_LOCAL_MODEL_FILE": str(source), "LIVECUT_LOCAL_MODEL_ALIAS": model,
+           "LIVECUT_TEXT_API_STYLE": "local-openai", "LIVECUT_TEXT_BASE_URL": LOCAL_MODEL_URL,
+           "LIVECUT_TEXT_MODEL": model, "LIVECUT_TEXT_API_KEY": "", "LIVECUT_TEXT_FALLBACK_MODELS": "",
+           "LIVECUT_TEXT_FALLBACKS_JSON": "[]", "LIVECUT_TEXT_FALLBACK_API_KEY": ""}
+    # Only the optional mode adds this dependency. The Worker starts after llama.cpp has loaded the model.
+    with tempfile.TemporaryDirectory(prefix="livecut-model-") as directory:
+        overlay = Path(directory) / "compose.json"
+        overlay.write_text(json.dumps({"services": {"worker": {"depends_on": {
+            LOCAL_MODEL_SERVICE: {"condition": "service_healthy", "restart": True},
+        }}}}), encoding="utf-8")
+        command = [*compose, "-f", str(overlay), "--profile", LOCAL_MODEL_SERVICE]
+        preflight_config(command, env)
+        return start(command, env)
 
 
 def packaged_revision() -> str | None:
@@ -253,7 +299,7 @@ def packaged_revision() -> str | None:
     return None
 
 
-def diagnose(settings: Path, compose: list[str]) -> int:
+def diagnose(settings: Path, compose: list[str], env: dict[str, str]) -> int:
     platform = {"win32": "windows", "darwin": "macos", "linux": "linux"}.get(sys.platform, "other")
     has_settings = settings.is_file()
     report = {"schema": 1, "platform": platform, "python_version": ".".join(map(str, sys.version_info[:3])),
@@ -262,7 +308,7 @@ def diagnose(settings: Path, compose: list[str]) -> int:
     try:
         preflight_engine(report)
         if has_settings:
-            preflight_config(compose)
+            preflight_config(compose, env)
             report.update(settings="VALID", result="READY")
     except LaunchError as error:
         report["result"] = error.code
@@ -276,21 +322,36 @@ def diagnose(settings: Path, compose: list[str]) -> int:
     return 0 if report["result"] in {"READY", "SETTINGS_MISSING"} else 1
 
 
-def check_text(compose: list[str]) -> dict:
+def check_text(compose: list[str], env: dict[str, str], local_model: str | None = None) -> dict:
     """Run one explicit check in the existing Worker and accept only its redacted result."""
     failure = ("The running Worker did not return a valid text-check result. "
                "Start or update the Workbench with the launcher, then retry --check-text explicitly.")
+    python_args = ["-m", "livecut", "check-text"]
+    if local_model is not None:
+        # Check the running container's configuration before dispatching. A pending or
+        # failed local launch must not make the explicit local check contact its old cloud provider.
+        check_loaded = (
+            "import os, sys\n"
+            "from livecut.cli import main\n"
+            "if (os.getenv('LIVECUT_TEXT_API_STYLE'), os.getenv('LIVECUT_TEXT_BASE_URL'), "
+            "os.getenv('LIVECUT_TEXT_MODEL')) != ('local-openai', sys.argv[1], sys.argv[2]):\n"
+            "    raise SystemExit(3)\n"
+            "raise SystemExit(main(['check-text']))\n"
+        )
+        python_args = ["-c", check_loaded, LOCAL_MODEL_URL, local_model]
     try:
         result = subprocess.run(
-            [*compose, "exec", "-T", "worker", "/app/.venv/bin/python", "-m", "livecut", "check-text"],
+            [*compose, "exec", "-T", "worker", "/app/.venv/bin/python", *python_args],
             cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=TEXT_CHECK_TIMEOUT, check=False,
+            timeout=TEXT_CHECK_TIMEOUT, check=False, env=env,
         )
     except subprocess.TimeoutExpired as error:
         raise LaunchError("The text-check command exceeded 30 seconds. A request may have reached the provider. "
                           "Check the running Worker before another explicit check; no retry was sent.") from error
     except (OSError, subprocess.SubprocessError) as error:
         raise LaunchError(failure) from error
+    if local_model is not None and result.returncode == 3:
+        raise LaunchError("The running Worker is not using this GGUF model. Start with --local-model first.")
 
     def unique_fields(pairs):
         fields = {}
@@ -330,15 +391,15 @@ def check_text(compose: list[str]) -> dict:
     return snapshot
 
 
-def start(compose: list[str]) -> int:
+def start(compose: list[str], env: dict[str, str]) -> int:
     start_error = "The Workbench did not start. Check the Docker Compose progress above."
     try:
-        subprocess.run([*compose, "up", "--build", "--wait", "--wait-timeout", "180"], cwd=ROOT, check=True)
+        subprocess.run([*compose, "up", "--build", "--wait", "--wait-timeout", "180"], cwd=ROOT, check=True, env=env)
     except (OSError, subprocess.SubprocessError) as error:
         raise LaunchError(start_error) from error
 
     port_error = "Docker Compose did not publish a single Workbench port on 127.0.0.1."
-    binding = probe([*compose, "port", "workbench", "8080"], port_error)
+    binding = probe([*compose, "port", "workbench", "8080"], port_error, env=env)
     match = re.fullmatch(r"127\.0\.0\.1:([1-9][0-9]{0,4})", binding)
     if not match or int(match[1]) > 65535:
         raise LaunchError(port_error)
@@ -398,17 +459,23 @@ def main(argv: list[str] | None = None) -> int:
                             help="Set up a hosted text provider interactively without starting services.")
     operations.add_argument("--setup", action="store_true",
                             help="Configure a hosted text provider and start the Workbench without a model test request.")
+    parser.add_argument("--local-model", type=Path, metavar="MODEL.GGUF",
+                        help="Start with a local text model, or use with --check-text to check the running model.")
     parser.add_argument("--env-file", type=Path, default=DEFAULT_ENV_FILE,
                         help="Settings file (defaults to .env.workbench in the repository root).")
     browser = parser.add_mutually_exclusive_group()
     browser.add_argument("--no-browser", action="store_true", help="Print the URL without opening a browser.")
     browser.add_argument("--require-browser", action="store_true", help="Return an error if the browser cannot be opened.")
     args = parser.parse_args(argv)
+    if args.local_model is not None and (args.init or args.check or args.diagnose or args.configure_text or args.setup):
+        parser.error("--local-model can be used by itself or with --check-text")
     settings = args.env_file.absolute()
     compose = ["docker", "compose", "--env-file", str(settings), "-f", str(COMPOSE_FILE)]
+    env = compose_environment()
     try:
+        local = local_model_settings(args.local_model) if args.local_model is not None else None
         if args.diagnose:
-            return diagnose(settings, compose)
+            return diagnose(settings, compose, env)
         if args.configure_text:
             configure_text(settings)
             print("Run the launcher to apply it. After startup, use --check-text to test the connection.")
@@ -427,12 +494,13 @@ def main(argv: list[str] | None = None) -> int:
 
         if not args.setup:
             preflight_engine()
-        preflight_config(compose)
         if args.check:
+            preflight_config(compose, env)
             print("Docker Compose and the Linux engine are ready. Workbench configuration is valid.")
             return 0
         if args.check_text:
-            result = check_text(compose)
+            preflight_config(compose, env)
+            result = check_text(compose, env, local[1] if local else None)
             http_status = f"; HTTP {result['http_status']}" if "http_status" in result else ""
             print(f"Text check: {result['code']} ({result['attempts']} request(s){http_status}).")
             print(TEXT_CHECK_HINTS[result["code"]])
@@ -440,7 +508,14 @@ def main(argv: list[str] | None = None) -> int:
                   "rerun the launcher to apply them before another explicit check.")
             return 0 if result["status"] == "ok" else 1
 
-        port = start(compose)
+        if local:
+            print("Starting the Workbench with the selected local text model.", flush=True)
+            port = start_with_local_model(compose, env, *local)
+        else:
+            preflight_config(compose, env)
+            probe([*compose, "--profile", LOCAL_MODEL_SERVICE, "stop", "--timeout", "5", LOCAL_MODEL_SERVICE],
+                  "Could not stop the previous local model container. Check the Docker Compose project.", env=env)
+            port = start(compose, env)
         states = readiness(port)
         url = f"http://{LOOPBACK}:{port}/"
         print(f"Workbench: {url}")

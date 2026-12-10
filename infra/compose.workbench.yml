@@ -173,6 +173,61 @@ services:
       - /app/data/journals/workbench-source-import
     environment: *worker-environment
 
+  local-model:
+    profiles: [local-model]
+    image: ghcr.io/ggml-org/llama.cpp:server-b13151@sha256:a43fd2e2f8bb0caf7cf5ba80cbd017e4ba350ee72cfa91dcde8777b6950b444b
+    # Only the processes sharing the Workbench network namespace can reach the model.
+    network_mode: service:workbench
+    depends_on:
+      workbench:
+        condition: service_healthy
+        restart: true
+    environment:
+      LLAMA_ARG_HOST: 127.0.0.1
+      LLAMA_ARG_PORT: '11434'
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - type: bind
+        source: ${LIVECUT_LOCAL_MODEL_FILE:-./.missing-local-model.gguf}
+        target: /models/livecut.gguf
+        read_only: true
+        bind:
+          create_host_path: false
+    command:
+      - --model
+      - /models/livecut.gguf
+      - --host
+      - 127.0.0.1
+      - --port
+      - '11434'
+      - --alias
+      - ${LIVECUT_LOCAL_MODEL_ALIAS:-livecut-local-gguf}
+      - --ctx-size
+      - '16384'
+      - --parallel
+      - '1'
+      - --n-gpu-layers
+      - '0'
+      - --offline
+      - --no-warmup
+      - --no-webui
+    healthcheck:
+      test: [CMD, curl, --noproxy, '*', --max-time, '2', --fail, --silent, 'http://127.0.0.1:11434/health']
+      interval: 3s
+      timeout: 3s
+      start_period: 20s
+      retries: 45
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
+
 networks:
   egress:
   database:

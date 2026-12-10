@@ -228,6 +228,17 @@ Windows 入口会选择已安装的 Python 3.11+；也可用 `py -3.11 scripts/s
 
 文本模型和自动语音转写分别配置：向导不会替你设置 ASR 密钥。使用匹配的 SRT 或 WebVTT 时，选择「已有字幕」即可跳过 ASR；需要自动转写时，再用本地编辑器填写 `.env.workbench` 的 `DASHSCOPE_API_KEY`。 [环境变量示例](infra/.env.workbench.example) · [检查文本模型](#test-text-model)
 
+#### 在 Docker 中使用本地 GGUF 模型
+
+用当前下载包或源码目录，准备一个支持 JSON 输出的单文件 GGUF 指令模型。首次启动需要联网拉取容器镜像。文本模型在本机 CPU 上运行，配合已有字幕可以免云 API 密钥做章节分析和整片粗剪。 [下载当前工作台](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip) · [试跑 Agent 样片](#first-agent-cut)
+
+| 系统 | 启动本地模型工作台 |
+| --- | --- |
+| Windows PowerShell | `py -3.11 scripts/start-workbench.py --local-model "C:\path\model.gguf"` |
+| macOS 或 Linux | `python3 scripts/start-workbench.py --local-model "/path/model.gguf"` |
+
+换成你自己的模型路径。工作台打开后，可以在同一命令末尾加 `--check-text`，向已加载的模型发一次检查请求。本地模式每次启动时显式选用。普通启动恢复先前保存在 `.env.workbench` 的设置，并停止本地模型容器。若已有任务还在运行，等它结束后再切换模型或替换 GGUF 文件。
+
 直接启动会复用已保存的设置，也可以先在没有密钥时打开工作台。服务就绪后默认打开 `http://127.0.0.1:18181/`。如果系统未能打开浏览器，可以从终端复制地址打开。修改设置后重跑启动命令，让运行中的 Worker 加载新配置。端口占用时，在 `.env.workbench` 中修改 `LIVECUT_WORKBENCH_PORT`。
 
 - 启动报错时，用当前下载页的安装包在 Windows 运行 `.\Start-Workbench.cmd --diagnose`，或在 macOS / Linux 运行 `python3 scripts/start-workbench.py --diagnose`。可把一行 JSON 贴到 Issue。它只报告版本和检查状态，配置文件缺失也能运行。 [反馈指南](CONTRIBUTING.md)
@@ -249,7 +260,7 @@ docker compose --env-file .env.workbench -f infra/compose.workbench.yml up --bui
 用 `docker compose --env-file .env.workbench -f infra/compose.workbench.yml logs -f` 查看日志。用下方命令停止服务时，Docker 卷会保留素材、任务和成片。更新启动包时，在原目录替换包内文件并保留 `.env.workbench`。从源码启动切换到启动包时，把原有的 `.env.workbench` 复制到解压目录，继续使用原数据库密码和卷。
 
 ```sh
-docker compose --env-file .env.workbench -f infra/compose.workbench.yml down
+docker compose --env-file .env.workbench -f infra/compose.workbench.yml --profile local-model down
 ```
 
 <a id="test-text-model"></a>

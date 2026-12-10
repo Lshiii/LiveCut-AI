@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 import pytest
-from livecut.model_budget import BudgetTransport
+from livecut.model_budget import BudgetTransport, ModelBudgetError
 from livecut.segmentation import (
     LOCAL_TEXT_REQUEST,
     SegmentationError,
@@ -247,6 +247,26 @@ def test_local_auth_failure_never_dispatches_the_configured_cloud_backup(tmp_pat
         _request(client, endpoint=endpoint, key=None, model=BODY["model"], messages=BODY["messages"],
                  directory=tmp_path, state={"calls": []}, window_index=0, attempt=0, max_calls=1)
     assert hits == [httpx.URL(endpoint)] and len(ledger.calls) == 1
+
+
+@pytest.mark.parametrize(("use_local_endpoint", "configured", "requested"), [
+    (False, "cloud-text", "livecut-local-" + "a" * 64),
+    (True, "livecut-local-" + "b" * 64, "livecut-local-" + "a" * 64),
+    (True, "livecut-local-" + "b" * 64, "cloud-text"),
+])
+def test_managed_gguf_cannot_reroute_frozen_tasks_to_a_different_model(tmp_path, monkeypatch, use_local_endpoint, configured, requested):
+    monkeypatch.setenv("LIVECUT_TEXT_MODEL", configured)
+    monkeypatch.setenv("LIVECUT_TEXT_API_STYLE", "local-openai" if use_local_endpoint else "openai")
+    endpoint = "http://127.0.0.1:11434/v1/chat/completions" if use_local_endpoint else URL
+
+    def provider(_request):
+        pytest.fail("A task frozen to a different model reached the provider")
+
+    client, ledger, _ = setup(tmp_path, provider)
+    extensions = {LOCAL_TEXT_REQUEST: endpoint} if use_local_endpoint else {}
+    with client, pytest.raises(ModelBudgetError, match="MODEL_CONFIG_CONFLICT"):
+        client.send(httpx.Request("POST", endpoint, json={**BODY, "model": requested}, extensions=extensions))
+    assert not ledger.calls
 
 
 @pytest.mark.parametrize(("attempt", "total", "local_pair", "remote_pair"), [
