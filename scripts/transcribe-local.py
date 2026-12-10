@@ -1,6 +1,7 @@
 """Create a UTF-8 Workbench SRT from a local MP4 using an installed whisper.cpp CLI."""
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -9,6 +10,8 @@ import subprocess
 import sys
 import tempfile
 import wave
+from collections.abc import Callable
+from contextlib import contextmanager
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from pathlib import Path
 
@@ -16,6 +19,8 @@ MAX_DURATION_MS = 150 * 60 * 1000
 MAX_SRT_BYTES = 1024 * 1024
 MAX_CUES = 10_000
 MAX_CUE_UNITS = 2_000
+SAMPLE_RATE = 16_000
+CHUNK_SECONDS = 15 * 60
 # Whisper emits 10-ms timestamps. Allow rounding up to two ticks at the end only.
 END_TOLERANCE_MS = 20
 TIMESTAMP = r"([0-9]{2,4}):([0-5][0-9]):([0-5][0-9])[,\.]([0-9]{3})"
@@ -88,7 +93,7 @@ def timestamp(ms: int) -> str:
     return f"{hour:02d}:{minute:02d}:{second:02d},{millis:03d}"
 
 
-def checked_srt(raw: bytes, duration_ms: int) -> tuple[bytes, int]:
+def subtitle_cues(raw: bytes, duration_ms: int, *, allow_empty: bool = False) -> list[tuple[int, int, str]]:
     if len(raw) > MAX_SRT_BYTES:
         raise TranscriptionError("The generated subtitles exceed the Workbench limit of 1 MiB.")
     try:
@@ -99,7 +104,7 @@ def checked_srt(raw: bytes, duration_ms: int) -> tuple[bytes, int]:
         raise TranscriptionError("The generated subtitles contain unsupported control characters.")
 
     blocks = re.split(r"\n(?:[^\S\n]*\n)+", data.strip()) if data.strip() else []
-    if not blocks:
+    if not blocks and not allow_empty:
         raise TranscriptionError("No subtitle cues were generated. Check the audio, language and model.")
     if len(blocks) > MAX_CUES:
         raise TranscriptionError("The generated subtitles exceed the Workbench limit of 10,000 cues.")
@@ -123,16 +128,29 @@ def checked_srt(raw: bytes, duration_ms: int) -> tuple[bytes, int]:
             raise TranscriptionError(f"Generated subtitle cue {number} has no text or exceeds 2,000 characters.")
         if any(TIMING_LINE.fullmatch(line.strip()) for line in text.split("\n")):
             raise TranscriptionError(f"Generated subtitle cue {number} is missing a separator.")
-        cues.append(f"{number}\n{timestamp(start)} --> {timestamp(end)}\n{text}\n")
+        cues.append((start, end, text))
         previous_end = end
+    return cues
 
-    encoded = "\n".join(cues).encode("utf-8")
+
+def render_srt(cues: list[tuple[int, int, str]]) -> bytes:
+    if not cues:
+        raise TranscriptionError("No subtitle cues were generated. Check the audio, language and model.")
+    if len(cues) > MAX_CUES:
+        raise TranscriptionError("The generated subtitles exceed the Workbench limit of 10,000 cues.")
+    encoded = "\n".join(f"{number}\n{timestamp(start)} --> {timestamp(end)}\n{text}\n"
+                        for number, (start, end, text) in enumerate(cues, 1)).encode("utf-8")
     if len(encoded) > MAX_SRT_BYTES:
         raise TranscriptionError("The generated subtitles exceed the Workbench limit of 1 MiB.")
-    return encoded, len(cues)
+    return encoded
 
 
-def save_srt(output: Path, payload: bytes) -> None:
+def checked_srt(raw: bytes, duration_ms: int) -> tuple[bytes, int]:
+    cues = subtitle_cues(raw, duration_ms)
+    return render_srt(cues), len(cues)
+
+
+def publish_new(output: Path, payload: bytes) -> None:
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(prefix=".livecut-srt-", dir=output.parent, delete=False) as stream:
@@ -145,18 +163,132 @@ def save_srt(output: Path, payload: bytes) -> None:
         else:
             # A same-directory hard link publishes a complete file without replacing another writer's output.
             os.link(temporary, output)
-    except FileExistsError as error:
-        raise TranscriptionError("The output SRT already exists. Choose a new --output path.") from error
-    except OSError as error:
-        raise TranscriptionError("Could not save the SRT safely. Choose a writable local output folder.") from error
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
 
 
+def save_srt(output: Path, payload: bytes) -> None:
+    try:
+        publish_new(output, payload)
+    except FileExistsError as error:
+        raise TranscriptionError("The output SRT already exists. Choose a new --output path.") from error
+    except OSError as error:
+        raise TranscriptionError("Could not save the SRT safely. Choose a writable local output folder.") from error
+
+
 def source_identity(path: Path) -> tuple[int, int, int, int]:
     state = path.stat()
     return state.st_dev, state.st_ino, state.st_size, state.st_mtime_ns
+
+
+def digest(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def whisper_subtitles(whisper: str, model: Path, wav: Path, srt_base: Path, language: str, *, seconds: int) -> bytes:
+    target = srt_base.with_suffix(".srt")
+    target.unlink(missing_ok=True)
+    run_tool([whisper, "--model", str(model), "--file", str(wav), "--language", language,
+              "--no-gpu", "--no-prints", "--output-srt", "--output-file", str(srt_base)],
+             step="Local speech recognition", seconds=seconds)
+    try:
+        with target.open("rb") as stream:
+            return stream.read(MAX_SRT_BYTES + 1)
+    except FileNotFoundError as error:
+        raise TranscriptionError("Whisper did not create an SRT. Check the local model and whisper-cli version.") from error
+
+
+def read_checkpoint(entry: Path, limit: int) -> bytes:
+    if entry.is_symlink() or not entry.is_file():
+        raise TranscriptionError("The subtitle checkpoint is invalid. Choose a new --output path.")
+    with entry.open("rb") as stream:
+        return stream.read(limit + 1)
+
+
+@contextmanager
+def checkpoint_lock(checkpoint: Path):
+    checkpoint.mkdir(mode=0o700, exist_ok=True)
+    lock = checkpoint / ".lock"
+    if checkpoint.is_symlink() or not checkpoint.is_dir() or lock.is_symlink():
+        raise TranscriptionError("The subtitle checkpoint is invalid. Choose a new --output path.")
+    with lock.open("a+b") as handle:
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            raise TranscriptionError("Another transcription is using this checkpoint. Wait or choose a new --output path.") from error
+        yield
+
+
+def resume_subtitles(checkpoint: Path, source: Path, model: Path, whisper: str, wav: Path, language: str,
+                     duration: int, verify_inputs: Callable[[], None]) -> tuple[bytes, int]:
+    directory = wav.parent
+    span = CHUNK_SECONDS * SAMPLE_RATE
+    cues = []
+    with wave.open(str(wav), "rb") as audio:
+        frames = min(audio.getnframes(), duration * (SAMPLE_RATE // 1000))
+        signature = (json.dumps({
+            "version": 1, "source": digest(source), "audio": digest(wav), "model": digest(model),
+            "whisper": digest(Path(whisper)), "language": language,
+            "chunk_seconds": CHUNK_SECONDS, "duration_ms": duration,
+        }, sort_keys=True) + "\n").encode()
+        verify_inputs()
+        manifest = checkpoint / "input.json"
+        try:
+            publish_new(manifest, signature)
+        except FileExistsError:
+            if read_checkpoint(manifest, len(signature)) != signature:
+                raise TranscriptionError("The subtitle checkpoint belongs to a different input or model configuration. "
+                                         "Choose a new --output path.")
+
+        count = (frames + span - 1) // span
+        for index, start in enumerate(range(0, frames, span), 1):
+            entry = checkpoint / f"chunk-{index:02d}.srt"
+            end = min(start + span, frames)
+            offset = start * 1000 // SAMPLE_RATE
+            limit = (end * 1000 + SAMPLE_RATE - 1) // SAMPLE_RATE - offset
+            if os.path.lexists(entry):
+                raw = read_checkpoint(entry, MAX_SRT_BYTES)
+                local_cues = subtitle_cues(raw, limit, allow_empty=True)
+                print(f"Chunk {index}/{count}: reused.", flush=True)
+            else:
+                print(f"Chunk {index}/{count}: transcribing from {timestamp(offset)}…", flush=True)
+                audio.setpos(start)
+                clip = directory / "chunk.wav"
+                with wave.open(str(clip), "wb") as chunk:
+                    chunk.setnchannels(1)
+                    chunk.setsampwidth(2)
+                    chunk.setframerate(SAMPLE_RATE)
+                    chunk.writeframes(audio.readframes(end - start))
+                try:
+                    raw = whisper_subtitles(whisper, model, clip, directory / "subtitles", language, seconds=1800)
+                    local_cues = subtitle_cues(raw, limit, allow_empty=True)
+                except TranscriptionError as error:
+                    raise TranscriptionError(f"Chunk {index}/{count}: {error} Rerun the same command to resume.") from error
+                verify_inputs()
+                publish_new(entry, raw)
+            cues.extend((offset + left, offset + right, text) for left, right, text in local_cues)
+    return render_srt(cues), len(cues)
+
+
+def clear_checkpoint(checkpoint: Path) -> None:
+    # Only remove files owned by this command; leave any unrelated files alone.
+    try:
+        for path in checkpoint.iterdir():
+            if path.name in {"input.json", ".lock"} or re.fullmatch(r"chunk-[0-9]{2,}\.srt", path.name):
+                path.unlink(missing_ok=True)
+        checkpoint.rmdir()
+    except OSError:
+        print("Saved the final SRT. The checkpoint directory could not be removed.", file=sys.stderr)
 
 
 def transcribe(args: argparse.Namespace) -> None:
@@ -174,10 +306,15 @@ def transcribe(args: argparse.Namespace) -> None:
 
     ffprobe, ffmpeg, whisper = (executable(tool) for tool in (args.ffprobe, args.ffmpeg, args.whisper))
     identity = source_identity(source)
+    model_identity = source_identity(model)
+
+    def verify_inputs():
+        if source_identity(source) != identity or source_identity(model) != model_identity:
+            raise TranscriptionError("The source video or model changed during transcription. Run again with the current files.")
+
     duration = probe_duration(ffprobe, source)
     with tempfile.TemporaryDirectory(prefix="livecut-transcription-") as directory:
         wav = Path(directory) / "audio.wav"
-        srt_base = Path(directory) / "subtitles"
         print("Extracting the first audio track…", flush=True)
         run_tool([ffmpeg, "-nostdin", "-v", "error", "-xerror", "-f", "mov", "-protocol_whitelist", "file", "-enable_drefs", "0",
                   "-copyts", "-start_at_zero", "-i", str(source), "-map", "0:a:0", "-vn", "-sn", "-dn",
@@ -186,22 +323,26 @@ def transcribe(args: argparse.Namespace) -> None:
                  step="Audio extraction", seconds=600)
         try:
             with wave.open(str(wav), "rb") as audio:
-                if (audio.getnchannels(), audio.getsampwidth(), audio.getframerate()) != (1, 2, 16000) or not audio.getnframes():
+                if (audio.getnchannels(), audio.getsampwidth(), audio.getframerate()) != (1, 2, SAMPLE_RATE) or not audio.getnframes():
                     raise wave.Error
         except (OSError, EOFError, wave.Error) as error:
             raise TranscriptionError("The first audio track did not produce readable 16 kHz mono audio.") from error
-        print("Transcribing locally with whisper.cpp…", flush=True)
-        run_tool([whisper, "--model", str(model), "--file", str(wav), "--language", args.language,
-                  "--no-gpu", "--no-prints", "--output-srt", "--output-file", str(srt_base)],
-                 step="Local speech recognition", seconds=3 * 60 * 60)
-        try:
-            with srt_base.with_suffix(".srt").open("rb") as stream:
-                payload, count = checked_srt(stream.read(MAX_SRT_BYTES + 1), duration)
-        except FileNotFoundError as error:
-            raise TranscriptionError("Whisper did not create an SRT. Check the local model and whisper-cli version.") from error
-        if source_identity(source) != identity:
-            raise TranscriptionError("The source video changed during transcription. Run again with the current file.")
-        save_srt(output, payload)
+        if getattr(args, "resume", False):
+            print("Checking the files for resumable transcription…", flush=True)
+            checkpoint = output.with_name(output.name + ".livecut-chunks")
+            with checkpoint_lock(checkpoint):
+                if os.path.lexists(output):
+                    raise TranscriptionError("The output SRT already exists. Choose a new --output path.")
+                payload, count = resume_subtitles(checkpoint, source, model, whisper, wav, args.language, duration, verify_inputs)
+                verify_inputs()
+                save_srt(output, payload)
+            clear_checkpoint(checkpoint)
+        else:
+            print("Transcribing locally with whisper.cpp…", flush=True)
+            raw = whisper_subtitles(whisper, model, wav, Path(directory) / "subtitles", args.language, seconds=3 * 60 * 60)
+            payload, count = checked_srt(raw, duration)
+            verify_inputs()
+            save_srt(output, payload)
     print(f"Saved {count} subtitle cues to {output}")
     print("Select the original MP4 and this SRT under 已有字幕 (Existing subtitles) in LiveCut AI.")
 
@@ -214,6 +355,7 @@ def main() -> int:
     parser.add_argument("--ffmpeg", default="ffmpeg", help="Path to ffmpeg if it is not on PATH")
     parser.add_argument("--ffprobe", default="ffprobe", help="Path to ffprobe if it is not on PATH")
     parser.add_argument("--language", default="auto", help="Whisper language code, for example auto, zh or en")
+    parser.add_argument("--resume", action="store_true", help="Save completed 15-minute chunks and reuse them on retry")
     parser.add_argument("--output", type=Path, help="New .srt path (defaults beside the original MP4)")
     args = parser.parse_args()
     if re.fullmatch(r"[a-z]{2,3}|auto", args.language) is None:

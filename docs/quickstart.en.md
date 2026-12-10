@@ -131,6 +131,10 @@ Open a terminal in the extracted current Workbench ZIP or the source checkout. R
 
 The command processes an MP4 with audio up to 150 minutes. Use `--language en` or `--language zh` to specify the source language. The SRT is written next to the MP4 by default. You can give a different destination with `--output`. Existing files are protected. Transcription runs on your device without an API key. Review the text and timestamps in the SRT and then import it manually as **已有字幕**. You can also run text analysis and rough cuts with a local GGUF. [Use a local GGUF model](#use-a-local-gguf-model-with-docker)
 
+For a long recording, add `--resume` to either command to transcribe in 15-minute chunks. The script keeps validated chunks in `<output>.livecut-chunks` beside the target SRT. If interrupted or a chunk fails, rerun the same command. The script extracts the first audio track again, reuses completed chunks, and continues with the unfinished work. If you change the video, model, or language, choose a new destination with `--output`.
+
+The script writes the final SRT after all chunks are complete and the combined subtitles pass the Workbench’s format and size checks. A sentence crossing a chunk boundary may be split. Review those points before importing. The commands above transcribe the full audio in one pass by default.
+
 ## Native development setup on Windows
 
 Install Git, PowerShell 7, Docker Desktop with Linux containers, JDK 21, Node.js 24.12 or later, uv, and FFmpeg with ffprobe and the `libx264` encoder. Put the command-line tools on PATH. uv prepares Python 3.11 for the worker.

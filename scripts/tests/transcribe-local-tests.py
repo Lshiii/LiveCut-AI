@@ -65,6 +65,16 @@ class SubtitleValidationTests(unittest.TestCase):
             with self.assertRaisesRegex(TRANSCRIBE.TranscriptionError, "150-minute"):
                 TRANSCRIBE.probe_duration("ffprobe", Path("video.mp4"))
 
+    def test_checkpoint_lock_rejects_contention_and_reopens_after_exit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            checkpoint = Path(directory) / "video.srt.livecut-chunks"
+            with TRANSCRIBE.checkpoint_lock(checkpoint):
+                with self.assertRaisesRegex(TRANSCRIBE.TranscriptionError, "Another transcription"):
+                    with TRANSCRIBE.checkpoint_lock(checkpoint):
+                        self.fail("A second lock owner was admitted")
+            with TRANSCRIBE.checkpoint_lock(checkpoint):
+                self.assertTrue(checkpoint.is_dir())
+
 
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg is not available")
 class AudioClockTests(unittest.TestCase):
@@ -140,6 +150,127 @@ class AudioClockTests(unittest.TestCase):
                 with self.assertRaisesRegex(TRANSCRIBE.TranscriptionError, reason):
                     TRANSCRIBE.transcribe(self.args)
             self.assertFalse(self.source.with_suffix(".srt").exists())
+
+    def run_resume(self, recognize, *, on_extract=None):
+        whisper = self.root / "fixture-whisper"
+        if not whisper.exists():
+            whisper.write_bytes(b"synthetic whisper executable identity")
+        self.args.whisper = str(whisper)
+        self.args.resume = True
+        original_run = TRANSCRIBE.run_tool
+
+        def run(arguments, **kwargs):
+            if arguments[0] != str(whisper):
+                result = original_run(arguments, **kwargs)
+                if on_extract and kwargs["step"] == "Audio extraction":
+                    with wave.open(arguments[-1], "rb") as audio:
+                        on_extract(audio.readframes(audio.getnframes()))
+                return result
+            wav = arguments[arguments.index("--file") + 1]
+            stub = Path(arguments[arguments.index("--output-file") + 1]).with_suffix(".srt")
+            with wave.open(wav, "rb") as audio:
+                self.assertEqual((audio.getnchannels(), audio.getsampwidth(), audio.getframerate()), (1, 2, 16000))
+                pcm = audio.readframes(audio.getnframes())
+            recognize(pcm, stub)
+            return b""
+
+        with (patch.object(TRANSCRIBE, "CHUNK_SECONDS", 1),
+              patch.object(TRANSCRIBE, "executable", side_effect=lambda tool: tool),
+              patch.object(TRANSCRIBE, "run_tool", side_effect=run), contextlib.redirect_stdout(io.StringIO())):
+            TRANSCRIBE.transcribe(self.args)
+
+    def test_resume_skips_finished_chunk_and_keeps_original_audio_clock(self):
+        self.fixture(audio=True)
+        output = self.source.with_suffix(".srt")
+        checkpoint = output.with_name(output.name + ".livecut-chunks")
+        first = b"1\n00:00:00,510 --> 00:00:01,000\nFirst chunk.\n"
+        second = b"1\n00:00:00,000 --> 00:00:00,200\nSecond chunk.\n"
+        extracted = []
+        attempted = []
+
+        def interrupted(pcm, stub):
+            attempted.append(pcm)
+            if len(attempted) == 1:
+                stub.write_bytes(first)
+            else:
+                stub.write_bytes(second)
+                raise TRANSCRIBE.TranscriptionError("Fixture interruption.")
+
+        with self.assertRaisesRegex(TRANSCRIBE.TranscriptionError, r"Chunk 2/2:.*Rerun the same command to resume"):
+            self.run_resume(interrupted, on_extract=extracted.append)
+        self.assertEqual(attempted, [extracted[0][:32000], extracted[0][32000:]])
+        first_tone = next(index for index, (value,) in enumerate(struct.iter_unpack("<h", attempted[0])) if abs(value) > 256)
+        self.assertGreater(first_tone, 16000 * .48)
+        self.assertLess(first_tone, 16000 * .53)
+        self.assertEqual((checkpoint / "chunk-01.srt").read_bytes(), first)
+        self.assertFalse((checkpoint / "chunk-02.srt").exists())
+        self.assertFalse(output.exists())
+
+        retried = []
+
+        def finish(pcm, stub):
+            retried.append(pcm)
+            stub.write_bytes(second)
+
+        self.run_resume(finish, on_extract=extracted.append)
+        self.assertEqual(len(extracted), 2)
+        self.assertEqual(extracted[1], extracted[0])
+        self.assertEqual(retried, [attempted[1]])
+        self.assertEqual(output.read_bytes(),
+                         first + b"\n2\n00:00:01,000 --> 00:00:01,200\nSecond chunk.\n")
+        self.assertFalse(checkpoint.exists())
+
+    def test_resume_rejects_changed_model_and_source_before_recognition(self):
+        self.fixture(audio=True)
+        output = self.source.with_suffix(".srt")
+        checkpoint = output.with_name(output.name + ".livecut-chunks")
+        first = b"1\n00:00:00,510 --> 00:00:00,910\nSaved cue.\n"
+        completed_first = False
+
+        def interrupted(pcm, stub):
+            nonlocal completed_first
+            if completed_first:
+                raise TRANSCRIBE.TranscriptionError("Fixture interruption.")
+            completed_first = True
+            stub.write_bytes(first)
+
+        with self.assertRaisesRegex(TRANSCRIBE.TranscriptionError, "Fixture interruption"):
+            self.run_resume(interrupted)
+        for path, change in ((self.model, b"changed model bytes"),
+                             (self.source, struct.pack(">I4s4s", 12, b"free", b"test"))):
+            with self.subTest(path=path.name):
+                original = path.read_bytes()
+                path.write_bytes(original + change)
+                try:
+                    with self.assertRaisesRegex(TRANSCRIBE.TranscriptionError, "different input or model"):
+                        self.run_resume(lambda *_: self.fail("Changed input reached Whisper"))
+                finally:
+                    path.write_bytes(original)
+                self.assertEqual((checkpoint / "chunk-01.srt").read_bytes(), first)
+                self.assertFalse(output.exists())
+
+    def test_resume_keeps_empty_chunk_until_nonempty_result_is_published(self):
+        self.fixture(audio=True)
+        output = self.source.with_suffix(".srt")
+        checkpoint = output.with_name(output.name + ".livecut-chunks")
+        payloads = iter((b"", b"1\n00:00:00,100 --> 00:00:00,300\nOnly cue.\n"))
+
+        with patch.object(TRANSCRIBE, "save_srt", side_effect=TRANSCRIBE.TranscriptionError("Fixture save failure.")):
+            with self.assertRaisesRegex(TRANSCRIBE.TranscriptionError, "Fixture save failure"):
+                self.run_resume(lambda pcm, stub: stub.write_bytes(next(payloads)))
+        self.assertFalse(output.exists())
+        self.assertEqual((checkpoint / "chunk-01.srt").read_bytes(), b"")
+        self.assertTrue((checkpoint / "chunk-02.srt").is_file())
+        self.run_resume(lambda *_: self.fail("Completed chunks were transcribed again"))
+        self.assertEqual(output.read_bytes(), b"1\n00:00:01,100 --> 00:00:01,300\nOnly cue.\n")
+        self.assertFalse(checkpoint.exists())
+
+    def test_resume_never_publishes_an_empty_transcript(self):
+        self.fixture(audio=True)
+        output = self.source.with_suffix(".srt")
+        with self.assertRaisesRegex(TRANSCRIBE.TranscriptionError, "No subtitle cues"):
+            self.run_resume(lambda pcm, stub: stub.write_bytes(b""))
+        self.assertFalse(output.exists())
 
 
 if __name__ == "__main__":
