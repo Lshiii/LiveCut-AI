@@ -460,9 +460,9 @@ def _local_prompt_profile(context: StageContext, checkpoint: str) -> str | None:
     from .text_circuit import atomic_state, read_state, stage_state_directory
     from .text_resilience import _MANAGED_LOCAL_MODEL
 
-    profiles = ("legacy", "compact-v1", "compact-v2", "focused-v3", "direct-local-v1") if checkpoint == "intent" else ("legacy", "compact-v1")
+    profiles = ("legacy", "compact-v1", "compact-v2", "focused-v3", "direct-local-v1", "direct-local-v2") if checkpoint == "intent" else ("legacy", "compact-v1")
     model = os.environ.get("LIVECUT_TEXT_MODEL", "")
-    default_profile = "direct-local-v1" if checkpoint == "intent" and _MANAGED_LOCAL_MODEL.fullmatch(model) else "legacy"
+    default_profile = "direct-local-v2" if checkpoint == "intent" and _MANAGED_LOCAL_MODEL.fullmatch(model) else "legacy"
     context.guard.check()
     try:
         path = stage_state_directory(context, "text-prompt-profiles") / f"{checkpoint}.json"

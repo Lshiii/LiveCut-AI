@@ -1462,7 +1462,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
     if review_model is not None:
         config["review"] = {"mode": REVIEW_MODE, "model": review_model, "endpoint": review_endpoint}
     local_rough = rough and not visual and endpoint.startswith("http://")
-    profiles = ("legacy", "compact-v1", "compact-v2", "focused-v3", "direct-local-v1")
+    profiles = ("legacy", "compact-v1", "compact-v2", "focused-v3", "direct-local-v1", "direct-local-v2")
     if local_prompt_profile is not None and (not local_rough or local_prompt_profile not in profiles):
         raise SegmentationError("INVALID_INPUT", "Invalid local rough-cut prompt profile")
     if declared_exclusions is not None:
@@ -1499,7 +1499,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                 raise
             raise SegmentationError("INVALID_CHECKPOINT", "Clip checkpoint cannot be read") from exc
         _save(state_path, state)
-        direct_local = profile == "direct-local-v1"
+        direct_local = profile in ("direct-local-v1", "direct-local-v2")
         compact = profile in ("compact-v1", "compact-v2") or direct_local
         key = _text_api_key(api_key, endpoint)
         if key == "":
@@ -1587,7 +1587,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                             if fallback is not None:
                                 return recover(fallback[1], fallback[2])
                             raise
-                        if duration_repair is not None and exc.duration_check is not None:
+                        direct_repair = number == 1 and direct_response and profile == "direct-local-v2"
+                        if duration_repair is not None and exc.duration_check is not None and not direct_repair:
                             focused = duration_repair(exc)
                             if focused is not None:
                                 repair_system, repair_payload, parse_attempt = focused
@@ -1599,11 +1600,14 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                                 continue
                         # Reflect only a fixed rule and verified numeric durations, never model-generated text or IDs.
                         repair = {"repair": "仅一次结构修复，重新输出完整JSON", "validation_rule": exc.rule}
+                        if direct_repair and exc.duration_check is not None:
+                            repair["repair"] = "按已给出的原句时间选更短的完整区间，仍仅返回 outputs。"
+                            repair["duration_check"] = exc.duration_check
                         if key is None and number == 1 and exc.rule == "EXCLUDED_REFERENCE":
                             repair["repair"] = ("excluded 只能包含确实不在本目标保留区间内、未重复且能在 "
                                                 "retrieval.utterances 中逐字核对 ID 的原句。普通未选内容省略即可。"
                                                 "无法核对时写 excluded: []。对 outputs 和 shorter_outputs 都适用。")
-                        if exc.duration_check is not None:
+                        if exc.duration_check is not None and not direct_repair:
                             repair["repair"] = ("成片超过用户上限。按照已核对的各段起止毫秒检查最耗时的目标，"
                                                 "优先只保留一个能说明要点的短例子，去掉重复演示。保留必要前后文，"
                                                 "逐项确认被排除原句未被保留。仅此一次，重新输出完整JSON。")
@@ -1907,6 +1911,14 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                     plan_system += _DURATION_OPTION_SELECTION
                 if opening_context is not None and not direct_response:
                     plan_system += _OPENING_CONTEXT_SELECTION
+                if direct_response and profile == "direct-local-v2":
+                    payload = {"instruction": instruction, "goals": [{"goal_id": goal["goal_id"],
+                                "description": goal["description"]} for goal in demand["goals"]],
+                               "maximum_ms": explicit_cap,
+                               "retrieval": {gid: {"utterances": [
+                                   {key: row[key] for key in ("utterance_id", "start_ms", "end_ms", "text")}
+                                   for row in evidence["utterances"]]}
+                                   for gid, evidence in visible_retrieval.items()}}
 
                 def prepare_duration_repair(error):
                     blocked = frozenset(entry["utterance_id"] for entry in frozen_excluded or [])

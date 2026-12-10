@@ -158,7 +158,7 @@ def test_local_prompt_profile_is_frozen_across_worker_attempts(
         stage_state = initial.directory / checkpoint / "state.json"
         stage_state.parent.mkdir(parents=True)
         stage_state.write_text("{}", encoding="utf-8")
-    expected = "direct-local-v1" if managed_model and checkpoint == "intent" else "legacy"
+    expected = "direct-local-v2" if managed_model and checkpoint == "intent" else "legacy"
     assert _local_prompt_profile(initial, checkpoint) == expected
     monkeypatch.setenv("LIVECUT_TEXT_MODEL", "native-model")
     assert _local_prompt_profile(context(first_attempt + 1), checkpoint) == expected
@@ -173,6 +173,7 @@ def test_local_prompt_profile_is_frozen_across_worker_attempts(
     ("intent", "compact-v1", True), ("intent", "compact-v2", True),
     ("intent", "focused-v3", True), ("topics", "focused-v3", False),
     ("intent", "direct-local-v1", True), ("topics", "direct-local-v1", False),
+    ("intent", "direct-local-v2", True), ("topics", "direct-local-v2", False),
     ("topics", "compact-v1", True), ("topics", "compact-v2", False),
 ])
 def test_local_prompt_version_is_validated_per_checkpoint(tmp_path, monkeypatch, checkpoint, profile, accepted):

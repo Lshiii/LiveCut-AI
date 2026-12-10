@@ -137,6 +137,18 @@ def run(model: Path, output: Path, directory: Path):
     finally:
         if not (output / "report.json").exists():
             # The run uses the public sample, an isolated volume and no provider credentials.
+            inspect = ("import json,pathlib\n"
+                       "for path in pathlib.Path('/app/data/storage/jobs').glob('*/stages/*/attempts/*/*/intent/state.json'):\n"
+                       "    state=json.loads(path.read_text())\n"
+                       "    for row in state.get('calls', []):\n"
+                       "        data={key: row.get(key) for key in ('window_index','attempt','validation_rule','usage')}\n"
+                       "        response=path.parent/row.get('response_file','missing')\n"
+                       "        if response.is_file():\n"
+                       "            choices=json.loads(response.read_text()).get('choices') or [{}]\n"
+                       "            data['finish_reason']=choices[0].get('finish_reason')\n"
+                       "        print(json.dumps(data))\n")
+            subprocess.run([*compose, "exec", "-T", "worker", "python", "-c", inspect], cwd=bundle, env=environment,
+                           check=False, timeout=30)
             command([*compose, "--profile", "local-model", "logs", "--tail", "100", "worker", "local-model"], timeout=30)
         command([*compose, "--profile", "local-model", "down", "--volumes"], timeout=90)
 
