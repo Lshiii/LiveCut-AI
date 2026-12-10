@@ -9,7 +9,12 @@ from livecut.worker import StageWorker
 from livecut.worker_client import WorkerClient, WorkerClientError
 
 _CAPABILITY = "/internal/workers/analysis-readiness-capability"
-_SRT_CAPABILITIES = {"/api/job-capabilities/srt-transcript", "/api/job-capabilities/silent-srt-transcript"}
+_CHUNKED_ASR_CAPABILITY = "/api/job-capabilities/chunked-asr"
+_TRANSCRIPT_CAPABILITIES = {
+    "/api/job-capabilities/srt-transcript",
+    _CHUNKED_ASR_CAPABILITY,
+    "/api/job-capabilities/silent-srt-transcript",
+}
 _STATUS = {"asr": "MISSING", "text": "CONFIGURED", "ocr": "UNKNOWN"}
 
 
@@ -91,7 +96,8 @@ def test_worker_advertises_only_after_exact_capability(tmp_path, status, body, a
 
     def route(request):
         assert request.headers["X-Worker-Key"] == "fixture-key"
-        if request.url.path in _SRT_CAPABILITIES:
+        if request.url.path in _TRANSCRIPT_CAPABILITIES:
+            assert request.method == "GET"
             return httpx.Response(404)
         if request.url.path == _CAPABILITY:
             assert request.method == "GET"
@@ -121,6 +127,55 @@ def test_worker_advertises_only_after_exact_capability(tmp_path, status, body, a
     assert registrations[0].get("analysis_readiness") == (_STATUS if advertised else None)
 
 
+@pytest.mark.parametrize(("status", "body", "protocols"), [
+    (200, {"chunked_asr_supported": True, "worker_protocol": 31}, [1, 31]),
+    (404, {}, [1]),
+    (200, {"chunked_asr_supported": True, "worker_protocol": 30}, None),
+    (200, {"chunked_asr_supported": 1, "worker_protocol": 31}, None),
+])
+def test_worker_registers_chunked_asr_only_after_exact_http_capability(tmp_path, status, body, protocols):
+    calls = []
+    registrations = []
+
+    def route(request):
+        path = request.url.path
+        calls.append(path)
+        if path == _CHUNKED_ASR_CAPABILITY:
+            assert request.method == "GET"
+            return httpx.Response(status, json=body)
+        if path in _TRANSCRIPT_CAPABILITIES:
+            return httpx.Response(404)
+        if path == "/internal/stages/ready":
+            return httpx.Response(200, json={"items": []})
+        payload = json.loads(request.content)
+        if path == "/internal/workers/register":
+            registrations.append(payload)
+            outcome = "REGISTERED"
+        else:
+            assert path == "/internal/workers/unregister"
+            outcome = "UNREGISTERED"
+        return httpx.Response(200, json={"outcome": outcome, "worker_id": payload["worker_id"],
+            "session_id": payload["session_id"], "heartbeat_timeout_seconds": 35,
+            "last_seen_at": "2026-11-11T00:00:00Z"})
+
+    client = WorkerClient("http://localhost", "fixture-key", transport=httpx.MockTransport(route))
+    worker = StageWorker(client, tmp_path, tmp_path / "journal", "test-worker", lambda ctx: {})
+    try:
+        if protocols is None:
+            with pytest.raises(WorkerClientError, match="^INVALID_WORKER_PROTOCOL_CAPABILITY$"):
+                worker.run_once(stage_type="ASR")
+            assert not registrations
+            assert "/internal/stages/ready" not in calls
+        else:
+            assert worker.run_once(stage_type="ASR") == "idle"
+            assert len(registrations) == 1
+            assert registrations[0]["stage_types"] == ["ASR"]
+            assert registrations[0].get("supported_protocol_versions", [1]) == protocols
+    finally:
+        client.close()
+    assert calls.count(_CHUNKED_ASR_CAPABILITY) == 1
+
+
 def test_manifest_validation_prevents_raw_config_in_registration():
     def unexpected(_request):
         pytest.fail("Invalid readiness should never be sent")
@@ -138,7 +193,8 @@ def test_stop_during_optional_probe_does_not_register(tmp_path):
     stop = Event()
 
     def route(request):
-        if request.url.path in _SRT_CAPABILITIES:
+        if request.url.path in _TRANSCRIPT_CAPABILITIES:
+            assert request.method == "GET"
             return httpx.Response(404)
         assert request.url.path == _CAPABILITY
         stop.set()

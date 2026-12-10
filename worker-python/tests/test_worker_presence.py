@@ -304,7 +304,8 @@ def test_missing_registration_endpoint_never_falls_back_to_unregistered_claims(t
         client.close()
     assert [request.url.path for request in requests] == [
         '/api/agent-capabilities/speech-lookup', '/api/job-capabilities/srt-transcript',
-        '/api/job-capabilities/silent-srt-transcript', '/internal/workers/register',
+        '/api/job-capabilities/chunked-asr', '/api/job-capabilities/silent-srt-transcript',
+        '/internal/workers/register',
     ]
 
 
