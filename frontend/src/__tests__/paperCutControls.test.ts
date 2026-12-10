@@ -130,10 +130,12 @@ test('selecting a cut stops the previous audition and keeps the same source boun
   })
   const root = hostNode('root'), located: number[] = [], scrubbed: number[] = []
   const edits: [number, string, Event][] = []
+  const cursor = { positionMs: null as number | null, cursorPlaying: false, played: 0 }
   let stops = 0, editable = true
   const parts = [2000, 4000, 6000].map(start_ms => ({ start_ms, end_ms: start_ms + 500 }))
   const render = async () => {
     hostRenderer.render(h(component, { parts: [...parts], videoUrl: '/video', disabled: false, activeJoin: 0, canAdjust: editable,
+      positionMs: cursor.positionMs, cursorPlaying: cursor.cursorPlaying, onPlayCursor: () => { cursor.played++ },
       onStop: () => { stops++ }, onSeek: (ms: number) => located.push(ms), onScrub: (ms: number) => scrubbed.push(ms),
       onAdjustBoundary: (index: number, field: string, event: Event) => edits.push([index, field, event]) }), root)
     await flushHost()
@@ -162,8 +164,22 @@ test('selecting a cut stops the previous audition and keeps the same source boun
     parts.splice(1)
     await render()
     assert.equal(pins().length, 0)
+    assert.equal(button(root, '从游标播放').props.disabled, true)
     button(root, '定位成片游标').props.onClick()
     assert.deepEqual(scrubbed, [123])
     assert.deepEqual(located, [4499, 6000])
+    cursor.positionMs = 123
+    await render()
+    assert.equal(button(root, '从游标播放').props.disabled, false)
+    button(root, '从游标播放').props.onClick()
+    cursor.positionMs = 800
+    cursor.cursorPlaying = true
+    await render()
+    assert.equal(button(root, '停止游标预览').props.disabled, false)
+    button(root, '停止游标预览').props.onClick()
+    cursor.cursorPlaying = false
+    await render()
+    assert.equal(button(root, '从游标播放').props.disabled, true)
+    assert.equal(cursor.played, 2)
   } finally { hostRenderer.render(null, root) }
 })

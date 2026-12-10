@@ -1,4 +1,5 @@
 import type { PreviewPlayer } from './topicPreview.ts'
+import { editToSource } from './editTimeline.ts'
 
 export interface SequencePreviewPlayer extends PreviewPlayer {
   readonly paused: boolean
@@ -52,7 +53,8 @@ export class SequencePreview {
     scheduler: SequencePreviewScheduler = nativeScheduler,
   ) { this.changed = changed; this.scheduler = scheduler }
 
-  start(player: SequencePreviewPlayer, input: { id: string; parts: readonly SequencePreviewPart[]; parkInsideEnd?: boolean }): Promise<StartResult> {
+  start(player: SequencePreviewPlayer, input: { id: string; parts: readonly SequencePreviewPart[];
+    parkInsideEnd?: boolean; startAtEditMs?: number }): Promise<StartResult> {
     // Replacing a preview on the same element must not enqueue an unnecessary pause event.
     if (this.playback) this.stop(this.playback, 'cancelled', this.playback.player !== player)
     let totalMs = 0, previousEnd = 0
@@ -64,12 +66,15 @@ export class SequencePreview {
         previousEnd = part.end_ms; totalMs += part.end_ms - part.start_ms
         return Number.isSafeInteger(totalMs)
       }) && validRate(player)
-    if (!valid) { player.pause(); this.changed(null, 'failed'); return Promise.resolve('failed') }
+    const editMs = input.startAtEditMs ?? 0
+    const start = valid && editMs < totalMs ? editToSource(input.parts, editMs) : null
+    if (!start) { player.pause(); this.changed(null, 'failed'); return Promise.resolve('failed') }
     const parts = Object.freeze(input.parts.map(part => Object.freeze({ start_ms: part.start_ms, end_ms: part.end_ms })))
     let resolveStart!: (result: StartResult) => void
     const result = new Promise<StartResult>(resolve => { resolveStart = resolve })
-    const playback: Playback = { id: input.id, player, parts, index: 0, completedMs: 0, totalMs, parkInsideEnd: input.parkInsideEnd === true,
-      seekTarget: parts[0]!.start_ms, timer: null, resolveStart }
+    const completedMs = editMs - (start.sourceMs - parts[start.partIndex]!.start_ms)
+    const playback: Playback = { id: input.id, player, parts, index: start.partIndex, completedMs, totalMs,
+      parkInsideEnd: input.parkInsideEnd === true, seekTarget: start.sourceMs, timer: null, resolveStart }
     this.playback = playback
     try {
       player.currentTime = playback.seekTarget! / 1000

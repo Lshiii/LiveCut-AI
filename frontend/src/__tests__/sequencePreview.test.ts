@@ -103,6 +103,36 @@ test('input is copied and logical progress counts retained duration rather than 
   preview.cancel()
 })
 
+test('starting inside the cut keeps its full progress and skips the source gap', async () => {
+  const { player, preview, events } = fixture()
+  const parts = [{ start_ms: 4781000, end_ms: 4831890 }, { start_ms: 7217360, end_ms: 7280330 }]
+  assert.equal(await preview.start(player, { ...plan(parts), startAtEditMs: 50000 }), 'playing')
+  assert.equal(player.currentTime, 4831)
+  assert.deepEqual(lastState(events), { id: 'output-one', part_index: 0, part_count: 2,
+    start_ms: 4781000, end_ms: 4831890, total_ms: 113860, played_ms: 50000 })
+  player.position = 4831.891; preview.timeUpdate(player)
+  assert.equal(player.currentTime, 7217.36)
+  assert.equal(lastState(events)?.part_index, 1)
+  assert.equal(lastState(events)?.played_ms, 50890)
+  assert.equal(player.plays, 1)
+  preview.cancel()
+})
+
+test('the exact cut point starts the next part while the exclusive end cannot play', async () => {
+  const { player, preview, events } = fixture()
+  for (const startAtEditMs of [-1, 0.5, NaN, Infinity, 250, 300]) {
+    assert.equal(await preview.start(player, { ...plan(), startAtEditMs }), 'failed')
+  }
+  assert.deepEqual(player.seeks, [])
+  assert.equal(player.plays, 0)
+  assert.equal(await preview.start(player, { ...plan(), startAtEditMs: 150 }), 'playing')
+  assert.equal(player.currentTime, 2)
+  assert.equal(lastState(events)?.part_index, 1)
+  assert.equal(lastState(events)?.part_count, 2)
+  assert.equal(lastState(events)?.played_ms, 150)
+  preview.cancel()
+})
+
 test('invalid, overlapping, reversed, oversized and unsafe plans never request playback', async () => {
   const { player, preview, events, clock } = fixture()
   const invalid: SequencePreviewPart[][] = [[], Array(13).fill({ start_ms: 0, end_ms: 1 }),
@@ -230,10 +260,10 @@ test('an old cleared timer callback cannot move the new sequence or rearm itself
   const { player, clock, preview, events } = fixture()
   await preview.start(player, plan())
   const oldTimer = clock.recorded.at(-1)!
-  await preview.start(player, plan([{ start_ms: 5000, end_ms: 6000 }], 'new-output'))
+  await preview.start(player, { ...plan([{ start_ms: 5000, end_ms: 6000 }], 'new-output'), startAtEditMs: 250 })
   const timers = clock.tasks.size, pauses = player.pauses
   oldTimer()
-  assert.equal(clock.tasks.size, timers); assert.equal(player.pauses, pauses); assert.equal(player.currentTime, 5)
+  assert.equal(clock.tasks.size, timers); assert.equal(player.pauses, pauses); assert.equal(player.currentTime, 5.25)
   assert.equal(lastState(events)?.id, 'new-output')
   preview.cancel(); oldTimer()
   assert.equal(clock.tasks.size, 0)

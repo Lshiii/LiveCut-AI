@@ -135,7 +135,7 @@ const sequenceDescription = ref<{ id: string; title: string; partIndex?: number;
 const previewPageVisible = ref(!document.hidden)
 interface PreparedSequence {
   generation: number; requestId: string; selection: number; navigation: number; sourceUrl: string
-  outputId: string; signature: string; id: string; parts: SequencePreviewPart[]; player: HTMLVideoElement
+  outputId: string; signature: string; id: string; parts: SequencePreviewPart[]; player: HTMLVideoElement; startAtEditMs?: number
 }
 let preparedSequence: PreparedSequence | null = null, sequencePreparationVersion = 0, sequencePreparationTimer: number | undefined
 const sequence = new SequencePreview((state, reason) => {
@@ -1027,10 +1027,9 @@ function closeFineCut(restoreFocus = true) {
   if (restoreFocus && view) void nextTick(() => { if (!fineCutTarget.value && mediaActive(view) && opener?.isConnected) opener.focus() })
 }
 function sequenceId(output: IntentOutput, partIndex?: number) { return partIndex === undefined ? `goal:${output.output_id}` : `part:${output.output_id}:${partIndex}` }
-function sequenceSelected(output: IntentOutput, partIndex?: number) {
-  const id = sequenceId(output, partIndex)
-  return sequenceState.value?.id === id || preparingSequence.value === id
-}
+function auditionActive(id: string) { return sequenceState.value?.id === id || preparingSequence.value === id }
+function sequenceSelected(output: IntentOutput, partIndex?: number) { return auditionActive(sequenceId(output, partIndex)) }
+function cursorPreviewId(output: IntentOutput) { return `cursor:${output.output_id}` }
 function partsForPreview(output: IntentOutput, partIndex?: number) {
   const options = sequenceOptions.value.get(output.output_id)
   return partIndex === undefined ? options?.all ?? null : options?.parts[partIndex] ?? null
@@ -1058,7 +1057,7 @@ async function startPreparedSequence(value: PreparedSequence) {
   preparedSequence = null; preparingSequence.value = ''
   window.clearTimeout(sequencePreparationTimer); sequencePreparationTimer = undefined
   if (compactContext.value) value.player.scrollIntoView({ block: 'nearest' })
-  const result = await sequence.start(value.player, { id: value.id, parts: value.parts })
+  const result = await sequence.start(value.player, { id: value.id, parts: value.parts, startAtEditMs: value.startAtEditMs })
   if (result === 'failed' && sequencePreparationVersion === value.generation) sequenceFeedback.value = '区间预览暂时未能播放。可先点击原视频播放按钮，再重试预览。'
 }
 async function previewSequence(output: IntentOutput, partIndex?: number) {
@@ -1066,6 +1065,13 @@ async function previewSequence(output: IntentOutput, partIndex?: number) {
   const parts = partsForPreview(output, partIndex)
   if (!canPreviewSequence(output, partIndex) || !parts) return
   await beginAudition(output, { id: sequenceId(output, partIndex), title: output.title, partIndex, outputId: output.output_id }, parts)
+}
+function previewFromCursor(output: IntentOutput) {
+  const id = cursorPreviewId(output)
+  if (auditionActive(id)) { stopSequencePreview('区间预览已停止。'); return }
+  const parts = partsForPreview(output), position = timelinePosition(output), total = duration(output)
+  if (!canPreviewSequence(output) || !parts || position === null || total === null || position >= total) return
+  void beginAudition(output, { id, title: output.title, outputId: output.output_id }, parts, position)
 }
 function activeJoin(output: IntentOutput) {
   const detail = sequenceDescription.value
@@ -1088,7 +1094,7 @@ function useComponentChoice(output: IntentOutput, pick: ComponentSelection, prev
   if (!group || !choice) return
   if (preview) {
     const id = `choice:${output.output_id}:${group.component_id}:${pick.choice}`
-    if (sequenceState.value?.id === id || preparingSequence.value === id) { stopSequencePreview(); return }
+    if (auditionActive(id)) { stopSequencePreview(); return }
     void beginAudition(output, { id, outputId: output.output_id, title: group.title }, choice.parts)
     return
   }
@@ -1098,7 +1104,8 @@ function useComponentChoice(output: IntentOutput, pick: ComponentSelection, prev
   outputs.value = outputs.value.map(o => o.output_id === output.output_id ? replacement : o)
   notice.value = `已将「${group.title}」替换到本页草稿。核对后可保存并确认导出。`
 }
-async function beginAudition(output: IntentOutput, detail: NonNullable<typeof sequenceDescription.value>, parts: SequencePreviewPart[]) {
+async function beginAudition(output: IntentOutput, detail: NonNullable<typeof sequenceDescription.value>,
+  parts: SequencePreviewPart[], startAtEditMs?: number) {
   const player = sourcePlayer.value
   if (!player) return
   stopSequencePreview(); sourceContextOpen.value = true
@@ -1108,7 +1115,7 @@ async function beginAudition(output: IntentOutput, detail: NonNullable<typeof se
   const prepared: PreparedSequence = {
     generation: sequencePreparationVersion, requestId: selectedId.value, selection: selectionVersion,
     navigation: navigationVersion, sourceUrl: props.videoUrl, outputId: output.output_id,
-    signature: previewSignature(output), id, parts: parts.map(part => ({ ...part })), player,
+    signature: previewSignature(output), id, parts: parts.map(part => ({ ...part })), player, startAtEditMs,
   }
   preparedSequence = prepared
   sequencePreparationTimer = window.setTimeout(() => {
@@ -1295,7 +1302,9 @@ watch(sourceContextOpen, open => { if (!open) { stopSequencePreview(); sourcePla
 watch(outputPartsSignature, () => { stopSequencePreview() }, { flush: 'sync' })
 watch(() => props.videoUrl, () => { pauseMedia() }, { flush: 'sync' })
 watch([selectedId, () => props.videoUrl, () => props.jobId], () => { sourceClockMs.value = null; fineCutChoice.value = ''; stopSequencePreview(); closeFineCut(false) }, { flush: 'sync' })
-watch([() => snapshot.value?.revision, () => snapshot.value?.plan_hash], () => { if (timelineSeek.value) stopSequencePreview() }, { flush: 'sync' })
+watch([() => snapshot.value?.revision, () => snapshot.value?.plan_hash], () => {
+  if (timelineSeek.value || preparedSequence?.startAtEditMs !== undefined || sequenceState.value?.id.startsWith('cursor:')) stopSequencePreview()
+}, { flush: 'sync' })
 watch(pending, value => { if (value) stopSequencePreview() }, { flush: 'sync' })
 watch(() => props.active, value => { if (value === false) { focusVersion++; closeHistory(false); pauseMedia() } }, { flush: 'sync' })
 watch([() => props.active, previewPageVisible, pending, () => !!captionEditor.value?.pending], syncRefreshLifecycle, { flush: 'sync' })
@@ -1508,6 +1517,7 @@ onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose()
             <EditJoinTimeline :key="`${snapshot.id}:${snapshot.revision}:${output.output_id}`" :parts="partsForPreview(output) ?? []"
               :video-url="videoUrl" :disabled="!canPreviewSequence(output)" :active-join="activeJoin(output)" :can-adjust="canAdjustRange(output)"
               :position-ms="timelinePosition(output)" :show-frame="compactContext && timelineSeek?.outputId === output.output_id"
+              :cursor-playing="auditionActive(cursorPreviewId(output))" @play-cursor="previewFromCursor(output)"
               :frame="timelineSeek?.outputId === output.output_id ? scrubFrame : null" @scrub="scrubTo(output, $event)"
               @adjust-boundary="(index, field, event) => openRangePicker(output, index, field, event)"
               @audition="previewJoin(output, $event)" @stop="stopSequencePreview()" @seek="locateTime" />

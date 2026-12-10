@@ -7,13 +7,15 @@ import { topicTime } from './topics'
 import type { SequencePreviewPart } from './sequencePreview'
 
 const props = defineProps<{ parts: SequencePreviewPart[]; videoUrl: string; activeJoin?: number; disabled: boolean; canAdjust?: boolean;
-  positionMs?: number | null; showFrame?: boolean; frame?: { player: HTMLVideoElement; sourceMs: number } | null }>()
+  positionMs?: number | null; cursorPlaying?: boolean; showFrame?: boolean; frame?: { player: HTMLVideoElement; sourceMs: number } | null }>()
 const emit = defineEmits<{ audition: [index: number]; stop: []; seek: [sourceMs: number];
-  'scrub': [editMs: number]; 'adjust-boundary': [partIndex: number, field: 'start' | 'end', event: Event] }>()
+  'scrub': [editMs: number]; 'play-cursor': []; 'adjust-boundary': [partIndex: number, field: 'start' | 'end', event: Event] }>()
 const joins = computed(() => editJoins(props.parts))
 const selected = ref(0)
 const join = computed(() => joins.value[selected.value])
 const total = computed(() => props.parts.reduce((sum, part) => sum + part.end_ms - part.start_ms, 0))
+const canPlayCursor = computed(() => !props.disabled && props.positionMs != null
+  && props.positionMs >= 0 && props.positionMs < total.value)
 const ranges = computed(() => props.parts.map(p => [p.start_ms, p.end_ms].join('-')).join(','))
 const checking = shallowRef<AbortController | null>(null)
 const marks = ref<JoinSample[] | null>(null)
@@ -74,6 +76,10 @@ function select(index: number) {
   <section v-if="parts.length" class="cut-timeline" aria-label="成片时间线">
     <header><strong>成片时间线</strong><span>{{ parts.length }} 段 · {{ topicTime(total) }}</span></header>
     <CutScrubber :parts="parts" :position-ms="positionMs ?? null" :disabled="disabled" @seek="emit('scrub', $event)" />
+    <div class="cut-controls">
+      <button type="button" class="secondary" :disabled="!cursorPlaying && !canPlayCursor"
+        @click="emit('play-cursor')">{{ cursorPlaying ? '停止游标预览' : '从游标播放' }}</button>
+    </div>
     <figure v-if="showFrame" class="cut-frame">
       <canvas ref="canvas" :style="{ visibility: frameStatus === 'ready' ? 'visible' : 'hidden' }" aria-hidden="true"></canvas>
       <figcaption>{{ frameStatus === 'ready' && frame ? '原片 ' + topicTime(frame.sourceMs) : frameStatus === 'failed' ? '当前帧无法读取' : '正在定位原片画面…' }}</figcaption>
