@@ -283,12 +283,13 @@
             <p>导入 MP4 并描述想保留的内容。提供同一原片的 SRT 或 WebVTT 可跳过语音转写；自动转写和按需核验画面分别需要 ASR 和视觉模型配置。</p>
             <section id="first-agent-cut" class="first-agent-cut" aria-labelledby="first-agent-cut-title" tabindex="-1">
               <h4 id="first-agent-cut-title">用这份样片跑一次 Agent 粗剪</h4>
-              <p>准备带 Compose 的 Docker（Windows 使用 Linux 容器）、Python 3.11+ 和文本模型密钥。首次构建需要联网。</p>
+              <p>准备 Docker 的 Linux 容器引擎、Compose 2.17+、Python 3.11+ 和文本模型密钥。快速包内含已打包的网页与 Java 服务，首次启动仍需联网获取运行镜像、Worker 源码和依赖。</p>
               <div class="run-option-actions">
-                <a class="button button-primary" href="./livecut-workbench.zip" download="livecut-workbench.zip">下载完整工作台 ZIP</a>
-                <a class="text-link" href="./livecut-workbench.sha256">SHA-256 校验值</a>
-                <a class="text-link" href="./?lang=zh-CN&amp;case=short">先免密钥试剪</a>
+                <a class="button button-primary" href="./livecut-workbench-fast.zip" download="livecut-workbench-fast.zip">下载快速启动 ZIP</a>
+                <a class="text-link" href="./livecut-workbench-fast.sha256">快速包 SHA-256</a>
               </div>
+              <p>也可从固定版本的源码构建工作台，启动和配置步骤相同。<a class="text-link" href="./livecut-workbench.zip" download="livecut-workbench.zip">下载源码构建 ZIP</a> · <a class="text-link" href="./livecut-workbench.sha256">源码包 SHA-256</a></p>
+              <p><a class="text-link" href="./?lang=zh-CN&amp;case=short">先免密钥试剪</a></p>
               <ol>
                 <li>解压 ZIP，在包含 <code>Start-Workbench.cmd</code> 和 <code>scripts/</code> 的目录打开终端。Windows 运行 <code>.\Start-Workbench.cmd --configure-text</code>；macOS 或 Linux 运行 <code>python3 scripts/start-workbench.py --configure-text</code>。向导会创建缺失的 <code>.env.workbench</code>，可选百炼 qwen-plus、DeepSeek deepseek-flash 或自定义 HTTPS OpenAI 兼容服务。密钥输入不回显，保存前用 Compose 校验，不构建、启动服务或请求模型。</li>
                 <li>双击 <code>Start-Workbench.cmd</code>，或运行 <code>python3 scripts/start-workbench.py</code>，等待工作台就绪。</li>

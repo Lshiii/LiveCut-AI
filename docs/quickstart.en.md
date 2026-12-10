@@ -6,13 +6,14 @@ You can open the workbench before adding model keys. Analysis uses a text model 
 
 ## Start with Docker
 
-Install Python 3.11 or newer and Docker with Compose. Start your local Linux container engine. In Docker Desktop on Windows, use Linux containers.
+Install Python 3.11 or newer and Docker with Compose. The quick-start ZIP requires Compose 2.17 or newer. Start your local Linux container engine. In Docker Desktop on Windows, use Linux containers.
 
-Download and extract the workbench ZIP to a folder you own. Open a terminal in the extracted folder containing `scripts/` and `infra/`. Configure a text model, then start the workbench. Only startup downloads source, images, and dependencies to build from the revision verified in CI. If you already have a checkout, run the same commands from its root. [Download workbench ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip) · [SHA-256 checksum](https://lshiii.github.io/LiveCut-AI/livecut-workbench.sha256) · [Build and verification runs](https://github.com/Lshiii/LiveCut-AI/actions/workflows/browser-demo.yml)
+- Use the **quick-start ZIP** for a first run. It bundles the built web app and Java service. First startup needs Internet access for runtime images, the worker source at the bundled revision, and dependencies. [Quick-start ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip) · [Quick-start SHA-256](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.sha256)
+- Use the **source-build ZIP** to download a smaller archive and build the workbench from its pinned source revision at first startup. If you already have a checkout, you can run the same commands from its root. [Source-build ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip) · [Source-build SHA-256](https://lshiii.github.io/LiveCut-AI/livecut-workbench.sha256) · [Build and verification runs](https://github.com/Lshiii/LiveCut-AI/actions/workflows/browser-demo.yml)
 
-To verify the ZIP before extracting it, compare the output of `Get-FileHash .\livecut-workbench.zip -Algorithm SHA256` in PowerShell with the checksum file. On Linux, save both files in the same directory and run `sha256sum --check livecut-workbench.sha256`.
+To verify the quick-start ZIP before extracting it, compare the output of `Get-FileHash .\livecut-workbench-fast.zip -Algorithm SHA256` in PowerShell with its checksum file. On Linux, save both files in the same directory and run `sha256sum --check livecut-workbench-fast.sha256`. Use the matching filenames if you chose the source-build ZIP.
 
-Run these steps in order:
+Extract the ZIP and open a terminal in the folder containing `scripts/` and `infra/`. Both downloads use the same commands and model settings.
 
 | System | 1. Configure the text model | 2. Start the workbench |
 | --- | --- | --- |

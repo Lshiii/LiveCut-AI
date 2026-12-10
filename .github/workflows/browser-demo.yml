@@ -22,6 +22,7 @@ on:
       - 'Start-Workbench.cmd'
       - '.gitattributes'
       - 'scripts/tests/start-workbench-tests.py'
+      - 'scripts/tests/make-public-workbench-tests.py'
       - 'scripts/tests/compose-workbench-smoke.py'
       - 'scripts/tests/local-text-model-smoke.py'
       - '.github/scripts/install-ffmpeg.sh'
@@ -39,6 +40,7 @@ on:
       - 'Start-Workbench.cmd'
       - '.gitattributes'
       - 'scripts/tests/start-workbench-tests.py'
+      - 'scripts/tests/make-public-workbench-tests.py'
       - 'scripts/tests/compose-workbench-smoke.py'
       - 'scripts/tests/local-text-model-smoke.py'
       - '.github/workflows/browser-demo.yml'
@@ -62,6 +64,8 @@ jobs:
       start_en_html_sha256: ${{ steps.artifact.outputs.start_en_html_sha256 }}
       compose_sha256: ${{ steps.artifact.outputs.compose_sha256 }}
       workbench_sha256: ${{ steps.artifact.outputs.workbench_sha256 }}
+      workbench_fast_sha256: ${{ steps.artifact.outputs.workbench_fast_sha256 }}
+      workbench_jar_sha256: ${{ steps.artifact.outputs.workbench_jar_sha256 }}
       sitemap_sha256: ${{ steps.artifact.outputs.sitemap_sha256 }}
       offline_worker_sha256: ${{ steps.artifact.outputs.offline_worker_sha256 }}
       image_sha256: ${{ steps.artifact.outputs.image_sha256 }}
@@ -85,18 +89,37 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - run: npm run build:demo
+      - name: Build the portable Workbench UI
+        run: npm run build
+      - uses: actions/setup-java@v6.1.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: backend-java/pom.xml
+      - name: Package the verified Java and UI artifact
+        working-directory: backend-java
+        run: |
+          chmod +x mvnw
+          ./mvnw --batch-mode --no-transfer-progress -Pworkbench -Dmaven.test.skip=true "-Dworkbench.build.directory=$RUNNER_TEMP/portable-workbench" package
       - name: Generate the pinned Docker demo launcher
         run: python3 ../scripts/make-public-demo-compose.py --output preview/dist/docker-demo.compose.json
       - name: Package the full workbench for this revision
         run: |
+          python3 ../scripts/tests/make-public-workbench-tests.py
           python3 ../scripts/make-public-workbench.py --revision "$GITHUB_SHA" --output preview/dist/livecut-workbench.zip
+          python3 ../scripts/make-public-workbench.py --revision "$GITHUB_SHA" \
+            --jar "$RUNNER_TEMP/portable-workbench/livecut-backend-0.0.1-SNAPSHOT.jar" \
+            --output preview/dist/livecut-workbench-fast.zip
           python3 - <<'PY'
           import hashlib
           from pathlib import Path
 
-          archive = Path("preview/dist/livecut-workbench.zip")
-          digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-          archive.with_suffix(".sha256").write_bytes(f"{digest}  {archive.name}\n".encode("ascii"))
+          for name in ("livecut-workbench.zip", "livecut-workbench-fast.zip"):
+              archive = Path("preview/dist") / name
+              with archive.open("rb") as stream:
+                  digest = hashlib.file_digest(stream, "sha256").hexdigest()
+              archive.with_suffix(".sha256").write_bytes(f"{digest}  {archive.name}\n".encode("ascii"))
           PY
       - name: Start and export with the anonymous Docker launcher
         if: github.repository == 'Lshiii/LiveCut-AI' && github.ref == 'refs/heads/main'
@@ -389,12 +412,12 @@ jobs:
               retrieval = ("base retrieval budget", "separate offline check") if lang == "en" else ("基础检索", "离线对照")
               assert all(value in proof_text for value in retrieval), (name, "Preserve the live and offline retrieval observations")
               assert f"./?lang={lang}&mode=screen" in page.links, (name, "Missing sample screen search")
-              assert "./livecut-workbench.zip" in page.links, (name, "Missing complete workbench download")
-              assert "./livecut-workbench.sha256" in page.links, (name, "Missing workbench checksum download")
-              assert page.first_cut_count == 1 and page.first_cut_links[:3] == [
+              assert page.first_cut_count == 1 and page.first_cut_links[:5] == [
+                  ("./livecut-workbench-fast.zip", "livecut-workbench-fast.zip"),
+                  ("./livecut-workbench-fast.sha256", None),
                   ("./livecut-workbench.zip", "livecut-workbench.zip"),
                   ("./livecut-workbench.sha256", None), (f"./?lang={lang}&case=short", None),
-              ], (name, "Put the Workbench ZIP, checksum and key-free route inside the first-cut anchor")
+              ], (name, "Put both Workbench downloads, checksums and the browser trial inside the first-cut anchor")
               assert [link for link in page.first_cut_links if link[0].startswith("./sample/")] == [
                   ("./sample/lesson.mp4", "lesson.mp4"), ("./sample/lesson.srt", "lesson.srt")
               ], (name, "First-cut instructions need explicit same-origin MP4 and matching SRT downloads")
@@ -426,6 +449,7 @@ jobs:
           root = Path("preview/dist")
           worker = "local-offline-worker.js"
           required = {"index.html", "local.html", "start.html", "start.en.html", "docker-demo.compose.json", "livecut-workbench.zip", "livecut-workbench.sha256",
+                      "livecut-workbench-fast.zip", "livecut-workbench-fast.sha256",
                       "sitemap.xml", worker, "THIRD-PARTY-NOTICES.md", "sample/lesson.mp4", "sample/lesson.srt", "social-preview.jpg",
                       *proof_image_digests}
           for name in required:
@@ -450,21 +474,37 @@ jobs:
                                  for index, (_, start, end, text) in enumerate(cues, 1)) + "\n"
           assert (root / "sample/lesson.srt").read_bytes() == authored.encode("utf-8"), "Published SRT must match the exact five authored cues and timestamps"
           assert hashlib.sha256((root / "sample/lesson.mp4").read_bytes()).hexdigest() == fixture_value("SOURCE_SHA256"), "Published MP4 must match the authored-cue source"
-          workbench_digest = hashlib.sha256((root / "livecut-workbench.zip").read_bytes()).hexdigest()
-          assert (root / "livecut-workbench.sha256").read_bytes() == f"{workbench_digest}  livecut-workbench.zip\n".encode("ascii"), "Workbench checksum must describe exactly this archive"
-          with ZipFile(root / "livecut-workbench.zip") as bundle:
-              project_files = ("Start-Workbench.cmd", "scripts/start-workbench.py", "infra/.env.workbench.example")
-              assert sorted(bundle.namelist()) == sorted((*project_files, "infra/compose.workbench.yml"))
-              for name in project_files:
-                  assert bundle.read(name) == (Path("..") / name).read_bytes(), name
-              compose = json.loads(bundle.read("infra/compose.workbench.yml"))
-              revision = os.environ["GITHUB_SHA"]
-              services = compose["services"]
-              build = services["workbench"]["build"]
-              assert build["context"] == f"https://github.com/Lshiii/LiveCut-AI.git#{revision}"
-              assert build["labels"]["org.opencontainers.image.revision"] == revision
-              for name in ("workbench", "worker", "source-import"):
-                  assert services[name]["image"] == f"livecut-ai-workbench:source-{revision}"
+          jar_entry = "infra/prebuilt/livecut-workbench.jar"
+          for fast in (False, True):
+              name = "livecut-workbench-fast.zip" if fast else "livecut-workbench.zip"
+              archive = root / name
+              with archive.open("rb") as stream:
+                  digest = hashlib.file_digest(stream, "sha256").hexdigest()
+              assert archive.with_suffix(".sha256").read_text() == f"{digest}  {name}\n"
+              with ZipFile(archive) as bundle:
+                  project_files = ("Start-Workbench.cmd", "scripts/start-workbench.py", "infra/.env.workbench.example")
+                  members = {*project_files, "infra/compose.workbench.yml"}
+                  assert sorted(bundle.namelist()) == sorted(members | ({jar_entry} if fast else set()))
+                  for member in project_files:
+                      assert bundle.read(member) == (Path("..") / member).read_bytes(), member
+                  services = json.loads(bundle.read("infra/compose.workbench.yml"))["services"]
+                  revision = os.environ["GITHUB_SHA"]
+                  build = services["workbench"]["build"]
+                  assert build["context"] == f"https://github.com/Lshiii/LiveCut-AI.git#{revision}"
+                  assert build["labels"]["org.opencontainers.image.revision"] == revision
+                  variant = "packaged" if fast else "source"
+                  for service in ("workbench", "worker", "source-import"):
+                      assert services[service]["image"] == f"livecut-ai-workbench:{variant}-{revision}"
+                  if fast:
+                      with (Path(os.environ["RUNNER_TEMP"]) / "portable-workbench/livecut-backend-0.0.1-SNAPSHOT.jar").open("rb") as stream:
+                          jar_digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                      with bundle.open(jar_entry) as stream:
+                          assert hashlib.file_digest(stream, "sha256").hexdigest() == jar_digest
+                      assert build["additional_contexts"] == {"workbench-prebuilt": "./prebuilt"}
+                      assert build["args"]["LIVECUT_WORKBENCH_ARTIFACT_SHA256"] == jar_digest
+                      assert build["labels"]["io.livecut.workbench.artifact.sha256"] == jar_digest
+                  else:
+                      assert "additional_contexts" not in build
           for name, digest in proof_image_digests.items():
               assert hashlib.sha256((root / name).read_bytes()).hexdigest() == digest, (name, "Unexpected source frame digest")
           for name in ("start.html", "start.en.html"):
@@ -541,6 +581,7 @@ jobs:
                   ("start_en_html_sha256", "start.en.html"),
                   ("compose_sha256", "docker-demo.compose.json"),
                   ("workbench_sha256", "livecut-workbench.zip"),
+                  ("workbench_fast_sha256", "livecut-workbench-fast.zip"),
                   ("sitemap_sha256", "sitemap.xml"),
                   ("offline_worker_sha256", worker),
                   ("image_sha256", "social-preview.jpg"),
@@ -552,15 +593,18 @@ jobs:
                   ("focused_blue_sha256", focused_blue),
               )
               for key, name in expected:
-                  print(f"{key}={hashlib.sha256((root / name).read_bytes()).hexdigest()}", file=output)
+                  with (root / name).open("rb") as stream:
+                      print(f"{key}={hashlib.file_digest(stream, 'sha256').hexdigest()}", file=output)
+              print(f"workbench_jar_sha256={jar_digest}", file=output)
           PY
       - uses: actions/upload-artifact@v7.0.2
         if: github.repository == 'Lshiii/LiveCut-AI' && github.ref == 'refs/heads/main'
         with:
           name: workbench-download
-          path: frontend/preview/dist/livecut-workbench.zip
+          path: frontend/preview/dist/livecut-workbench*.zip
           if-no-files-found: error
           retention-days: 3
+          compression-level: 0
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         if: github.repository == 'Lshiii/LiveCut-AI' && github.ref == 'refs/heads/main'
         with:
@@ -571,9 +615,15 @@ jobs:
     runs-on: ubuntu-24.04
     needs: build
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [source, fast]
     env:
       COMPOSE_PROGRESS: plain
-      WORKBENCH_SHA256: ${{ needs.build.outputs.workbench_sha256 }}
+      WORKBENCH_SHA256: ${{ matrix.variant == 'fast' && needs.build.outputs.workbench_fast_sha256 || needs.build.outputs.workbench_sha256 }}
+      WORKBENCH_ARCHIVE: ${{ matrix.variant == 'fast' && 'livecut-workbench-fast.zip' || 'livecut-workbench.zip' }}
+      WORKBENCH_JAR_SHA256: ${{ matrix.variant == 'fast' && needs.build.outputs.workbench_jar_sha256 || '' }}
       GIT_TERMINAL_PROMPT: '0'
     steps:
       - uses: actions/checkout@v7.0.1
@@ -588,8 +638,8 @@ jobs:
       - name: Open the packaged workbench and process local media
         run: |
           bundle="$RUNNER_TEMP/workbench-download"
-          printf '%s  %s\n' "$WORKBENCH_SHA256" "$bundle/livecut-workbench.zip" | sha256sum --check
-          python3 -m zipfile -e "$bundle/livecut-workbench.zip" "$bundle"
+          printf '%s  %s\n' "$WORKBENCH_SHA256" "$bundle/$WORKBENCH_ARCHIVE" | sha256sum --check
+          python3 -m zipfile -e "$bundle/$WORKBENCH_ARCHIVE" "$bundle"
           test ! -e "$bundle/.git"
           (
             cd "$bundle"
@@ -600,9 +650,14 @@ jobs:
           LIVECUT_TEXT_BASE_URL=https://planner.invalid/v1
           LIVECUT_TEXT_API_KEY=livecut-ci-placeholder-never-dispatched
           ENV
+          jar_args=()
+          if [[ -n "$WORKBENCH_JAR_SHA256" ]]; then
+            printf '%s  %s\n' "$WORKBENCH_JAR_SHA256" "$bundle/infra/prebuilt/livecut-workbench.jar" | sha256sum --check
+            jar_args=(--jar-sha256 "$WORKBENCH_JAR_SHA256")
+          fi
           python3 scripts/tests/compose-workbench-smoke.py \
             --bundle-root "$bundle" --source-revision "$GITHUB_SHA" \
-            --env-file "$bundle/.env.workbench" --project livecut-workbench-download-ci --port 18181
+            --env-file "$bundle/.env.workbench" --project livecut-workbench-download-ci --port 18181 "${jar_args[@]}"
       - name: Clean up the disposable workbench
         if: always()
         run: |
@@ -619,7 +674,7 @@ jobs:
     needs: build
     timeout-minutes: 10
     env:
-      WORKBENCH_SHA256: ${{ needs.build.outputs.workbench_sha256 }}
+      WORKBENCH_SHA256: ${{ needs.build.outputs.workbench_fast_sha256 }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -634,7 +689,7 @@ jobs:
       - name: Verify the exact packaged Windows entry
         shell: pwsh
         run: |
-          $archive = [IO.Path]::GetFullPath((Join-Path $env:RUNNER_TEMP 'workbench-download/livecut-workbench.zip'))
+          $archive = [IO.Path]::GetFullPath((Join-Path $env:RUNNER_TEMP 'workbench-download/livecut-workbench-fast.zip'))
           if ($env:WORKBENCH_SHA256 -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid expected workbench archive hash' }
           $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($actual -cne $env:WORKBENCH_SHA256) { throw 'Workbench archive hash mismatch' }
@@ -666,6 +721,7 @@ jobs:
           START_EN_HTML_SHA256: ${{ needs.build.outputs.start_en_html_sha256 }}
           COMPOSE_SHA256: ${{ needs.build.outputs.compose_sha256 }}
           WORKBENCH_SHA256: ${{ needs.build.outputs.workbench_sha256 }}
+          WORKBENCH_FAST_SHA256: ${{ needs.build.outputs.workbench_fast_sha256 }}
           SITEMAP_SHA256: ${{ needs.build.outputs.sitemap_sha256 }}
           OFFLINE_WORKER_SHA256: ${{ needs.build.outputs.offline_worker_sha256 }}
           IMAGE_SHA256: ${{ needs.build.outputs.image_sha256 }}
@@ -685,6 +741,8 @@ jobs:
                curl --fail --silent --show-error --compressed --max-time 8 "${base}docker-demo.compose.json?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/docker-demo.compose.json" &&
                curl --fail --silent --show-error --max-time 8 "${base}livecut-workbench.zip?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/livecut-workbench.zip" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}livecut-workbench.sha256?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/livecut-workbench.sha256" &&
+               curl --fail --silent --show-error --compressed --max-time 35 "${base}livecut-workbench-fast.zip?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/livecut-workbench-fast.zip" &&
+               curl --fail --silent --show-error --compressed --max-time 8 "${base}livecut-workbench-fast.sha256?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/livecut-workbench-fast.sha256" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}sitemap.xml?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/sitemap.xml" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}local-offline-worker.js?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/local-offline-worker.js" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}social-preview.jpg?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/demo-cover.jpg" &&
@@ -695,9 +753,11 @@ jobs:
                curl --fail --silent --show-error --compressed --max-time 8 "${base}visual-proof/focused-red.jpg?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/focused-red.jpg" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}visual-proof/focused-blue.jpg?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/focused-blue.jpg" &&
                printf '%s  livecut-workbench.zip\n' "$WORKBENCH_SHA256" | cmp --silent - "$RUNNER_TEMP/livecut-workbench.sha256" &&
+               printf '%s  livecut-workbench-fast.zip\n' "$WORKBENCH_FAST_SHA256" | cmp --silent - "$RUNNER_TEMP/livecut-workbench-fast.sha256" &&
                printf '%s  %s\n' "$HTML_SHA256" "$RUNNER_TEMP/demo.html" "$LOCAL_HTML_SHA256" "$RUNNER_TEMP/local.html" \
                  "$START_HTML_SHA256" "$RUNNER_TEMP/start.html" "$START_EN_HTML_SHA256" "$RUNNER_TEMP/start.en.html" \
                  "$COMPOSE_SHA256" "$RUNNER_TEMP/docker-demo.compose.json" "$WORKBENCH_SHA256" "$RUNNER_TEMP/livecut-workbench.zip" \
+                 "$WORKBENCH_FAST_SHA256" "$RUNNER_TEMP/livecut-workbench-fast.zip" \
                  "$SITEMAP_SHA256" "$RUNNER_TEMP/sitemap.xml" \
                  "$OFFLINE_WORKER_SHA256" "$RUNNER_TEMP/local-offline-worker.js" \
                  "$IMAGE_SHA256" "$RUNNER_TEMP/demo-cover.jpg" "$LESSON_SHA256" "$RUNNER_TEMP/demo-lesson.mp4" \

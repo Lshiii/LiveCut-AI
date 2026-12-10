@@ -84,10 +84,19 @@ def cold_configuration(configured):
 
 
 def launcher(config, environment, port, *, check=False, text="CONFIGURED",
-             launcher_path=ROOT / "scripts" / "start-workbench.py"):
+             launcher_path=ROOT / "scripts" / "start-workbench.py", prebuilt=False):
     args = [sys.executable, str(launcher_path),
             "--env-file", str(config.resolve()), "--check" if check else "--no-browser"]
-    lines = command(args, env=environment, timeout=90 if check else 650).decode("utf-8").splitlines()
+    result = subprocess.run(args, env=environment, timeout=90 if check else 650,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT if prebuilt and not check else None)
+    lines = result.stdout.decode("utf-8", errors="replace").splitlines()
+    if result.returncode:
+        print("\n".join(lines), file=sys.stderr)
+        result.check_returncode()
+    if prebuilt and not check:
+        assert not any(re.search(r"\[(?:frontend|java-build) [0-9/]+\]", line) for line in lines), (
+            "The fast archive fell through to the Java or frontend build"
+        )
     if check:
         assert "Workbench configuration is valid." in " ".join(lines), "Launcher --check did not verify the configuration"
         assert not any(line.startswith("Workbench:") for line in lines), "Read-only check must not report starting a workbench"
@@ -147,7 +156,7 @@ def check_startup(api, *, text="CONFIGURED", ocr="MISSING"):
     return readiness
 
 
-def service_topology(compose, port, *, text_configured=True, source_revision=None):
+def service_topology(compose, port, *, text_configured=True, source_revision=None, jar_sha256=None):
     app_services = ("workbench", "worker", "source-import")
     services = ("mysql", *app_services)
     ids = {service: compose("ps", "-q", service).decode().strip() for service in services}
@@ -160,6 +169,10 @@ def service_topology(compose, port, *, text_configured=True, source_revision=Non
         labels = json.loads(command(["docker", "image", "inspect", "--format", "{{json .Config.Labels}}", image])) or {}
         revision = labels.get("org.opencontainers.image.revision")
         assert revision == source_revision, f"Image {image} reported revision {revision!r}, expected {source_revision}"
+        if jar_sha256 is not None:
+            assert labels.get("io.livecut.workbench.artifact.sha256") == jar_sha256
+            digest = compose("exec", "-T", "workbench", "sha256sum", "/app/livecut-workbench.jar").split()[0].decode("ascii")
+            assert digest == jar_sha256, "The running JAR differs from the downloaded JAR"
     for service, metadata in inspection.items():
         bindings = metadata["HostConfig"]["PortBindings"]
         if service == "workbench":
@@ -265,12 +278,15 @@ def main():
                         help="Must be the standard workbench Compose file used by the launcher.")
     parser.add_argument("--bundle-root", type=Path, help="Absolute path to an extracted standalone workbench bundle.")
     parser.add_argument("--source-revision", help="Full Git SHA expected on the bundle's running image.")
+    parser.add_argument("--jar-sha256", help="Expected bundled JAR digest for the fast archive.")
     parser.add_argument("--env-file", required=True)
     parser.add_argument("--project", default="livecut-workbench-ci")
     parser.add_argument("--port", type=int, default=18181)
     args = parser.parse_args()
     if (args.bundle_root is None) != (args.source_revision is None):
         parser.error("--bundle-root and --source-revision must be supplied together.")
+    if args.jar_sha256 is not None and (args.bundle_root is None or not re.fullmatch(r"[0-9a-f]{64}", args.jar_sha256)):
+        parser.error("--jar-sha256 requires the bundle root and a lowercase SHA-256 digest.")
     root = ROOT
     if args.bundle_root is not None:
         if not args.bundle_root.is_absolute() or not args.bundle_root.is_dir():
@@ -299,8 +315,8 @@ def main():
     def compose(*arguments, capture=True, timeout=60):
         return command([*compose_args, *arguments], capture=capture, timeout=timeout, env=environment)
 
-    launch = partial(launcher, environment=environment, port=args.port, launcher_path=launcher_path)
-    inspect_services = partial(service_topology, compose, args.port, source_revision=args.source_revision)
+    launch = partial(launcher, environment=environment, port=args.port, launcher_path=launcher_path, prebuilt=args.jar_sha256 is not None)
+    inspect_services = partial(service_topology, compose, args.port, source_revision=args.source_revision, jar_sha256=args.jar_sha256)
     request, api = api_client(args.port)
     with tempfile.TemporaryDirectory(prefix="livecut-cold-workbench-") as directory:
         cold_file = Path(directory) / "cold.env"

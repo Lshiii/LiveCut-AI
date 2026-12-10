@@ -20,7 +20,7 @@ The demo uses a synthetic lesson and fixed candidates. The browser seeks to the 
 | --- | --- |
 | Cut a video you already have | Open an MP4, MOV, or WebM. Select subtitle cues or pick up a LiveCut OTIO timeline, then refine and export the cut. [Open the local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) |
 | See the full review and export workflow | Open the workbench with a built-in sample and a ready-to-review plan. [Run the Docker demo](#run-with-docker) |
-| Use AI to find moments in your own video | Start the full workbench with Docker. Try the browser sample with its matching SRT, or upload your own MP4 up to 2 GiB by default, configurable up to 8 GiB. [Make your first Agent cut](docs/quickstart.en.md#first-agent-cut) · [Download workbench ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip) · [Setup guide](docs/quickstart.en.md#start-with-docker) |
+| Use AI to find moments in your own video | Start the full workbench with Docker. Try the browser sample with its matching SRT, or upload your own MP4 up to 2 GiB by default, configurable up to 8 GiB. [Make your first Agent cut](docs/quickstart.en.md#first-agent-cut) · [Download quick-start ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip) · [Setup guide](docs/quickstart.en.md#start-with-docker) |
 
 ## What you can do
 
@@ -131,7 +131,7 @@ The demo opens on your local machine and uses no model API keys.
 
 ### Use your own video
 
-Install Python 3.11 or newer and Docker with Compose, then download and extract the ZIP. On Windows, double-click **`Start-Workbench.cmd`** in the extracted folder. It opens the browser after the startup checks pass and the services are ready. The English quickstart includes terminal commands for all platforms, model setup, MP4 upload, and the labels you will see through your first export. [Download workbench ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip) · [Open the English quickstart](docs/quickstart.en.md)
+Install Python 3.11+ and Docker with a local Linux container engine. Use Compose 2.17+ for the quick-start ZIP. It includes the built web app and Java service. The first start still downloads runtime images, the worker source at the bundled revision, and dependencies. On Windows, double-click **`Start-Workbench.cmd`** in either extracted ZIP. The same launcher and model setup apply to both downloads. [Quick-start ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip) · [Quick-start SHA-256](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.sha256) · [Source-build ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip) · [Source-build SHA-256](https://lshiii.github.io/LiveCut-AI/livecut-workbench.sha256) · [English quickstart](docs/quickstart.en.md)
 
 In the full workbench, click **导入样片与字幕** (import sample and subtitles) on the start screen or in the media library. If the 25-second lesson is already in your library, click **选用内置样片** (use built-in sample) to open it and continue any existing analysis. To start a new analysis, check the matching SRT under **已有字幕** (existing subtitles), then click **创建分析任务** (create analysis). The workflow uses your configured text model and makes zero speech transcription calls. [Get the input files and brief](docs/quickstart.en.md#first-agent-cut)
 

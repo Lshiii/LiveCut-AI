@@ -20,7 +20,7 @@
 | --- | --- |
 | 剪一条本机视频 | 打开 MP4、MOV 或 WebM，按字幕选段或接续 LiveCut 导出的 OTIO，微调剪点后再导出。 [剪自己的视频](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN) |
 | 看完整的复核与导出流程 | 用 Docker 打开示例工作台，复核预置的候选并生成独立 MP4。 [启动 Docker 演示](#用-docker-启动) |
-| 用一句话粗剪自己的长视频 | 在完整工作台配置文本模型，先用样片和配套字幕跑一次，也可上传自己的 MP4，选择自动转写或已有字幕。 [试跑 Agent](#first-agent-cut) · [下载完整工作台 ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip) · [启动和配置](#用-docker-处理自己的视频) |
+| 用一句话粗剪自己的长视频 | 在完整工作台配置文本模型，先用样片和配套字幕跑一次，也可上传自己的 MP4，选择自动转写或已有字幕。 [试跑 Agent](#first-agent-cut) · [下载快速启动 ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip) · [启动和配置](#用-docker-处理自己的视频) |
 
 | 你想做的事 | 工作台怎么帮你 |
 | --- | --- |
@@ -206,11 +206,12 @@ uv run --frozen --no-sync python scripts/demo-workbench.py --jar $jar
 
 ### 用 Docker 处理自己的视频
 
-安装 Python 3.11 或更新版本，以及带 Compose 的 Docker。启动本机的 Linux 容器引擎。Windows 上使用 Docker Desktop 的 Linux 容器模式。
+安装 Python 3.11 或更新版本，以及 Docker 和 Compose。快速启动包需要 Compose 2.17 或更新版本。启动本机的 Linux 容器引擎。Windows 上使用 Docker Desktop 的 Linux 容器模式。
 
-下载 ZIP 并解压到自己的目录，在包含 `scripts/` 和 `infra/` 的解压目录打开终端。先配置文本模型，再启动工作台。启动包使用 CI 验证过的源码提交；只有启动步骤才会下载源码、镜像和依赖，在本机构建服务。已克隆仓库也可从仓库根目录运行相同命令。 [下载完整工作台 ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip) · [SHA-256 校验值](https://lshiii.github.io/LiveCut-AI/livecut-workbench.sha256) · [验证记录](https://github.com/Lshiii/LiveCut-AI/actions/workflows/browser-demo.yml)
+- **快速启动包**适合第一次试用，内含该版本已打包的网页和 Java 服务，省去本机编译这两部分的步骤。首次启动仍需联网获取运行镜像、同版本的 Worker 源码及依赖。 [下载快速启动 ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip) · [快速包 SHA-256](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.sha256)
+- **源码构建包**体积较小，首次启动会从固定的源码版本构建工作台。已克隆仓库也可从仓库根目录运行相同命令。 [下载源码构建 ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip) · [源码包 SHA-256](https://lshiii.github.io/LiveCut-AI/livecut-workbench.sha256) · [验证记录](https://github.com/Lshiii/LiveCut-AI/actions/workflows/browser-demo.yml)
 
-如需核对下载，在解压前用 PowerShell 进入下载目录并运行 `Get-FileHash .\livecut-workbench.zip -Algorithm SHA256`，将结果与校验文件中的摘要比较。
+两个包的启动和模型配置步骤相同。解压后，在包含 `scripts/` 和 `infra/` 的目录打开终端。要在解压前校验下载，可在 PowerShell 运行 `Get-FileHash .\livecut-workbench-fast.zip -Algorithm SHA256`，将结果与对应的校验文件比较。使用源码包时，换成它的文件名和校验文件。
 
 按操作系统依次运行：
 

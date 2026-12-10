@@ -580,6 +580,8 @@ class WindowsEntryTests(unittest.TestCase):
         archive = os.environ.get("LIVECUT_TEST_WORKBENCH_ARCHIVE")
         if archive:
             with ZipFile(archive) as bundle:
+                if Path(archive).name == "livecut-workbench-fast.zip":
+                    members.add("infra/prebuilt/livecut-workbench.jar")
                 self.assertEqual(sorted(bundle.namelist()), sorted(members))
                 self.assertIsNone(bundle.testzip())
                 bundle.extractall(self.root)

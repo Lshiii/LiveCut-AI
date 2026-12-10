@@ -48,6 +48,9 @@ RUN --mount=type=cache,target=/root/.m2 \
     /opt/maven/bin/mvn --settings /tmp/maven-settings.xml --batch-mode --no-transfer-progress \
         -Pworkbench -Dmaven.test.skip=true package
 
+FROM scratch AS workbench-prebuilt
+COPY --from=java-build /build/backend-java/target-workbench/livecut-backend-*.jar /livecut-workbench.jar
+
 FROM eclipse-temurin:21-jre-jammy@sha256:a1f290685211bdddc1bae17d9de360807e6e2c21db84111d9420416786905e9c AS java-runtime
 FROM ghcr.io/astral-sh/uv:0.13.5@sha256:32a7bb39b496babbd997b0a39a4d66c126bdaf5661b302bf6f06abda8deca6ff AS uv
 
@@ -70,12 +73,16 @@ RUN --mount=type=cache,target=/root/.cache/uv UV_LINK_MODE=copy \
     uv sync --locked --no-dev --python /usr/local/bin/python3.11
 
 COPY contracts/*.schema.json ./contracts/
-COPY --from=java-build /build/backend-java/target-workbench/livecut-backend-*.jar ./livecut-workbench.jar
+COPY --from=workbench-prebuilt /livecut-workbench.jar ./livecut-workbench.jar
 RUN install -d -m 0700 -o 10001 -g 10001 /app/data /app/data/storage /app/data/journals
 ENV HOME=/tmp
 EXPOSE 8080
 
 FROM runtime AS workbench
+ARG LIVECUT_WORKBENCH_ARTIFACT_SHA256=
+RUN if [ -n "$LIVECUT_WORKBENCH_ARTIFACT_SHA256" ]; then \
+        printf '%s  /app/livecut-workbench.jar\n' "$LIVECUT_WORKBENCH_ARTIFACT_SHA256" | sha256sum --check; \
+    fi
 ARG LIVECUT_WORKBENCH_OCR=0
 RUN --mount=type=cache,target=/root/.cache/uv \
     export UV_CACHE_DIR=/root/.cache/uv UV_LINK_MODE=copy; \
