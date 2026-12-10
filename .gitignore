@@ -55,6 +55,7 @@ logs/
 *.mp3
 *.flac
 *.safetensors
+*.gguf
 *.pt
 *.pth
 *.zip

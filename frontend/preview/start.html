@@ -289,7 +289,7 @@
                 <a class="text-link" href="./livecut-workbench-fast.sha256">快速包 SHA-256</a>
               </div>
               <p>也可从固定版本的源码构建工作台，启动和配置步骤相同。<a class="text-link" href="./livecut-workbench.zip" download="livecut-workbench.zip">下载源码构建 ZIP</a> · <a class="text-link" href="./livecut-workbench.sha256">源码包 SHA-256</a></p>
-              <p>使用云端文本模型时，准备对应服务的 API 密钥，按以下步骤启动。<a class="text-link" href="./?lang=zh-CN&amp;case=short">先免密钥试剪</a></p>
+              <p>使用云端文本模型时，准备对应服务的 API 密钥，按以下步骤启动。<a class="text-link" href="#local-text-model">用本地 GGUF 启动</a> · <a class="text-link" href="./?lang=zh-CN&amp;case=short">先免密钥试剪</a></p>
               <ol>
                 <li>解压 ZIP，在包含 <code>Start-Workbench.cmd</code> 和 <code>scripts/</code> 的目录打开终端。Windows 运行 <code>.\Start-Workbench.cmd --setup</code>。macOS 或 Linux 运行 <code>python3 scripts/start-workbench.py --setup</code>。</li>
                 <li>启动器检查本机运行中的 Docker Linux 引擎后，会询问文本模型配置。密钥输入不回显。保存后自动启动，工作台就绪即打开浏览器。这一步不请求模型服务。</li>
@@ -310,11 +310,11 @@
                     </div>
                   </div>
                 </details>
-                <p>解压<a class="text-link" href="./livecut-workbench-fast.zip" download="livecut-workbench-fast.zip">当前快速启动 ZIP</a>，在解压目录打开终端。准备支持 JSON 输出的单文件 GGUF 指令模型，把下面的示例路径替换为模型文件的实际路径。</p>
-                <pre aria-label="Windows PowerShell"><code>py -3.11 scripts/start-workbench.py --local-model "C:\path\model.gguf"</code></pre>
-                <pre aria-label="macOS 或 Linux"><code>python3 scripts/start-workbench.py --local-model "/path/model.gguf"</code></pre>
-                <p>首次启动会拉取容器镜像，模型使用本机 CPU 推理。每次使用本地模型时都加上 <code>--local-model</code>。工作台打开后，可用同一路径加上 <code>--check-text</code>，发送最多一次连接检查请求。</p>
-                <p><a class="text-link" href="https://huggingface.co/bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF">Qwen3-4B Instruct Q4_K_M 模型文件</a> · <a class="text-link" href="https://github.com/Lshiii/LiveCut-AI/blob/main/docs/38-文本请求自动恢复.md#docker-local-model-run">复跑 Docker 验收</a></p>
+                <p>解压当前快速启动 ZIP，在解压目录打开终端。准备支持 JSON 输出的单文件 GGUF 指令模型。首次启动会拉取容器镜像，模型使用本机 CPU 推理。<a class="text-link" href="https://huggingface.co/bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF/resolve/ae44f08e1392f39c0e474af10c3ff8355c8b6688/Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf">下载实测 Qwen3-4B GGUF（约 2.5 GB）</a></p>
+                <pre aria-label="Windows PowerShell"><code>.\Start-Workbench.cmd --select-local-model</code></pre>
+                <pre aria-label="macOS 或 Linux"><code>python3 scripts/start-workbench.py --select-local-model</code></pre>
+                <p>按提示输入或粘贴 GGUF 的路径。本地服务就绪后，启动器会记住该路径。下次双击 <code>Start-Workbench.cmd</code>，或不带参数运行 Python 启动命令，即可复用。工作台打开后，可用同一入口单独运行 <code>--check-text</code> 检查正在运行的模型。用 <code>--use-hosted</code> 可切回已保存的云端配置。</p>
+                <p>GGUF 负责章节分析和粗剪。用自己的视频时，请提供配套字幕，或先单独转写。 <a class="text-link" href="https://github.com/Lshiii/LiveCut-AI#local-subtitles">本地生成字幕</a> · <a class="text-link" href="https://github.com/Lshiii/LiveCut-AI/blob/main/docs/38-文本请求自动恢复.md#docker-local-model-run">复跑 Docker 验收</a></p>
               </section>
               <p>工作台打开后，在首页或左侧素材库点「导入样片与字幕」，上传 25 秒无声样片并选用配套 SRT。已入库时点「选用内置样片」，可接着用已有分析。首次分析请核对「已有字幕」，再点「创建分析任务」。语音转写调用额度为 0。</p>
               <div class="run-option-actions">

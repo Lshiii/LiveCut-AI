@@ -242,6 +242,49 @@ def compose_environment() -> dict[str, str]:
     return {**os.environ, "COMPOSE_PROFILES": "", "LIVECUT_LOCAL_MODEL_FILE": "", "LIVECUT_LOCAL_MODEL_ALIAS": ""}
 
 
+def prompt_local_model() -> Path:
+    try:
+        value = input("Path to the local .gguf model: ").strip()
+    except EOFError as error:
+        raise LaunchError("Open an interactive terminal and try --select-local-model again.") from error
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        value = value[1:-1]
+    if not value:
+        raise LaunchError("No local model was selected.")
+    return Path(value)
+
+
+def remembered_local_model(preference: Path) -> Path | None:
+    invalid = "The saved local model setting is invalid. Run --select-local-model or --use-hosted."
+    try:
+        with preference.open("rb") as stream:
+            raw = stream.read(32769)
+        if len(raw) > 32768:
+            raise ValueError
+        value = json.loads(raw)
+        if not isinstance(value, str) or not Path(value).is_absolute() or "\x00" in value:
+            raise ValueError
+        return Path(value)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, RecursionError) as error:
+        raise LaunchError(invalid) from error
+
+
+def remember_local_model(preference: Path, model: Path) -> None:
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=preference.parent, prefix=".env.workbench-local-", delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write((json.dumps(str(model)) + "\n").encode("ascii"))
+        temporary.replace(preference)
+    except OSError as error:
+        raise LaunchError("The Workbench started, but could not save the local model selection.") from error
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def local_model_settings(model: Path) -> tuple[Path, str]:
     invalid = "Choose a readable, single-file .gguf chat model with JSON response support."
     try:
@@ -351,7 +394,8 @@ def check_text(compose: list[str], env: dict[str, str], local_model: str | None 
     except (OSError, subprocess.SubprocessError) as error:
         raise LaunchError(failure) from error
     if local_model is not None and result.returncode == 3:
-        raise LaunchError("The running Worker is not using this GGUF model. Start with --local-model first.")
+        raise LaunchError("The running Worker is not using this GGUF model. Start with --local-model first "
+                          "or choose --select-local-model to save it.")
 
     def unique_fields(pairs):
         fields = {}
@@ -459,6 +503,10 @@ def main(argv: list[str] | None = None) -> int:
                             help="Set up a hosted text provider interactively without starting services.")
     operations.add_argument("--setup", action="store_true",
                             help="Configure a hosted text provider and start the Workbench without a model test request.")
+    operations.add_argument("--select-local-model", action="store_true",
+                            help="Choose a GGUF file interactively, start the Workbench, and remember the model.")
+    operations.add_argument("--use-hosted", action="store_true",
+                            help="Start with the saved hosted configuration and use it for future launches.")
     parser.add_argument("--local-model", type=Path, metavar="MODEL.GGUF",
                         help="Start with a local text model, or use with --check-text to check the running model.")
     parser.add_argument("--env-file", type=Path, default=DEFAULT_ENV_FILE,
@@ -467,19 +515,35 @@ def main(argv: list[str] | None = None) -> int:
     browser.add_argument("--no-browser", action="store_true", help="Print the URL without opening a browser.")
     browser.add_argument("--require-browser", action="store_true", help="Return an error if the browser cannot be opened.")
     args = parser.parse_args(argv)
-    if args.local_model is not None and (args.init or args.check or args.diagnose or args.configure_text or args.setup):
+    hosted = args.setup or args.use_hosted
+    if args.local_model is not None and (
+        args.init or args.check or args.diagnose or args.configure_text or hosted or args.select_local_model
+    ):
         parser.error("--local-model can be used by itself or with --check-text")
     settings = args.env_file.absolute()
+    preference = settings.with_name(settings.name + ".local-model.json")
     compose = ["docker", "compose", "--env-file", str(settings), "-f", str(COMPOSE_FILE)]
     env = compose_environment()
     try:
-        local = local_model_settings(args.local_model) if args.local_model is not None else None
         if args.diagnose:
             return diagnose(settings, compose, env)
         if args.configure_text:
             configure_text(settings)
-            print("Run the launcher to apply it. After startup, use --check-text to test the connection.")
+            print("Run the launcher with --use-hosted to apply it. After startup, use --check-text to test the connection.")
             return 0
+        model = args.local_model
+        saved = None
+        if args.select_local_model:
+            model = prompt_local_model()
+        elif model is None and not (hosted or args.init or args.check):
+            saved = remembered_local_model(preference)
+            model = saved
+        try:
+            local = local_model_settings(model) if model is not None else None
+        except LaunchError as error:
+            if saved is not None:
+                raise LaunchError("The remembered GGUF could not be read. Run --select-local-model or --use-hosted.") from error
+            raise
         if args.setup:
             preflight_engine()
             configure_text(settings)
@@ -517,13 +581,20 @@ def main(argv: list[str] | None = None) -> int:
                   "Could not stop the previous local model container. Check the Docker Compose project.", env=env)
             port = start(compose, env)
         states = readiness(port)
+        if args.select_local_model:
+            if status(states, "text") != "CONFIGURED":
+                raise LaunchError("The local text model is not ready. The saved selection was kept.")
+            remember_local_model(preference, local[0])
+            print("Local model selected for future launches.")
+        elif hosted:
+            preference.unlink(missing_ok=True)
         url = f"http://{LOOPBACK}:{port}/"
         print(f"Workbench: {url}")
         print(f"Text analysis: {status(states, 'text')}")
         print(f"Automatic transcription: {status(states, 'asr')}")
         print(f"Screen-text analysis (OCR + text): {status(states, 'ocr')}")
         if status(states, "text") in {"MISSING", "INVALID"}:
-            print("Run the launcher with --setup to configure text analysis and apply the settings.")
+            print("Run --setup for hosted text analysis or --select-local-model to use a local GGUF.")
         print("These states describe local configuration. Providers are contacted during analysis.", flush=True)
         if not args.no_browser:
             try:

@@ -4,12 +4,12 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
 import runpy
 import socket
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 from uuid import uuid4
 from zipfile import ZipFile
 
@@ -44,9 +44,9 @@ def run(model: Path, output: Path, directory: Path):
     environment.update(COMPOSE_PROJECT_NAME=project, LIVECUT_WORKBENCH_PORT=str(port))
     request, api = api_client(port)
 
-    def command(args, *, timeout=180, capture=False):
+    def command(args, *, timeout=180, capture=False, stdin=None):
         return subprocess.run(args, cwd=bundle, env=environment, check=True, text=True,
-                              stdout=subprocess.PIPE if capture else None, timeout=timeout).stdout
+                              stdout=subprocess.PIPE if capture else None, timeout=timeout, input=stdin).stdout
 
     def expect(path, success, failed, *, seconds=300):
         previous = None
@@ -72,11 +72,13 @@ def run(model: Path, output: Path, directory: Path):
 
     command([*launch, "--init"])
     initial_settings = file.read_bytes()
+    preference = file.with_name(file.name + ".local-model.json")
     model_flags = ["--local-model", str(model)]
     try:
-        command([*launch, *model_flags, "--no-browser"], timeout=660)
+        command([*launch, "--select-local-model", "--no-browser"], timeout=660, stdin=f'"{model}"\n')
         assert file.read_bytes() == initial_settings, "Local launch changed saved settings"
-        checked = command([*launch, *model_flags, "--check-text"], capture=True)
+        assert json.loads(preference.read_bytes()) == str(model)
+        checked = command([*launch, "--check-text"], capture=True)
         assert "Text check: READY (1 request(s); HTTP 200)." in checked, checked
         print(checked.splitlines()[0], flush=True)
 
@@ -122,16 +124,26 @@ def run(model: Path, output: Path, directory: Path):
         assert {stream["codec_name"] for stream in probe["streams"]} == {"h264"}
         assert abs(float(probe["format"]["duration"]) * 1000 - duration) <= 80
 
+        command([*compose, "--profile", "local-model", "stop", "worker", "local-model"])
         command([*launch, "--no-browser"], timeout=360)
         active = command([*compose, "--profile", "local-model", "ps", "--status", "running", "--services"], capture=True)
+        assert {"local-model", "worker"} <= set(active.splitlines())
+        assert api(job_url)["status"] == "REVIEW_READY"
+        checked = command([*launch, "--check-text"], capture=True)
+        assert "Text check: READY (1 request(s); HTTP 200)." in checked, checked
+
+        command([*launch, "--use-hosted", "--no-browser"], timeout=360)
+        active = command([*compose, "--profile", "local-model", "ps", "--status", "running", "--services"], capture=True)
         assert "local-model" not in active.splitlines()
+        assert not preference.exists()
         assert api(job_url)["status"] == "REVIEW_READY" and file.read_bytes() == initial_settings
         previous = subprocess.run([*launch, *model_flags, "--check-text"], cwd=bundle, env=environment,
                                   capture_output=True, text=True, timeout=90)
         assert previous.returncode == 1 and "Start with --local-model first" in previous.stderr
-        report = {"revision": revision, "model_sha256": model_hash, "check_requests": 1,
+        report = {"revision": revision, "model_sha256": model_hash, "check_requests": 2,
                   "analysis_budget": analysis["budget"], "rough_cut_budget": cut["budget"], "parts": parts,
-                  "export_ms": duration, "decoded_mp4": True, "settings_unchanged": True, "model_stopped_on_default_launch": True}
+                  "export_ms": duration, "decoded_mp4": True, "settings_unchanged": True,
+                  "remembered_model_restarted": True, "model_stopped_after_switching_to_hosted": True}
         (output / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(report, ensure_ascii=False), flush=True)
     finally:

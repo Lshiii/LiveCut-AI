@@ -13,16 +13,16 @@ Install Python 3.11 or newer and Docker with Compose. The quick-start ZIP requir
 
 To verify the quick-start ZIP before extracting it, compare the output of `Get-FileHash .\livecut-workbench-fast.zip -Algorithm SHA256` in PowerShell with its checksum file. On Linux, save both files in the same directory and run `sha256sum --check livecut-workbench-fast.sha256`. Use the matching filenames if you chose the source-build ZIP.
 
-Extract the ZIP and open a terminal in the folder containing `scripts/` and `infra/`. Both downloads use the same commands and model settings.
+Extract the ZIP and open a terminal in the folder containing `scripts/` and `infra/`. Both current downloads use the same commands and model settings. The [archived preview release](https://github.com/Lshiii/LiveCut-AI/releases/tag/v0.1.0-preview.1) is available for reproducing that specific version.
 
-| System | Configure and start | Start with saved settings |
+| System | Configure and start a hosted model | Start with saved settings |
 | --- | --- | --- |
 | Windows PowerShell | `.\Start-Workbench.cmd --setup` | Double-click `Start-Workbench.cmd` or run `.\Start-Workbench.cmd` |
 | macOS or Linux | `python3 scripts/start-workbench.py --setup` | `python3 scripts/start-workbench.py` |
 
 The Windows entry selects an installed Python 3.11+ runtime. You can also use `py -3.11 scripts/start-workbench.py` with the options above. On macOS or Linux, check `python3 --version` first.
 
-`--setup` checks that the local Linux container engine is running, then opens the hosted provider wizard in your terminal. Choose **DashScope qwen-plus**, **DeepSeek deepseek-flash**, or a custom **HTTPS OpenAI-compatible service**. API-key input is hidden. The wizard creates a missing `.env.workbench` with separate database and worker credentials, validates the provider settings with Docker Compose, and saves them before starting the workbench. Setup sends no model requests. Use `--configure-text` to save the provider settings without starting services. Use `--check-text` separately to test the running worker's connection. [Start with a local GGUF instead](#use-a-local-gguf-model-with-docker)
+`--setup` checks that the local Linux container engine is running, then opens the hosted provider wizard in your terminal. Choose **DashScope qwen-plus**, **DeepSeek deepseek-flash**, or a custom **HTTPS OpenAI-compatible service**. API-key input is hidden. The wizard creates a missing `.env.workbench` with separate database and worker credentials, validates the provider settings with Docker Compose, and saves them before starting the workbench in hosted mode. Setup sends no model requests. To save the hosted settings and apply them later, run `--configure-text`, then `--use-hosted` when ready to start. Use `--check-text` separately to test the running worker's connection. [Start with a local GGUF instead](#use-a-local-gguf-model-with-docker)
 
 Text generation and speech transcription are configured separately. Matching SRT or WebVTT subtitles let you choose **已有字幕** (existing subtitles). You can generate an SRT locally with Whisper, or set `DASHSCOPE_API_KEY` in `.env.workbench` for automatic cloud transcription. [Generate subtitles locally](#local-subtitles) · [Test your text model](#test-text-model)
 
@@ -49,7 +49,7 @@ LIVECUT_UPLOAD_MAX_VIDEO_BYTES=8589934592
 LIVECUT_UPLOAD_MAX_RESERVED_BYTES=25769803776
 ```
 
-Use `docker compose --env-file .env.workbench -f infra/compose.workbench.yml logs -f` to see startup or job logs. The following command stops the stack and keeps your videos, jobs, and exports in Docker volumes for the next start. To update the launcher, replace the ZIP contents in the same directory and keep your `.env.workbench`. If you previously ran the workbench from a checkout, copy its `.env.workbench` to the extracted folder before launch to continue using your existing database and media.
+Use `docker compose --env-file .env.workbench -f infra/compose.workbench.yml logs -f` to see startup or job logs. The following command stops the stack and keeps your videos, jobs, and exports in Docker volumes for the next start. To update the launcher, replace the ZIP contents in the same directory and keep your `.env.workbench` and, if present, `.env.workbench.local-model.json`. If you previously ran the workbench from a checkout, copy its `.env.workbench` to the extracted folder before launch to continue using your existing database and media.
 
 ```sh
 docker compose --env-file .env.workbench -f infra/compose.workbench.yml --profile local-model down
@@ -59,7 +59,7 @@ docker compose --env-file .env.workbench -f infra/compose.workbench.yml --profil
 
 ### Test your text model
 
-You can also configure `.env.workbench` manually. If you used the wizard, edit the values in its dedicated text-provider block so earlier settings do not get overridden. Without a separate text key, the default DashScope model `qwen-plus` can use `DASHSCOPE_API_KEY`. For a manual switch to DeepSeek, set the fields below, replacing the placeholder with your own API key. Save and rerun the launcher to apply them to the worker. [DeepSeek models and API base URL](https://api-docs.deepseek.com/quick_start/pricing/)
+You can also configure `.env.workbench` manually. If you used the wizard, edit the values in its dedicated text-provider block so earlier settings do not get overridden. Without a separate text key, the default DashScope model `qwen-plus` can use `DASHSCOPE_API_KEY`. For a manual switch to DeepSeek, set the fields below, replacing the placeholder with your own API key. Save and rerun the launcher with `--use-hosted` to apply the hosted settings to the worker. [DeepSeek models and API base URL](https://api-docs.deepseek.com/quick_start/pricing/)
 
 ```dotenv
 LIVECUT_TEXT_API_STYLE=openai
@@ -91,14 +91,18 @@ uv run --frozen --no-sync python -m livecut check-text
 
 ### Use a local GGUF model with Docker
 
-Start from a current Pages download or source checkout and use your own single-file, instruction-tuned GGUF model that supports JSON output. The first run pulls the inference container image. Prepare your GGUF before startup. The model runs on your CPU and needs no text API key. A Docker run on the bundled lesson used Qwen3-4B-Instruct-2507 Q4_K_M and exported an **11.500-second** MP4 after one chapter analysis request and two rough-cut requests. The supplied SRT skipped speech transcription. [Example model weights](https://huggingface.co/bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF) · [Play the exported clip](https://lshiii.github.io/LiveCut-AI/sample/local-agent-cut.mp4) · [Docker run and reproduction steps](38-文本请求自动恢复.md#docker-local-model-run)
+Use a current Pages download or the latest source checkout. Prepare a single-file, instruction-tuned GGUF model that supports JSON output. The tested Qwen3-4B-Instruct-2507 Q4_K_M is about 2.5 GB and downloads separately. The first run pulls the inference container image. The text model runs on your CPU and needs no API key. [Download the tested GGUF](https://huggingface.co/bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF/resolve/ae44f08e1392f39c0e474af10c3ff8355c8b6688/Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf)
 
-| System | Start with the local model | Check the running local model |
+| System | Choose a local model and start | Check the running local model |
 | --- | --- | --- |
-| Windows PowerShell | `py -3.11 scripts/start-workbench.py --local-model "C:\path\model.gguf"` | `py -3.11 scripts/start-workbench.py --local-model "C:\path\model.gguf" --check-text` |
-| macOS or Linux | `python3 scripts/start-workbench.py --local-model "/path/model.gguf"` | `python3 scripts/start-workbench.py --local-model "/path/model.gguf" --check-text` |
+| Windows PowerShell | `.\Start-Workbench.cmd --select-local-model` | `.\Start-Workbench.cmd --check-text` |
+| macOS or Linux | `python3 scripts/start-workbench.py --select-local-model` | `python3 scripts/start-workbench.py --check-text` |
 
-Replace the quoted example with the actual model path. On Windows, if you installed Python 3.11 or later without `py`, use `python` in place of `py -3.11`. Once the launcher opens the workbench, the optional check sends at most one fixed request to the loaded model. Import the built-in lesson with its matching SRT and follow the [first Agent cut walkthrough](#first-agent-cut). Matching subtitles skip automatic speech transcription. Select the transcript-based rough cut to run the sample with local text inference. The local-model option applies to the current launch. Pass it each time you want to use that model. Start normally to use saved hosted settings.
+Type or paste the path to your GGUF when prompted. The launcher validates the file and saves its absolute path in `.env.workbench.local-model.json`, alongside `.env.workbench`, once the local text service is ready. Next time, double-click `Start-Workbench.cmd` or run the Python launcher without options to reuse it. After startup, `--check-text` sends at most one fixed request to the running model.
+
+Run the same launcher with `--use-hosted` to switch to saved hosted settings for this and subsequent launches. Run `--setup` to configure and launch a hosted model. To try a different GGUF for one launch, run the Python script directly with `--local-model PATH` and optionally add `--check-text`. Wait for active jobs to finish before switching models or replacing the GGUF file.
+
+Import the built-in lesson with its matching SRT and select the transcript-based rough cut. The Docker test used one chapter analysis request and two rough-cut requests to export an **11.500-second** MP4. The supplied SRT skipped automatic speech transcription. For your own video, use matching subtitles or transcribe its audio separately. [First Agent cut walkthrough](#first-agent-cut) · [Generate subtitles locally](#local-subtitles) · [Play the exported clip](https://lshiii.github.io/LiveCut-AI/sample/local-agent-cut.mp4) · [Docker run and reproduction steps](38-文本请求自动恢复.md#docker-local-model-run)
 
 ### Docker local OCR
 
@@ -125,7 +129,7 @@ Open a terminal in the extracted current Workbench ZIP or the source checkout. R
 | Windows PowerShell | `py -3.11 scripts/transcribe-local.py "C:\path\video.mp4" --model "C:\path\ggml-base.bin"` |
 | macOS or Linux | `python3 scripts/transcribe-local.py "/path/video.mp4" --model "/path/ggml-base.bin"` |
 
-The command processes an MP4 with audio up to 150 minutes. Use `--language en` or `--language zh` to specify the source language. The SRT is written next to the MP4 by default. You can give a different destination with `--output`. Existing files are protected. Transcription runs on your device without an API key. Review the text and timestamps in the SRT and then import it manually as **已有字幕**. For local text analysis and rough cuts, start the Workbench with `--local-model`. [Use a local GGUF model](#use-a-local-gguf-model-with-docker)
+The command processes an MP4 with audio up to 150 minutes. Use `--language en` or `--language zh` to specify the source language. The SRT is written next to the MP4 by default. You can give a different destination with `--output`. Existing files are protected. Transcription runs on your device without an API key. Review the text and timestamps in the SRT and then import it manually as **已有字幕**. You can also run text analysis and rough cuts with a local GGUF. [Use a local GGUF model](#use-a-local-gguf-model-with-docker)
 
 ## Native development setup on Windows
 

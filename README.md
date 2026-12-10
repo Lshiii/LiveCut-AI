@@ -213,11 +213,11 @@ uv run --frozen --no-sync python scripts/demo-workbench.py --jar $jar
 - **快速启动包**适合第一次试用，内含该版本已打包的网页和 Java 服务，省去本机编译这两部分的步骤。首次启动仍需联网获取运行镜像、同版本的 Worker 源码及依赖。 [下载快速启动 ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip) · [快速包 SHA-256](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.sha256)
 - **源码构建包**体积较小，首次启动会从固定的源码版本构建工作台。已克隆仓库也可从仓库根目录运行相同命令。 [下载源码构建 ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip) · [源码包 SHA-256](https://lshiii.github.io/LiveCut-AI/livecut-workbench.sha256) · [验证记录](https://github.com/Lshiii/LiveCut-AI/actions/workflows/browser-demo.yml)
 
-需要按版本复现时，可从 GitHub Releases 下载固定预览版的两种安装包、SHA-256 文件和中英文发行说明。要使用本地 GGUF，请下载上方的当前构建。 [v0.1.0-preview.1](https://github.com/Lshiii/LiveCut-AI/releases/tag/v0.1.0-preview.1)
+需要按版本复现时，可从 GitHub Releases 下载固定预览版的两种安装包、SHA-256 文件和中英文发行说明。下方的本地 GGUF 启动步骤适用于上方的当前下载包和最新源码。 [v0.1.0-preview.1](https://github.com/Lshiii/LiveCut-AI/releases/tag/v0.1.0-preview.1)
 
 两个包的启动和模型配置步骤相同。解压后，在包含 `scripts/` 和 `infra/` 的目录打开终端。要在解压前校验下载，可在 PowerShell 运行 `Get-FileHash .\livecut-workbench-fast.zip -Algorithm SHA256`，将结果与对应的校验文件比较。使用源码包时，换成它的文件名和校验文件。
 
-首次要用 AI 分析时，在终端运行 `--setup`。启动器先检查本机运行中的 Docker Linux 引擎，再用向导配置文本模型。保存配置后启动工作台，服务就绪即打开浏览器。此流程不请求模型服务。
+要使用云端文本模型，在终端运行 `--setup`。启动器先检查本机运行中的 Docker Linux 引擎，再用向导配置云端文本模型。保存配置后启动工作台，服务就绪即打开浏览器。此流程不请求模型服务。 [首次选择本地 GGUF](#在-docker-中使用本地-gguf-模型)
 
 | 系统 | 配置并启动 | 直接启动 |
 | --- | --- | --- |
@@ -226,20 +226,22 @@ uv run --frozen --no-sync python scripts/demo-workbench.py --jar $jar
 
 Windows 入口会选择已安装的 Python 3.11+；也可用 `py -3.11 scripts/start-workbench.py` 运行脚本及上述选项。macOS 或 Linux 可先用 `python3 --version` 核对版本。
 
-向导会在 `.env.workbench` 尚不存在时创建它，并分别生成数据库应用密码、数据库管理员密码和 Worker 口令。可选百炼 **qwen-plus**、DeepSeek **deepseek-flash** 或自定义 **HTTPS OpenAI 兼容服务**。密钥输入不回显，经 Docker Compose 校验后保存在 `.env.workbench`。只修改设置时，用同一入口的 `--configure-text`。需要验证当前 Worker 能否连接模型时，单独运行 `--check-text`。
+向导会在 `.env.workbench` 尚不存在时创建它，并分别生成数据库应用密码、数据库管理员密码和 Worker 口令。可选百炼 **qwen-plus**、DeepSeek **deepseek-flash** 或自定义 **HTTPS OpenAI 兼容服务**。密钥输入不回显，经 Docker Compose 校验后保存在 `.env.workbench`。可用 `--configure-text` 先保存云端设置，再用 `--use-hosted` 启动并应用。需要验证当前 Worker 能否连接模型时，单独运行 `--check-text`。
 
 文本模型和语音转写分别配置。使用匹配的 SRT 或 WebVTT 时，选择「已有字幕」。没有字幕时，可在本机用 Whisper 生成 SRT，或填写 `.env.workbench` 的 `DASHSCOPE_API_KEY`，在工作台选择「自动语音转写」。 [在本机生成字幕](#local-subtitles) · [检查文本模型](#test-text-model)
 
 #### 在 Docker 中使用本地 GGUF 模型
 
-用当前下载包或源码目录，准备一个支持 JSON 输出的单文件 GGUF 指令模型。首次启动需要联网拉取容器镜像。文本模型在本机 CPU 上运行，配合已有字幕可以免云 API 密钥做章节分析和整片粗剪。 [下载当前工作台](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip) · [试跑 Agent 样片](#first-agent-cut)
+用当前下载包或最新源码，准备一个支持 JSON 输出的单文件 GGUF 指令模型。样片实测使用 Qwen3-4B-Instruct-2507 Q4_K_M，文件约 2.5 GB，需要单独下载。首次启动需要联网拉取容器镜像。GGUF 文本模型用本机 CPU 做章节分析和整片粗剪，无需文本 API 密钥。视频需要配套字幕，或先单独转写。 [下载实测 GGUF](https://huggingface.co/bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF/resolve/ae44f08e1392f39c0e474af10c3ff8355c8b6688/Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf) · [本地生成字幕](#local-subtitles) · [试跑 Agent 样片](#first-agent-cut)
 
-| 系统 | 启动本地模型工作台 |
-| --- | --- |
-| Windows PowerShell | `py -3.11 scripts/start-workbench.py --local-model "C:\path\model.gguf"` |
-| macOS 或 Linux | `python3 scripts/start-workbench.py --local-model "/path/model.gguf"` |
+| 系统 | 首次选择本地模型 | 启动后检查模型连接 |
+| --- | --- | --- |
+| Windows PowerShell | `.\Start-Workbench.cmd --select-local-model` | `.\Start-Workbench.cmd --check-text` |
+| macOS 或 Linux | `python3 scripts/start-workbench.py --select-local-model` | `python3 scripts/start-workbench.py --check-text` |
 
-换成你自己的模型路径。工作台打开后，可以在同一命令末尾加 `--check-text`，向已加载的模型发一次检查请求。本地模式每次启动时显式选用。普通启动恢复先前保存在 `.env.workbench` 的设置，并停止本地模型容器。若已有任务还在运行，等它结束后再切换模型或替换 GGUF 文件。
+在提示中输入或粘贴已有 GGUF 的文件路径。启动器会验证文件，等本地文本服务就绪后，将模型的绝对路径保存在配置文件旁的 `.env.workbench.local-model.json` 中。下次双击 `Start-Workbench.cmd`，或运行不带参数的 Python 启动命令，同一工作台会复用该模型。单独运行 `--check-text` 可检查正在运行的模型，最多发送一次固定请求。
+
+要切回已保存的云端配置，在同一入口运行 `--use-hosted`。运行 `--setup` 可配置并启动云端模式。切换后普通启动也会使用云端配置。若只想当前启动临时用另一份 GGUF，直接运行 Python 脚本并传入 `--local-model PATH`，可加 `--check-text` 一起检查。若已有任务还在运行，等它结束后再切换模型或替换 GGUF 文件。
 
 直接启动会复用已保存的设置，也可以先在没有密钥时打开工作台。服务就绪后默认打开 `http://127.0.0.1:18181/`。如果系统未能打开浏览器，可以从终端复制地址打开。修改设置后重跑启动命令，让运行中的 Worker 加载新配置。端口占用时，在 `.env.workbench` 中修改 `LIVECUT_WORKBENCH_PORT`。
 
@@ -259,7 +261,7 @@ docker compose --env-file .env.workbench -f infra/compose.workbench.yml up --bui
 
 默认使用本地存储；可选用[阿里云 OSS 私有桶](docs/88-阿里云OSS视频存储.md)保存工作台上传的原片和导出 MP4。使用 OSS 时，上传仍由 Java 接收，FFmpeg 仍从本地文件剪辑。
 
-用 `docker compose --env-file .env.workbench -f infra/compose.workbench.yml logs -f` 查看日志。用下方命令停止服务时，Docker 卷会保留素材、任务和成片。更新启动包时，在原目录替换包内文件并保留 `.env.workbench`。从源码启动切换到启动包时，把原有的 `.env.workbench` 复制到解压目录，继续使用原数据库密码和卷。
+用 `docker compose --env-file .env.workbench -f infra/compose.workbench.yml logs -f` 查看日志。用下方命令停止服务时，Docker 卷会保留素材、任务和成片。更新启动包时，在原目录替换包内文件并保留 `.env.workbench`。如果已选择本地模型，也保留旁边的启动设置文件。从源码启动切换到启动包时，把原有的 `.env.workbench` 复制到解压目录，继续使用原数据库密码和卷。
 
 ```sh
 docker compose --env-file .env.workbench -f infra/compose.workbench.yml --profile local-model down
@@ -269,7 +271,7 @@ docker compose --env-file .env.workbench -f infra/compose.workbench.yml --profil
 
 #### 检查文本模型连接
 
-也可以不用向导，直接编辑 `.env.workbench`；已运行过向导时，请编辑专用文本配置块中的对应值，避免被旧设置覆盖。未设置独立文本密钥时，默认百炼模型 `qwen-plus` 可使用 `DASHSCOPE_API_KEY`。手动切换到 DeepSeek 时，设置以下字段，将占位符换成自己的 API Key。保存后重新启动工作台，让 Worker 加载新设置。 [DeepSeek 官方模型与 API 地址](https://api-docs.deepseek.com/quick_start/pricing/)
+也可以不用向导，直接编辑 `.env.workbench`。已运行过向导时，请编辑专用文本配置块中的对应值，避免被旧设置覆盖。未设置独立文本密钥时，默认百炼模型 `qwen-plus` 可使用 `DASHSCOPE_API_KEY`。手动切换到 DeepSeek 时，设置以下字段，将占位符换成自己的 API Key。保存后用 `--use-hosted` 启动工作台，让 Worker 加载云端设置。 [DeepSeek 官方模型与 API 地址](https://api-docs.deepseek.com/quick_start/pricing/)
 
 ```dotenv
 LIVECUT_TEXT_API_STYLE=openai
@@ -278,7 +280,7 @@ LIVECUT_TEXT_MODEL=deepseek-flash
 LIVECUT_TEXT_API_KEY=YOUR_DEEPSEEK_API_KEY
 ```
 
-启动器的 `Text analysis: CONFIGURED` 和 `--check` 只核对本地配置及启动环境。Docker 工作台就绪后，在同一启动目录执行对应命令，验证当前主文本模型能否返回预期 JSON。修改 `.env.workbench` 后先重新启动，检查的是正在运行的 Worker。
+启动器的 `Text analysis: CONFIGURED` 和 `--check` 只核对本地配置及启动环境。Docker 工作台就绪后，在同一启动目录执行对应命令，验证正在运行的 Worker 能否从已选的本地或云端文本模型得到预期 JSON。修改设置后先重新启动。
 
 | 系统 | 检查命令 |
 | --- | --- |

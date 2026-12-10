@@ -8,6 +8,8 @@ if not "%2"=="" goto command_options
 if "%~1"=="--init" set "workbench_arguments=--init"
 if "%~1"=="--configure-text" set "workbench_arguments=--configure-text"
 if "%~1"=="--setup" set "workbench_arguments=--setup --require-browser"
+if "%~1"=="--select-local-model" set "workbench_arguments=--select-local-model --require-browser"
+if "%~1"=="--use-hosted" set "workbench_arguments=--use-hosted --require-browser"
 if "%~1"=="--check" set "workbench_arguments=--check"
 if "%~1"=="--diagnose" set "workbench_arguments=--diagnose"
 if "%~1"=="--check-text" set "workbench_arguments=--check-text"

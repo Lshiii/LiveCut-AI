@@ -24,6 +24,8 @@ function state(report?: Readiness, status: ExecutorState['status'] = 'fresh'): E
 
 const configured: Readiness = { asr: 'CONFIGURED', text: 'CONFIGURED', ocr: 'CONFIGURED' }
 const missing: Readiness = { asr: 'MISSING', text: 'MISSING', ocr: 'MISSING' }
+const hostedTextGuide = 'https://github.com/Lshiii/LiveCut-AI#test-text-model'
+const localTextGuide = 'https://lshiii.github.io/LiveCut-AI/start.html#local-text-model'
 
 function mount(t: TestContext, initial: Record<string, unknown> = {}) {
   const root = hostNode('root'), emitted: string[] = []
@@ -34,8 +36,9 @@ function mount(t: TestContext, initial: Record<string, unknown> = {}) {
   t.after(() => hostRenderer.render(null, root))
   const nodes = () => allHostNodes(root)
   const button = (label: string) => nodes().find(node => node.type === 'button' && hostText(node).trim() === label)
+  const links = () => nodes().filter(node => node.type === 'a')
   const sections = () => nodes().filter(node => node.type === 'section' && node.props['aria-label'] === '分析前检查')
-  return { root, emitted, nodes, button, sections, text: () => hostText(root),
+  return { root, emitted, nodes, button, links, sections, text: () => hostText(root),
     update: async (next: Record<string, unknown>) => { props = { ...props, ...next }; render(); await flushHost() } }
 }
 
@@ -45,12 +48,14 @@ for (const status of ['MISSING', 'INVALID', 'NO_EXECUTOR'] as const) {
       canUseSubtitles: true, canSkipOcr: true })
     assert.equal(ui.sections().length, 1)
     assert.match(ui.text(), {
-      MISSING: /请配置文本模型/, INVALID: /请核对文本模型名称/, NO_EXECUTOR: /请启动.*Worker/,
+      MISSING: /请配置文本模型/, INVALID: /请核对文本模型配置/, NO_EXECUTOR: /请启动.*Worker/,
     }[status])
-    assert.equal(ui.nodes().filter(node => node.type === 'a').length, 1, 'Compact guidance shows one priority path')
-    if (status !== 'NO_EXECUTOR') {
+    if (status === 'NO_EXECUTOR') {
+      assert.deepEqual(ui.links().map(link => link.props.href), ['https://github.com/Lshiii/LiveCut-AI#开发模式与计算-worker'])
+    } else {
       assert.match(ui.text(), /启动目录.*--setup/)
-      assert.equal(ui.nodes().find(node => node.type === 'a')?.props.href, 'https://github.com/Lshiii/LiveCut-AI#test-text-model')
+      assert.match(ui.text(), /--local-model.*--select-local-model.*无需云端 API 密钥/)
+      assert.deepEqual(ui.links().map(link => link.props.href), [hostedTextGuide, localTextGuide])
     }
     assert.equal(ui.button('使用已有字幕'), undefined)
     assert.equal(ui.button('仅使用转写'), undefined)
@@ -78,6 +83,7 @@ for (const status of ['loading', 'stale', 'unavailable'] as const) {
     assert.equal(ui.button('使用已有字幕'), undefined)
     assert.equal(ui.button('仅使用转写'), undefined)
     assert.equal(ui.nodes().filter(node => node.type === 'dd' && node.props['data-status'] === 'MISSING').length, 0)
+    assert.equal(ui.links().length, 0)
     assert.match(ui.text(), /正在读取|待核实/)
   })
 }
@@ -172,13 +178,20 @@ test('OCR-only compact guidance links to Docker setup while configured and unkno
   }
 })
 
-test('missing text does not pretend that subtitles or skipping OCR supplies a text model', t => {
-  const ui = mount(t, { state: state({ ...configured, text: 'MISSING' }), useOcr: true,
-    canUseSubtitles: true, canSkipOcr: true })
-  assert.equal(ui.button('使用已有字幕'), undefined)
-  assert.equal(ui.button('仅使用转写'), undefined)
-  assert.match(ui.text(), /缺少配置/)
-})
+for (const status of ['MISSING', 'INVALID'] as const) {
+  test(`detailed ${status} text setup offers hosted and local models with existing subtitles`, async t => {
+    const ui = mount(t, { state: state({ ...configured, text: status }), reuseAsr: true, useOcr: true,
+      canUseSubtitles: true, canSkipOcr: true })
+    assert.equal(ui.button('使用已有字幕'), undefined)
+    assert.equal(ui.button('仅使用转写'), undefined)
+    assert.match(ui.text(), status === 'MISSING' ? /缺少配置/ : /配置有误/)
+    assert.match(ui.text(), /无需云端 API 密钥.*--local-model.*--select-local-model/)
+    assert.deepEqual(ui.links().map(link => link.props.href), [hostedTextGuide, localTextGuide])
+    assert.deepEqual(ui.emitted, [])
+    await ui.update({ state: state(configured) })
+    assert.ok(!ui.links().some(link => link.props.href === localTextGuide))
+  })
+}
 
 test('an absent ASR executor is a Worker issue rather than a promise that subtitle upload fixes execution', t => {
   const ui = mount(t, { state: state({ ...configured, asr: 'NO_EXECUTOR' }), canUseSubtitles: true })
@@ -205,19 +218,20 @@ test('late action handlers recheck freshness, selected mode and parent permissio
 
 test('configuration and Worker setup guidance remains accessible as real documentation links', t => {
   const ui = mount(t, { state: state(missing), useOcr: true })
-  const links = ui.nodes().filter(node => node.type === 'a')
-  for (const [label, anchor, suffix] of [
-    ['查看文本模型配置', '#test-text-model', ''],
-    ['查看语音转写配置', '#本地启动', ''],
-    ['查看 Worker 启动方法', '#开发模式与计算-worker', ''],
-    ['查看 Docker OCR 设置', '#docker-local-ocr', ''],
+  const links = ui.links()
+  for (const [label, hostname, pathname, anchor] of [
+    ['配置云端文本模型', 'github.com', '/Lshiii/LiveCut-AI', '#test-text-model'],
+    ['使用本地 GGUF 模型', 'lshiii.github.io', '/LiveCut-AI/start.html', '#local-text-model'],
+    ['查看语音转写配置', 'github.com', '/Lshiii/LiveCut-AI', '#本地启动'],
+    ['查看 Worker 启动方法', 'github.com', '/Lshiii/LiveCut-AI', '#开发模式与计算-worker'],
+    ['查看 Docker OCR 设置', 'github.com', '/Lshiii/LiveCut-AI', '#docker-local-ocr'],
   ]) {
     const link = links.find(node => hostText(node).trim() === label)
     assert.ok(link, `Missing documentation link: ${label}`)
     const href = new URL(link.props.href)
     assert.equal(href.protocol, 'https:')
-    assert.equal(href.hostname, 'github.com')
-    assert.equal(decodeURIComponent(href.pathname), '/Lshiii/LiveCut-AI' + suffix)
+    assert.equal(href.hostname, hostname)
+    assert.equal(decodeURIComponent(href.pathname), pathname)
     assert.equal(decodeURIComponent(href.hash), anchor)
     if (link.props.target === '_blank') assert.match(link.props.rel, /noopener/)
   }

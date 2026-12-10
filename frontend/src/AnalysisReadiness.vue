@@ -39,11 +39,12 @@ const canTestText = computed(() => !props.compact && props.state.status === 'fre
 const configGuide = 'https://github.com/Lshiii/LiveCut-AI#本地启动'
 const localSubtitlesGuide = 'https://github.com/Lshiii/LiveCut-AI#local-subtitles'
 const textGuide = 'https://github.com/Lshiii/LiveCut-AI#test-text-model'
+const localTextGuide = 'https://lshiii.github.io/LiveCut-AI/start.html#local-text-model'
 const workerGuide = 'https://github.com/Lshiii/LiveCut-AI#开发模式与计算-worker'
 const dockerOcrGuide = 'https://github.com/Lshiii/LiveCut-AI#docker-local-ocr'
 const compactHint = computed(() => {
   if (nextSteps.value.worker) return '可先导入视频。开始分析前，请启动能处理所需阶段的 Worker。'
-  if (nextSteps.value.invalidText) return '可先导入视频。开始分析前，请核对文本模型名称、API 地址和接口类型。'
+  if (nextSteps.value.invalidText) return '可先导入视频。开始分析前，请核对文本模型配置或重新选择模型。'
   if (nextSteps.value.text) return '可先导入视频。开始分析前，请配置文本模型。'
   if (nextSteps.value.asr) return '自动语音转写需要 DashScope。已有匹配的 SRT 或 WebVTT 时，可以在导入后选择已有字幕。'
   return '画面文字分析需要 OCR 依赖和文本模型。可按启动方式开启，或仅使用转写。'
@@ -58,11 +59,18 @@ function turnOffOcr() { if (canTurnOffOcr.value) emit('skip-ocr') }
     <h3>分析前检查</h3>
     <template v-if="compact">
       <p>{{ compactHint }}</p>
-      <p v-if="nextSteps.text && !nextSteps.worker">Docker 版可在启动目录用 <code>--setup</code> 配置文本模型并应用设置。原生运行请更新 Worker 的环境配置并重启。</p>
-      <a v-if="nextSteps.worker" :href="workerGuide" target="_blank" rel="noopener noreferrer">查看 Worker 启动方法</a>
-      <a v-else-if="nextSteps.text" :href="textGuide" target="_blank" rel="noopener noreferrer">查看文本模型配置</a>
-      <a v-else-if="nextSteps.asr" :href="localSubtitlesGuide" target="_blank" rel="noopener noreferrer">在本机生成字幕</a>
-      <a v-else :href="dockerOcrGuide" target="_blank" rel="noopener noreferrer">查看 Docker OCR 设置</a>
+      <p v-if="nextSteps.text">在 Docker 版启动目录用 <code>--setup</code> 配置云端文本模型。也可用 <code>--local-model</code> 启动本地 GGUF，或用 <code>--select-local-model</code> 保存本地模型供以后启动时复用。本地文本模型无需云端 API 密钥。</p>
+      <div class="readiness-links">
+        <a v-if="nextSteps.worker" :href="workerGuide" target="_blank" rel="noopener noreferrer">查看 Worker 启动方法</a>
+        <template v-if="nextSteps.text">
+          <a :href="textGuide" target="_blank" rel="noopener noreferrer">配置云端文本模型</a>
+          <a :href="localTextGuide" target="_blank" rel="noopener noreferrer">使用本地 GGUF 模型</a>
+        </template>
+        <template v-else-if="!nextSteps.worker">
+          <a v-if="nextSteps.asr" :href="localSubtitlesGuide" target="_blank" rel="noopener noreferrer">在本机生成字幕</a>
+          <a v-else :href="dockerOcrGuide" target="_blank" rel="noopener noreferrer">查看 Docker OCR 设置</a>
+        </template>
+      </div>
     </template>
     <p v-else-if="state.status === 'loading'">正在读取执行服务状态…</p>
     <p v-else-if="state.status === 'unavailable' || state.status === 'stale'">执行服务状态待核实，正在刷新。</p>
@@ -78,16 +86,21 @@ function turnOffOcr() { if (canTurnOffOcr.value) emit('skip-ocr') }
           <button v-if="canTurnOffOcr" type="button" class="secondary" @click="turnOffOcr">仅使用转写</button>
         </div>
         <p v-if="nextSteps.worker">请启动能处理所需阶段的 Worker。</p>
-        <p v-if="nextSteps.text">默认文本模型使用 <code>DASHSCOPE_API_KEY</code>。连接 OpenAI 兼容文本服务时，设置 <code>LIVECUT_TEXT_API_STYLE=openai</code>，再填 <code>LIVECUT_TEXT_BASE_URL</code>、<code>LIVECUT_TEXT_MODEL</code> 和 <code>LIVECUT_TEXT_API_KEY</code>。</p>
+        <template v-if="nextSteps.text">
+          <p>Docker 版可用 <code>--setup</code> 配置云端文本模型。手动配置百炼默认模型时，使用 <code>DASHSCOPE_API_KEY</code>。连接 OpenAI 兼容云端文本服务时，设置 <code>LIVECUT_TEXT_API_STYLE=openai</code>，再填 <code>LIVECUT_TEXT_BASE_URL</code>、<code>LIVECUT_TEXT_MODEL</code> 和 <code>LIVECUT_TEXT_API_KEY</code>。</p>
+          <p>本地 GGUF 文本模型无需云端 API 密钥。Docker 版可用 <code>--local-model</code> 启动，或用 <code>--select-local-model</code> 保存本地模型供以后启动时复用。</p>
+        </template>
         <p v-if="nextSteps.asr">自动语音转写需要 <span v-if="nextSteps.text">DashScope 凭证</span><code v-else>DASHSCOPE_API_KEY</code>。有匹配的 SRT 或 WebVTT 时，可以使用已有字幕。分析仍需要文本模型。</p>
         <template v-if="needsOcrSetup">
           <p>画面文字分析需要同一个 Worker 安装本地 OCR 依赖并配置文本模型。</p>
           <p>使用 Docker 时，在 <code>.env.workbench</code> 或 <code>--env-file</code> 指定的文件中设置 <code>LIVECUT_WORKBENCH_OCR=1</code>，再运行原有启动命令。原生运行可按 Worker 启动方法安装 OCR 依赖。</p>
         </template>
-        <p v-if="nextSteps.text">Docker 版可用启动器的 <code>--setup</code> 配置文本模型并应用设置。</p>
         <p v-if="nextSteps.model">手动配置 Docker 版时，修改 <code>.env.workbench</code> 或 <code>--env-file</code> 指定的文件后重启。原生运行请更新 Worker 的环境配置并重启。</p>
         <div class="readiness-links">
-          <a v-if="nextSteps.text" :href="textGuide" target="_blank" rel="noopener noreferrer">查看文本模型配置</a>
+          <template v-if="nextSteps.text">
+            <a :href="textGuide" target="_blank" rel="noopener noreferrer">配置云端文本模型</a>
+            <a :href="localTextGuide" target="_blank" rel="noopener noreferrer">使用本地 GGUF 模型</a>
+          </template>
           <a v-if="nextSteps.asr" :href="configGuide" target="_blank" rel="noopener noreferrer">查看语音转写配置</a>
           <a v-if="nextSteps.asr" :href="localSubtitlesGuide" target="_blank" rel="noopener noreferrer">在本机生成字幕</a>
           <a v-if="needsOcrSetup" :href="dockerOcrGuide" target="_blank" rel="noopener noreferrer">查看 Docker OCR 设置</a>

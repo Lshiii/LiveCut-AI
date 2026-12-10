@@ -679,6 +679,56 @@ class LauncherTests(unittest.TestCase):
                 self.assertFalse(self.env_file.exists())
                 self.assertFalse(opened)
 
+    def test_remembered_model_reopens_without_prompt_and_checks_only_the_same_model(self):
+        launcher.initialize(self.env_file)
+        original = self.env_file.read_bytes()
+        model = self.env_file.with_name("模型 & 示例.gguf")
+        model.write_bytes(b"GGUFlocal")
+        alias = "livecut-local-" + hashlib.sha256(model.read_bytes()).hexdigest()
+        preference = self.env_file.with_name(self.env_file.name + ".local-model.json")
+        with patch.object(launcher, "readiness", return_value={"text": "CONFIGURED"}):
+            with patch("builtins.input", return_value=f'"{model}"'):
+                status, output, _ = self.invoke("--select-local-model", "--no-browser", docker=DockerCommands())
+            self.assertEqual(status, 0, output)
+            self.assertEqual(json.loads(preference.read_bytes()), str(model.resolve()))
+            docker = DockerCommands()
+            with patch("builtins.input", side_effect=AssertionError("Unexpected prompt")):
+                status, output, opened = self.invoke(docker=docker)
+            self.assertEqual(status, 0, output)
+            self.assertEqual([call.args for call in opened], [("http://127.0.0.1:18181/",)])
+            _, options = next((cmd, opts) for cmd, opts in zip(docker.commands, docker.options, strict=True) if "up" in cmd)
+            self.assertEqual(options["env"]["LIVECUT_TEXT_MODEL"], alias)
+            self.assertFalse(any("stop" in cmd for cmd in docker.commands))
+            self.assertEqual(self.env_file.read_bytes(), original)
+            check = DockerCommands(text_returncode=3, text_result="")
+            status, output, _ = self.invoke("--check-text", docker=check)
+            self.assertEqual(status, 1, output)
+            self.assertEqual(check.commands[-1][-2:], ["http://127.0.0.1:11434/v1", alias])
+
+    def test_unusable_local_selection_keeps_preference_and_never_starts_hosted_implicitly(self):
+        model = self.env_file.with_name("model.gguf")
+        model.write_bytes(b"GGUFlocal")
+        preference = self.env_file.with_name(self.env_file.name + ".local-model.json")
+        prior = json.dumps(str(self.env_file.with_name("moved.gguf"))).encode()
+        preference.write_bytes(prior)
+        for args in ((), ("--check-text",)):
+            with self.subTest(args=args):
+                status, output, opened = self.invoke(*args)
+                self.assertEqual(status, 1, output)
+                self.assertIn("remembered GGUF could not be read", output)
+                self.assertFalse(opened)
+        with (patch("builtins.input", return_value=str(model)),
+              patch.object(launcher, "readiness", return_value={"text": "INVALID"})):
+            status, output, opened = self.invoke("--select-local-model", docker=DockerCommands())
+        self.assertEqual(status, 1, output)
+        self.assertIn("saved selection was kept", output)
+        self.assertEqual(preference.read_bytes(), prior)
+        self.assertFalse(opened)
+        with patch.object(launcher, "readiness", return_value={"text": "MISSING"}):
+            status, output, _ = self.invoke("--use-hosted", "--no-browser", docker=DockerCommands())
+        self.assertEqual(status, 0, output)
+        self.assertFalse(preference.exists())
+
     def test_local_text_check_dispatches_only_when_the_running_worker_matches(self):
         launcher.initialize(self.env_file)
         path = self.env_file.with_name("model.gguf")
@@ -970,7 +1020,9 @@ class WindowsEntryTests(unittest.TestCase):
         for option, forwarded in (("--check-text", ["--check-text"]), ("--init", ["--init"]),
                                   ("--check", ["--check"]), ("--diagnose", ["--diagnose"]),
                                   ("--configure-text", ["--configure-text"]),
-                                  ("--setup", ["--setup", "--require-browser"])):
+                                  ("--setup", ["--setup", "--require-browser"]),
+                                  ("--select-local-model", ["--select-local-model", "--require-browser"]),
+                                  ("--use-hosted", ["--use-hosted", "--require-browser"])):
             for argument in (f" {option}", f' "{option}"'):
                 for expected in (0, 1, 2, 23):
                     with self.subTest(argument=argument, expected=expected):
