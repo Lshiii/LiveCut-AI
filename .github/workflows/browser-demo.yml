@@ -76,6 +76,7 @@ jobs:
       lesson_sha256: ${{ steps.artifact.outputs.lesson_sha256 }}
       lesson_srt_sha256: ${{ steps.artifact.outputs.lesson_srt_sha256 }}
       local_cut_sha256: ${{ steps.artifact.outputs.local_cut_sha256 }}
+      whole_course_otio_sha256: ${{ steps.artifact.outputs.whole_course_otio_sha256 }}
       blue_poster_sha256: ${{ steps.artifact.outputs.blue_poster_sha256 }}
       editor_poster_sha256: ${{ steps.artifact.outputs.editor_poster_sha256 }}
       focused_red_sha256: ${{ steps.artifact.outputs.focused_red_sha256 }}
@@ -176,7 +177,8 @@ jobs:
           player = "https://video.cs50.io/zFZrkCIc2Oc"
           course = "https://cs50.harvard.edu/web/weeks/0/"
           license_url = "https://cs50.harvard.edu/web/license/"
-          media_url = "https://cdn.cs50.net/web/2020/spring/lectures/0/lecture0-360p.mp4#t={},{}"
+          course_video = "https://cdn.cs50.net/web/2020/spring/lectures/0/lecture0-360p.mp4"
+          media_url = course_video + "#t={},{}"
           player_url = player + "?screen=HbCJtscq-U8&start={}&end={}"
           whole_course_brief = (
               "Make one beginner-friendly recap in at most 2 minutes. Keep the nested list example that explains which items "
@@ -189,6 +191,7 @@ jobs:
           focused_red = "visual-proof/focused-red.jpg"
           focused_blue = "visual-proof/focused-blue.jpg"
           local_cut = "sample/local-agent-cut.mp4"
+          whole_course_otio = "sample/cs50-rough-cut.otio"
           local_cut_test = "https://github.com/Lshiii/LiveCut-AI/actions/runs/48573626707"
           proof_image_digests = {
               # Exact public CS50 Week 0 frames used in the real paired review.
@@ -212,6 +215,7 @@ jobs:
                   self.focused_outcome, self.focused_outcome_tag = [], None
                   self.whole_course_steps, self.whole_course_text = [], []
                   self.whole_course_summaries = 0
+                  self.whole_course_links = []
                   self.commerce_ids, self.commerce_hero_jumps = 0, 0
                   self.commerce_steps, self.commerce_links, self.commerce_text, self.commerce_metrics = [], [], [], []
                   self.commerce_summaries, self.commerce_lists = 0, 0
@@ -253,7 +257,7 @@ jobs:
                           self.first_cut_count += 1
                           self.first_cut_level = len(self.sections)
                   if section == "whole-course-cut":
-                      assert tag not in {"img", "audio", "video", "source"}, "Long-video proof links to original excerpts"
+                      assert tag not in {"img", "audio", "embed", "object"}, "Long-video proof streams the official video source"
                       if tag == "details":
                           self.whole_course_steps.append((attrs.get("id"), "open" in attrs))
                       if tag == "summary":
@@ -303,6 +307,8 @@ jobs:
                       if section == "focused-vision":
                           assert self.focused_step == "export", "Focused replay belongs in the export step"
                           assert attrs.get("aria-labelledby") == "focused-source-label" and attrs.get("aria-describedby") == "focused-source-note", "Label the official source excerpt separately from the rendered MP4"
+                      if section == "whole-course-cut":
+                          assert attrs.get("aria-label") or attrs.get("aria-labelledby"), "Name each course excerpt player"
                   if tag in {"video", "source"} and "src" in attrs:
                       assert section and self.video_sources is not None, "Unexpected media source"
                       if section == "local-text-model":
@@ -316,6 +322,8 @@ jobs:
                   if tag == "a":
                       href = attrs.get("href", "")
                       self.links.append(href)
+                      if section == "whole-course-cut":
+                          self.whole_course_links.append((href, attrs.get("download")))
                       if href == "#commerce-replay" and self.hero_level is not None and "hero-proof-link" in attrs.get("class", "").split():
                           self.commerce_hero_jumps += 1
                       if section == "commerce-replay":
@@ -380,14 +388,15 @@ jobs:
               page.close()
               assert not page.sections and page.video_sources is None and page.focused_step is None, (name, "Unclosed section, step or video")
               assert tuple(page.references) == proof_sections, (name, "Missing or out-of-order proof sections")
-              assert page.posters == {"whole-course-cut": [], "commerce-replay": [], "visual-comparison": [f"./{blue_poster}", f"./{editor_poster}"],
+              assert page.posters == {"whole-course-cut": [None, None], "commerce-replay": [], "visual-comparison": [f"./{blue_poster}", f"./{editor_poster}"],
                                       "case-study": [None], "focused-vision": [f"./{focused_blue}"]}, (name, "Unexpected native proof videos or posters")
               primary = ("5375.8", "5388.7")
               alternative = ("5396.12", "5399.68")
               retained = ("5391.67", "5396.12")
               expected = {
                   "whole-course-cut": (
-                      [player_url.format("4781", "4832"), player_url.format("7217", "7281")],
+                      [media_url.format("4781", "4831.89"), player_url.format("4781", "4832"),
+                       media_url.format("7217.36", "7280.33"), player_url.format("7217", "7281")],
                       ("01:19:41.000", "01:20:31.890", "02:00:17.360", "02:01:20.330"),
                   ),
                   "visual-comparison": (
@@ -425,9 +434,11 @@ jobs:
               assert f"https://github.com/Lshiii/LiveCut-AI/blob/main/docs/37-按需求检索与剪辑方案.md#{bridge_anchor}" in page.links, (name, "Missing the latest complete rough-cut record")
               assert page.whole_course_steps == [("whole-course-request", False), ("whole-course-sources", True)], (name, "Open the retained excerpts by default")
               assert page.whole_course_summaries == 2, (name, "Each long-video proof step needs a summary")
+              assert {(f"./{whole_course_otio}", "cs50-rough-cut.otio"), (course_video, None),
+                      (f"./local.html?lang={lang}", None)} <= set(page.whole_course_links), (name, "Link the timeline, original media and editor")
               proof_text = " ".join("".join(page.whole_course_text).split())
               assert whole_course_brief in proof_text, (name, "Preserve the exact tested long-video instruction")
-              assert all(value in proof_text for value in ("2:03:31.625", "113.917", "MP4", "2,350", "14")), (name, "Missing long-video test provenance")
+              assert all(value in proof_text for value in ("2:03:31.625", "113.860", "113.917", "MP4", "2,350", "14")), (name, "Missing long-video test provenance")
               assert re.search(r"(?:新文本请求|New text requests)\s*2\b", proof_text), (name, "Preserve the two new model requests")
               retrieval = ("base retrieval budget", "separate offline check") if lang == "en" else ("基础检索", "离线对照")
               assert all(value in proof_text for value in retrieval), (name, "Preserve the live and offline retrieval observations")
@@ -474,7 +485,7 @@ jobs:
           worker = "local-offline-worker.js"
           required = {"index.html", "local.html", "start.html", "start.en.html", "docker-demo.compose.json", "livecut-workbench.zip", "livecut-workbench.sha256",
                       "livecut-workbench-fast.zip", "livecut-workbench-fast.sha256",
-                      "sitemap.xml", worker, "THIRD-PARTY-NOTICES.md", "sample/lesson.mp4", "sample/lesson.srt", "social-preview.jpg", local_cut,
+                      "sitemap.xml", worker, "THIRD-PARTY-NOTICES.md", "sample/lesson.mp4", "sample/lesson.srt", "social-preview.jpg", local_cut, whole_course_otio,
                       *proof_image_digests}
           for name in required:
               assert (root / name).is_file() and (root / name).stat().st_size, name
@@ -613,6 +624,7 @@ jobs:
                   ("lesson_sha256", "sample/lesson.mp4"),
                   ("lesson_srt_sha256", "sample/lesson.srt"),
                   ("local_cut_sha256", local_cut),
+                  ("whole_course_otio_sha256", whole_course_otio),
                   ("blue_poster_sha256", blue_poster),
                   ("editor_poster_sha256", editor_poster),
                   ("focused_red_sha256", focused_red),
@@ -754,6 +766,7 @@ jobs:
           LESSON_SHA256: ${{ needs.build.outputs.lesson_sha256 }}
           LESSON_SRT_SHA256: ${{ needs.build.outputs.lesson_srt_sha256 }}
           LOCAL_CUT_SHA256: ${{ needs.build.outputs.local_cut_sha256 }}
+          WHOLE_COURSE_OTIO_SHA256: ${{ needs.build.outputs.whole_course_otio_sha256 }}
           BLUE_POSTER_SHA256: ${{ needs.build.outputs.blue_poster_sha256 }}
           EDITOR_POSTER_SHA256: ${{ needs.build.outputs.editor_poster_sha256 }}
           FOCUSED_RED_SHA256: ${{ needs.build.outputs.focused_red_sha256 }}
@@ -776,6 +789,7 @@ jobs:
                curl --fail --silent --show-error --compressed --max-time 8 "${base}sample/lesson.mp4?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/demo-lesson.mp4" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}sample/lesson.srt?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/demo-lesson.srt" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}sample/local-agent-cut.mp4?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/local-agent-cut.mp4" &&
+               curl --fail --silent --show-error --compressed --max-time 8 "${base}sample/cs50-rough-cut.otio?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/cs50-rough-cut.otio" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}visual-proof/blue-page.jpg?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/blue-page.jpg" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}visual-proof/editor.jpg?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/editor.jpg" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}visual-proof/focused-red.jpg?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/focused-red.jpg" &&
@@ -791,6 +805,7 @@ jobs:
                  "$IMAGE_SHA256" "$RUNNER_TEMP/demo-cover.jpg" "$LESSON_SHA256" "$RUNNER_TEMP/demo-lesson.mp4" \
                  "$LESSON_SRT_SHA256" "$RUNNER_TEMP/demo-lesson.srt" \
                  "$LOCAL_CUT_SHA256" "$RUNNER_TEMP/local-agent-cut.mp4" \
+                 "$WHOLE_COURSE_OTIO_SHA256" "$RUNNER_TEMP/cs50-rough-cut.otio" \
                  "$BLUE_POSTER_SHA256" "$RUNNER_TEMP/blue-page.jpg" "$EDITOR_POSTER_SHA256" "$RUNNER_TEMP/editor.jpg" \
                  "$FOCUSED_RED_SHA256" "$RUNNER_TEMP/focused-red.jpg" "$FOCUSED_BLUE_SHA256" "$RUNNER_TEMP/focused-blue.jpg" | sha256sum --check; then
               exit 0

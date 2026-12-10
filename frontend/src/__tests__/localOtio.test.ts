@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { buildFineCutProject, type FineCutOwner } from '../fineCutProject.ts'
 import { demoOtio, localOtio } from '../../preview/demoOtio.ts'
@@ -46,6 +47,18 @@ test('actual browser demo and local MP4/MOV/WebM exports retain exact source clo
       assert.deepEqual(parseLocalOtio(localOtio(imported.parts, 'Another cut', { ...imported.source, includeAudio })), imported)
     }
   }
+})
+
+test('the published CS50 timeline imports both recorded source ranges and verifies the official MP4', () => {
+  const asset = new URL('../../preview/public/sample/cs50-rough-cut.otio', import.meta.url)
+  assert.deepEqual(parseLocalOtio(readFileSync(asset, 'utf8')), {
+    source: {
+      filename: 'lecture0-360p.mp4', durationMs: 7_411_625,
+      sha256: 'd3b800666a68563c4918373671642acbf6cd213c8bf0afcba672df4bfbb0e542',
+    },
+    parts: [{ start_ms: 4_781_000, end_ms: 4_831_890 }, { start_ms: 7_217_360, end_ms: 7_280_330 }],
+    includeAudio: true,
+  })
 })
 
 test('Java confirmed and exported documents share one source and never duplicate the audio cuts', () => {

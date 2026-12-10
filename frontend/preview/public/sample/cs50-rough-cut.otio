@@ -1,0 +1,234 @@
+{
+  "OTIO_SCHEMA": "Timeline.1",
+  "name": "CS50 Web Week 0 — Selectors and Sass",
+  "metadata": {
+    "livecut": {
+      "source_filename": "lecture0-360p.mp4",
+      "source_sha256": "d3b800666a68563c4918373671642acbf6cd213c8bf0afcba672df4bfbb0e542"
+    }
+  },
+  "global_start_time": {
+    "OTIO_SCHEMA": "RationalTime.1",
+    "value": 0,
+    "rate": 1000
+  },
+  "tracks": {
+    "OTIO_SCHEMA": "Stack.1",
+    "name": "tracks",
+    "enabled": true,
+    "source_range": null,
+    "metadata": {},
+    "markers": [],
+    "effects": [],
+    "children": [
+      {
+        "OTIO_SCHEMA": "Track.1",
+        "name": "V1",
+        "enabled": true,
+        "source_range": null,
+        "metadata": {},
+        "markers": [],
+        "effects": [],
+        "kind": "Video",
+        "children": [
+          {
+            "OTIO_SCHEMA": "Clip.1",
+            "name": "Direct-child and descendant selectors",
+            "enabled": true,
+            "source_range": {
+              "OTIO_SCHEMA": "TimeRange.1",
+              "start_time": {
+                "OTIO_SCHEMA": "RationalTime.1",
+                "value": 4781000,
+                "rate": 1000
+              },
+              "duration": {
+                "OTIO_SCHEMA": "RationalTime.1",
+                "value": 50890,
+                "rate": 1000
+              }
+            },
+            "metadata": {},
+            "markers": [],
+            "effects": [],
+            "media_reference": {
+              "OTIO_SCHEMA": "ExternalReference.1",
+              "name": "lecture0-360p.mp4",
+              "target_url": "./lecture0-360p.mp4",
+              "available_range": {
+                "OTIO_SCHEMA": "TimeRange.1",
+                "start_time": {
+                  "OTIO_SCHEMA": "RationalTime.1",
+                  "value": 0,
+                  "rate": 1000
+                },
+                "duration": {
+                  "OTIO_SCHEMA": "RationalTime.1",
+                  "value": 7411625,
+                  "rate": 1000
+                }
+              },
+              "available_image_bounds": null,
+              "metadata": {
+                "livecut": {
+                  "source_filename": "lecture0-360p.mp4",
+                  "source_sha256": "d3b800666a68563c4918373671642acbf6cd213c8bf0afcba672df4bfbb0e542"
+                }
+              }
+            }
+          },
+          {
+            "OTIO_SCHEMA": "Clip.1",
+            "name": "Shared Sass styles and the success message",
+            "enabled": true,
+            "source_range": {
+              "OTIO_SCHEMA": "TimeRange.1",
+              "start_time": {
+                "OTIO_SCHEMA": "RationalTime.1",
+                "value": 7217360,
+                "rate": 1000
+              },
+              "duration": {
+                "OTIO_SCHEMA": "RationalTime.1",
+                "value": 62970,
+                "rate": 1000
+              }
+            },
+            "metadata": {},
+            "markers": [],
+            "effects": [],
+            "media_reference": {
+              "OTIO_SCHEMA": "ExternalReference.1",
+              "name": "lecture0-360p.mp4",
+              "target_url": "./lecture0-360p.mp4",
+              "available_range": {
+                "OTIO_SCHEMA": "TimeRange.1",
+                "start_time": {
+                  "OTIO_SCHEMA": "RationalTime.1",
+                  "value": 0,
+                  "rate": 1000
+                },
+                "duration": {
+                  "OTIO_SCHEMA": "RationalTime.1",
+                  "value": 7411625,
+                  "rate": 1000
+                }
+              },
+              "available_image_bounds": null,
+              "metadata": {
+                "livecut": {
+                  "source_filename": "lecture0-360p.mp4",
+                  "source_sha256": "d3b800666a68563c4918373671642acbf6cd213c8bf0afcba672df4bfbb0e542"
+                }
+              }
+            }
+          }
+        ]
+      },
+      {
+        "OTIO_SCHEMA": "Track.1",
+        "name": "A1",
+        "enabled": true,
+        "source_range": null,
+        "metadata": {},
+        "markers": [],
+        "effects": [],
+        "kind": "Audio",
+        "children": [
+          {
+            "OTIO_SCHEMA": "Clip.1",
+            "name": "Direct-child and descendant selectors",
+            "enabled": true,
+            "source_range": {
+              "OTIO_SCHEMA": "TimeRange.1",
+              "start_time": {
+                "OTIO_SCHEMA": "RationalTime.1",
+                "value": 4781000,
+                "rate": 1000
+              },
+              "duration": {
+                "OTIO_SCHEMA": "RationalTime.1",
+                "value": 50890,
+                "rate": 1000
+              }
+            },
+            "metadata": {},
+            "markers": [],
+            "effects": [],
+            "media_reference": {
+              "OTIO_SCHEMA": "ExternalReference.1",
+              "name": "lecture0-360p.mp4",
+              "target_url": "./lecture0-360p.mp4",
+              "available_range": {
+                "OTIO_SCHEMA": "TimeRange.1",
+                "start_time": {
+                  "OTIO_SCHEMA": "RationalTime.1",
+                  "value": 0,
+                  "rate": 1000
+                },
+                "duration": {
+                  "OTIO_SCHEMA": "RationalTime.1",
+                  "value": 7411625,
+                  "rate": 1000
+                }
+              },
+              "available_image_bounds": null,
+              "metadata": {
+                "livecut": {
+                  "source_filename": "lecture0-360p.mp4",
+                  "source_sha256": "d3b800666a68563c4918373671642acbf6cd213c8bf0afcba672df4bfbb0e542"
+                }
+              }
+            }
+          },
+          {
+            "OTIO_SCHEMA": "Clip.1",
+            "name": "Shared Sass styles and the success message",
+            "enabled": true,
+            "source_range": {
+              "OTIO_SCHEMA": "TimeRange.1",
+              "start_time": {
+                "OTIO_SCHEMA": "RationalTime.1",
+                "value": 7217360,
+                "rate": 1000
+              },
+              "duration": {
+                "OTIO_SCHEMA": "RationalTime.1",
+                "value": 62970,
+                "rate": 1000
+              }
+            },
+            "metadata": {},
+            "markers": [],
+            "effects": [],
+            "media_reference": {
+              "OTIO_SCHEMA": "ExternalReference.1",
+              "name": "lecture0-360p.mp4",
+              "target_url": "./lecture0-360p.mp4",
+              "available_range": {
+                "OTIO_SCHEMA": "TimeRange.1",
+                "start_time": {
+                  "OTIO_SCHEMA": "RationalTime.1",
+                  "value": 0,
+                  "rate": 1000
+                },
+                "duration": {
+                  "OTIO_SCHEMA": "RationalTime.1",
+                  "value": 7411625,
+                  "rate": 1000
+                }
+              },
+              "available_image_bounds": null,
+              "metadata": {
+                "livecut": {
+                  "source_filename": "lecture0-360p.mp4",
+                  "source_sha256": "d3b800666a68563c4918373671642acbf6cd213c8bf0afcba672df4bfbb0e542"
+                }
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}
