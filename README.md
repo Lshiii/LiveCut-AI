@@ -2,11 +2,9 @@
 
 **用一句话从长视频找片段，沿原句核对剪辑理由，再导出成片。**
 
-[**在浏览器免密钥试剪**](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short) · [用本地模型试跑 Agent](https://lshiii.github.io/LiveCut-AI/start.html#local-text-model) · [手动剪自己的视频](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN) · [English](README.en.md)
+[**在浏览器免密钥试剪**](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short) · [运行工作台试跑 Agent](https://lshiii.github.io/LiveCut-AI/start.html#first-agent-cut) · [下载预览版 v0.1.0-preview.1](https://github.com/Lshiii/LiveCut-AI/releases/tag/v0.1.0-preview.1) · [English](README.en.md)
 
 用一句无时间戳的要求，从 **2 小时 3 分钟**的 CS50 课程里找出嵌套列表选择器和 Sass 成功提示的完整讲解。实测复用官方字幕和已有章节，发出 **两次文本模型请求**，确认后导出 **113.917 秒** MP4。回放页由你点选加载，直接从 CS50 官方原片连续播放已记录的两段选区，合计 **113.860 秒**，无需新模型请求。也可在本机选用官方 360p MP4，应用这份时间线后继续精剪。 [连续回放这份粗剪](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN) · [核对两段原片](https://lshiii.github.io/LiveCut-AI/start.html#whole-course-cut) · [打开这份粗剪](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN&timeline=cs50) · [实测与复跑步骤](docs/37-按需求检索与剪辑方案.md#whole-course-bridge-run)
-
-用 Docker 在 CPU 上运行 **Qwen3-4B**。导入 25 秒样片和配套 SRT 后，实测通过 **1 次章节分析、2 次粗剪请求**保留讲清缓存复用条件的两句，导出 **11.500 秒** MP4。推理无需云端密钥。 [本地模型启动步骤](https://lshiii.github.io/LiveCut-AI/start.html#local-text-model) · [CI 验收记录](https://github.com/Lshiii/LiveCut-AI/actions/runs/48573626707)
 
 **先试一遍**。打开「核对候选依据」，点 **00:13.500** 回看原片，再点「保留这条原句」。成片会从 **9 秒**变为 **14 秒**。从候选卡点「前往导出」，可以直接生成 MP4，也可以点「继续精剪这份样片」，把选段带到本机编辑器微调剪点。 [进入在线试剪](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short)
 
@@ -29,6 +27,8 @@
 | 把粗剪交给剪辑师 | 下载 MP4 和字幕，或用 OTIO 把保留区间、原片位置和剪点交给支持该格式的编辑器 |
 
 ## 真实样例与实现
+
+用 Docker 在 CPU 上运行 **Qwen3-4B**。导入 25 秒样片和配套 SRT 后，实测通过 **1 次章节分析、2 次粗剪请求**保留讲清缓存复用条件的两句，导出 **11.500 秒** MP4。推理无需云端密钥。 [本地模型启动步骤](https://lshiii.github.io/LiveCut-AI/start.html#local-text-model) · [CI 验收记录](https://github.com/Lshiii/LiveCut-AI/actions/runs/48573626707)
 
 在一条 **2 小时 3 分钟**的 CS50 课程中，转写检索没能在指定时段给出候选。程序沿原句时间补出短段，Agent 用两次文本请求和**一次视觉请求**，根据两张截图核对网页由红变蓝。人工确认后导出 **6.250 秒**样片。 [核对两张原片截图](https://lshiii.github.io/LiveCut-AI/start.html#focused-vision) · [免密钥复现取帧和导出](docs/87-按需视觉粗剪公开复现.md#local-verification) · [双候选画面对照](https://lshiii.github.io/LiveCut-AI/start.html#visual-comparison)
 

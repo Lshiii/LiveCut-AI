@@ -451,12 +451,14 @@ jobs:
               retrieval = ("base retrieval budget", "separate offline check") if lang == "en" else ("基础检索", "离线对照")
               assert all(value in proof_text for value in retrieval), (name, "Preserve the live and offline retrieval observations")
               assert f"./?lang={lang}&mode=screen" in page.links, (name, "Missing sample screen search")
-              assert page.first_cut_count == 1 and page.first_cut_links[:5] == [
+              assert page.first_cut_count == 1 and page.first_cut_links[:6] == [
                   ("./livecut-workbench-fast.zip", "livecut-workbench-fast.zip"),
                   ("./livecut-workbench-fast.sha256", None),
                   ("./livecut-workbench.zip", "livecut-workbench.zip"),
-                  ("./livecut-workbench.sha256", None), (f"./?lang={lang}&case=short", None),
-              ], (name, "Put both Workbench downloads, checksums and the browser trial inside the first-cut anchor")
+                  ("./livecut-workbench.sha256", None),
+                  ("https://github.com/Lshiii/LiveCut-AI/releases/tag/v0.1.0-preview.1", None),
+                  (f"./?lang={lang}&case=short", None),
+              ], (name, "Put current Workbench downloads, checksums, pinned release, and browser trial inside the first-cut anchor")
               assert [link for link in page.first_cut_links if link[0].startswith("./sample/")] == [
                   (f"./{local_cut}", "local-agent-cut.mp4"), ("./sample/lesson.mp4", "lesson.mp4"), ("./sample/lesson.srt", "lesson.srt")
               ], (name, "First-cut instructions need same-origin downloads of the result and its inputs")
