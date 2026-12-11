@@ -101,6 +101,7 @@ const captionEditor = ref<{ dirty: boolean; pending: boolean } | null>(null)
 const manualReviewEditor = ref<{ open: () => boolean; dirty: boolean; pending: boolean; needsCheck: boolean; opened: boolean } | null>(null)
 interface RangePickerTarget {
   paperCut?: PaperCutSource
+  initialUtteranceId?: string
   token: number; requestId: string; selection: number; draftRevision: number | null; snapshotRevision: number
   planHash: string | null; videoUrl: string; videoHash: string; transcriptHash: string; durationMs: number
   outputId: string; partIndex: number; signature: string; output: IntentOutput; utterances: IntentUtterance[]
@@ -935,7 +936,8 @@ function canAdjustRange(output: IntentOutput) {
   return !!snapshot.value?.plan && !pending.value && !manualReviewProtected.value && !rangePickerTarget.value
     && !saveNeedsCheck.value && !planRevisionConflict.value && mediaActive('review') && output.status !== 'NOT_FOUND'
 }
-function openRangePicker(output: IntentOutput, partIndex: number, initialField: 'start' | 'end', event: Event, paperCut?: PaperCutSource) {
+function openRangePicker(output: IntentOutput, partIndex: number, initialField: 'start' | 'end', event: Event,
+  paperCut?: PaperCutSource, initialUtteranceId?: string) {
   const value = snapshot.value
   const part = output.parts[partIndex]
   if (!value?.plan || !part || !canAdjustRange(output) || document.hidden) return
@@ -948,14 +950,17 @@ function openRangePicker(output: IntentOutput, partIndex: number, initialField: 
     draftRevision: draftRevision.value, snapshotRevision: value.revision, planHash: value.plan_hash,
     videoUrl: props.videoUrl, videoHash: value.source.video_sha256, transcriptHash: value.source.transcript_hash, durationMs: value.source.duration_ms,
     outputId: output.output_id, partIndex, paperCut, signature: paperCut ? JSON.stringify(intentPayload([output])) : rangeSignature(output), output: intentPayload([output]).outputs[0]!,
-    utterances: paperCut ? [] : value.utterances.map(utterance => ({ ...utterance })), initialField, initialTimeMs,
+    utterances: paperCut ? [] : value.utterances.map(utterance => ({ ...utterance })), initialField, initialTimeMs, initialUtteranceId,
   }
 }
-function openPaperCut(output: IntentOutput, event: Event) {
+function openPaperCut(output: IntentOutput, event: Event, initialUtteranceId?: string) {
   const value = snapshot.value
-  if (!value?.plan || pending.value || saveNeedsCheck.value || planRevisionConflict.value || !mediaActive('review')) return
+  if (!value?.plan || output.status !== 'FOUND' || !canAdjustRange(output) || document.hidden) return
   try {
-    openRangePicker(output, 0, 'start', event, preparePaperCut(output, value.utterances, value.source.duration_ms, value.source_answer?.utterance_ids))
+    const source = preparePaperCut(output, value.utterances, value.source.duration_ms, value.source_answer?.utterance_ids)
+    const cue = initialUtteranceId ? source.rows.find(row => row.utterance.utterance_id === initialUtteranceId) : undefined
+    if (initialUtteranceId && !cue) return
+    openRangePicker(output, cue?.partIndex ?? 0, 'start', event, source, initialUtteranceId)
   } catch (cause) { error.value = cause instanceof Error ? cause.message : '请先核对候选区间。' }
 }
 function applyPaperCut(token: number, removedIds: ReadonlySet<string>, protectRemoved: boolean) {
@@ -981,7 +986,7 @@ function closeRangePicker(restoreFocus = true) {
   const opener = rangePickerOpener, version = ++rangePickerVersion
   rangePickerTarget.value = null; rangePickerOpener = null; rangePickerFailed.value = false
   if (restoreFocus) void nextTick(() => {
-    if (version === rangePickerVersion && !rangePickerTarget.value && mediaActive('review') && opener?.isConnected) opener.focus()
+    if (version === rangePickerVersion && !rangePickerTarget.value && !document.hidden && mediaActive('review') && opener?.isConnected) opener.focus()
   })
 }
 async function applyRangeSelection(token: number, selection: RangeSelection) {
@@ -1540,7 +1545,9 @@ onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose()
               <div class="intent-boundaries"><button class="intent-boundary-button" :disabled="pending || manualReviewProtected || output.status === 'NOT_FOUND'" :aria-label="`调整目标 ${index + 1} 第 ${partIndex + 1} 段起始原句`" @click="openRangePicker(output, partIndex, 'start', $event)"><span>开始 <strong>{{ part.start_ms >= 0 ? topicTime(part.start_ms) : '未选择' }}</strong><small>调整 ↗</small></span><p>{{ part.start_utterance_id ? sourceText(part.start_utterance_id) : '选择要保留的第一句' }}</p></button><button class="intent-boundary-button" :disabled="pending || manualReviewProtected || output.status === 'NOT_FOUND'" :aria-label="`调整目标 ${index + 1} 第 ${partIndex + 1} 段结束原句`" @click="openRangePicker(output, partIndex, 'end', $event)"><span>结束 <strong>{{ part.end_ms >= 0 ? topicTime(part.end_ms) : '未选择' }}</strong><small>调整 ↗</small></span><p>{{ part.end_utterance_id ? sourceText(part.end_utterance_id) : '选择要保留的最后一句' }}</p></button></div>
               <button class="text-button intent-remove" :disabled="pending || manualReviewProtected" @click="removePart(output, partIndex)">移除此段</button>
               <IntentPartTranscript v-if="snapshot.output_policy" :key="JSON.stringify([snapshot.id, part.start_utterance_id, part.end_utterance_id])"
-                :part="part" :utterances="snapshot.utterances" :disabled="pending || !mediaActive('review')" @seek="locateTime" />
+                :part="part" :utterances="snapshot.utterances" :disabled="pending || !mediaActive('review')"
+                :can-edit="output.status === 'FOUND'" :edit-disabled="!canAdjustRange(output)" @seek="locateTime"
+                @edit="(utteranceId, event) => openPaperCut(output, event, utteranceId)" />
             </div>
             <button v-if="output.status !== 'NOT_FOUND' && output.parts.length < 12" class="text-button" :disabled="pending || manualReviewProtected" @click="addPart(output)">＋ 增加保留区间</button>
             <label class="intent-title-label">成片标题<input v-model="output.title" maxlength="120" :disabled="pending || manualReviewProtected" :aria-label="`剪辑标题 ${index + 1}`"></label>
@@ -1627,6 +1634,7 @@ onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose()
     <PaperCutEditor v-if="rangePickerTarget?.paperCut && rangePickerTarget.planHash" :key="`paper-${rangePickerTarget.token}`" ref="rangePickerEditor"
       :context="{ requestId: rangePickerTarget.requestId, revision: rangePickerTarget.snapshotRevision, planHash: rangePickerTarget.planHash, outputId: rangePickerTarget.outputId }"
       :source="rangePickerTarget.paperCut" :title="rangePickerTarget.output.title" :goal="goal(rangePickerTarget.output)" :token="rangePickerTarget.token"
+      :initial-utterance-id="rangePickerTarget.initialUtteranceId"
       :existing-exclusions="rangePickerTarget.output.excluded.length"
       :video-url="rangePickerTarget.videoUrl" :active="props.active !== false && intentView === 'review' && !historyOpen"
       :stale="rangePickerStale || saveNeedsCheck || planRevisionConflict || pending || manualReviewProtected" @close="rangePickerCloseHandler" @apply="applyPaperCut" />

@@ -9,11 +9,15 @@ import PaperCutBudget from './PaperCutBudget.vue'
 import PaperCutSuggestion from './PaperCutSuggestion.vue'
 import type { PaperCutContext } from './paperCutSuggestion'
 
-const props = defineProps<{ source: PaperCutSource; context: PaperCutContext; title: string; goal: string; videoUrl: string; token: number; active: boolean; stale: boolean; existingExclusions?: number }>()
+const props = defineProps<{ source: PaperCutSource; context: PaperCutContext; title: string; goal: string; videoUrl: string; token: number; active: boolean; stale: boolean; existingExclusions?: number; initialUtteranceId?: string }>()
 const emit = defineEmits<{ apply: [token: number, removedIds: ReadonlySet<string>, protectRemoved: boolean]; close: [] }>()
 const dialog = ref<HTMLDialogElement | null>(null), player = ref<HTMLVideoElement | null>(null)
 const rail = ref<HTMLElement | null>(null)
-const page = ref(1), pageSize = 30, query = ref(''), list = ref<HTMLElement | null>(null)
+const pageSize = 30
+const initialRow = props.initialUtteranceId
+  ? props.source.rows.findIndex(row => row.utterance.utterance_id === props.initialUtteranceId) : -1
+const page = ref(initialRow < 0 ? 1 : Math.floor(initialRow / pageSize) + 1), query = ref(''), list = ref<HTMLElement | null>(null)
+let focusInitialRow = initialRow >= 0
 let rangeStart: string | undefined
 let unfilteredPosition = { page: 1, top: 0 }, nextScrollTop = 0
 const selected = ref(new Set<string>()), history = shallowRef(newPaperCutHistory())
@@ -110,7 +114,7 @@ function isCurrentVideo(video: HTMLVideoElement) {
 }
 function showFirstFrame() {
   const video = player.value, firstMs = cut.value.parts[0]?.start_ms
-  if (!video || !isCurrentVideo(video) || !ready.value || !enabled.value || document.hidden || !dialog.value?.open
+  if (initialRow >= 0 || !video || !isCurrentVideo(video) || !ready.value || !enabled.value || document.hidden || !dialog.value?.open
     || hasAuditioned || playback.value || !video.paused || firstMs === undefined) return
   if (Math.abs(video.currentTime * 1000 - firstMs) < 1) { sourceMs.value = firstMs; return }
   try { video.currentTime = firstMs / 1000; sourceMs.value = firstMs }
@@ -211,6 +215,14 @@ function syncOpen() {
   if (stopped) return
   if (!props.active || !visible.value) { stopPlayback(); dialog.value?.close(); return }
   if (dialog.value && !dialog.value.open) dialog.value.showModal()
+  if (focusInitialRow && enabled.value && dialog.value?.open && props.initialUtteranceId) {
+    const row = list.value?.querySelector<HTMLElement>('#' + CSS.escape('paper-row-' + props.initialUtteranceId))
+    if (row) {
+      focusInitialRow = false
+      row.focus({ preventScroll: true })
+      row.scrollIntoView({ block: 'nearest' })
+    }
+  }
   showFirstFrame()
 }
 watch(cut, () => {
@@ -272,6 +284,7 @@ onBeforeUnmount(() => { stopped = true; document.removeEventListener('visibility
         </div>
         <p class="paper-keyhint">点原句定位到该句开头。按住 Shift 勾选可连选本页原句。</p>
         <div ref="list" class="paper-rows"><article v-for="{ row, edge } in reviewRows" :key="row.utterance.utterance_id" class="paper-row"
+          :id="'paper-row-' + row.utterance.utterance_id" tabindex="-1" :aria-labelledby="'paper-sentence-' + row.utterance.utterance_id"
           :class="{ removed: history.removed.has(row.utterance.utterance_id), checked: selected.has(row.utterance.utterance_id),
             listening: playback?.id === 'row:' + row.utterance.utterance_id, current: currentRow === row }" :aria-current="currentRow === row ? 'true' : undefined">
           <div class="paper-select">
@@ -371,6 +384,7 @@ onBeforeUnmount(() => { stopped = true; document.removeEventListener('visibility
 .paper-locate time { color:var(--workspace-accent,#70e3cd); }
 .paper-select input { flex:none; width:17px; height:17px; margin:2px 0; accent-color:var(--workspace-accent,#70e3cd); }
 .paper-row.checked { background:var(--workspace-accent-soft,#21413e); }
+.paper-row:focus { outline:2px solid var(--workspace-accent,#70e3cd); outline-offset:-2px; }
 .paper-row.current,.paper-row.listening { border-left-color:var(--workspace-accent,#70e3cd); }
 .paper-row small { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 8px; color:var(--workspace-muted,#a5adb7); font:.8rem var(--workspace-mono,monospace); }
 .paper-row b { color:var(--workspace-text,#eff2f4); font-family:var(--workspace-font,sans-serif); font-weight:550; }
