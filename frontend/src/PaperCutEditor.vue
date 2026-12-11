@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { compilePaperCut, editPaperCut, newPaperCutHistory, stepPaperCut, type PaperCutSource } from './paperCut'
+import { compilePaperCut, editPaperCut, MAX_PAPER_CUT_EXCLUSIONS, newPaperCutHistory, stepPaperCut, type PaperCutSource } from './paperCut'
 import { SequencePreview, type SequencePreviewPart, type SequencePreviewState } from './sequencePreview'
 import { topicTime } from './topics'
 import CutScrubber from './CutScrubber.vue'
@@ -9,8 +9,8 @@ import PaperCutBudget from './PaperCutBudget.vue'
 import PaperCutSuggestion from './PaperCutSuggestion.vue'
 import type { PaperCutContext } from './paperCutSuggestion'
 
-const props = defineProps<{ source: PaperCutSource; context: PaperCutContext; title: string; goal: string; videoUrl: string; token: number; active: boolean; stale: boolean }>()
-const emit = defineEmits<{ apply: [token: number, removedIds: ReadonlySet<string>]; close: [] }>()
+const props = defineProps<{ source: PaperCutSource; context: PaperCutContext; title: string; goal: string; videoUrl: string; token: number; active: boolean; stale: boolean; existingExclusions?: number }>()
+const emit = defineEmits<{ apply: [token: number, removedIds: ReadonlySet<string>, protectRemoved: boolean]; close: [] }>()
 const dialog = ref<HTMLDialogElement | null>(null), player = ref<HTMLVideoElement | null>(null)
 const rail = ref<HTMLElement | null>(null)
 const page = ref(1), pageSize = 30, query = ref(''), list = ref<HTMLElement | null>(null)
@@ -18,6 +18,8 @@ let rangeStart: string | undefined
 let unfilteredPosition = { page: 1, top: 0 }, nextScrollTop = 0
 const selected = ref(new Set<string>()), history = shallowRef(newPaperCutHistory())
 const dirty = computed(() => history.value.removed.size > 0)
+const protectRemoved = ref(false)
+const exceedsExclusionLimit = computed(() => (props.existingExclusions ?? 0) + history.value.removed.size > MAX_PAPER_CUT_EXCLUSIONS)
 defineExpose({ dirty, pending: false })
 const error = ref(''), ready = ref(false), mediaError = ref(false)
 const visible = ref(!document.hidden), enabled = computed(() => props.active && !props.stale && visible.value)
@@ -186,7 +188,9 @@ function escape() {
   error.value = '有尚未应用的修改，可应用到方案或放弃本次粗剪。'
 }
 function apply() {
-  if (enabled.value && dirty.value && dialog.value?.open) emit('apply', props.token, new Set(history.value.removed))
+  if (enabled.value && dirty.value && dialog.value?.open && !(protectRemoved.value && exceedsExclusionLimit.value)) {
+    emit('apply', props.token, new Set(history.value.removed), protectRemoved.value)
+  }
 }
 function visibility() { visible.value = !document.hidden }
 watch(query, (value, previous) => {
@@ -302,9 +306,15 @@ onBeforeUnmount(() => { stopped = true; document.removeEventListener('visibility
           <span>{{ page }} / {{ pages }}</span><button class="text-button" :disabled="page >= pages" @click="page++">下一页</button></nav>
       </section>
     </div>
-    <footer><div aria-live="polite"><p v-if="stale" class="paper-error">方案已变化，请重新打开逐句粗剪。</p>
-      <p v-else-if="error" class="paper-error">{{ error }}</p><p v-else>按转写句界剪辑，应用后可在核对页保存。</p></div>
-      <button class="primary" :disabled="!enabled || !dirty" @click="apply">应用到方案</button></footer>
+    <footer><div>
+      <label v-if="dirty" class="paper-exclusion-option"><input v-model="protectRemoved" type="checkbox" :disabled="!enabled">防止调剪点时带回剪掉的原句</label>
+      <div aria-live="polite"><p v-if="stale" class="paper-error">方案已变化，请重新打开逐句粗剪。</p>
+        <p v-else-if="error" class="paper-error">{{ error }}</p>
+        <p v-else-if="protectRemoved && exceedsExclusionLimit" class="paper-error">每个目标最多标记 100 条排除原句。可取消勾选后应用区间。</p>
+        <p v-else-if="protectRemoved && dirty">将剪掉的 {{ history.removed.size }} 句标记为排除，可在核对页取消。</p>
+        <p v-else>应用后可在核对页保存。</p>
+      </div>
+    </div><button class="primary" :disabled="!enabled || !dirty || protectRemoved && exceedsExclusionLimit" @click="apply">应用到方案</button></footer>
   </dialog>
 </template>
 
@@ -374,6 +384,8 @@ onBeforeUnmount(() => { stopped = true; document.removeEventListener('visibility
 .paper-empty { padding:22px 16px; }
 .paper-script nav { padding:5px 14px; justify-content:flex-end; border-top:1px solid var(--workspace-border,#363b44); }
 .paper-cut footer { border-top:1px solid var(--workspace-border,#363b44); }
+.paper-exclusion-option { display:flex; align-items:flex-start; gap:6px; margin-bottom:4px; font-size:.84rem; }
+.paper-exclusion-option input { flex:none; accent-color:var(--workspace-accent,#70e3cd); }
 .paper-cut footer .primary { min-height:38px; padding:6px 15px; border:0; border-radius:5px; background:var(--workspace-accent,#70e3cd); color:var(--studio-ink,#092320); font-weight:650; }
 .paper-cut .paper-error { color:var(--studio-danger,#ffabad); }
 @media(max-width:700px) {

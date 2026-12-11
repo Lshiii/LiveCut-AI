@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { compilePaperCut, editPaperCut, newPaperCutHistory, preparePaperCut, stepPaperCut } from '../paperCut.ts'
+import { compilePaperCut, editPaperCut, newPaperCutHistory, paperCutExclusions, PAPER_CUT_EXCLUSION_REASON, preparePaperCut, stepPaperCut } from '../paperCut.ts'
+import { validateTranscriptRange } from '../transcriptRange.ts'
 import type { IntentOutput, IntentPart, IntentUtterance } from '../intentClips.ts'
 
 function fixture(count = 8) {
@@ -44,6 +45,33 @@ test('restore and undo do not bridge an original part boundary even for adjacent
   const next = editPaperCut(source, undo, new Set(['u0']), true)
   assert.equal(next.future.length, 0)
   assert.equal(start.removed.size, 0)
+})
+
+test('explicit exclusions use only current removals and block later expansion across those sentences', () => {
+  const { utterances, output, duration } = fixture()
+  const source = preparePaperCut(output, utterances, duration, ['u4'])
+  const removed = editPaperCut(source, newPaperCutHistory(), new Set(['u1', 'u2']), true)
+  const restored = editPaperCut(source, removed, new Set(['u2']), false)
+  const draft = compilePaperCut(source, restored.removed)
+  const excluded = paperCutExclusions(output.excluded, source, restored.removed)
+  assert.deepEqual(excluded, [...output.excluded, { utterance_id: 'u1', reason: PAPER_CUT_EXCLUSION_REASON }])
+  assert.equal(output.excluded.length, 1)
+  const revised = { ...output, parts: draft.parts, excluded, evidence_utterance_ids: draft.evidenceIds }
+  assert.match(validateTranscriptRange(revised, 1, 'u0', 'u4', utterances, duration).error, /排除/)
+  const unmarked = { ...revised, excluded: output.excluded }
+  assert.ok(validateTranscriptRange(unmarked, 1, 'u1', 'u4', utterances, duration).part)
+})
+
+test('opted-in exclusions preserve the existing reasons and reject capacity overflow atomically', () => {
+  const { utterances, output, duration } = fixture()
+  const source = preparePaperCut(output, utterances, duration)
+  const existing = Array.from({ length: 99 }, (_, i) => ({ utterance_id: `excluded-${i}`, reason: `原理由 ${i}` }))
+  const bounded = paperCutExclusions(existing, source, new Set(['u1']))
+  assert.equal(bounded.length, 100)
+  assert.deepEqual(bounded.slice(0, 99), existing)
+  assert.deepEqual(paperCutExclusions(bounded, source, new Set(['u1'])), bounded)
+  assert.throws(() => paperCutExclusions(existing, source, new Set(['u1', 'u2'])), /100/)
+  assert.equal(existing.length, 99)
 })
 test('anchors and original evidence are protected across an atomic batch, excluded rows never enter restoration', () => {
   const { utterances, output, duration } = fixture()

@@ -16,7 +16,7 @@ import SourceStudio from './SourceStudio.vue'
 import type { FineCutOwner } from './fineCutProject'
 import ProductReplacementPanel from './ProductReplacementPanel.vue'
 import { replaceComponent, type ComponentSelection } from './componentCandidates'
-import { compilePaperCut, preparePaperCut, type PaperCutSource } from './paperCut'
+import { compilePaperCut, paperCutExclusions, preparePaperCut, type PaperCutSource } from './paperCut'
 import DraftBackupPanel from './DraftBackupPanel.vue'
 import IntentManualReviewPanel from './IntentManualReviewPanel.vue'
 import IntentVisualReviewPanel from './IntentVisualReview.vue'
@@ -958,7 +958,7 @@ function openPaperCut(output: IntentOutput, event: Event) {
     openRangePicker(output, 0, 'start', event, preparePaperCut(output, value.utterances, value.source.duration_ms, value.source_answer?.utterance_ids))
   } catch (cause) { error.value = cause instanceof Error ? cause.message : '请先核对候选区间。' }
 }
-function applyPaperCut(token: number, removedIds: ReadonlySet<string>) {
+function applyPaperCut(token: number, removedIds: ReadonlySet<string>, protectRemoved: boolean) {
   const target = rangePickerTarget.value
   if (!target?.paperCut || target.token !== token || !removedIds.size || !mediaActive('review', true) || document.hidden
     || pending.value || manualReviewProtected.value || saveNeedsCheck.value || planRevisionConflict.value) return
@@ -967,12 +967,14 @@ function applyPaperCut(token: number, removedIds: ReadonlySet<string>) {
   const value = snapshot.value!
   try {
     const { parts, evidenceIds } = compilePaperCut(target.paperCut, removedIds)
-    const revised = { ...output, parts, evidence_utterance_ids: evidenceIds }
+    const excluded = protectRemoved ? paperCutExclusions(output.excluded, target.paperCut, removedIds) : output.excluded
+    const revised = { ...output, parts, excluded, evidence_utterance_ids: evidenceIds }
     const warning = intentOutputValidation([revised], value.utterances, value.source.duration_ms, undefined, value.source_answer)
     if (warning) throw new Error(warning)
     outputs.value = outputs.value.map(item => item.output_id === revised.output_id ? revised : item)
     closeRangePicker()
-    notice.value = `已将 ${parts.length} 个保留区间应用到本页草稿，请核对并保存。`
+    notice.value = protectRemoved ? `已应用 ${parts.length} 个保留区间并标记 ${removedIds.size} 条排除原句，请核对并保存。`
+      : `已将 ${parts.length} 个保留区间应用到本页草稿，请核对并保存。`
   } catch (cause) { error.value = cause instanceof Error ? cause.message : '粗剪草稿无效。' }
 }
 function closeRangePicker(restoreFocus = true) {
@@ -1625,6 +1627,7 @@ onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose()
     <PaperCutEditor v-if="rangePickerTarget?.paperCut && rangePickerTarget.planHash" :key="`paper-${rangePickerTarget.token}`" ref="rangePickerEditor"
       :context="{ requestId: rangePickerTarget.requestId, revision: rangePickerTarget.snapshotRevision, planHash: rangePickerTarget.planHash, outputId: rangePickerTarget.outputId }"
       :source="rangePickerTarget.paperCut" :title="rangePickerTarget.output.title" :goal="goal(rangePickerTarget.output)" :token="rangePickerTarget.token"
+      :existing-exclusions="rangePickerTarget.output.excluded.length"
       :video-url="rangePickerTarget.videoUrl" :active="props.active !== false && intentView === 'review' && !historyOpen"
       :stale="rangePickerStale || saveNeedsCheck || planRevisionConflict || pending || manualReviewProtected" @close="rangePickerCloseHandler" @apply="applyPaperCut" />
     <TranscriptRangePicker v-else-if="rangePickerTarget" :key="rangePickerTarget.token" ref="rangePickerEditor" :video-url="rangePickerTarget.videoUrl" :output="rangePickerTarget.output" :part-index="rangePickerTarget.partIndex" :protected-ids="snapshot?.source_answer?.utterance_ids" :utterances="rangePickerTarget.utterances" :duration-ms="rangePickerTarget.durationMs" :initial-field="rangePickerTarget.initialField" :initial-time-ms="rangePickerTarget.initialTimeMs" :active="props.active !== false && intentView === 'review' && !historyOpen" :stale="rangePickerStale" @close="rangePickerCloseHandler" @apply="rangePickerApplyHandler" />

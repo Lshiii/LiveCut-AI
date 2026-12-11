@@ -4,6 +4,7 @@ import { INDEPENDENT_REVIEW, WHOLE_VIDEO_VISUAL_ROUGH_CUT, intentPayload, isInte
 import { answerClipBinding, parseAnswerClipBinding, sameAnswerClipBinding, type AnswerClipBinding, type AnswerClipSelection } from './answerClip.ts'
 import { parseIntentCreateReceipt, parseIntentCreatePayload, type IntentCreateReceipt } from './intentCreate.ts'
 import { visualRangeInputLimit, type VisualRangeInput } from './intentVisualRange.ts'
+import { PAPER_CUT_EXCLUSION_REASON } from './paperCut.ts'
 
 export interface IntentDraftOutput {
   output_id: string
@@ -12,6 +13,7 @@ export interface IntentDraftOutput {
   enabled: boolean
   parts: IntentPart[]
   excluded_ids: string[]
+  manual_excluded_ids?: string[]
   evidence_ids: string[]
 }
 export interface IntentDraftPlan {
@@ -76,9 +78,15 @@ export function captureIntentDraft(jobId: string, instruction: string, maxCalls:
       base_revision: plan.baseRevision, base_plan_hash: plan.basePlanHash, needs_check: plan.needsCheck,
       ...(plan.snapshot.source_answer ? { source_answer: answerClipBinding(plan.snapshot.source_answer) } : {}),
       ...(plan.snapshot.output_policy ? { output_policy: plan.snapshot.output_policy } : {}),
-      outputs: plan.outputs.map(output => ({ output_id: output.output_id, goal_id: output.goal_id, title: output.title, enabled: output.enabled,
-        parts: output.parts.map(part => ({ start_utterance_id: part.start_utterance_id, end_utterance_id: part.end_utterance_id, start_ms: part.start_ms, end_ms: part.end_ms })),
-        excluded_ids: output.excluded.map(value => value.utterance_id), evidence_ids: [...output.evidence_utterance_ids] })) } : null }
+      outputs: plan.outputs.map(output => {
+        const baseline = plan.snapshot.plan?.outputs.find(value => value.output_id === output.output_id)
+        const serverExclusions = new Set(baseline?.excluded.map(value => value.utterance_id))
+        const manualExclusions = output.excluded.filter(value => value.reason === PAPER_CUT_EXCLUSION_REASON && !serverExclusions.has(value.utterance_id))
+        return { output_id: output.output_id, goal_id: output.goal_id, title: output.title, enabled: output.enabled,
+          parts: output.parts.map(part => ({ start_utterance_id: part.start_utterance_id, end_utterance_id: part.end_utterance_id, start_ms: part.start_ms, end_ms: part.end_ms })),
+          excluded_ids: output.excluded.map(value => value.utterance_id), evidence_ids: [...output.evidence_utterance_ids],
+          ...(manualExclusions.length ? { manual_excluded_ids: manualExclusions.map(value => value.utterance_id) } : {}) }
+      }) } : null }
 }
 
 export function parseIntentDraft(raw: unknown, jobId: string): IntentDraft | null {
@@ -118,9 +126,12 @@ export function parseIntentDraft(raw: unknown, jobId: string): IntentDraft | nul
     || planAnswer.transcript_hash !== plan.source.transcript_hash || planAnswer.duration_ms !== plan.source.duration_ms)) return null
   const outputs: IntentDraftOutput[] = []
   for (const output of plan.outputs) {
-    if (!exact(output, ['output_id', 'goal_id', 'title', 'enabled', 'parts', 'excluded_ids', 'evidence_ids'])
+    if (!optional(output, ['output_id', 'goal_id', 'title', 'enabled', 'parts', 'excluded_ids', 'evidence_ids'], ['manual_excluded_ids'])
       || !id(output.output_id) || !id(output.goal_id) || !text(output.title, 120) || typeof output.enabled !== 'boolean'
       || !Array.isArray(output.parts) || output.parts.length > 12 || !ids(output.excluded_ids, 100) || !ids(output.evidence_ids, 200)) return null
+    const manualExclusions = output.manual_excluded_ids, excludedIds = output.excluded_ids
+    if (manualExclusions !== undefined && (!ids(manualExclusions, 100) || !manualExclusions.length
+      || manualExclusions.some(value => !excludedIds.includes(value)))) return null
     const parts: IntentPart[] = []
     for (const part of output.parts) {
       if (!exact(part, ['start_utterance_id', 'end_utterance_id', 'start_ms', 'end_ms'])
@@ -129,7 +140,8 @@ export function parseIntentDraft(raw: unknown, jobId: string): IntentDraft | nul
       parts.push({ start_utterance_id: part.start_utterance_id, end_utterance_id: part.end_utterance_id, start_ms: part.start_ms, end_ms: part.end_ms })
     }
     outputs.push({ output_id: output.output_id, goal_id: output.goal_id, title: output.title, enabled: output.enabled,
-      parts, excluded_ids: [...output.excluded_ids], evidence_ids: [...output.evidence_ids] })
+      parts, excluded_ids: [...excludedIds], evidence_ids: [...output.evidence_ids],
+      ...(manualExclusions ? { manual_excluded_ids: [...manualExclusions] } : {}) })
   }
   if (new Set(outputs.map(value => value.output_id)).size !== outputs.length || new Set(outputs.map(value => value.goal_id)).size !== outputs.length) return null
   return { schema_version: 'intent-draft-v1', job_id: jobId, instruction: raw.instruction, max_calls: raw.max_calls, ...extras,
@@ -162,17 +174,30 @@ export function restoreIntentDraft(raw: unknown, jobId: string, server: IntentSn
     return { ok: false, reason: '服务端方案版本已变化，这份备份只能下载。请下载保留后人工核对，避免覆盖其他修改。' }
   }
   if (current.plan.outputs.length !== plan.outputs.length) return { ok: false, reason: '剪辑目标已变化，这份备份只能下载。' }
-  const source = new Set(current.utterances.map(value => value.utterance_id)), outputs: IntentOutput[] = []
+  const source = new Map(current.utterances.map((cue, index) => [cue.utterance_id, { cue, index }]))
+  const anchors = new Set(current.source_answer?.utterance_ids), outputs: IntentOutput[] = []
   for (const [index, saved] of plan.outputs.entries()) {
     const target = current.plan.outputs[index]!
     if (target.output_id !== saved.output_id || target.goal_id !== saved.goal_id || saved.enabled && target.status !== 'FOUND') {
       return { ok: false, reason: '剪辑目标身份或可选权限不一致，这份备份不能应用。' }
     }
     const exclusions = new Map(target.excluded.map(value => [value.utterance_id, value]))
+    const manualExclusions = new Set(saved.manual_excluded_ids)
     if (saved.parts.some(part => part.start_utterance_id !== '' && !source.has(part.start_utterance_id)
         || part.end_utterance_id !== '' && !source.has(part.end_utterance_id))
-      || saved.excluded_ids.some(id => !source.has(id) || !exclusions.has(id)) || saved.evidence_ids.some(id => !source.has(id))) {
+      || saved.excluded_ids.some(id => !source.has(id) || !exclusions.has(id) && !manualExclusions.has(id))
+      || saved.evidence_ids.some(id => !source.has(id))) {
       return { ok: false, reason: '备份含有不属于原来源的原句或排除项，只能下载，不能覆盖方案。' }
+    }
+    for (const id of manualExclusions) {
+      if (exclusions.has(id)) continue
+      const markerIndex = source.get(id)!.index
+      if (anchors.has(id) || saved.parts.some(part => {
+        const start = source.get(part.start_utterance_id), end = source.get(part.end_utterance_id)
+        return start && end && start.cue.start_ms === part.start_ms && end.cue.end_ms === part.end_ms
+          && start.index <= markerIndex && markerIndex <= end.index
+      })) return { ok: false, reason: '备份中的人工排除项与保留区间或回答锚句冲突，不能覆盖方案。' }
+      exclusions.set(id, { utterance_id: id, reason: PAPER_CUT_EXCLUSION_REASON })
     }
     const restored = intentPayload([target]).outputs[0]!
     restored.title = saved.title; restored.enabled = saved.enabled

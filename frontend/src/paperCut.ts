@@ -1,5 +1,8 @@
 import { intentOutputValidation, type IntentOutput, type IntentPart, type IntentUtterance } from './intentClips.ts'
 
+export const PAPER_CUT_EXCLUSION_REASON = '人工逐句粗剪排除'
+export const MAX_PAPER_CUT_EXCLUSIONS = 100
+
 export interface PaperCutRow {
   utterance: IntentUtterance
   partIndex: number
@@ -59,6 +62,20 @@ export function compilePaperCut(source: PaperCutSource, removedIds: ReadonlySet<
   if (!evidenceIds.length) throw new Error('请至少保留一条原有依据原句。')
   if (parts.length > 12) throw new Error('每个成片最多保留 12 个区间，请调整选择。')
   return { parts, evidenceIds, durationMs: parts.reduce((sum, part) => sum + part.end_ms - part.start_ms, 0) }
+}
+
+/** Commit an explicit editing choice to the draft, preserving existing exclusion reasons. */
+export function paperCutExclusions(existing: IntentOutput['excluded'], source: PaperCutSource,
+  removedIds: ReadonlySet<string>): IntentOutput['excluded'] {
+  const known = new Set(existing.map(value => value.utterance_id))
+  const added = source.rows.filter(({ utterance, anchor }) => !anchor
+    && removedIds.has(utterance.utterance_id) && !known.has(utterance.utterance_id))
+  if (existing.length + added.length > MAX_PAPER_CUT_EXCLUSIONS) {
+    throw new Error('每个目标最多标记 100 条排除原句。请减少本次标记，或直接应用区间。')
+  }
+  return [...existing, ...added.map(({ utterance }) => ({
+    utterance_id: utterance.utterance_id, reason: PAPER_CUT_EXCLUSION_REASON,
+  }))]
 }
 
 interface PaperCutChange { remove: boolean; ids: string[] }

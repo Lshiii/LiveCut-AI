@@ -5,6 +5,7 @@ import { intentPayload, WHOLE_VIDEO_ROUGH_CUT, WHOLE_VIDEO_VISUAL_ROUGH_CUT, typ
 import { intentCreatePayload, intentCreateReceipt, intentCreateResponseMatches, parseIntentCreatePayload, prepareIntentCreateReceipt } from '../intentCreate.ts'
 import { assessIntentDraft, captureIntentDraft, parseIntentDraft, restoreIntentDraft } from '../intentDraft.ts'
 import { visualRangeInstruction } from '../intentVisualRange.ts'
+import { PAPER_CUT_EXCLUSION_REASON } from '../paperCut.ts'
 
 const JOB = '11111111-1111-4111-8111-111111111111', REQUEST = '22222222-2222-4222-8222-222222222222'
 function server(): IntentSnapshot {
@@ -220,6 +221,83 @@ test('all nonempty original IDs are source-bound while incomplete local parts ma
   assert.equal(restoreIntentDraft(draft, JOB, current).ok, false)
   draft.plan!.outputs[0]!.parts[0]!.start_utterance_id = 'u3'
   assert.equal(restoreIntentDraft(draft, JOB, current).ok, true, 'a source-bound reversed/unfinished draft is preserved for validation, not silently repaired')
+})
+
+test('new manual exclusions restore with the fixed reason alongside prior server markers and unfinished parts', () => {
+  const { current, outputs } = captured(), output = outputs[0]!
+  output.parts.splice(1, 1)
+  output.excluded.push({ utterance_id: 'u3', reason: PAPER_CUT_EXCLUSION_REASON })
+  const raw = captureIntentDraft(JOB, '', 6, { snapshot: current, outputs, baseRevision: 0,
+    basePlanHash: current.plan_hash, needsCheck: false })
+  const draft = parseIntentDraft(raw, JOB)!
+  assert.deepEqual(draft.plan!.outputs[0]!.manual_excluded_ids, ['u3'])
+  assert.deepEqual(draft.plan!.outputs[0]!.excluded_ids, ['u2', 'u3'])
+  assert.equal(JSON.stringify(raw).includes(PAPER_CUT_EXCLUSION_REASON), false)
+  const result = restoreIntentDraft(draft, JOB, freeze(current))
+  assert.ok(result.ok)
+  assert.deepEqual(result.outputs, outputs)
+  assert.equal(current.plan!.outputs[0]!.excluded.length, 1)
+  assert.equal(current.plan!.outputs[0]!.parts.length, 2)
+})
+
+test('a saved manual marker no longer needs backup opt-in metadata and server reasons take precedence', () => {
+  const current = server(), output = current.plan!.outputs[0]!
+  output.excluded[0]!.reason = PAPER_CUT_EXCLUSION_REASON
+  const raw = captureIntentDraft(JOB, '', 6, { snapshot: current, outputs: [output], baseRevision: 0,
+    basePlanHash: current.plan_hash, needsCheck: false })
+  const draft = parseIntentDraft(raw, JOB)!, saved = draft.plan!.outputs[0]!
+  assert.equal(Object.hasOwn(saved, 'manual_excluded_ids'), false)
+  assert.ok(restoreIntentDraft(draft, JOB, current).ok)
+  saved.manual_excluded_ids = ['u2']
+  output.excluded[0]!.reason = '原服务端原因'
+  const result = restoreIntentDraft(draft, JOB, current)
+  assert.ok(result.ok)
+  assert.deepEqual(result.outputs![0]!.excluded, output.excluded)
+})
+
+test('manual exclusion restore admits a source cue outside the server ranges but rejects retained and foreign cues', () => {
+  const { current, raw } = captured(), draft = parseIntentDraft(raw, JOB)!, output = draft.plan!.outputs[0]!
+  current.plan!.outputs[0]!.excluded = []
+  output.excluded_ids = ['u2']
+  assert.equal(restoreIntentDraft(draft, JOB, current).ok, false, 'legacy unknown marker may not acquire the manual reason implicitly')
+  output.manual_excluded_ids = ['u2']
+  assert.ok(restoreIntentDraft(draft, JOB, current).ok, 'a cue added by an unsaved extension and removed again remains valid')
+  output.parts = [{ ...output.parts[0]!, end_utterance_id: 'u3', end_ms: 3000 }]
+  assert.equal(restoreIntentDraft(draft, JOB, current).ok, false, 'a complete range may not cross the marked cue')
+  output.parts[0]!.end_ms = -1
+  assert.ok(restoreIntentDraft(draft, JOB, current).ok, 'the unfinished range remains locally recoverable; ordinary validation still blocks saving it')
+  output.excluded_ids = output.manual_excluded_ids = ['foreign-id']
+  assert.equal(restoreIntentDraft(draft, JOB, current).ok, false)
+})
+
+test('manual exclusions cannot mark the original answer anchors', () => {
+  const current = server(), outputs = intentPayload(current.plan!.outputs).outputs, output = outputs[0]!
+  const question = '该如何处理？', citation = current.utterances[2]!
+  const binding = { turn_id: '55555555-5555-4555-8555-555555555555', session_id: '66666666-6666-4666-8666-666666666666',
+    answer_hash: 'e'.repeat(64), job_id: JOB, video_id: current.video_id, source_hash: current.source.video_sha256,
+    transcript_hash: current.source.transcript_hash, duration_ms: current.source.duration_ms, utterance_ids: ['u3'] }
+  current.source_answer = { ...binding, schema_version: '1.0', question, answer: '见原句。', citations: [citation], context_utterance_ids: ['u1', 'u2', 'u3'] }
+  current.stage.stage_type = 'ANCHOR_CLIP'
+  current.plan!.provenance.prompt_version = 'anchor-clips-v1'
+  current.plan!.provenance.retrieval_mode = 'anchor_context'
+  output.parts.pop()
+  const capture = () => captureIntentDraft(JOB, '', 6, { snapshot: current, outputs, baseRevision: 0,
+    basePlanHash: current.plan_hash, needsCheck: false })
+  const verified = [{ binding, question, citations: [citation], instruction: current.instruction }]
+  assert.ok(restoreIntentDraft(capture(), JOB, current, verified).ok)
+  output.excluded.push({ utterance_id: 'u3', reason: PAPER_CUT_EXCLUSION_REASON })
+  const result = restoreIntentDraft(capture(), JOB, current, verified)
+  assert.equal(result.ok, false)
+  if (!result.ok) assert.match(result.reason, /回答锚句冲突/)
+})
+
+test('manual marker metadata is a unique bounded subset and does not accept caller-provided reasons', () => {
+  const { raw } = captured(), draft = parseIntentDraft(raw, JOB)!, output = draft.plan!.outputs[0]!
+  for (const invalid of [[], ['u2', 'u2'], ['u3'], [{ utterance_id: 'u2', reason: '外来原因' }], 'u2',
+    Array.from({ length: 101 }, (_, index) => `m${index}`)]) {
+    const bad = { ...draft, plan: { ...draft.plan, outputs: [{ ...output, manual_excluded_ids: invalid }] } }
+    assert.equal(parseIntentDraft(bad, JOB), null)
+  }
 })
 
 test('missing old-request cache still offers explicit retrieval, but an unavailable ready plan cannot be overwritten', () => {
