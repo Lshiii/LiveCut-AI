@@ -31,7 +31,7 @@ _RUN = re.compile(rf"(?<![a-z0-9.零〇一二两三四五六七八九十百千�
 _PART = re.compile(rf"(?P<amount>{_AMOUNT})\s*(?P<unit>{_UNIT})"
                    r"(?P<half>半(?:钟)?|\s+and\s+a\s+half)?", re.I)
 _PREFIX = re.compile(r"(?:不超过|不要超过|不得超过|最多|至多|最长|上限(?:为|是)?|"
-                     r"\b(?:at most|no more than|not more than|up to|under|within|maximum(?: of)?|less than)\b|<=|≤)\s*$", re.I)
+                     r"\b(?:at most|no (?:more|longer) than|not (?:more|longer) than|up to|under|within|maximum(?: of)?|less than)\b|<=|≤)\s*$", re.I)
 _SUFFIX = re.compile(r"^\s*(?:以内|之内|以下|或更短|max(?:imum)?\b|or less\b)", re.I)
 _QUOTED = re.compile(r'“[^”]*”|‘[^’]*’|"[^"\n]*"|(?<![a-z0-9])\x27[^\x27\n]*\x27(?![a-z0-9])', re.I)
 _APPROXIMATE = r"约|大约|大概|左右|大致|差不多|大致上|about|around|roughly|approximately|approx\.?|or so\b"

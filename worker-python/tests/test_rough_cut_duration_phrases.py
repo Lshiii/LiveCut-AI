@@ -39,6 +39,7 @@ def selection(last):
     "用1分30秒以内讲清缓存清理流程。",
     "讲清缓存清理流程。成片一分半以内，每段不超过30秒。",
     "Keep the explanation under 1 minute 30 seconds.",
+    "Make one clip no longer than 1 minute 30 seconds. Keep the explanation.",
 ])
 def test_complete_phrase_limits_the_candidate_and_replay(tmp_path, brief):
     result, calls = run(tmp_path, [demand(), {"outputs": [selection(4)], "shorter_outputs": [selection(3)]}],
