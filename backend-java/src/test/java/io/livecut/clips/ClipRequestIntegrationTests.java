@@ -45,9 +45,256 @@ class ClipRequestIntegrationTests {
     private final List<String> ownWorkers=new ArrayList<>();
     private record Fixture(String job,String video,String hash,JsonNode utterances) {}
     @BeforeAll void start(){assertTrue(System.getenv("LIVECUT_DB_URL").matches("jdbc:mysql://[^/]+/livecut_test(?:_topics)?(?:\\?.*)?"));startContext();}
-    private void startContext(){String font=System.getenv("LIVECUT_CAPTION_FONT_PATH");if(font==null||font.isBlank())font=Path.of("../data/fonts/noto-sans-cjk-sc-2.004/NotoSansCJKsc-Regular.otf").toAbsolutePath().normalize().toString();app=new SpringApplicationBuilder(LivecutBackendApplication.class).run("--server.port=0","--server.address=127.0.0.1","--livecut.storage.root="+root,"--livecut.captions.render-font-path="+font,"--livecut.worker.api-key="+KEY,"--livecut.workers.require-registration=false","--livecut.jobs.scan-enabled=false","--livecut.jobs.retry-delay-seconds=0","--livecut.uploads.scan-enabled=false","--livecut.events.scan-enabled=false","--spring.main.banner-mode=off","--logging.level.root=WARN");jdbc=app.getBean(JdbcTemplate.class);jobs=app.getBean(JobService.class);clips=app.getBean(ClipRequestService.class);exports=app.getBean(ExportService.class);calls=app.getBean(ModelCallService.class);base=URI.create("http://127.0.0.1:"+app.getEnvironment().getRequiredProperty("local.server.port"));}
+    private void startContext(String... overrides) {
+        String font = System.getenv("LIVECUT_CAPTION_FONT_PATH");
+        if (font == null || font.isBlank()) {
+            font = Path.of("../data/fonts/noto-sans-cjk-sc-2.004/NotoSansCJKsc-Regular.otf").toAbsolutePath().normalize().toString();
+        }
+        var args = new ArrayList<>(List.of("--server.port=0", "--server.address=127.0.0.1", "--livecut.storage.root=" + root,
+            "--livecut.captions.render-font-path=" + font, "--livecut.worker.api-key=" + KEY,
+            "--livecut.workers.require-registration=false", "--livecut.jobs.scan-enabled=false", "--livecut.jobs.retry-delay-seconds=0",
+            "--livecut.uploads.scan-enabled=false", "--livecut.events.scan-enabled=false", "--spring.main.banner-mode=off", "--logging.level.root=WARN"));
+        Collections.addAll(args, overrides);
+        app = new SpringApplicationBuilder(LivecutBackendApplication.class).run(args.toArray(String[]::new));
+        jdbc = app.getBean(JdbcTemplate.class);
+        jobs = app.getBean(JobService.class);
+        clips = app.getBean(ClipRequestService.class);
+        exports = app.getBean(ExportService.class);
+        calls = app.getBean(ModelCallService.class);
+        base = URI.create("http://127.0.0.1:" + app.getEnvironment().getRequiredProperty("local.server.port"));
+    }
     @AfterEach void cleanup(){for(String id:ownWorkers){jdbc.update("DELETE FROM worker_instance WHERE worker_id=?",id);jdbc.update("DELETE FROM worker_session_history WHERE worker_id=?",id);}ownWorkers.clear();for(String id:ownJobs)jdbc.update("DELETE FROM analysis_job WHERE id=?",id);for(String id:ownVideos)jdbc.update("DELETE FROM video_asset WHERE id=?",id);ownJobs.clear();ownVideos.clear();}
     @AfterAll void stop(){if(app!=null)app.close();}
+
+    @Test void deferredRoughCutSurvivesRestartAndDispatchesOneBoundedRequestAfterTimelineCompletes() throws Exception {
+        var source = fixture();
+        var timeline = pauseTimelineBeforeCompletion(source);
+        String path = deferredPath(source);
+        String key = UUID.randomUUID().toString();
+        var input = deferredInput(source);
+        var runningAnalysis = jobs.get(source.job());
+        assertTrue(deferredRequest(source).isNull());
+
+        var queued = responseJson(send("POST", path, input, key, false), 200);
+        assertEquals("WAITING", queued.path("status").asText());
+        assertEquals(source.job(), queued.path("job_id").asText());
+        assertEquals(source.video(), queued.path("video_id").asText());
+        assertEquals(source.hash(), queued.path("video_sha256").asText());
+        assertEquals(1, queued.path("generation").asInt());
+        assertEquals(input.path("instruction"), queued.path("instruction"));
+        assertEquals(input.path("max_text_calls"), queued.path("max_text_calls"));
+        assertTrue(queued.path("clip_request_id").isNull());
+        assertEquals(0, deferredDispatcher().dispatchReady());
+        assertEquals(runningAnalysis, jobs.get(source.job()));
+        assertNoDeferredExecution(source);
+
+        app.close();
+        startContext();
+        assertEquals(queued, deferredRequest(source));
+        assertEquals(0, deferredDispatcher().dispatchReady());
+        assertNoDeferredExecution(source);
+
+        var completion = responseJson(send("POST", "/internal/stages/" + timeline.stageId() + "/complete",
+            timeline.request(), null, true), 200);
+        assertEquals("ACCEPTED", completion.path("outcome").asText());
+        assertEquals("REVIEW_READY", jobs.get(source.job()).status());
+        var dispatcher = deferredDispatcher();
+        var firstScan = CompletableFuture.supplyAsync(dispatcher::dispatchReady);
+        var secondScan = CompletableFuture.supplyAsync(dispatcher::dispatchReady);
+        assertEquals(1, firstScan.get() + secondScan.get());
+
+        var submitted = deferredRequest(source);
+        assertEquals(queued.path("id"), submitted.path("id"));
+        assertEquals("SUBMITTED", submitted.path("status").asText());
+        String requestId = submitted.path("clip_request_id").asText();
+        assertFalse(requestId.isBlank());
+        var request = responseJson(send("GET", "/api/clip-requests/" + requestId, null, null, false), 200);
+        assertEquals(source.job(), request.path("job_id").asText());
+        assertEquals(source.video(), request.path("video_id").asText());
+        assertEquals(source.hash(), request.at("/source/video_sha256").asText());
+        assertEquals(source.utterances(), request.path("utterances"));
+        assertEquals(input.path("instruction"), request.path("instruction"));
+        assertEquals("whole_video_rough_cut_v1", request.path("output_policy").asText());
+        assertEquals("QUEUED", request.path("status").asText());
+        assertEquals(input.path("max_text_calls"), request.at("/budget/max_text_calls"));
+        assertEquals(0, request.at("/budget/text_calls_reserved").asInt());
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM clip_request WHERE job_id=?", Integer.class, source.job()));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM job_stage WHERE owner_type='CLIP_REQUEST' AND owner_id=?",
+            Integer.class, requestId));
+        assertEquals(0, deferredModelCalls(source));
+        assertEquals(0, deferredDispatcher().dispatchReady());
+        assertEquals(submitted, responseJson(send("POST", path, input, key, false), 200));
+        assertDeferredError(send("POST", path, input, UUID.randomUUID().toString(), false), 409, "DEFERRED_ROUGH_CUT_ACTIVE");
+    }
+
+    @Test void deferredRoughCutSerializesConcurrentSubmissionsAndChecksSourceBeforeReserving() throws Exception {
+        var source = fixture();
+        pauseTimelineBeforeCompletion(source);
+        String path = deferredPath(source);
+        var input = deferredInput(source);
+        assertDeferredError(send("POST", path, input, "not-a-uuid", false), 400, "INVALID_DEFERRED_ROUGH_CUT");
+        assertDeferredError(send("POST", path, input, null, false), 400, "INVALID_DEFERRED_ROUGH_CUT");
+        for (int budget : new int[]{1, 25}) {
+            assertEquals(400, send("POST", path, input.deepCopy().put("max_text_calls", budget), UUID.randomUUID().toString(), false).statusCode());
+        }
+        for (var wrong : List.of(input.deepCopy().put("generation", 2),
+            input.deepCopy().put("video_id", UUID.randomUUID().toString()),
+            input.deepCopy().put("video_sha256", "f".repeat(64)))) {
+            assertDeferredError(send("POST", path, wrong, UUID.randomUUID().toString(), false), 409, "DEFERRED_ROUGH_CUT_SCOPE_CHANGED");
+        }
+        assertTrue(deferredRequest(source).isNull());
+
+        String key = UUID.randomUUID().toString();
+        var first = CompletableFuture.supplyAsync(() -> assertDoesNotThrow(() -> send("POST", path, input, key, false)));
+        var sameKey = CompletableFuture.supplyAsync(() -> assertDoesNotThrow(() -> send("POST", path, input, key, false)));
+        var queued = responseJson(first.get(), 200);
+        assertEquals("WAITING", queued.path("status").asText());
+        assertEquals(queued, responseJson(sameKey.get(), 200));
+        assertEquals(queued, deferredRequest(source));
+        assertDeferredError(send("POST", path, input.deepCopy().put("max_text_calls", 4), key, false),
+            409, "DEFERRED_ROUGH_CUT_IDEMPOTENCY_CONFLICT");
+
+        var other = fixture();
+        pauseTimelineBeforeCompletion(other);
+        String otherPath = deferredPath(other);
+        var otherInput = deferredInput(other);
+        var differentKeys = List.of(UUID.randomUUID().toString(), UUID.randomUUID().toString());
+        var contenders = differentKeys.stream().map(contender -> CompletableFuture.supplyAsync(
+            () -> assertDoesNotThrow(() -> send("POST", otherPath, otherInput, contender, false)))).toList();
+        var responses = List.of(contenders.getFirst().get(), contenders.getLast().get());
+        assertEquals(List.of(200, 409), responses.stream().map(HttpResponse::statusCode).sorted().toList());
+        for (var response : responses) {
+            if (response.statusCode() == 200) assertEquals(deferredRequest(other), responseJson(response, 200));
+            else assertDeferredError(response, 409, "DEFERRED_ROUGH_CUT_ACTIVE");
+        }
+        assertNoDeferredExecution(source);
+        assertNoDeferredExecution(other);
+    }
+
+    @Test void deferredRoughCutRunsOnItsSchedulerWhenAnalysisFinishesBeforeTheReservation() throws Exception {
+        app.close();
+        try {
+            startContext("--livecut.deferred-rough-cut.scan-enabled=true", "--livecut.deferred-rough-cut.scan-delay-ms=100");
+            var source = fixture();
+            assertEquals("REVIEW_READY", jobs.get(source.job()).status());
+            var queued = responseJson(send("POST", deferredPath(source), deferredInput(source), UUID.randomUUID().toString(), false), 200);
+            assertEquals("WAITING", queued.path("status").asText());
+
+            long deadline = System.nanoTime() + java.time.Duration.ofSeconds(10).toNanos();
+            var published = deferredRequest(source);
+            while ("WAITING".equals(published.path("status").asText()) && System.nanoTime() < deadline) {
+                Thread.sleep(25);
+                published = deferredRequest(source);
+            }
+            assertEquals("SUBMITTED", published.path("status").asText(), published::toString);
+            assertEquals(queued.path("id"), published.path("id"));
+            assertEquals(source.utterances(), clips.get(published.path("clip_request_id").asText()).utterances());
+            assertEquals(0, deferredModelCalls(source));
+        } finally {
+            app.close();
+            startContext();
+        }
+    }
+
+    @Test void deferredRoughCutCancellationIsIdempotentAndDoesNotCancelAReplacement() throws Exception {
+        var source = fixture();
+        var timeline = pauseTimelineBeforeCompletion(source);
+        String path = deferredPath(source);
+        var input = deferredInput(source);
+        String originalKey = UUID.randomUUID().toString();
+        var queued = responseJson(send("POST", path, input, originalKey, false), 200);
+        String cancel = path + "/" + queued.path("id").asText() + "/cancel";
+        var cancelled = responseJson(send("POST", cancel, null, null, false), 200);
+        assertEquals("CANCELLED", cancelled.path("status").asText());
+        assertEquals(cancelled, deferredRequest(source));
+        assertEquals("RUNNING", jobs.get(source.job()).status());
+        var replacementInput = input.deepCopy().put("instruction", "只剪出缓存失效的解释").put("max_text_calls", 2);
+        var replacement = responseJson(send("POST", path, replacementInput, UUID.randomUUID().toString(), false), 200);
+        assertNotEquals(queued.path("id"), replacement.path("id"));
+        assertEquals(cancelled, responseJson(send("POST", cancel, null, null, false), 200));
+        assertEquals(cancelled, responseJson(send("POST", path, input, originalKey, false), 200));
+        assertEquals(replacement, deferredRequest(source));
+        assertNoDeferredExecution(source);
+
+        responseJson(send("POST", "/internal/stages/" + timeline.stageId() + "/complete", timeline.request(), null, true), 200);
+        assertEquals(1, deferredDispatcher().dispatchReady());
+        var submitted = deferredRequest(source);
+        assertEquals(replacement.path("id"), submitted.path("id"));
+        assertEquals("SUBMITTED", submitted.path("status").asText());
+        assertEquals(replacementInput.path("instruction").asText(), clips.get(submitted.path("clip_request_id").asText()).instruction());
+        assertDeferredError(send("POST", path + "/" + replacement.path("id").asText() + "/cancel", null, null, false),
+            409, "DEFERRED_ROUGH_CUT_NOT_WAITING");
+        assertEquals(submitted, deferredRequest(source));
+    }
+
+    @Test void deferredRoughCutAbortsCancelledAnalysisAndFailsClosedOnInvalidCompletedSource() throws Exception {
+        var cancelledSource = fixture();
+        pauseTimelineBeforeCompletion(cancelledSource);
+        responseJson(send("POST", deferredPath(cancelledSource), deferredInput(cancelledSource), UUID.randomUUID().toString(), false), 200);
+        responseJson(send("POST", "/api/jobs/" + cancelledSource.job() + "/cancel", null, null, false), 200);
+
+        var invalidSource = fixture();
+        var timeline = pauseTimelineBeforeCompletion(invalidSource);
+        String invalidPath = deferredPath(invalidSource);
+        responseJson(send("POST", invalidPath, deferredInput(invalidSource), UUID.randomUUID().toString(), false), 200);
+        responseJson(send("POST", "/internal/stages/" + timeline.stageId() + "/complete", timeline.request(), null, true), 200);
+        jdbc.update("UPDATE job_stage SET manifest_hash=? WHERE job_id=? AND owner_type='ANALYSIS' AND stage_type='ASR'",
+            "f".repeat(64), invalidSource.job());
+
+        deferredDispatcher().dispatchReady();
+        assertEquals("CANCELLED", deferredRequest(cancelledSource).path("status").asText());
+        var failed = deferredRequest(invalidSource);
+        assertEquals("FAILED", failed.path("status").asText());
+        assertTrue(failed.path("clip_request_id").isNull());
+        assertEquals("ARTIFACT_HASH_MISMATCH", failed.path("error_code").asText());
+        assertEquals("REVIEW_READY", jobs.get(invalidSource.job()).status());
+        assertEquals(0, deferredDispatcher().dispatchReady());
+        assertNoDeferredExecution(cancelledSource);
+        assertNoDeferredExecution(invalidSource);
+    }
+
+    @Test void deferredRoughCutRetriesWhenTheVerifiedSourceFileIsTemporarilyMissing() throws Exception {
+        var source = fixture();
+        var input = deferredInput(source).put("max_text_calls", 2);
+        var queued = responseJson(send("POST", deferredPath(source), input, UUID.randomUUID().toString(), false), 200);
+        String manifestKey = jdbc.queryForObject("SELECT manifest_key FROM job_stage WHERE job_id=? AND owner_type='ANALYSIS' AND stage_type='ASR'",
+            String.class, source.job());
+        Path manifest = root.resolve(manifestKey);
+        Path hidden = Files.move(manifest, manifest.resolveSibling("manifest-temporary.json"));
+        try {
+            assertEquals(0, deferredDispatcher().dispatchReady());
+            assertEquals(queued, deferredRequest(source));
+            assertNoDeferredExecution(source);
+            assertEquals(1, jdbc.queryForObject("SELECT dispatch_failures FROM deferred_rough_cut WHERE id=?",
+                Integer.class, queued.path("id").asText()));
+        } finally {
+            Files.move(hidden, manifest);
+        }
+        jdbc.update("UPDATE deferred_rough_cut SET next_check_at=CURRENT_TIMESTAMP(6) WHERE id=?", queued.path("id").asText());
+        assertEquals(1, deferredDispatcher().dispatchReady());
+        var submitted = deferredRequest(source);
+        assertEquals(queued.path("id"), submitted.path("id"));
+        assertEquals("SUBMITTED", submitted.path("status").asText());
+        assertEquals(2, clips.get(submitted.path("clip_request_id").asText()).budget().maxTextCalls());
+        assertEquals(0, deferredModelCalls(source));
+    }
+
+    @Test void deferredRoughCutKeepsTheReservationWhileSameAnalysisIsRetried() throws Exception {
+        var source = fixture();
+        var timeline = pauseTimelineBeforeCompletion(source);
+        var queued = responseJson(send("POST", deferredPath(source), deferredInput(source), UUID.randomUUID().toString(), false), 200);
+        var failure = new FailRequest(1, timeline.request().runToken(), "SYNTHETIC_TIMELINE_FAILED", false);
+        responseJson(send("POST", "/internal/stages/" + timeline.stageId() + "/fail", failure, null, true), 200);
+        assertEquals("FAILED", jobs.get(source.job()).status());
+        assertEquals(0, deferredDispatcher().dispatchReady());
+        assertEquals(queued, deferredRequest(source));
+        assertNoDeferredExecution(source);
+
+        responseJson(send("POST", "/api/jobs/" + source.job() + "/retry", null, null, false), 200);
+        assertEquals("RUNNING", jobs.get(source.job()).status());
+        assertEquals(queued, deferredRequest(source));
+        assertNoDeferredExecution(source);
+    }
 
     @Test void paperEditIsSourceBoundBudgetedAndLeavesTheParentDraftIntact() throws Exception {
         var fixture=fixture(); var parent=ready(fixture); String key=UUID.randomUUID().toString();
@@ -1902,6 +2149,59 @@ class ClipRequestIntegrationTests {
     private static JsonNode confirmation(ClipRequestModels.Snapshot r){return JSON.valueToTree(Map.of("revision",r.revision(),"plan_hash",r.planHash()));}
     private static JsonNode exportInput(ClipRequestModels.Snapshot r){return JSON.valueToTree(Map.of("revision",r.revision(),"plan_hash",r.planHash(),"profile","mp4-h264-aac-v1"));}
     private static String failure(Runnable action){RuntimeException e=assertThrows(RuntimeException.class,action::run);if(e instanceof JobException job)return job.getCode();if(e instanceof VideoApiException api)return api.getCode();throw new AssertionError("Expected a controlled API exception",e);}
+    private record PendingTimeline(String stageId, CompleteRequest request) {}
+
+    // Keep the existing synthetic artifacts, then use the real worker callback to finish the timeline.
+    private PendingTimeline pauseTimelineBeforeCompletion(Fixture source) {
+        var stage = jdbc.queryForMap("SELECT id,run_token,manifest_key,manifest_hash FROM job_stage "
+            + "WHERE job_id=? AND owner_type='ANALYSIS' AND stage_type='TIMELINE'", source.job());
+        String stageId = (String) stage.get("id");
+        var request = new CompleteRequest(1, (String) stage.get("run_token"),
+            (String) stage.get("manifest_key"), (String) stage.get("manifest_hash"));
+        jdbc.update("UPDATE analysis_job SET status='RUNNING' WHERE id=?", source.job());
+        jdbc.update("UPDATE job_stage SET status='RUNNING',lease_until=CURRENT_TIMESTAMP(6)+INTERVAL 10 MINUTE,"
+            + "hard_deadline_at=CURRENT_TIMESTAMP(6)+INTERVAL 10 MINUTE,manifest_key=NULL,manifest_hash=NULL WHERE id=?", stageId);
+        return new PendingTimeline(stageId, request);
+    }
+
+    private static String deferredPath(Fixture source) {
+        return "/api/jobs/" + source.job() + "/deferred-rough-cut";
+    }
+
+    private static ObjectNode deferredInput(Fixture source) {
+        return JSON.createObjectNode().put("instruction", "把缓存工作原理剪成一条短片")
+            .put("max_text_calls", 3).put("video_id", source.video())
+            .put("video_sha256", source.hash()).put("generation", 1);
+    }
+
+    private JsonNode deferredRequest(Fixture source) throws Exception {
+        return responseJson(send("GET", deferredPath(source), null, null, false), 200).path("request");
+    }
+
+    private DeferredRoughCutService deferredDispatcher() {
+        return app.getBean(DeferredRoughCutService.class);
+    }
+
+    private void assertNoDeferredExecution(Fixture source) {
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM clip_request WHERE job_id=?", Integer.class, source.job()));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM job_stage WHERE job_id=? AND owner_type='CLIP_REQUEST'",
+            Integer.class, source.job()));
+        assertEquals(0, deferredModelCalls(source));
+    }
+
+    private int deferredModelCalls(Fixture source) {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM model_call WHERE job_id=?", Integer.class, source.job());
+    }
+
+    private static JsonNode responseJson(HttpResponse<byte[]> response, int expectedStatus) throws Exception {
+        assertEquals(expectedStatus, response.statusCode(), () -> new String(response.body(), StandardCharsets.UTF_8));
+        return JSON.readTree(response.body());
+    }
+
+    private static void assertDeferredError(HttpResponse<byte[]> response, int status, String error) throws Exception {
+        assertEquals(error, responseJson(response, status).path("error_code").asText());
+    }
+
     private Fixture fixture()throws Exception{return fixture(1000);}
     private Fixture fixture(int firstCueEnd)throws Exception{
         int[] boundaries={0,firstCueEnd,firstCueEnd+1000,firstCueEnd+2000,firstCueEnd+3000};

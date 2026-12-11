@@ -1,14 +1,22 @@
 <script setup lang="ts">
-defineProps<{ disabled: boolean; sampleRoughCut?: boolean; preparedRoughCut?: boolean }>()
-const emit = defineEmits<{ roughCut: []; preparedRoughCut: []; sampleRoughCut: []; describe: []; range: []; resume: [] }>()
+const props = defineProps<{ disabled: boolean; sampleRoughCut?: boolean; preparedRoughCut?: boolean;
+  scheduledRoughCut?: boolean; awaitingScheduledClip?: boolean }>()
+const emit = defineEmits<{ roughCut: []; preparedRoughCut: []; scheduledRoughCut: []; sampleRoughCut: []; describe: []; range: []; resume: [] }>()
+function openRoughCut() {
+  if (props.scheduledRoughCut) emit('scheduledRoughCut')
+  else if (props.preparedRoughCut) emit('preparedRoughCut')
+  else emit('roughCut')
+}
 </script>
 
 <template>
   <section class="edit-start" aria-label="开始剪辑">
     <header><h2>开始剪辑</h2><button class="text-button" :disabled="disabled" @click="emit('resume')">继续剪辑 →</button></header>
-    <button class="edit-path edit-path-primary" :disabled="disabled" @click="preparedRoughCut ? emit('preparedRoughCut') : emit('roughCut')">
+    <button class="edit-path edit-path-primary" :disabled="disabled || awaitingScheduledClip" @click="openRoughCut">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4zM8 6v12m8-12v12m-5-8 3 2-3 2z"/></svg>
-      <span><strong>{{ preparedRoughCut ? '带入已暂存的粗剪要求' : '生成一条粗剪' }}</strong><small>{{ preparedRoughCut ? '核对要求后再生成方案' : '描述要保留的内容，按原片顺序拼成一条' }}</small></span><i aria-hidden="true">›</i>
+      <span v-if="scheduledRoughCut"><strong>查看已预约的粗剪</strong><small>查看进度和候选方案</small></span>
+      <span v-else-if="awaitingScheduledClip"><strong>粗剪预约处理中</strong><small>可在任务详情查看预约状态</small></span>
+      <span v-else><strong>{{ preparedRoughCut ? '带入已暂存的粗剪要求' : '生成一条粗剪' }}</strong><small>{{ preparedRoughCut ? '核对要求后再生成方案' : '描述要保留的内容，按原片顺序拼成一条' }}</small></span><i aria-hidden="true">›</i>
     </button>
     <button v-if="sampleRoughCut" type="button" class="sample-rough-cut text-button" :disabled="disabled" @click="emit('sampleRoughCut')">用样片要求试跑</button>
     <button class="edit-path" :disabled="disabled" @click="emit('describe')">

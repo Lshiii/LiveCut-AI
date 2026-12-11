@@ -95,11 +95,12 @@ let sampleRead: AbortController | null = null
 const dragOver = ref(false)
 const sourceImportPanel = ref<{ open: () => void } | null>(null)
 const reviewEditor = ref<{ dirty: boolean; pending: boolean } | null>(null)
-const intentEditor = ref<{ dirty: boolean; pending: boolean; openComposer(): boolean; openRoughCutComposer(): boolean; openSampleRoughCutComposer(): boolean; openPreparedRoughCutComposer(value: string): boolean; openReview(): boolean; prefillInstruction(value: string): boolean; prefillAnswerClip(value: AnswerClipSelection): boolean } | null>(null)
+const intentEditor = ref<{ dirty: boolean; pending: boolean; openComposer(): boolean; openRoughCutComposer(): boolean; openSampleRoughCutComposer(): boolean; openPreparedRoughCutComposer(value: string): boolean; openReview(): boolean; openScheduledRequest(id: string): void; prefillInstruction(value: string): boolean; prefillAnswerClip(value: AnswerClipSelection): boolean } | null>(null)
 const agentEditor = ref<{ dirty: boolean; pending: boolean } | null>(null)
 const transcriptEditor = ref<{ dirty: boolean; pending: boolean; openRangeSelection(): void } | null>(null)
 type WorkbenchTab = 'agent' | 'transcript' | 'topics' | 'clips' | 'task'
-type EditorEntry = 'compose' | 'rough-cut' | 'sample-rough-cut' | 'range' | 'review' | WaitingRoughCutBrief
+interface ScheduledRoughCutEntry { clipRequestId: string }
+type EditorEntry = 'compose' | 'rough-cut' | 'sample-rough-cut' | 'range' | 'review' | WaitingRoughCutBrief | ScheduledRoughCutEntry
 const activeTab = ref<WorkbenchTab>('task'), mobileTasksOpen = ref(false)
 // Keep the library and ingest controls available before any editing code loads.
 const editorLoaders = {
@@ -289,7 +290,8 @@ const toolsAvailable = computed(() => !!currentVideo.value && toolSource.value?.
 const topicToolsAvailable = computed(() => toolsAvailable.value && toolSource.value?.config?.analysis_mode === 'topics')
 const sampleRoughCutAvailable = computed(() => fullWorkbench.value && isWorkbenchSampleAnalysis(currentVideo.value, toolSource.value))
 const waitingRoughCutScope = computed(() => fullWorkbench.value ? waitingRoughCutSource(selectedJob.value, currentVideo.value) : null)
-const waitingBriefPanel = ref<{ canContinue: boolean; continueRoughCut(): void } | null>(null)
+const waitingBriefPanel = ref<{ canContinue: boolean; continueRoughCut(): void; scheduledClipId: string | null;
+  awaitingScheduledClip: boolean; openScheduled(): void } | null>(null)
 const waitingBriefStore = new BrowserDraftStore(() => localStorage)
 const activeEditor = computed<EditorPane | null>(() => {
   if (!resultsAvailable.value || activeTab.value === 'task') return null
@@ -344,10 +346,12 @@ async function openVisibleEditor() {
   } else if (entry.mode === 'compose') intentEditor.value?.openComposer()
   else if (entry.mode === 'review') intentEditor.value?.openReview()
   else if (typeof entry.mode === 'object') {
-    const scope = waitingRoughCutScope.value
-    const instruction = scope && waitingRoughCutText(entry.mode, scope)
-    if (instruction && topicResultsAvailable.value && !pending.value && !document.hidden) {
-      intentEditor.value?.openPreparedRoughCutComposer(instruction)
+    if (!topicResultsAvailable.value || pending.value || document.hidden) return
+    if ('clipRequestId' in entry.mode) intentEditor.value?.openScheduledRequest(entry.mode.clipRequestId)
+    else {
+      const scope = waitingRoughCutScope.value
+      const instruction = scope && waitingRoughCutText(entry.mode, scope)
+      if (instruction) intentEditor.value?.openPreparedRoughCutComposer(instruction)
     }
   } else transcriptEditor.value?.openRangeSelection()
 }
@@ -360,8 +364,8 @@ async function setTab(tab: WorkbenchTab, entry?: EditorEntry) {
   if (entry === 'sample-rough-cut' && !sampleRoughCutAvailable.value) return
   if (typeof entry === 'object') {
     const scope = waitingRoughCutScope.value
-    if (tab !== 'clips' || activeTab.value !== 'task' || !topicResultsAvailable.value || pending.value
-      || document.hidden || !scope || !waitingRoughCutText(entry, scope)) return
+    if (tab !== 'clips' || activeTab.value !== 'task' || !topicResultsAvailable.value || pending.value || document.hidden || !scope) return
+    if (!('clipRequestId' in entry) && !waitingRoughCutText(entry, scope)) return
   }
   const request = ++requestedTab
   editorEntry = null
@@ -1155,8 +1159,11 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelSampleRe
         </div>
         <div id="workbench-pane-task" v-show="activeTab === 'task'" class="workbench-pane task-pane" role="tabpanel" aria-labelledby="workbench-tab-task"><SourceStudio v-if="currentVideo || selectedJob || videos.length" ref="taskStudio" :video="currentVideo" :active="activeTab === 'task'" :setup-first="!selectedJob" :playheads="sourcePlayheads" @cover="rememberCover">
           <template v-if="fullWorkbench && topicToolsAvailable && !newRunSettings" #start>
-            <EditStartPanel :disabled="!!pending" :sample-rough-cut="sampleRoughCutAvailable" :prepared-rough-cut="!!waitingBriefPanel?.canContinue"
-              @prepared-rough-cut="waitingBriefPanel?.continueRoughCut()" @sample-rough-cut="setTab('clips', 'sample-rough-cut')"
+            <EditStartPanel :disabled="!!pending || (!!waitingBriefPanel?.scheduledClipId && !online)" :sample-rough-cut="sampleRoughCutAvailable"
+              :prepared-rough-cut="!!waitingBriefPanel?.canContinue" :scheduled-rough-cut="!!waitingBriefPanel?.scheduledClipId"
+              :awaiting-scheduled-clip="!!waitingBriefPanel?.awaitingScheduledClip"
+              @prepared-rough-cut="waitingBriefPanel?.continueRoughCut()" @scheduled-rough-cut="waitingBriefPanel?.openScheduled()"
+              @sample-rough-cut="setTab('clips', 'sample-rough-cut')"
               @rough-cut="setTab('clips', 'rough-cut')" @describe="setTab('clips', 'compose')" @range="setTab('transcript', 'range')" @resume="setTab('clips')" />
           </template>
           <section class="panel setup-panel">
@@ -1173,7 +1180,8 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelSampleRe
                 <WaitingRoughCutBriefPanel v-if="waitingRoughCutScope" ref="waitingBriefPanel"
                   :key="`${waitingRoughCutScope.jobId}:${waitingRoughCutScope.videoId}:${waitingRoughCutScope.generation}:${waitingRoughCutScope.videoHash}`"
                   :source="waitingRoughCutScope" :status="selectedJob.status" :blocked="!!pending"
-                  @continue="brief => setTab('clips', brief)" />
+                  :active="activeTab === 'task'" :online="online"
+                  @continue="brief => setTab('clips', brief)" @open-scheduled="clipRequestId => setTab('clips', { clipRequestId })" />
                 <button v-if="resultsAvailable && !topicMode" class="primary create-button" @click="setTab(topicMode ? 'clips' : 'topics')">打开片段审核 →</button>
                 <ol class="stages">
                   <li v-for="(stage, index) in orderedStages" :key="stage.id" :class="stage.status.toLowerCase()">

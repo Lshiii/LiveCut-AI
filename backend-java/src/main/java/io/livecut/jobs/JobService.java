@@ -285,6 +285,7 @@ public class JobService {
             if (!actions(job, stages(id, true)).canCancel()) { throw conflict("JOB_NOT_CANCELLABLE", "A completed job cannot be cancelled"); }
             jdbc.update("UPDATE job_stage SET status='CANCELLED',run_token=NULL,worker_id=NULL,worker_session_id=NULL,lease_until=NULL,hard_deadline_at=NULL,updated_at=CURRENT_TIMESTAMP(6) WHERE job_id=? AND owner_type='ANALYSIS' AND status NOT IN ('SUCCEEDED','SKIPPED')", id);
             touch(id, "CANCELLED");
+            jdbc.update("UPDATE deferred_rough_cut SET status='CANCELLED' WHERE active_job_id=? AND status='WAITING'", id);
             wakeups.releasedForOwner("ANALYSIS", id);
             return snapshot(job(id, true));
         });
@@ -731,7 +732,11 @@ public class JobService {
         List<StageRow> rows = stages(jobId, true);
         if (rows.stream().filter(row -> row.stageType().equals(completedType)).anyMatch(row -> !Set.of("SUCCEEDED", "SKIPPED").contains(row.status()))) { return; }
         int index = FLOW.indexOf(completedType);
-        if (index == FLOW.size() - 1) { touch(jobId, "REVIEW_READY"); return; }
+        if (index == FLOW.size() - 1) {
+            touch(jobId, "REVIEW_READY");
+            jdbc.update("UPDATE deferred_rough_cut SET next_check_at=CURRENT_TIMESTAMP(6) WHERE active_job_id=? AND status='WAITING'", jobId);
+            return;
+        }
         String next = FLOW.get(index + 1);
         String dependencies = rows.stream().filter(row -> row.stageType().equals(completedType))
                 .sorted(java.util.Comparator.comparing(StageRow::shardKey))

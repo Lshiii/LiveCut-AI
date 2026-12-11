@@ -60,16 +60,14 @@ public class ClipRequestService {
     }
     public Snapshot create(String parentId,CreateRequest input,String key){
         String parent=uuid(parentId);String instruction=input==null?null:input.instruction();
-        if(instruction==null||instruction.isBlank()||instruction.length()>2000||key==null||!key.matches("[A-Za-z0-9_-]{1,100}"))throw bad("INVALID_CLIP_REQUEST","A bounded instruction and idempotency key are required");
-        int budget=input.maxTextCalls()==null?6:input.maxTextCalls();if(budget<1||budget>24)throw bad("INVALID_CLIP_REQUEST","Text budget must be 1..24");
+        if(key==null||!key.matches("[A-Za-z0-9_-]{1,100}"))throw bad("INVALID_CLIP_REQUEST","A bounded instruction and idempotency key are required");
+        int budget=validateBrief(instruction,input==null?null:input.maxTextCalls());
         JsonNode selection=AnswerClipSource.selector(input.sourceAnswer());
         String reviewMode=input.reviewMode();
         if(reviewMode!=null&&(!ClipIndependentReview.MODE.equals(reviewMode)||selection!=null||budget<3))
             throw bad("INVALID_CLIP_REQUEST","Independent review requires a text instruction and at least three text requests");
         String explicitPolicy=input.outputPolicy();
-        if(explicitPolicy!=null&&(!ClipOutputPolicy.wholeVideo(explicitPolicy)||selection!=null||reviewMode!=null
-                ||budget<(ClipVisualReview.POLICY.equals(explicitPolicy)?3:2)))
-            throw bad("INVALID_CLIP_REQUEST","Whole-video rough cut requires a text instruction and at least two requests, or three with visual review");
+        validateExplicitPolicy(explicitPolicy,selection,reviewMode,budget);
         String fingerprint=sha(parent+"\n"+instruction+"\n"+budget+(selection==null?"":"\n"+canonicalJson(selection))
             +(reviewMode==null?"":"\n"+reviewMode)+(explicitPolicy==null?"":"\n"+explicitPolicy));
         var preparedScreen=ClipVisualReview.POLICY.equals(explicitPolicy)&&visualRoughCutConfigured()&&!knownCreateKey(key)
@@ -86,6 +84,17 @@ public class ClipRequestService {
             return insertRequest(parent,source,instruction,budget,key,fingerprint,null,answer,outputPolicy,
                 reviewMode==null?null:configuredReviewerFor(source.model()),visualModel,screen);
         });}catch(DuplicateKeyException collision){return tx.execute(status->{lockAnalysis(parent);var rows=jdbc.queryForList("SELECT * FROM clip_request WHERE idempotency_key=? FOR UPDATE",key);if(rows.isEmpty())throw collision;return existingCreate(rows.getFirst(),fingerprint);});}
+    }
+    static int validateBrief(String instruction,Integer maxTextCalls){
+        if(instruction==null||instruction.isBlank()||instruction.length()>2000)throw bad("INVALID_CLIP_REQUEST","A bounded instruction and idempotency key are required");
+        int budget=maxTextCalls==null?6:maxTextCalls;
+        if(budget<1||budget>24)throw bad("INVALID_CLIP_REQUEST","Text budget must be 1..24");
+        return budget;
+    }
+    static void validateExplicitPolicy(String explicitPolicy,JsonNode selection,String reviewMode,int budget){
+        if(explicitPolicy!=null&&(!ClipOutputPolicy.wholeVideo(explicitPolicy)||selection!=null||reviewMode!=null
+                ||budget<(ClipVisualReview.POLICY.equals(explicitPolicy)?3:2)))
+            throw bad("INVALID_CLIP_REQUEST","Whole-video rough cut requires a text instruction and at least two requests, or three with visual review");
     }
     private boolean knownCreateKey(String key){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM clip_request WHERE idempotency_key=?)",Boolean.class,key));}
     private Snapshot existingCreate(Map<String,Object> existing,String fingerprint){

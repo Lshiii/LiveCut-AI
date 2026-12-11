@@ -62,6 +62,8 @@
 
 候选生成期间可读取 `GET /api/clip-requests/{id}/progress`。它沿用完整请求的身份、状态、版本、预算和阶段字段，省略原句、方案和确认版本。工作台在新选中请求、手动刷新和发现终态时读取完整详情。字段与整合规则见 [轻量进度读取](../docs/59-按需剪辑刷新与前台恢复.md#候选等待期间的轻量读取)。
 
+分析中的整片粗剪预约使用 `GET /api/jobs/{jobId}/deferred-rough-cut` 读取最近的 `{request}`，无预约时 `request` 为 `null`。同路径的 POST 要求 UUID 格式的 `Idempotency-Key` 及 `instruction`、`max_text_calls`（2～24）、`video_id`、`video_sha256`、`generation`。分析须使用 topics 模式，状态为 `QUEUED`、`RUNNING` 或 `REVIEW_READY`。`POST /api/jobs/{jobId}/deferred-rough-cut/{id}/cancel` 可取消待派发预约。两种写操作均直接返回预约，含以上输入字段及 `id`、`job_id`、`status`、`clip_request_id`、`error_code`。状态为 `WAITING`、`SUBMITTED`、`CANCELLED` 或 `FAILED`。`clip_request_id` 仅在 `SUBMITTED` 时有值，`error_code` 仅在 `FAILED` 时有值。 [派发与恢复](../docs/37-按需求检索与剪辑方案.md#deferred-rough-cut)
+
 显式传入 `include_queue_reason=true` 时，符合调度条件的 READY 阶段可额外返回 `queue_reason`。未传参数时仍返回原进度结构。 [排队原因](../docs/59-按需剪辑刷新与前台恢复.md#排队原因)
 
 回答引用联动剪辑可在创建请求时携带 `source_answer:{turn_id,utterance_ids}`。Java 冻结的公开 `source_answer` 与私有 claim 的 `clip_request.answer_source` 使用 [answer-source.schema.json](./answer-source.schema.json)，旧普通请求为 null。冻结对象只接受同任务成功 VIDEO 回答的原引用，时间由原 ASR 映射；JSON Schema 之外另查 UTF-16 总长、摘要、顺序及完整原句。锚定使用专用 ANCHOR_CLIP/TEXT，`clip_plan` 仍为 v1.0：旧 answer-source 1.0 保持 anchor-clips-v1，新的 1.1 使用 anchor-clips-v2 与 Worker 协议 5；单目标候选均须完整保留全部锚句。普通请求使用 SEGMENT。对明确要求合成单条成片的新请求，Java 在创建时冻结 output_policy=single_montage_v1，要求 Worker 协议 7，校验 montage-clips-v1 方案恰有一个目标和一个输出。其余普通请求沿用 intent-clips-v1，继续请求继承原策略。恢复、人工修订及验收边界见 [回答原句联动剪辑](../docs/58-回答原句联动剪辑.md) 和 [上下文补全](../docs/82-问答覆盖与锚点上下文补全.md)。
