@@ -4,7 +4,7 @@ type ReadinessCheck = ReturnType<typeof analysisReadinessChecks>[number]
 export type AnalysisStartIssue = ReadinessCheck & { status: 'MISSING' | 'INVALID' }
 
 export interface AnalysisStartReview {
-  operation: 'create' | 'resume' | 'rough-cut'
+  operation: 'create' | 'resume' | 'rough-cut' | 'resume-rough-cut'
   input: string
   issues: AnalysisStartIssue[]
   usesAsr: boolean

@@ -147,6 +147,26 @@ public class DeferredRoughCutService {
         return armLocked(jobId, lockAnalysis(jobId), brief, UUID.randomUUID().toString());
     }
 
+    /** The caller holds the failed parent lock and created the resumed analysis in the same transaction. */
+    public Reservation transferToResumedAnalysis(String id, String sourceJobId, int sourceGeneration,
+            String resumedJobId, int resumedGeneration, String videoId, String videoHash) {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("A rough-cut transfer requires an analysis recovery transaction");
+        }
+        Stored stored = find("SELECT * FROM deferred_rough_cut WHERE id = ? AND job_id = ? FOR UPDATE", id, sourceJobId);
+        if (stored == null || !"WAITING".equals(stored.reservation().status())) {
+            throw conflict("DEFERRED_ROUGH_CUT_NOT_WAITING", "The original rough-cut reservation is no longer waiting");
+        }
+        Reservation source = stored.reservation();
+        if (!videoId.equals(source.videoId()) || !videoHash.equals(source.videoSha256()) || sourceGeneration != source.generation()) {
+            throw scopeChanged();
+        }
+        Reservation resumed = armInitial(resumedJobId, videoId, videoHash, resumedGeneration,
+                new StartupBrief(source.instruction(), source.maxTextCalls()));
+        cancelPending(id);
+        return resumed;
+    }
+
     public Reservation arm(String jobId, JsonNode body, String idempotencyKey) {
         String job = ClipRequestService.uuid(jobId);
         String key = inputUuid(idempotencyKey);

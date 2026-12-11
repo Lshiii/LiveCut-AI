@@ -198,7 +198,30 @@ public class JobService {
         String sourceId = uuid(sourceJobId, "INVALID_JOB_ID");
         String key = identifier(idempotencyKey, "idempotency key");
         int budget = request == null || request.maxTextCalls() == null ? 12 : quota(request.maxTextCalls(), 100);
-        String requestHash = sha256("resume-from-asr\n" + sourceId + "\n" + budget);
+        return resumeFromAsr(sourceId, budget, key, null);
+    }
+
+    public JobSnapshot resumeFromAsrWithRoughCut(String sourceJobId, JsonNode request, String idempotencyKey) {
+        if (request == null || !request.isObject() || !Set.of("max_text_calls", "reservation_id").equals(request.propertyNames())) {
+            throw invalidRoughCutResume();
+        }
+        JsonNode budget = request.path("max_text_calls"), reservationId = request.path("reservation_id");
+        if (!budget.isIntegralNumber() || !budget.canConvertToInt() || budget.intValue() < 1 || budget.intValue() > 100
+                || !reservationId.isString() || !reservationId.asText().matches("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")) {
+            throw invalidRoughCutResume();
+        }
+        String sourceId = uuid(sourceJobId, "INVALID_JOB_ID");
+        String key = identifier(idempotencyKey, "idempotency key");
+        return resumeFromAsr(sourceId, budget.intValue(), key, reservationId.asText());
+    }
+
+    private static JobException invalidRoughCutResume() {
+        return bad("INVALID_RESUME_ROUGH_CUT", "An analysis text request limit and the original rough-cut reservation ID are required");
+    }
+
+    private JobSnapshot resumeFromAsr(String sourceId, int budget, String key, String reservationId) {
+        String resumeInput = "resume-from-asr\n" + sourceId + "\n" + budget;
+        String requestHash = sha256(reservationId == null ? resumeInput : resumeInput + "\nwith-rough-cut\n" + reservationId);
         // Only an unlocked routing hint is read first. Never acquire the source
         // parent before its video: create serializes generations video -> job.
         String videoId = String.valueOf(job(sourceId, false).get("video_id"));
@@ -210,9 +233,13 @@ public class JobService {
                 if (replay != null) return replay;
                 Map<String, Object> source = job(sourceId, true);
                 if (!videoId.equals(source.get("video_id"))) throw conflict("PREPARATION_SOURCE_INVALID", "Source video identity changed");
+                String sourceStatus = String.valueOf(source.get("status"));
+                if (reservationId != null && !"FAILED".equals(sourceStatus)) {
+                    throw conflict("DEFERRED_ROUGH_CUT_NOT_WAITING", "Only a failed analysis can transfer its waiting rough-cut reservation");
+                }
                 List<StageRow> sourceStages = stages(sourceId, true);
                 Map<String, Object> sourceConfig = readConfig(source);
-                String blocked = AnalysisRecoveryPolicy.resumeBlockReason(String.valueOf(source.get("status")), sourceConfig, sourceStages);
+                String blocked = AnalysisRecoveryPolicy.resumeBlockReason(sourceStatus, sourceConfig, sourceStages);
                 if (blocked != null) throw conflict(blocked, "Completed media and ASR from a terminal topic analysis are required");
                 String sourceHash = String.valueOf(videos.getFirst().get("content_hash"));
                 Map<String, Object> preparation = new TreeMap<>();
@@ -267,6 +294,11 @@ public class JobService {
                     jdbc.update("INSERT INTO job_stage (id,job_id,owner_id,stage_type,shard_key,status,input_hash,required_worker_protocol) VALUES (?,?,?,?,'0',?,?,?)",
                             UUID.randomUUID().toString(), id, id, type, "MEDIA".equals(type) ? "READY" : "BLOCKED",
                             sha256(sourceHash + "\n" + configHash + "\n" + sha256(preparationJson) + "\n" + type + "\n0"), protocol);
+                }
+                if (reservationId != null) {
+                    var reservation = deferredRoughCuts.transferToResumedAnalysis(reservationId, sourceId,
+                            ((Number) source.get("generation")).intValue(), id, generation, videoId, sourceHash);
+                    jdbc.update("UPDATE analysis_job SET initial_rough_cut_id=? WHERE id=?", reservation.id(), id);
                 }
                 wakeups.readyForJob(id);
                 return snapshot(job(id, true));

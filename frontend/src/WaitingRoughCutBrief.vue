@@ -35,6 +35,8 @@ const canContinue = computed(() => manualAvailable.value && (!checking.value || 
   && !props.blocked && !!waitingRoughCutText(brief.value, props.source))
 const scheduledClipId = computed(() => request.value?.status === 'SUBMITTED' && !reconcile.value ? request.value.clip_request_id : null)
 const awaitingScheduledClip = computed(() => request.value?.status === 'WAITING' || reconcile.value)
+const waitingReservation = computed(() => request.value?.status === 'WAITING'
+  && !pending.value && !reconcile.value && !unavailable.value && !error.value ? request.value : null)
 const reservationMessage = computed(() => {
   switch (request.value?.status) {
     case 'WAITING':
@@ -78,7 +80,7 @@ function openScheduled() {
   const id = scheduledClipId.value
   if (id && ready.value && actionsEnabled.value) emit('openScheduled', id)
 }
-defineExpose({ canContinue, continueRoughCut, scheduledClipId, awaitingScheduledClip, openScheduled })
+defineExpose({ canContinue, continueRoughCut, scheduledClipId, awaitingScheduledClip, openScheduled, waitingReservation })
 </script>
 
 <template>

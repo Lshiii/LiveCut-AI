@@ -140,6 +140,7 @@ function coordinator(t: TestContext, capability?: (path: string) => Promise<unkn
     jobs: ref([]), latestSnapshot: (job: unknown) => job, adoptHttpSnapshot: (job: unknown) => { context.selectedJob.value = job },
     transcriptMode: ref('asr'), splitAsr: ref(false), visualProvider: ref('none'), maxTextCalls: ref(24), maxOcrFrames: ref(120),
     recoveryBudget: ref(12), selectedSrt: shallowRef(null), srtReading: ref(false), srtReceipt: shallowRef(null),
+    pendingResumeRoughCut: shallowRef(null), syncResumeRoughCutReceipt: () => {},
     absentSrtKey: ref(''), editorsDirty: ref(false), editorsPending: ref(false), pending: ref(''),
     localWhisperCapability: ref(null), localWhisperReceipt: ref(null), absentLocalWhisperKey: ref(''),
     roughCutInstruction: ref(''), roughCutBudget: ref(2), analysisRoughCutReceipt: ref(null),

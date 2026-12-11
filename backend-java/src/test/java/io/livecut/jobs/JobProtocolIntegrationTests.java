@@ -27,6 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
 import io.livecut.LivecutBackendApplication;
+import io.livecut.clips.DeferredRoughCutService;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -208,6 +209,173 @@ class JobProtocolIntegrationTests {
         var recovered = send("POST", "/api/jobs/" + cached.path("id").asText() + "/retry", null, null, null);
         assertEquals(200, recovered.statusCode(), text(recovered));
         assertEquals("READY", stage(json(recovered), "SEGMENT").path("status").asText());
+    }
+
+    @Test
+    void resumesFailedAnalysisAndTransfersExactlyOneWaitingRoughCutThroughToDispatch() throws Exception {
+        String firstKey = UUID.randomUUID().toString();
+        var transcript = List.of(Map.<String, Object>of("utterance_id", "u1", "source_chunk_id", "c0", "start_ms", 0,
+                "end_ms", 1000, "text", "Keep this complete explanation."));
+        var source = preparedRoughCutFailure(firstKey, transcript);
+        String sourceId = source.path("id").asText();
+        var oldReservation = roughCutReceipt(firstKey);
+        String oldId = oldReservation.path("id").asText();
+        var sourceCalls = jdbc().queryForList("SELECT * FROM model_call WHERE job_id=?", sourceId);
+        String path = "/api/jobs/" + sourceId + "/resume-from-asr/with-rough-cut";
+        var input = Map.of("max_text_calls", 7, "reservation_id", oldId);
+        String key = UUID.randomUUID().toString();
+
+        var concurrent = concurrently(() -> send("POST", path, input, key, null), () -> send("POST", path, input, key, null));
+        for (var response : concurrent) assertEquals(201, response.statusCode(), text(response));
+        var child = json(concurrent.getFirst());
+        String childId = child.path("id").asText();
+        jobs.add(childId);
+        assertEquals(childId, json(concurrent.getLast()).path("id").asText());
+        assertEquals("/api/jobs/" + childId, concurrent.getFirst().headers().firstValue("Location").orElseThrow());
+        assertEquals(childId, json(send("GET", "/api/jobs/submissions/" + key, null, null, null)).path("id").asText());
+        assertEquals(sourceId, child.path("resumed_from_job_id").asText());
+        assertEquals(source.path("generation").asInt() + 1, child.path("generation").asInt());
+        assertEquals(7, child.at("/budget/max_text_calls").asInt());
+        assertEquals(0, child.at("/budget/max_asr_submissions").asInt());
+        assertEquals(0, child.at("/budget/asr_calls_reserved").asInt());
+        assertEquals(source, get(sourceId));
+        assertEquals(sourceCalls, jdbc().queryForList("SELECT * FROM model_call WHERE job_id=?", sourceId));
+
+        var retired = roughCutReceipt(firstKey);
+        assertEquals(oldReservation.deepCopy().asObject().put("status", "CANCELLED"), retired);
+        var reservation = roughCutReceipt(key);
+        assertNotEquals(oldId, reservation.path("id").asText());
+        assertEquals("WAITING", reservation.path("status").asText());
+        assertEquals(childId, reservation.path("job_id").asText());
+        assertEquals(videoId, reservation.path("video_id").asText());
+        assertEquals(oldReservation.path("video_sha256"), reservation.path("video_sha256"));
+        assertEquals(child.path("generation"), reservation.path("generation"));
+        assertEquals(oldReservation.path("instruction"), reservation.path("instruction"));
+        assertEquals(oldReservation.path("max_text_calls"), reservation.path("max_text_calls"));
+        var videoReceipt = json(send("GET", "/api/videos/" + videoId + "/deferred-rough-cut", null, null, null));
+        assertEquals(reservation, videoReceipt.path("request"));
+        assertEquals("QUEUED", videoReceipt.path("analysis_status").asText());
+        error(send("POST", path, input, UUID.randomUUID().toString(), null), 409, "DEFERRED_ROUGH_CUT_NOT_WAITING");
+        error(send("POST", path, Map.of("max_text_calls", 8, "reservation_id", oldId), key, null), 409, "IDEMPOTENCY_CONFLICT");
+        error(send("POST", path, Map.of("max_text_calls", 7, "reservation_id", UUID.randomUUID().toString()), key, null),
+                409, "IDEMPOTENCY_CONFLICT");
+        error(send("POST", "/api/jobs/" + sourceId + "/resume-from-asr", Map.of("max_text_calls", 7), key, null), 409, "IDEMPOTENCY_CONFLICT");
+        assertEquals(2, jdbc().queryForObject("SELECT COUNT(*) FROM analysis_job WHERE video_id=?", Integer.class, videoId));
+        assertEquals(1, jdbc().queryForObject("SELECT COUNT(*) FROM deferred_rough_cut WHERE job_id=?", Integer.class, childId));
+
+        var dispatcher = context.getBean(DeferredRoughCutService.class);
+        assertEquals(0, dispatcher.dispatchReady());
+        var copiedMedia = claim(stage(child, "MEDIA").path("id").asText(), "continued-media", UUID.randomUUID().toString());
+        assertEquals(sourceId, copiedMedia.at("/config/preparation_reuse/source_job_id").asText());
+        assertEquals(200, worker("POST", stagePath(copiedMedia, "complete"), completion(copiedMedia)).statusCode());
+        var copiedAsr = claim(stage(get(childId), "ASR").path("id").asText(), "continued-asr", UUID.randomUUID().toString());
+        assertEquals(sourceId, copiedAsr.at("/config/preparation_reuse/source_job_id").asText());
+        error(worker("POST", "/internal/model-calls/reserve", reservation(copiedAsr, "ASR", "paraformer-v2")),
+                409, "MODEL_BUDGET_EXHAUSTED");
+        var completedAsr = worker("POST", stagePath(copiedAsr, "complete"), completion(copiedAsr, Map.of("transcript", transcript)));
+        assertEquals(200, completedAsr.statusCode(), text(completedAsr));
+        var segment = claim(stage(get(childId), "SEGMENT").path("id").asText(), "continued-segment", UUID.randomUUID().toString());
+        assertEquals(200, worker("POST", stagePath(segment, "complete"), completion(segment)).statusCode());
+        assertEquals(0, dispatcher.dispatchReady());
+        assertEquals(0, jdbc().queryForObject("SELECT COUNT(*) FROM clip_request WHERE job_id IN (?,?)", Integer.class, sourceId, childId));
+
+        var timeline = claim(stage(get(childId), "TIMELINE").path("id").asText(), "continued-timeline", UUID.randomUUID().toString());
+        var timelineResult = Map.of("analysis_mode", "topics", "job_id", childId, "video_id", videoId,
+                "analysis_generation", child.path("generation").intValue(), "duration_ms", 1000, "utterances", transcript,
+                "segments", List.of(Map.of("segment_id", "t1", "start_utterance_id", "u1", "end_utterance_id", "u1",
+                        "start_ms", 0, "end_ms", 1000, "title", "The full example", "summary", "One complete synthetic utterance.")));
+        var completed = worker("POST", stagePath(timeline, "complete"), completion(timeline, Map.of("analysis_result", timelineResult)));
+        assertEquals(200, completed.statusCode(), text(completed));
+        assertEquals(1, dispatcher.dispatchReady());
+        assertEquals(0, dispatcher.dispatchReady());
+        var submitted = roughCutReceipt(key);
+        assertEquals(reservation.path("id"), submitted.path("id"));
+        assertEquals("SUBMITTED", submitted.path("status").asText());
+        var clip = json(send("GET", "/api/clip-requests/" + submitted.path("clip_request_id").asText(), null, null, null));
+        assertEquals(childId, clip.path("job_id").asText());
+        assertEquals(reservation.path("instruction"), clip.path("instruction"));
+        assertEquals(reservation.path("max_text_calls"), clip.at("/budget/max_text_calls"));
+        assertEquals(0, jdbc().queryForObject("SELECT COUNT(*) FROM model_call WHERE job_id=? AND kind='ASR'", Integer.class, childId));
+        assertEquals(retired, roughCutReceipt(firstKey));
+    }
+
+    @Test
+    void validatesRoughCutTransferBeforeChangingEitherAnalysisOrReservation() throws Exception {
+        String firstKey = UUID.randomUUID().toString();
+        var source = preparedRoughCutFailure(firstKey, List.of());
+        String sourceId = source.path("id").asText();
+        String base = "/api/jobs/" + sourceId;
+        String path = base + "/resume-from-asr/with-rough-cut";
+        var waiting = roughCutReceipt(firstKey);
+        String oldId = waiting.path("id").asText();
+        var input = Map.of("max_text_calls", 7, "reservation_id", oldId);
+        for (var invalid : List.of(Map.of(), Map.of("reservation_id", oldId), Map.of("max_text_calls", 8, "reservation_id", "bad"),
+                Map.of("max_text_calls", 7.0, "reservation_id", oldId), Map.of("max_text_calls", 0, "reservation_id", oldId),
+                Map.of("max_text_calls", 7, "reservation_id", oldId, "instruction", "changed"))) {
+            error(send("POST", path, invalid, UUID.randomUUID().toString(), null), 400, "INVALID_RESUME_ROUGH_CUT");
+        }
+        var ordinary = resumed(sourceId, Map.of("max_text_calls", 7), UUID.randomUUID().toString());
+        assertEquals(waiting, roughCutReceipt(firstKey));
+        assertTrue(json(send("GET", "/api/jobs/" + ordinary.path("id").asText() + "/deferred-rough-cut", null, null, null)).path("request").isNull());
+        String otherKey = UUID.randomUUID().toString();
+        createWithRoughCut(otherKey);
+        var otherWaiting = roughCutReceipt(otherKey);
+        error(send("POST", path, Map.of("max_text_calls", 7, "reservation_id", otherWaiting.path("id").asText()),
+                UUID.randomUUID().toString(), null), 409, "DEFERRED_ROUGH_CUT_NOT_WAITING");
+        assertEquals(otherWaiting, roughCutReceipt(otherKey));
+
+        String asrId = stage(source, "ASR").path("id").asText();
+        String manifestHash = jdbc().queryForObject("SELECT manifest_hash FROM job_stage WHERE id=?", String.class, asrId);
+        try {
+            jdbc().update("UPDATE job_stage SET manifest_hash=? WHERE id=?", OTHER_HASH, asrId);
+            error(send("POST", path, input, UUID.randomUUID().toString(), null), 409, "ARTIFACT_HASH_MISMATCH");
+        } finally { jdbc().update("UPDATE job_stage SET manifest_hash=? WHERE id=?", manifestHash, asrId); }
+        assertEquals(waiting, roughCutReceipt(firstKey));
+        try {
+            jdbc().update("UPDATE deferred_rough_cut SET video_sha256=? WHERE id=?", OTHER_HASH, oldId);
+            error(send("POST", path, input, UUID.randomUUID().toString(), null), 409, "DEFERRED_ROUGH_CUT_SCOPE_CHANGED");
+        } finally { jdbc().update("UPDATE deferred_rough_cut SET video_sha256=? WHERE id=?", waiting.path("video_sha256").asText(), oldId); }
+        assertEquals(waiting, roughCutReceipt(firstKey));
+        error(send("POST", path, Map.of("max_text_calls", 7, "reservation_id", UUID.randomUUID().toString()),
+                UUID.randomUUID().toString(), null), 409, "DEFERRED_ROUGH_CUT_NOT_WAITING");
+
+        var cancelled = send("POST", base + "/deferred-rough-cut/" + oldId + "/cancel", null, null, null);
+        assertEquals(200, cancelled.statusCode(), text(cancelled));
+        String missingKey = UUID.randomUUID().toString();
+        error(send("POST", path, input, missingKey, null), 409, "DEFERRED_ROUGH_CUT_NOT_WAITING");
+        error(send("GET", "/api/jobs/submissions/" + missingKey + "/rough-cut", null, null, null),
+                404, "JOB_SUBMISSION_NOT_FOUND");
+        assertEquals("CANCELLED", roughCutReceipt(firstKey).path("status").asText());
+        assertEquals(3, jdbc().queryForObject("SELECT COUNT(*) FROM analysis_job WHERE video_id=?", Integer.class, videoId));
+        assertEquals(1, jdbc().queryForObject("SELECT COUNT(*) FROM deferred_rough_cut WHERE job_id=?", Integer.class, sourceId));
+    }
+
+    @Test
+    void cancellingAndTransferringOneReservationCannotBothChangeItsOutcome() throws Exception {
+        String firstKey = UUID.randomUUID().toString(), nextKey = UUID.randomUUID().toString();
+        String sourceId = preparedRoughCutFailure(firstKey, List.of()).path("id").asText();
+        String oldId = roughCutReceipt(firstKey).path("id").asText();
+        String base = "/api/jobs/" + sourceId;
+        var responses = concurrently(
+                () -> send("POST", base + "/deferred-rough-cut/" + oldId + "/cancel", null, null, null),
+                () -> send("POST", base + "/resume-from-asr/with-rough-cut",
+                        Map.of("max_text_calls", 7, "reservation_id", oldId), nextKey, null));
+        assertEquals(200, responses.getFirst().statusCode(), text(responses.getFirst()));
+        assertEquals("CANCELLED", roughCutReceipt(firstKey).path("status").asText());
+        var transfer = responses.getLast();
+        if (transfer.statusCode() == 201) {
+            String nextId = json(transfer).path("id").asText();
+            jobs.add(nextId);
+            var reservation = roughCutReceipt(nextKey);
+            assertEquals(nextId, reservation.path("job_id").asText());
+            assertEquals("WAITING", reservation.path("status").asText());
+            assertEquals(2, jdbc().queryForObject("SELECT COUNT(*) FROM analysis_job WHERE video_id=?", Integer.class, videoId));
+        } else {
+            error(transfer, 409, "DEFERRED_ROUGH_CUT_NOT_WAITING");
+            error(send("GET", "/api/jobs/submissions/" + nextKey + "/rough-cut", null, null, null),
+                    404, "JOB_SUBMISSION_NOT_FOUND");
+            assertEquals(1, jdbc().queryForObject("SELECT COUNT(*) FROM analysis_job WHERE video_id=?", Integer.class, videoId));
+        }
     }
 
     @Test
@@ -706,10 +874,34 @@ class JobProtocolIntegrationTests {
 
     private JsonNode preparedFailure(String error, Map<String, Object> config) {
         JsonNode source = create("prepared-source-" + UUID.randomUUID(), config);
+        return finishPreparationAndFail(source, error, Map.of());
+    }
+
+    private JsonNode preparedRoughCutFailure(String key, List<Map<String, Object>> transcript) {
+        return finishPreparationAndFail(createWithRoughCut(key), "TEXT_RETRIES_EXHAUSTED", Map.of("transcript", transcript));
+    }
+
+    private JsonNode createWithRoughCut(String key) {
+        var response = send("POST", "/api/jobs/with-rough-cut", Map.of("video_id", videoId,
+                "config", Map.of("visual_provider", "none"), "rough_cut", Map.of("instruction", "Keep the complete explanation", "max_text_calls", 3)), key, null);
+        assertEquals(201, response.statusCode(), text(response));
+        var source = json(response);
+        jobs.add(source.path("id").asText());
+        return source;
+    }
+
+    private JsonNode roughCutReceipt(String key) {
+        var response = send("GET", "/api/jobs/submissions/" + key + "/rough-cut", null, null, null);
+        assertEquals(200, response.statusCode(), text(response));
+        assertEquals("no-store", response.headers().firstValue("Cache-Control").orElseThrow());
+        return json(response).path("request");
+    }
+
+    private JsonNode finishPreparationAndFail(JsonNode source, String error, Map<String, Object> asrContent) {
         String id = source.path("id").asText();
         for (String type : List.of("MEDIA", "ASR")) {
             JsonNode claimed = claim(stage(get(id), type).path("id").asText(), "prepared-fixture-worker", UUID.randomUUID().toString());
-            var completed = worker("POST", stagePath(claimed, "complete"), completion(claimed));
+            var completed = worker("POST", stagePath(claimed, "complete"), completion(claimed, "ASR".equals(type) ? asrContent : Map.of()));
             assertEquals(200, completed.statusCode(), text(completed));
         }
         JsonNode segment = claim(stage(get(id), "SEGMENT").path("id").asText(), "prepared-fixture-worker", UUID.randomUUID().toString());

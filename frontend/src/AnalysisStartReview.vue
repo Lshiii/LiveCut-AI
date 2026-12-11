@@ -19,7 +19,7 @@ onMounted(() => { if (!document.hidden) back.value?.focus() })
     </div>
     <div class="analysis-start-actions">
       <button ref="back" type="button" class="secondary" @click="emit('dismiss', props.review)">返回检查</button>
-      <button type="button" class="text-button" :disabled="busy" @click="emit('confirm', props.review)">{{ review.operation === 'rough-cut' ? '仍然创建并预约粗剪' : '仍然创建任务' }}</button>
+      <button type="button" class="text-button" :disabled="busy" @click="emit('confirm', props.review)">{{ review.operation === 'resume-rough-cut' ? '仍然重新分析并接续粗剪' : review.operation === 'rough-cut' ? '仍然创建并预约粗剪' : '仍然创建任务' }}</button>
     </div>
   </section>
 </template>

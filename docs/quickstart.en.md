@@ -266,7 +266,7 @@ In the native Windows setup, you can install local OCR by restarting the worker 
 | **服务未连接** (service disconnected) | Check the Docker stack logs. For native development, check the database health and the Java terminal. The native frontend uses port `5173` and the API uses `8080`. |
 | **暂无执行器** (no worker) | Check the worker logs and confirm that the worker is running. |
 | **缺少配置** (missing configuration) | Check which provider the analysis needs. With matching subtitles, choose **已有字幕** and configure a text model. Automatic transcription also needs the DashScope key. In Docker, edit `.env.workbench` and rerun the launcher. In native development, set the key in the worker terminal and restart it. |
-| A text phase fails after transcription | Open **任务详情** (task details) for the failure. If **复用转写重新分析** (reanalyze with the existing transcript) is available, use it to retry text analysis with a new budget and reuse the saved transcript. |
+| A text phase fails after transcription | In **任务详情** (task details), choose **复用转写重新分析** (reanalyze with the existing transcript). If a rough cut is still scheduled, **复用转写并接续粗剪** (reanalyze and continue the scheduled rough cut) carries the original brief and rough-cut budget into the new analysis. Both actions reuse the saved transcript with zero ASR requests. |
 | Export is unavailable | Tick a candidate, save the plan and confirm the selected candidates. Leave the worker running to render the export. |
 
 For native development, press Ctrl+C in each service terminal. Stop the development MySQL container with `docker compose --env-file .env.compose -f infra/compose.yml stop mysql`.

@@ -30,7 +30,9 @@ import { analysisCanResume, analysisResumeInput, analysisResumeReceipt, analysis
 import { analysisStartIssues, type AnalysisStartReview } from './analysisStart'
 import { ANALYSIS_WITH_ROUGH_CUT, analysisRoughCutReservation, analysisRoughCutSnapshotMatches, analysisRoughCutStorageKey,
   analysisRoughCutSubmission, parseAnalysisRoughCutReceipt, type AnalysisRoughCutReceipt } from './analysisRoughCut'
-import { DEFERRED_ROUGH_CUT_MIN_CALLS, type AssetRoughCut } from './deferredRoughCut'
+import { DEFERRED_ROUGH_CUT_MIN_CALLS, type AssetRoughCut, type DeferredRoughCut } from './deferredRoughCut'
+import { parseResumeRoughCutReceipt, parseResumedRoughCutAnalysis, resumeRoughCutBody, resumeRoughCutReceipt,
+  resumeRoughCutStorageKey, verifyResumedRoughCutReservation, type ResumeRoughCutReceipt } from './resumeRoughCut'
 import { DetailRecovery, isConnectionErrorCode } from './connectionRecovery'
 import { continuationForVideo, workbenchTasks, type TaskListScope } from './workbenchTasks'
 import { parseSrtAnalysisReceipt, readAnalysisSrt, srtAnalysisResponseMatches, srtAnalysisStorageKey, SRT_TRANSCRIPT_SOURCE,
@@ -38,7 +40,8 @@ import { parseSrtAnalysisReceipt, readAnalysisSrt, srtAnalysisResponseMatches, s
 import { parseImportedSubtitle, readImportedSubtitle, type ImportedSubtitle } from './importedSubtitle'
 import { isWorkbenchSampleAnalysis, isWorkbenchSampleVideo, loadWorkbenchSample, workbenchSampleSubtitle, workbenchSampleSubtitleIdentity } from './workbenchSample'
 import { BrowserDraftStore } from './browserDrafts'
-import { latestWaitingRoughCutBrief, waitingRoughCutSource, waitingRoughCutText, type WaitingRoughCutBrief } from './waitingRoughCutBrief'
+import { latestWaitingRoughCutBrief, waitingRoughCutSource, waitingRoughCutText, type WaitingRoughCutBrief,
+  type WaitingRoughCutSource } from './waitingRoughCutBrief'
 import sampleSubtitleText from '../preview/public/sample/lesson.srt?raw'
 import './style.css'
 import './workbench.css'
@@ -51,6 +54,7 @@ function videoStorageChanged(event: StorageEvent) {
   if (event.key === null || event.key === srtAnalysisStorageKey(selectedVideoId.value)) syncSrtReceipt()
   if (event.key === null || event.key === localWhisperStorageKey(selectedVideoId.value)) syncLocalWhisperReceipt()
   if (event.key === null || event.key === analysisRoughCutStorageKey(selectedVideoId.value)) syncAnalysisRoughCutReceipt()
+  if (event.key === null || (selectedJob.value && event.key === resumeRoughCutStorageKey(selectedJob.value.id))) syncResumeRoughCutReceipt()
 }
 const selectedVideoId = ref(''), selectedJob = ref<AnalysisJob | null>(null)
 const executorScope = ref<{ jobId: string | null; state: ExecutorState }>()
@@ -105,6 +109,8 @@ watch([selectedVideoId, () => selectedSourceVideo.value?.content_hash], (_curren
 }, { flush: 'sync' })
 const recoveryBudget = ref(12)
 const pendingResumes = new Map<string, AnalysisResumeReceipt>()
+const pendingResumeRoughCut = shallowRef<ResumeRoughCutReceipt | null>(null)
+const absentResumeRoughCutKey = ref('')
 const uploadPanel = ref<{ chooseFile(): void; uploadFiles(files: readonly File[]): Promise<void> } | null>(null)
 const sampleVideoUrl = new URL('../preview/public/sample/lesson.mp4', import.meta.url)
 const sampleLoading = ref(false), sampleError = ref('')
@@ -257,7 +263,7 @@ function allowAnalysisStart(operation: AnalysisStartReview['operation'], input: 
     if (reviewed !== analysisStartReview.value || reviewed.operation !== operation || reviewed.input !== input) return false
   } else if (!retrying && analysisIssues.value.length) {
     analysisStartReview.value = { operation, input, issues: analysisIssues.value,
-      usesAsr: operation !== 'resume' && transcriptMode.value === 'asr' }
+      usesAsr: operation !== 'resume' && operation !== 'resume-rough-cut' && transcriptMode.value === 'asr' }
     return false
   }
   analysisStartReview.value = null
@@ -267,6 +273,7 @@ function allowAnalysisStart(operation: AnalysisStartReview['operation'], input: 
 function confirmAnalysisStart(review: AnalysisStartReview) {
   if (review === analysisStartReview.value) {
     if (review.operation === 'resume') void resumeFromAsr(review)
+    else if (review.operation === 'resume-rough-cut') void recoverWithRoughCut('create', review)
     else if (review.operation === 'rough-cut') void reserveWithAnalysis(review)
     else void createJob(review)
   }
@@ -279,7 +286,8 @@ function dismissAnalysisStart(review: AnalysisStartReview) {
   void nextTick(() => {
     if (!stopped && version === analysisSetupVersion && activeTab.value === 'task' && !document.hidden) {
       document.getElementById(review.operation === 'resume' ? 'analysis-resume-button'
-        : review.operation === 'rough-cut' ? 'analysis-create-and-reserve-button' : 'analysis-create-button')?.focus()
+        : review.operation === 'resume-rough-cut' ? 'analysis-resume-with-rough-cut'
+          : review.operation === 'rough-cut' ? 'analysis-create-and-reserve-button' : 'analysis-create-button')?.focus()
     }
   })
 }
@@ -363,7 +371,13 @@ const topicToolsAvailable = computed(() => toolsAvailable.value && toolSource.va
 const sampleRoughCutAvailable = computed(() => fullWorkbench.value && isWorkbenchSampleAnalysis(currentVideo.value, toolSource.value))
 const waitingRoughCutScope = computed(() => fullWorkbench.value ? waitingRoughCutSource(selectedJob.value, currentVideo.value) : null)
 const waitingBriefPanel = ref<{ canContinue: boolean; continueRoughCut(): void; scheduledClipId: string | null;
-  awaitingScheduledClip: boolean; openScheduled(): void } | null>(null)
+  awaitingScheduledClip: boolean; openScheduled(): void; waitingReservation: DeferredRoughCut | null } | null>(null)
+const recoverableReservation = computed(() => selectedJob.value?.status === 'FAILED' && selectedJob.value.actions?.can_resume_from_asr
+  ? waitingBriefPanel.value?.waitingReservation ?? null : null)
+watch([() => waitingRoughCutScope.value?.jobId, () => waitingRoughCutScope.value?.videoHash], syncResumeRoughCutReceipt, { flush: 'sync' })
+watch(() => recoverableReservation.value?.id, () => {
+  if (analysisStartReview.value?.operation === 'resume-rough-cut') analysisStartReview.value = null
+}, { flush: 'sync' })
 const waitingBriefStore = new BrowserDraftStore(() => localStorage)
 const activeEditor = computed<EditorPane | null>(() => {
   if (!resultsAvailable.value || activeTab.value === 'task') return null
@@ -605,6 +619,12 @@ function formatError(error: unknown) {
     JOB_SRT_RECEIPT_PENDING: '这条素材有待核对的字幕分析提交，请先核对原提交。',
     ANALYSIS_ROUGH_CUT_RECEIPT_PENDING: '这条素材有一笔分析与粗剪预约待核对。请先处理原提交。',
     INVALID_ANALYSIS_ROUGH_CUT_RECEIPT: '未能核对原分析与粗剪预约，已保留原提交。',
+    INVALID_RESUME_ROUGH_CUT: '无法重新分析并接续粗剪，请核对新上限和原预约。',
+    RESUME_ROUGH_CUT_RECEIPT_PENDING: '这次分析有一笔接续粗剪提交待核对。请先核对原提交。',
+    RESUME_ROUGH_CUT_UNAVAILABLE: '当前服务暂不支持联动恢复。可更新服务，或仅复用转写重新分析。',
+    RESUME_ROUGH_CUT_REPLAY_UNAVAILABLE: '当前服务无法重试。原提交已保留，可在更新服务后核对。',
+    DEFERRED_ROUGH_CUT_NOT_WAITING: '原粗剪预约已经变化，请刷新后核对。',
+    DEFERRED_ROUGH_CUT_SCOPE_CHANGED: '粗剪预约与当前原片或任务不匹配。',
     INVALID_DEFERRED_ROUGH_CUT: '请填写粗剪要求，并选择 2～24 次文本模型调用上限。',
     INVALID_SUBTITLE_SRT: '这份字幕未通过校验。请检查 UTF-8 编码和时间码，确保字幕按时间排列、各段互不重叠。',
   }
@@ -1363,10 +1383,121 @@ async function createJob(reviewed?: AnalysisStartReview) {
   } catch (error) { showError(error) }
   finally { pending.value = '' }
 }
+function readResumeRoughCutReceipt(source: WaitingRoughCutSource) {
+  const stored = localStorage.getItem(resumeRoughCutStorageKey(source.jobId))
+  if (!stored) return null
+  try { return parseResumeRoughCutReceipt(JSON.parse(stored), source) } catch { return null }
+}
+function syncResumeRoughCutReceipt() {
+  const source = waitingRoughCutScope.value
+  let receipt: ResumeRoughCutReceipt | null = null
+  try { if (source) receipt = readResumeRoughCutReceipt(source) } catch { /* Require storage before submitting. */ }
+  pendingResumeRoughCut.value = receipt
+  if (receipt?.key !== absentResumeRoughCutKey.value) absentResumeRoughCutKey.value = ''
+}
+async function recoverWithRoughCut(operation: 'create' | 'check' | 'replay', reviewed?: AnalysisStartReview) {
+  const source = selectedJob.value, scope = waitingRoughCutScope.value
+  if (!source || !scope || stopped || !fullWorkbench.value || !online.value || activeTab.value !== 'task'
+    || document.hidden || pending.value || editorsDirty.value || editorsPending.value) return
+  syncResumeRoughCutReceipt()
+  const original = pendingResumeRoughCut.value
+  const reservation = recoverableReservation.value
+  const budget = recoveryBudget.value
+  if (operation === 'create') {
+    if (original || !reservation || !canResumeFromAsr.value) return
+    if (!Number.isInteger(budget) || budget < 1 || budget > 100) {
+      errorMessage.value = '新文本请求上限须为 1～100 的整数。'; return
+    }
+    if (!allowAnalysisStart('resume-rough-cut', JSON.stringify({ reservation, budget }), reviewed)) return
+  } else if (!original || operation === 'replay' && absentResumeRoughCutKey.value !== original.key) return
+
+  const key = resumeRoughCutStorageKey(source.id)
+  const version = ++selectionVersion
+  const current = () => !stopped && selectionVersion === version && activeTab.value === 'task'
+    && selectedJob.value?.id === source.id && waitingRoughCutScope.value?.videoHash === scope.videoHash
+    && !editorsDirty.value && !editorsPending.value
+  const withReceiptLock = <T,>(change: () => T) => navigator.locks ? navigator.locks.request(key, change) : change()
+  detailRecovery.cancel(); detailConnectionError.value = ''
+  pending.value = 'resume-rough-cut'; errorMessage.value = ''; notice.value = ''; absentResumeRoughCutKey.value = ''
+  try {
+    const accepted = await withReceiptLock(async () => {
+      if (!current() || document.hidden) return
+      const stored = readResumeRoughCutReceipt(scope)
+      let receipt = original
+      if (receipt) {
+        if (JSON.stringify(stored) !== JSON.stringify(receipt)) { syncResumeRoughCutReceipt(); return }
+      } else {
+        if (stored) { syncResumeRoughCutReceipt(); throw new ApiError('RESUME_ROUGH_CUT_RECEIPT_PENDING') }
+        if (!reservation || recoverableReservation.value?.id !== reservation.id) return
+        receipt = resumeRoughCutReceipt(scope, reservation, budget, crypto.randomUUID())
+        localStorage.setItem(key, JSON.stringify(receipt))
+      }
+      syncResumeRoughCutReceipt()
+      const exact = () => JSON.stringify(readResumeRoughCutReceipt(scope)) === JSON.stringify(receipt)
+      if (!exact()) throw new SnapshotError()
+      const receiptPath = `/api/jobs/submissions/${receipt.key}`
+      let raw: unknown
+      if (operation !== 'create') {
+        raw = await api<unknown>(receiptPath).catch(error => {
+          if (error instanceof ApiError && error.status === 404 && error.code === 'JOB_SUBMISSION_NOT_FOUND') return null
+          throw error
+        })
+        if (!current() || document.hidden) return
+        // Absence permits a retry with this key. A timed-out write may still commit.
+        if (raw === null && operation === 'check') { absentResumeRoughCutKey.value = receipt.key; return }
+      }
+      if (raw === undefined || raw === null) {
+        if (!exact()) return
+        try {
+          raw = await post<unknown>(`/api/jobs/${source.id}/resume-from-asr/with-rough-cut`,
+            resumeRoughCutBody(receipt), { 'Idempotency-Key': receipt.key })
+        } catch (error) {
+          const missingRoute = error instanceof ApiError && error.status === 404
+            && ['HTTP_404', 'RESOURCE_NOT_FOUND'].includes(error.code)
+          const rejected = error instanceof ApiError && (error.status === 400 && error.code === 'INVALID_RESUME_ROUGH_CUT'
+            || error.status === 409 && ['DEFERRED_ROUGH_CUT_NOT_WAITING', 'DEFERRED_ROUGH_CUT_SCOPE_CHANGED',
+              'PREPARATION_NOT_READY', 'PREPARATION_SOURCE_INVALID'].includes(error.code))
+          if ((missingRoute || rejected) && operation === 'create' && exact()) localStorage.removeItem(key)
+          if (current()) syncResumeRoughCutReceipt()
+          if (missingRoute) throw new ApiError(operation === 'create' ? 'RESUME_ROUGH_CUT_UNAVAILABLE' : 'RESUME_ROUGH_CUT_REPLAY_UNAVAILABLE')
+          throw error
+        }
+      }
+      if (!current() || document.hidden) return
+      const job = latestSnapshot(parseResumedRoughCutAnalysis(raw, source, receipt))
+      const cutResult = await api<unknown>(`${receiptPath}/rough-cut`)
+      if (!current() || document.hidden || !exact()) return
+      const cut = verifyResumedRoughCutReservation(cutResult, job, receipt)
+      // Keep the new analysis in task details even when it is already ready.
+      localStorage.removeItem(key)
+      syncResumeRoughCutReceipt()
+      if (!jobs.value.some(known => known.id === job.id)) jobs.value.unshift(job)
+      const navigation = ++requestedTab
+      openingTool = true; editorEntry = null
+      adoptHttpSnapshot(job)
+      try { localStorage.setItem('livecut.last-video', scope.videoId) } catch { /* optional local preference */ }
+      const url = new URL(location.href); url.searchParams.set('job', job.id); history.replaceState({}, '', url)
+      notice.value = cut.status === 'WAITING'
+        ? '已复用转写并接续原粗剪预约。新分析完成后会开始粗剪，本次重新转写为 0 次。'
+        : '已核对新分析与粗剪预约。可在任务详情查看当前状态。'
+      await nextTick()
+      if (navigation === requestedTab) {
+        openingTool = false
+        if (!document.hidden && document.activeElement === document.body) document.getElementById('workbench-tab-task')?.focus()
+      }
+      return true
+    })
+    if (accepted) await refresh()
+  } catch (error) {
+    if (current()) showError(error)
+  } finally { if (!stopped && version === selectionVersion) pending.value = '' }
+}
 async function resumeFromAsr(reviewed?: AnalysisStartReview) {
   if (stopped || !fullWorkbench.value || !online.value || activeTab.value !== 'task') return
   const source = selectedJob.value
   if (!source || pending.value) return
+  syncResumeRoughCutReceipt()
+  if (pendingResumeRoughCut.value) { showError(new ApiError('RESUME_ROUGH_CUT_RECEIPT_PENDING')); return }
   if (editorsPending.value) { errorMessage.value = '审核、剪辑方案或对话正在提交，请稍后再重新分析。'; return }
   if (editorsDirty.value) { errorMessage.value = '审核、剪辑方案或对话有未提交内容，请先保存或在相应区域放弃修改。'; return }
   if (!canResumeFromAsr.value) { errorMessage.value = '当前任务无法复用转写，请刷新任务状态。'; return }
@@ -1411,6 +1542,8 @@ async function resumeFromAsr(reviewed?: AnalysisStartReview) {
 async function action(kind: 'cancel' | 'retry') {
   if (!fullWorkbench.value) return
   if (!selectedJob.value || pending.value) return
+  syncResumeRoughCutReceipt()
+  if (pendingResumeRoughCut.value) { showError(new ApiError('RESUME_ROUGH_CUT_RECEIPT_PENDING')); return }
   if (kind === 'retry' && !selectedJob.value.actions?.can_retry) {
     errorMessage.value = ['ATTEMPTS_EXHAUSTED', 'TEXT_RECOVERY_EXHAUSTED'].includes(selectedJob.value.actions?.retry_block_reason ?? '')
       ? retryExplanation.value : '任务当前不可重试，请刷新状态。'
@@ -1575,7 +1708,7 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); localWhisperPr
                 <progress v-if="selectedJob.stages.length" class="stage-progress" :value="completeCount" :max="selectedJob.stages.length" aria-label="分析阶段完成进度"></progress>
                 <WaitingRoughCutBriefPanel v-if="waitingRoughCutScope" ref="waitingBriefPanel"
                   :key="`${waitingRoughCutScope.jobId}:${waitingRoughCutScope.videoId}:${waitingRoughCutScope.generation}:${waitingRoughCutScope.videoHash}`"
-                  :source="waitingRoughCutScope" :status="selectedJob.status" :blocked="!!pending"
+                  :source="waitingRoughCutScope" :status="selectedJob.status" :blocked="!!pending || !!pendingResumeRoughCut"
                   :active="activeTab === 'task'" :online="online"
                   @continue="brief => setTab('clips', brief)" @open-scheduled="clipRequestId => setTab('clips', { clipRequestId })" />
                 <button v-if="resultsAvailable && !topicMode" class="primary create-button" @click="setTab(topicMode ? 'clips' : 'topics')">打开片段审核 →</button>
@@ -1606,19 +1739,36 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); localWhisperPr
                 <template v-if="fullWorkbench">
                 <p v-if="selectedJob.status === 'FAILED' && !selectedJob.actions?.can_retry" class="help" role="status">{{ retryExplanation }}</p>
                 <p v-else-if="selectedJob.actions?.can_retry" class="help"><template v-if="splitAsrFailed">重试沿用本任务。已完成的分段保留，已接单且有任务 ID 的分段会继续查询；结果未确认的分段不会重复提交。额度还够时，每个经服务商确认失败的分段最多补提交一次。</template><template v-else-if="localWhisperSavedOnFailure">重试时会先核对已保存的分段，校验通过后只转写剩余部分。云端 ASR 调用仍为 0 次。</template><template v-else>重试仅恢复失败阶段，每阶段最多执行 {{ selectedJob.actions.max_attempts }} 次；模型请求仍受本任务原预算限制。</template></p>
-                <div v-if="selectedJob.actions?.can_resume_from_asr" class="analysis-recovery">
-                  <label class="field-label" for="recovery-text-budget">新文本请求上限</label><div class="number-field"><input id="recovery-text-budget" v-model.number="recoveryBudget" type="number" min="1" max="100" step="1" :disabled="!!pending"><span>次 / 新分析</span></div>
-                  <p class="help">将复用已完成的{{ srtAnalysisJob ? '媒体准备与已有字幕' : '音频与转写' }}。使用当前文本模型重新分析，按新上限计数。ASR 调用为 0 次，原任务、审核、导出与调用记录保留。</p>
-                  <AnalysisReadiness v-if="online" :state="setupExecutorState" :use-ocr="resumeUsesOcr" reuse-asr />
-                  <button id="analysis-resume-button" class="primary create-button"
-                    :disabled="!canResumeFromAsr || !online || !!analysisStartReview" @click="resumeFromAsr()">{{ pending === 'resume' ? '正在创建新分析…' : '复用转写重新分析' }}</button>
-                  <AnalysisStartReviewPanel v-if="analysisStartReview?.operation === 'resume'" :review="analysisStartReview" :busy="!!pending"
+                <div v-if="selectedJob.actions?.can_resume_from_asr || pendingResumeRoughCut" class="analysis-recovery">
+                  <div v-if="pendingResumeRoughCut" role="status">
+                    <b>重新分析与粗剪预约提交待核对</b>
+                    <p class="help">原要求：{{ pendingResumeRoughCut.instruction }}</p>
+                    <p class="help">新分析上限 {{ pendingResumeRoughCut.max_text_calls }} 次 · 粗剪上限 {{ pendingResumeRoughCut.rough_cut_max_text_calls }} 次</p>
+                    <div class="actions">
+                      <button id="verify-resume-rough-cut" type="button" class="secondary" :disabled="!!pending || !online || editorsDirty || editorsPending" @click="recoverWithRoughCut('check')">{{ pending === 'resume-rough-cut' ? '正在核对…' : '核对原提交' }}</button>
+                      <button v-if="absentResumeRoughCutKey === pendingResumeRoughCut.key" id="retry-resume-rough-cut" type="button" class="primary"
+                        :disabled="!!pending || !online || editorsDirty || editorsPending" @click="recoverWithRoughCut('replay')">按原要求重试</button>
+                    </div>
+                  </div>
+                  <template v-else>
+                    <label class="field-label" for="recovery-text-budget">新文本请求上限</label><div class="number-field"><input id="recovery-text-budget" v-model.number="recoveryBudget" type="number" min="1" max="100" step="1" :disabled="!!pending"><span>次 / 新分析</span></div>
+                    <p class="help">将复用已完成的{{ srtAnalysisJob ? '媒体准备与已有字幕' : '音频与转写' }}。使用当前文本模型重新分析，按新上限计数。ASR 调用为 0 次，原任务、审核、导出与调用记录保留。</p>
+                    <AnalysisReadiness v-if="online" :state="setupExecutorState" :use-ocr="resumeUsesOcr" reuse-asr />
+                    <template v-if="recoverableReservation">
+                      <p class="help">接续粗剪会把原预约移到新分析，保留要求和 {{ recoverableReservation.max_text_calls }} 次粗剪文本请求上限。</p>
+                      <button id="analysis-resume-with-rough-cut" class="primary create-button" type="button"
+                        :disabled="!canResumeFromAsr || !online || !!analysisStartReview" @click="recoverWithRoughCut('create')">复用转写并接续粗剪</button>
+                    </template>
+                    <button id="analysis-resume-button" :class="recoverableReservation ? 'secondary' : 'primary create-button'"
+                      :disabled="!canResumeFromAsr || !online || !!analysisStartReview" @click="resumeFromAsr()">{{ pending === 'resume' ? '正在创建新分析…' : recoverableReservation ? '仅复用转写重新分析' : '复用转写重新分析' }}</button>
+                  </template>
+                  <AnalysisStartReviewPanel v-if="analysisStartReview?.operation === 'resume' || analysisStartReview?.operation === 'resume-rough-cut'" :review="analysisStartReview" :busy="!!pending"
                     @confirm="confirmAnalysisStart" @dismiss="dismissAnalysisStart" />
                 </div>
                 <p v-else-if="!subtitleRecovery && selectedJob.actions?.resume_from_asr_block_reason === 'PREPARATION_NOT_READY'" class="help">原任务的媒体准备或转写尚未完成，暂时无法复用转写重新分析。</p>
                 <p v-else-if="selectedJob.actions?.resume_from_asr_block_reason === 'PREPARATION_SOURCE_INVALID'" class="help">原任务的媒体准备或转写来源校验未通过，暂时无法复用，请检查源文件与已保存产物。</p>
                 <p v-if="subtitleRecovery" id="analysis-subtitle-recovery" class="help">{{ subtitleRecovery.message }}</p>
-                <div class="actions"><button v-if="selectedJob.actions?.can_cancel" class="secondary" :disabled="!!pending" @click="action('cancel')">取消任务</button><button v-if="selectedJob.actions?.can_retry" class="secondary" :disabled="!!pending" @click="action('retry')">重试失败阶段</button>
+                <div class="actions"><button v-if="selectedJob.actions?.can_cancel" class="secondary" :disabled="!!pending || !!pendingResumeRoughCut" @click="action('cancel')">取消任务</button><button v-if="selectedJob.actions?.can_retry" class="secondary" :disabled="!!pending || !!pendingResumeRoughCut" @click="action('retry')">重试失败阶段</button>
                   <button v-if="subtitleRecovery" type="button" class="primary" aria-describedby="analysis-subtitle-recovery"
                     :disabled="!!pending || editorsDirty || editorsPending || !currentVideo" @click="openNewAnalysis(true)">{{ subtitleRecovery.kind === 'invalid-subtitles' ? '使用已修正字幕新建分析' : '使用已有字幕新建分析' }}</button>
                   <button v-if="subtitleRecovery?.kind !== 'no-audio'" type="button" class="text-button" :disabled="!!pending || editorsDirty || editorsPending" @click="openNewAnalysis()">新建一次分析 →</button>
@@ -1743,7 +1893,7 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); localWhisperPr
                 <AnalysisRoughCutSetup v-if="!srtReceipt && !localWhisperReceipt && !analysisRoughCutReceipt" :key="selectedVideoId"
                   v-model:instruction="roughCutInstruction" v-model:budget="roughCutBudget" :disabled="!!pending"
                   :submit-disabled="!canCreateAnalysis" @submit="reserveWithAnalysis()" />
-                <AnalysisStartReviewPanel v-if="analysisStartReview && analysisStartReview.operation !== 'resume'" :review="analysisStartReview" :busy="!!pending"
+                <AnalysisStartReviewPanel v-if="analysisStartReview?.operation === 'create' || analysisStartReview?.operation === 'rough-cut'" :review="analysisStartReview" :busy="!!pending"
                   @confirm="confirmAnalysisStart" @dismiss="dismissAnalysisStart" />
                 <p class="footnote">关闭页面后，任务仍在后台运行。</p>
                 </div>

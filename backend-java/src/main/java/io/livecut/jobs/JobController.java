@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.JsonNode;
 
 @RestController
 @RequestMapping("/api/jobs")
@@ -70,6 +71,14 @@ public class JobController {
             @RequestBody(required = false) ResumeFromAsrRequest request,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
         JobSnapshot job = service.resumeFromAsr(id, request, idempotencyKey);
+        return ResponseEntity.created(URI.create("/api/jobs/" + job.id())).body(job);
+    }
+
+    @PostMapping("/{id}/resume-from-asr/with-rough-cut")
+    public ResponseEntity<JobSnapshot> resumeFromAsrWithRoughCut(@PathVariable String id,
+            @RequestBody(required = false) JsonNode request,
+            @RequestHeader(value = "Idempotency-Key", required = false) String key) {
+        JobSnapshot job = service.resumeFromAsrWithRoughCut(id, request, key);
         return ResponseEntity.created(URI.create("/api/jobs/" + job.id())).body(job);
     }
 
