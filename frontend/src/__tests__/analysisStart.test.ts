@@ -142,6 +142,8 @@ function coordinator(t: TestContext, capability?: (path: string) => Promise<unkn
     recoveryBudget: ref(12), selectedSrt: shallowRef(null), srtReading: ref(false), srtReceipt: shallowRef(null),
     absentSrtKey: ref(''), editorsDirty: ref(false), editorsPending: ref(false), pending: ref(''),
     localWhisperCapability: ref(null), localWhisperReceipt: ref(null), absentLocalWhisperKey: ref(''),
+    roughCutInstruction: ref(''), roughCutBudget: ref(2), analysisRoughCutReceipt: ref(null),
+    getAnalysisRoughCutReceipt: () => null, syncAnalysisRoughCutReceipt: () => {},
     errorMessage: ref(''), detailConnectionError: ref(''), notice: ref(''), pendingResumes: new Map(),
     detailRecovery: { cancel: () => {} }, cancelImportedSubtitleRead: () => {},
     crypto: { randomUUID: () => { uuidCalls++; return '44444444-4444-4444-8444-444444444444' } },

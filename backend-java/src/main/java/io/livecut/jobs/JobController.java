@@ -2,10 +2,13 @@ package io.livecut.jobs;
 
 import java.net.URI;
 
+import io.livecut.clips.DeferredRoughCutService.CurrentRequest;
 import io.livecut.jobs.JobModels.CreateJobRequest;
+import io.livecut.jobs.JobModels.CreateJobWithRoughCutRequest;
 import io.livecut.jobs.JobModels.JobPage;
 import io.livecut.jobs.JobModels.JobSnapshot;
 import io.livecut.jobs.JobModels.ResumeFromAsrRequest;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -31,6 +34,14 @@ public class JobController {
         return ResponseEntity.created(URI.create("/api/jobs/" + job.id())).body(job);
     }
 
+    @PostMapping("/with-rough-cut")
+    public ResponseEntity<JobSnapshot> createWithRoughCut(@RequestBody(required = false) CreateJobWithRoughCutRequest request,
+            @RequestHeader(value = "Idempotency-Key", required = false) String key) {
+        JobSnapshot job = service.createWithRoughCut(request == null ? null : request.analysis(),
+                request == null ? null : request.roughCut(), key);
+        return ResponseEntity.created(URI.create("/api/jobs/" + job.id())).body(job);
+    }
+
     @GetMapping
     public JobPage list(@RequestParam(defaultValue = "20") String limit,
                         @RequestParam(defaultValue = "0") String offset) {
@@ -42,6 +53,11 @@ public class JobController {
 
     @GetMapping("/submissions/{key}")
     public JobSnapshot submission(@PathVariable String key) { return service.submission(key); }
+
+    @GetMapping("/submissions/{key}/rough-cut")
+    public ResponseEntity<CurrentRequest> roughCutSubmission(@PathVariable String key) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.roughCutSubmission(key));
+    }
 
     @PostMapping("/{id}/cancel")
     public JobSnapshot cancel(@PathVariable String id) { return service.cancel(id); }

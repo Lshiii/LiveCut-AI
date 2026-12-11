@@ -19,6 +19,9 @@ import io.livecut.dispatch.StageWakeups;
 import io.livecut.jobs.JobModels.*;
 import io.livecut.exports.ExportService;
 import io.livecut.clips.ClipRequestService;
+import io.livecut.clips.DeferredRoughCutService;
+import io.livecut.clips.DeferredRoughCutService.CurrentRequest;
+import io.livecut.clips.DeferredRoughCutService.StartupBrief;
 import io.livecut.agent.AgentService;
 import io.livecut.captions.CaptionRenderSpec;
 import org.springframework.beans.factory.annotation.Value;
@@ -63,6 +66,7 @@ public class JobService {
     private final ExportService exports;
     private final WorkerCapacityService workers;
     private final ClipRequestService clips;
+    private final DeferredRoughCutService deferredRoughCuts;
     private final AgentService agents;
     private final int leaseSeconds;
     private final int hardDeadlineSeconds;
@@ -82,7 +86,8 @@ public class JobService {
                       @Value("${livecut.jobs.max-attempts:3}") int maxAttempts,
                       @Value("${livecut.jobs.retry-delay-seconds:2}") int retryDelaySeconds,
                       @Value("${livecut.jobs.scan-enabled:true}") boolean scanEnabled,
-                      ArtifactVerifier artifactVerifier, ExportService exports, WorkerCapacityService workers, ClipRequestService clips, AgentService agents, StageWakeups wakeups) {
+                      ArtifactVerifier artifactVerifier, ExportService exports, WorkerCapacityService workers,
+                      ClipRequestService clips, AgentService agents, StageWakeups wakeups, DeferredRoughCutService deferredRoughCuts) {
         if (leaseSeconds < 1 || leaseSeconds > 3600 || hardDeadlineSeconds < 1 || hardDeadlineSeconds > 86400
                 || localWhisperHardDeadlineSeconds < 1 || localWhisperHardDeadlineSeconds > 86400
                 || maxAttempts < 1 || maxAttempts > 10 || retryDelaySeconds < 0 || retryDelaySeconds > 3600) {
@@ -94,6 +99,7 @@ public class JobService {
         this.exports = exports;
         this.workers = workers;
         this.clips = clips;
+        this.deferredRoughCuts = deferredRoughCuts;
         this.agents = agents;
         this.transaction = new TransactionTemplate(manager);
         this.transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
@@ -106,6 +112,14 @@ public class JobService {
     }
 
     public JobSnapshot create(CreateJobRequest request, String idempotencyKey) {
+        return create(request, idempotencyKey, null);
+    }
+
+    public JobSnapshot createWithRoughCut(CreateJobRequest request, JsonNode roughCut, String idempotencyKey) {
+        return create(request, idempotencyKey, DeferredRoughCutService.startupBrief(roughCut));
+    }
+
+    private JobSnapshot create(CreateJobRequest request, String idempotencyKey, StartupBrief roughCut) {
         if (request == null) { throw bad("INVALID_ARGUMENT", "A job request is required"); }
         String videoId = uuid(request.videoId(), "INVALID_VIDEO_ID");
         String key = identifier(idempotencyKey, "idempotency key");
@@ -125,14 +139,14 @@ public class JobService {
         }
         String configJson = JSON.writeValueAsString(config);
         String configHash = sha256(configJson);
-        String requestHash = sha256(videoId + "\n" + configHash);
+        String requestHash = createRequestHash(videoId, configHash, roughCut);
         Set<String> suppliedFields = request.config() == null ? Set.of() : Set.copyOf(request.config().keySet());
         try {
             return transaction.execute(status -> {
                 List<Map<String, Object>> videos = jdbc.queryForList("SELECT id, content_hash FROM video_asset WHERE id=? FOR UPDATE", videoId);
                 if (videos.isEmpty()) { throw missing("VIDEO_NOT_FOUND", "Video was not found"); }
                 List<String> existing = jdbc.queryForList("SELECT id FROM analysis_job WHERE idempotency_key=?", String.class, key);
-                if (!existing.isEmpty()) { return existingCreate(existing.getFirst(), videoId, config, suppliedFields, requestHash); }
+                if (!existing.isEmpty()) { return existingCreate(existing.getFirst(), videoId, config, suppliedFields, requestHash, roughCut); }
                 int localProtocol = localWhisper ? workers.availableLocalWhisperProtocol() : 0;
                 if (localWhisper && localProtocol == 0) {
                     throw conflict("LOCAL_WHISPER_UNAVAILABLE", "No unscoped local Whisper worker is online");
@@ -152,6 +166,10 @@ public class JobService {
                             UUID.randomUUID().toString(), id, id, type, type.equals("MEDIA") ? "READY" : "BLOCKED",
                             sha256(sourceHash + "\n" + configHash + "\n" + type + "\n0"), protocol);
                 }
+                if (roughCut != null) {
+                    var reservation = deferredRoughCuts.armInitial(id, videoId, sourceHash, generation, roughCut);
+                    jdbc.update("UPDATE analysis_job SET initial_rough_cut_id=? WHERE id=?", reservation.id(), id);
+                }
                 wakeups.readyForJob(id);
                 return snapshot(job(id, true));
             });
@@ -161,7 +179,7 @@ public class JobService {
             return transaction.execute(status -> {
                 List<String> existing = jdbc.queryForList("SELECT id FROM analysis_job WHERE idempotency_key=?", String.class, key);
                 if (existing.isEmpty()) { throw concurrentCreate; }
-                return existingCreate(existing.getFirst(), videoId, config, suppliedFields, requestHash);
+                return existingCreate(existing.getFirst(), videoId, config, suppliedFields, requestHash, roughCut);
             });
         }
     }
@@ -292,6 +310,10 @@ public class JobService {
             if (ids.isEmpty()) throw missing("JOB_SUBMISSION_NOT_FOUND", "Analysis submission was not found");
             return snapshot(job(ids.getFirst(), true));
         });
+    }
+
+    public CurrentRequest roughCutSubmission(String idempotencyKey) {
+        return deferredRoughCuts.initialSubmission(identifier(idempotencyKey, "idempotency key"));
     }
 
     public JobSnapshot cancel(String jobId) {
@@ -796,7 +818,7 @@ public class JobService {
     }
 
     private JobSnapshot existingCreate(String id, String videoId, Map<String, Object> normalized,
-                                       Set<String> suppliedFields, String requestHash) {
+                                       Set<String> suppliedFields, String requestHash, StartupBrief roughCut) {
         // Validate immutable receipt input before locking its parent. A key
         // collision may refer to another video's recovery job.
         Map<String, Object> row = job(id, false);
@@ -809,12 +831,18 @@ public class JobService {
             for (String field : List.of("ocr_sampling", "ocr_max_frames", "analysis_mode", "text_fallback_models")) {
                 if (!suppliedFields.contains(field) && !frozen.containsKey(field)) { historicalShape.remove(field); }
             }
-            String historicalRequestHash = sha256(videoId + "\n" + sha256(JSON.writeValueAsString(historicalShape)));
+            String historicalRequestHash = createRequestHash(videoId, sha256(JSON.writeValueAsString(historicalShape)), roughCut);
             if (!historicalRequestHash.equals(row.get("request_hash"))) {
                 throw conflict("IDEMPOTENCY_CONFLICT", "Idempotency key belongs to different job input");
             }
         }
         return snapshot(job(id, true));
+    }
+
+    private static String createRequestHash(String videoId, String configHash, StartupBrief roughCut) {
+        String analysisInput = videoId + "\n" + configHash;
+        return roughCut == null ? sha256(analysisInput)
+                : sha256(analysisInput + "\nwith-rough-cut\n" + roughCut.maxTextCalls() + "\n" + roughCut.instruction());
     }
 
     private Map<String, Object> job(String id, boolean lock) {

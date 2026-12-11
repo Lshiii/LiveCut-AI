@@ -66,6 +66,88 @@ class ClipRequestIntegrationTests {
     @AfterEach void cleanup(){for(String id:ownWorkers){jdbc.update("DELETE FROM worker_instance WHERE worker_id=?",id);jdbc.update("DELETE FROM worker_session_history WHERE worker_id=?",id);}ownWorkers.clear();for(String id:ownJobs)jdbc.update("DELETE FROM analysis_job WHERE id=?",id);for(String id:ownVideos)jdbc.update("DELETE FROM video_asset WHERE id=?",id);ownJobs.clear();ownVideos.clear();}
     @AfterAll void stop(){if(app!=null)app.close();}
 
+    @Test void oneSubmissionCreatesAnAnalysisAndAnExactDurableReservation() throws Exception {
+        var source = fixture();
+        String path = "/api/jobs/with-rough-cut";
+        String key = "analysis-with-rough-cut-" + UUID.randomUUID();
+        String receipt = "/api/jobs/submissions/" + key;
+        var analysis = JSON.createObjectNode().put("video_id", source.video());
+        analysis.putObject("config").put("analysis_mode", "topics").put("visual_provider", "none");
+        analysis.put("subtitle_srt", "1\n00:00:00,000 --> 00:00:01,000\nSynthetic cue\n");
+        var input = analysis.deepCopy();
+        input.putObject("rough_cut").put("instruction", "保留原片里完整的缓存解释").put("max_text_calls", 2);
+
+        var a = CompletableFuture.supplyAsync(() -> assertDoesNotThrow(() -> send("POST", path, input, key, false)));
+        var b = CompletableFuture.supplyAsync(() -> assertDoesNotThrow(() -> send("POST", path, input, key, false)));
+        var created = responseJson(a.get(), 201);
+        String job = created.path("id").asText();
+        ownJobs.add(job);
+        assertEquals(job, responseJson(b.get(), 201).path("id").asText());
+        assertEquals("QUEUED", created.path("status").asText());
+        assertEquals(2, created.path("generation").intValue());
+        assertEquals(0, created.at("/budget/max_asr_submissions").intValue());
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM analysis_subtitle_input WHERE job_id=?", Integer.class, job));
+        assertEquals(job, responseJson(send("GET", receipt, null, null, false), 200).path("id").asText());
+
+        var response = send("GET", receipt + "/rough-cut", null, null, false);
+        assertEquals("no-store", response.headers().firstValue("Cache-Control").orElseThrow());
+        var reserved = responseJson(response, 200).path("request");
+        assertEquals(job, reserved.path("job_id").asText());
+        assertEquals(source.video(), reserved.path("video_id").asText());
+        assertEquals(source.hash(), reserved.path("video_sha256").asText());
+        assertEquals(2, reserved.path("generation").intValue());
+        assertEquals(input.at("/rough_cut/instruction"), reserved.path("instruction"));
+        assertEquals(2, reserved.path("max_text_calls").intValue());
+        assertEquals("WAITING", reserved.path("status").asText());
+        assertNoDeferredExecution(new Fixture(job, source.video(), source.hash(), source.utterances()));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM deferred_rough_cut WHERE job_id=?", Integer.class, job));
+        assertDeferredError(send("POST", "/api/jobs", analysis, key, false), 409, "IDEMPOTENCY_CONFLICT");
+        var changed = input.deepCopy();
+        ((ObjectNode) changed.path("rough_cut")).put("max_text_calls", 3);
+        assertDeferredError(send("POST", path, changed, key, false), 409, "IDEMPOTENCY_CONFLICT");
+        ((ObjectNode) changed.path("rough_cut")).put("max_text_calls", 2).put("instruction", "不同的剪辑要求");
+        assertDeferredError(send("POST", path, changed, key, false), 409, "IDEMPOTENCY_CONFLICT");
+
+        String active = "/api/jobs/" + job + "/deferred-rough-cut";
+        var cancelled = responseJson(send("POST", active + "/" + reserved.path("id").asText() + "/cancel",
+                null, null, false), 200);
+        var next = deferredInput(source).put("generation", 2).put("instruction", "另一个要求");
+        var newReservation = responseJson(send("POST", active, next, UUID.randomUUID().toString(), false), 200);
+        assertNotEquals(reserved.path("id"), newReservation.path("id"));
+        assertEquals(cancelled, responseJson(send("GET", receipt + "/rough-cut", null, null, false), 200).path("request"));
+        assertEquals(job, responseJson(send("POST", path, input, key, false), 201).path("id").asText());
+        assertEquals(newReservation, responseJson(send("GET", active, null, null, false), 200).path("request"));
+    }
+
+    @Test void invalidInitialReservationLeavesNoAnalysisAndOrdinaryReceiptStaysOrdinary() throws Exception {
+        var source = fixture();
+        String path = "/api/jobs/with-rough-cut";
+        String key = "analysis-only-" + UUID.randomUUID();
+        String receipt = "/api/jobs/submissions/" + key;
+        var input = JSON.createObjectNode().put("video_id", source.video());
+        var config = input.putObject("config").put("analysis_mode", "topics").put("visual_provider", "none");
+        assertDeferredError(send("POST", path, input, key, false), 400, "INVALID_DEFERRED_ROUGH_CUT");
+        var request = input.putObject("rough_cut").put("instruction", "Extract one explanation").put("max_text_calls", 1);
+        assertDeferredError(send("POST", path, input, key, false), 400, "INVALID_CLIP_REQUEST");
+        request.put("max_text_calls", 2);
+        config.put("analysis_mode", "commerce");
+        assertDeferredError(send("POST", path, input, key, false), 409, "DEFERRED_ROUGH_CUT_SCOPE_CHANGED");
+        assertDeferredError(send("GET", receipt, null, null, false), 404, "JOB_SUBMISSION_NOT_FOUND");
+        assertDeferredError(send("GET", receipt + "/rough-cut", null, null, false), 404, "JOB_SUBMISSION_NOT_FOUND");
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM analysis_job WHERE video_id=?", Integer.class, source.video()));
+
+        config.put("analysis_mode", "topics");
+        var analysis = input.deepCopy();
+        analysis.remove("rough_cut");
+        var created = responseJson(send("POST", "/api/jobs", analysis, key, false), 201);
+        String job = created.path("id").asText();
+        ownJobs.add(job);
+        assertDeferredError(send("POST", path, input, key, false), 409, "IDEMPOTENCY_CONFLICT");
+        var later = deferredInput(source).put("generation", created.path("generation").intValue());
+        responseJson(send("POST", "/api/jobs/" + job + "/deferred-rough-cut", later, UUID.randomUUID().toString(), false), 200);
+        assertTrue(responseJson(send("GET", receipt + "/rough-cut", null, null, false), 200).path("request").isNull());
+    }
+
     @Test void deferredRoughCutSurvivesRestartAndDispatchesOneBoundedRequestAfterTimelineCompletes() throws Exception {
         var source = fixture();
         var timeline = pauseTimelineBeforeCompletion(source);

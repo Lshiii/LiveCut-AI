@@ -17,6 +17,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 
@@ -25,6 +26,7 @@ public class DeferredRoughCutService {
     private static final Logger LOG = LoggerFactory.getLogger(DeferredRoughCutService.class);
     private static final Set<String> REQUEST_FIELDS =
             Set.of("video_id", "video_sha256", "generation", "instruction", "max_text_calls");
+    private static final Set<String> STARTUP_FIELDS = Set.of("instruction", "max_text_calls");
     private static final Set<String> ARMABLE = Set.of("QUEUED", "RUNNING", "REVIEW_READY");
     private static final Set<String> TRANSIENT_ARTIFACT_ERRORS = Set.of("ARTIFACT_NOT_FOUND", "ARTIFACT_UNREADABLE");
     private static final int[] RETRY_DELAY_SECONDS = {5, 15, 30, 60};
@@ -39,6 +41,7 @@ public class DeferredRoughCutService {
 
     @JsonInclude(JsonInclude.Include.ALWAYS)
     public record CurrentRequest(Reservation request) {}
+    public record StartupBrief(String instruction, int maxTextCalls) {}
 
     private record Brief(String video, String hash, int generation, String instruction, int budget) {}
     private record Analysis(String video, String hash, int generation, String status, String mode) {}
@@ -75,6 +78,39 @@ public class DeferredRoughCutService {
         return rows.getFirst();
     }
 
+    public CurrentRequest initialSubmission(String key) {
+        var rows = jdbc.query("""
+                SELECT j.initial_rough_cut_id, r.*
+                FROM analysis_job j
+                LEFT JOIN deferred_rough_cut r ON r.id = j.initial_rough_cut_id AND r.job_id = j.id
+                WHERE j.idempotency_key = ?
+                """, (rs, row) -> {
+                    if (rs.getString("initial_rough_cut_id") == null) return new CurrentRequest(null);
+                    if (rs.getString("id") == null) {
+                        throw conflict("DEFERRED_ROUGH_CUT_NOT_FOUND", "The original rough-cut reservation could not be verified");
+                    }
+                    return new CurrentRequest(reservation(rs));
+                }, key);
+        if (rows.isEmpty()) {
+            throw new JobException(HttpStatus.NOT_FOUND, "JOB_SUBMISSION_NOT_FOUND", "Analysis submission was not found");
+        }
+        return rows.getFirst();
+    }
+
+    public static StartupBrief startupBrief(JsonNode body) {
+        if (body == null || !body.isObject() || !STARTUP_FIELDS.equals(body.propertyNames())) throw invalid();
+        return validateBrief(body.path("instruction"), body.path("max_text_calls"));
+    }
+
+    /** Called only within analysis creation. Its receipt has a separate server-generated key. */
+    public Reservation armInitial(String jobId, String videoId, String videoHash, int generation, StartupBrief request) {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("The initial rough-cut reservation requires an analysis creation transaction");
+        }
+        var brief = new Brief(videoId, videoHash, generation, request.instruction(), request.maxTextCalls());
+        return armLocked(jobId, lockAnalysis(jobId), brief, UUID.randomUUID().toString());
+    }
+
     public Reservation arm(String jobId, JsonNode body, String idempotencyKey) {
         String job = ClipRequestService.uuid(jobId);
         String key = inputUuid(idempotencyKey);
@@ -84,24 +120,7 @@ public class DeferredRoughCutService {
                 Analysis analysis = lockAnalysis(job);
                 Stored existing = byReceipt(key);
                 if (existing != null) return replay(existing, job, brief);
-                if (!matches(analysis, brief)) throw scopeChanged();
-                if (!ARMABLE.contains(analysis.status())) {
-                    throw conflict("DEFERRED_ROUGH_CUT_ANALYSIS_UNAVAILABLE", "This analysis cannot take a rough-cut reservation");
-                }
-                if (Boolean.TRUE.equals(jdbc.queryForObject(
-                        "SELECT EXISTS(SELECT 1 FROM deferred_rough_cut WHERE active_job_id = ?)", Boolean.class, job))) {
-                    throw conflict("DEFERRED_ROUGH_CUT_ACTIVE", "This analysis already has a rough-cut reservation");
-                }
-                String id = UUID.randomUUID().toString();
-                jdbc.update("""
-                        INSERT INTO deferred_rough_cut (id, job_id, idempotency_key, clip_idempotency_key, video_id,
-                            video_sha256, generation, instruction, max_text_calls, status, next_check_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'WAITING',
-                            CASE WHEN ? = 'REVIEW_READY' THEN CURRENT_TIMESTAMP(6) END)
-                        """, id, job, key, UUID.randomUUID().toString(), brief.video(), brief.hash(), brief.generation(),
-                        brief.instruction(), brief.budget(), analysis.status());
-                return new Reservation(id, job, brief.video(), brief.hash(), brief.generation(), brief.instruction(),
-                        brief.budget(), "WAITING", null, null);
+                return armLocked(job, analysis, brief, key);
             });
         } catch (DuplicateKeyException collision) {
             // The same receipt key can race across different analysis rows.
@@ -109,6 +128,27 @@ public class DeferredRoughCutService {
             if (existing == null) throw collision;
             return replay(existing, job, brief);
         }
+    }
+
+    private Reservation armLocked(String job, Analysis analysis, Brief brief, String key) {
+        if (!matches(analysis, brief)) throw scopeChanged();
+        if (!ARMABLE.contains(analysis.status())) {
+            throw conflict("DEFERRED_ROUGH_CUT_ANALYSIS_UNAVAILABLE", "This analysis cannot take a rough-cut reservation");
+        }
+        if (Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM deferred_rough_cut WHERE active_job_id = ?)", Boolean.class, job))) {
+            throw conflict("DEFERRED_ROUGH_CUT_ACTIVE", "This analysis already has a rough-cut reservation");
+        }
+        String id = UUID.randomUUID().toString();
+        jdbc.update("""
+                INSERT INTO deferred_rough_cut (id, job_id, idempotency_key, clip_idempotency_key, video_id,
+                    video_sha256, generation, instruction, max_text_calls, status, next_check_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'WAITING',
+                    CASE WHEN ? = 'REVIEW_READY' THEN CURRENT_TIMESTAMP(6) END)
+                """, id, job, key, UUID.randomUUID().toString(), brief.video(), brief.hash(), brief.generation(),
+                brief.instruction(), brief.budget(), analysis.status());
+        return new Reservation(id, job, brief.video(), brief.hash(), brief.generation(), brief.instruction(),
+                brief.budget(), "WAITING", null, null);
     }
 
     public Reservation cancel(String jobId, String reservationId) {
@@ -275,12 +315,18 @@ public class DeferredRoughCutService {
         if (body == null || !body.isObject() || !REQUEST_FIELDS.equals(body.propertyNames())) throw invalid();
         JsonNode video = body.path("video_id"), hash = body.path("video_sha256"), instruction = body.path("instruction");
         JsonNode generation = body.path("generation"), budget = body.path("max_text_calls");
-        if (!video.isString() || !hash.isString() || !hash.asText().matches("[0-9a-f]{64}") || !instruction.isString()
-                || !generation.isIntegralNumber() || !generation.canConvertToInt() || generation.intValue() < 1
-                || !budget.isIntegralNumber() || !budget.canConvertToInt()) throw invalid();
+        if (!video.isString() || !hash.isString() || !hash.asText().matches("[0-9a-f]{64}")
+                || !generation.isIntegralNumber() || !generation.canConvertToInt() || generation.intValue() < 1) throw invalid();
+        var validated = validateBrief(instruction, budget);
+        return new Brief(inputUuid(video.asText()), hash.asText(), generation.intValue(),
+                validated.instruction(), validated.maxTextCalls());
+    }
+
+    private static StartupBrief validateBrief(JsonNode instruction, JsonNode budget) {
+        if (!instruction.isString() || !budget.isIntegralNumber() || !budget.canConvertToInt()) throw invalid();
         int limit = ClipRequestService.validateBrief(instruction.asText(), budget.intValue());
         ClipRequestService.validateExplicitPolicy(ClipOutputPolicy.WHOLE_VIDEO, null, null, limit);
-        return new Brief(inputUuid(video.asText()), hash.asText(), generation.intValue(), instruction.asText(), limit);
+        return new StartupBrief(instruction.asText(), limit);
     }
 
     private static String inputUuid(String value) {

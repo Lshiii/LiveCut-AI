@@ -16,6 +16,10 @@ public final class JobModels {
                                    @JsonProperty("subtitle_srt") String subtitleSrt) {
         public CreateJobRequest(String videoId, Map<String, Object> config) { this(videoId, config, null); }
     }
+    public record CreateJobWithRoughCutRequest(@JsonProperty("video_id") String videoId, Map<String, Object> config,
+            @JsonProperty("subtitle_srt") String subtitleSrt, @JsonProperty("rough_cut") JsonNode roughCut) {
+        CreateJobRequest analysis() { return new CreateJobRequest(videoId, config, subtitleSrt); }
+    }
     public record ResumeFromAsrRequest(@JsonProperty("max_text_calls") Integer maxTextCalls) {}
     public record Credential(int attempt, @JsonProperty("run_token") String runToken) {}
     public record ClaimRequest(@JsonProperty("stage_id") String stageId,

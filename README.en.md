@@ -162,7 +162,7 @@ If cloud transcription fails, choose **使用已有字幕新建分析** in the t
 
 Upload an MP4 with one H.264 video track and, if present, one AAC audio track. The file picker checks recognizable codecs locally and shows a conversion command for formats such as HEVC (H.265).
 
-While analysis runs, open Task details, enter a rough-cut brief and a text model call limit, then choose **分析完成后自动粗剪**. Once the reservation is saved, you can close the browser while Workbench continues running. When the same analysis finishes, Workbench queues the candidate plan for you to review before exporting. [Reservation behavior](docs/37-按需求检索与剪辑方案.md#deferred-rough-cut)
+After import, expand **分析并预约粗剪** (analyze and schedule a rough cut) in the media settings. Enter a brief and a rough-cut request limit to create both in one submission. You can also schedule from Task details while analysis runs. Once the reservation is saved, you can close the browser while Workbench and its Worker keep running. After analysis, open the candidate for review before exporting. [Reservation behavior](docs/37-按需求检索与剪辑方案.md#deferred-rough-cut)
 
 For videos without subtitles, the current Workbench ZIP can run both Whisper transcription and rough-cut planning on your machine. Run `.\Start-Workbench.cmd --setup-local` in Windows PowerShell or `python3 scripts/start-workbench.py --setup-local-model --setup-local-asr` on macOS or Linux. Import an MP4 with speech and select **本地 Whisper 转写**. New jobs using the current Worker save each completed 15-minute chunk so transcription can resume after an interruption. [Setup guide](https://lshiii.github.io/LiveCut-AI/start.en.html#local-whisper-setup)
 

@@ -254,6 +254,7 @@ function workbenchFixture(overrides: Record<string, any> = {}) {
   const targetVideo = { id, content_hash: 'a'.repeat(64), size_bytes: 4, original_filename: 'lesson.mp4' }
   const state: Record<string, any> = { stopped: false, videos: ref([]), selectionVersion: 1, uploadSelectionVersion: 1,
     editorsDirty: ref(false), editorsPending: ref(false), selectedSrt: ref(null), srtReceipt: ref(null), srtReading: ref(false),
+    analysisRoughCutReceipt: ref(null),
     selectedVideoId: ref('old'), activeTab: ref('task'), newRunSettings: ref(false), notice: ref(''), srtReadVersion: 0,
     importedSubtitleFailed: ref(false), srtError: ref(''), transcriptMode: ref('asr'),
     cancelImportedSubtitleRead: () => {}, selectVideo: () => {}, refresh: async () => {}, nextTick, watch,

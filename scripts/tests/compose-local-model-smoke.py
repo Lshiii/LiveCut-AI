@@ -406,8 +406,17 @@ def run(model: Path | None, output: Path, directory: Path, *, speech_source: Pat
             source_config["config"].update(asr_strategy="local_whisper_v1", max_asr_submissions=0)
         else:
             source_config["subtitle_srt"] = subtitles
-        job = api("/api/jobs", body=source_config, key=str(uuid4()))
+        submission = str(uuid4())
+        brief = SPEECH_BRIEF if speech else BRIEF
+        job = api("/api/jobs/with-rough-cut", body={**source_config,
+                  "rough_cut": {"instruction": brief, "max_text_calls": 4}}, key=submission)
         job_url = "/api/jobs/" + job["id"]
+        reservation_url = f"/api/jobs/submissions/{submission}/rough-cut"
+        original = api(reservation_url)["request"]
+        assert original["instruction"] == brief and original["max_text_calls"] == 4
+        assert original["job_id"] == job["id"] and original["video_id"] == video["id"]
+        assert original["video_sha256"] == video["content_hash"] and original["generation"] == job["generation"]
+        assert api(f"/api/jobs/submissions/{submission}")["id"] == job["id"]
 
         # Inclusive speech runs cover Whisper plus two permitted chapter calls on
         # a CPU runner. The Worker still enforces its independent call/deadline limits.
@@ -438,11 +447,15 @@ def run(model: Path | None, output: Path, directory: Path, *, speech_source: Pat
                               'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u "$MYSQL_USER" --batch --skip-column-names "$MYSQL_DATABASE"',
                              ], stdin=sql, timeout=30, capture=True)
             assert ledger.split() == ["33", "0"], ledger
-        submitted = write(job_url + "/clip-requests", {"instruction": SPEECH_BRIEF if speech else BRIEF,
-                                                        "output_policy": "whole_video_rough_cut_v1",
-                                                        "max_text_calls": 4})
-        cut_url = "/api/clip-requests/" + submitted["id"]
+        def dispatched():
+            reservation = api(reservation_url)["request"]
+            assert reservation["id"] == original["id"] and reservation["status"] in {"WAITING", "SUBMITTED"}, reservation
+            return reservation if reservation["status"] == "SUBMITTED" else None
+
+        submitted = wait_for(dispatched, "automatically submitted rough cut", seconds=90)
+        cut_url = "/api/clip-requests/" + submitted["clip_request_id"]
         cut = expect(cut_url, "PLAN_READY", {"FAILED", "CANCELLED"}, seconds=900 if speech else 420)
+        assert cut["output_policy"] == "whole_video_rough_cut_v1"
         selected, = cut["plan"]["outputs"]
         parts = selected["parts"]
         if speech:
@@ -496,6 +509,7 @@ def run(model: Path | None, output: Path, directory: Path, *, speech_source: Pat
         assert previous.returncode == 1 and "Start with --local-model first" in previous.stderr
         report = {"revision": revision, "model_sha256": model_hash, "model_acquisition": model_acquisition, "check_requests": 2,
                   "analysis_budget": analysis["budget"], "rough_cut_budget": cut["budget"], "parts": parts,
+                  "rough_cut_scheduled_with_analysis": True,
                   "export_ms": duration, "decoded_mp4": True, "settings_unchanged": True,
                   "remembered_model_restarted": True, "model_stopped_after_switching_to_hosted": True}
         if speech:

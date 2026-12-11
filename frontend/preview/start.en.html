@@ -345,7 +345,7 @@
             <ol id="own-video-ai-steps" aria-label="From your video to a rough cut">
               <li>Install <a href="https://docs.docker.com/compose/install/">Docker with Compose 2.17+</a> and <a href="https://www.python.org/downloads/">Python 3.11+</a>. Extract the ZIP. <a href="#local-whisper-setup">Set up local Whisper and Qwen</a> for a video without subtitles, or <a href="#local-text-model">set up Qwen alone</a> if you have subtitles. You can also <a href="#hosted-text-setup">use a hosted model</a>.</li>
               <li>Import an H.264 MP4. If you have matching SRT or WebVTT subtitles, import them with the video and choose <strong>已有字幕</strong> (existing subtitles). Otherwise choose <strong>本地 Whisper 转写</strong> (local Whisper) or a configured cloud transcription provider.</li>
-              <li>Click <strong>创建分析任务</strong> (create analysis). When it finishes, choose <strong>生成一条粗剪</strong> (generate a rough cut), describe what to keep and exclude, then click <strong>生成粗剪方案</strong> (generate a rough-cut plan).</li>
+              <li>Expand <strong>分析并预约粗剪</strong> (analyze and schedule a rough cut). Describe what to keep and exclude, and give a target length. You can also create an analysis first and plan the cut once it finishes.</li>
               <li>Review the source, adjust and select candidates, then save and confirm before generating an MP4. Optional frame verification needs a vision service. You can leave it off for a text rough cut.</li>
             </ol>
             <p><a class="text-link" href="#first-agent-cut">Or try the full workflow with the 25-second sample and matching subtitles</a></p>

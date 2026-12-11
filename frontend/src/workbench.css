@@ -161,6 +161,7 @@
 .analysis-srt-status { min-width:0; color:var(--workspace-muted); font-size:13px; }
 .analysis-srt-receipt { padding:9px 10px; margin-bottom:12px; border:1px solid var(--workspace-border); border-radius:7px; }
 .analysis-srt-receipt .actions { flex-wrap:wrap; }
+.analysis-reservation-instruction { white-space:pre-wrap; overflow-wrap:anywhere; }
 .sidebar-empty .text-button { display: block; margin-top: 8px; }
 .workbench-shell .settings-side .panel { margin-top: 0; }
 .settings-grid .setup-panel, .settings-side .source-panel { border-radius: 12px; }

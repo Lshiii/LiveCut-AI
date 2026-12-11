@@ -12,6 +12,7 @@ import TextRequestProgress from './TextRequestProgress.vue'
 import ExecutorStatus from './ExecutorStatus.vue'
 import AnalysisReadiness from './AnalysisReadiness.vue'
 import AnalysisStartReviewPanel from './AnalysisStartReview.vue'
+import AnalysisRoughCutSetup from './AnalysisRoughCutSetup.vue'
 import LocalSubtitleGuide from './LocalSubtitleGuide.vue'
 import type { ExecutorState } from './executors'
 import VideoAliasEditor from './VideoAliasEditor.vue'
@@ -26,6 +27,9 @@ import { SnapshotError, SnapshotStream, isAnalysisTerminal, parseAnalysisSnapsho
 import { analysisCanResume, analysisResumeInput, analysisResumeReceipt, analysisRetryExplanation, analysisSubtitleRecovery,
   matchingAnalysisReceipt, newestAnalysisSnapshot, parseResumedAnalysisSnapshot, type AnalysisResumeReceipt } from './analysisResume'
 import { analysisStartIssues, type AnalysisStartReview } from './analysisStart'
+import { ANALYSIS_WITH_ROUGH_CUT, analysisRoughCutReservation, analysisRoughCutSnapshotMatches, analysisRoughCutStorageKey,
+  analysisRoughCutSubmission, parseAnalysisRoughCutReceipt, type AnalysisRoughCutReceipt } from './analysisRoughCut'
+import { DEFERRED_ROUGH_CUT_MIN_CALLS } from './deferredRoughCut'
 import { DetailRecovery, isConnectionErrorCode } from './connectionRecovery'
 import { continuationForVideo, workbenchTasks, type TaskListScope } from './workbenchTasks'
 import { parseSrtAnalysisReceipt, readAnalysisSrt, srtAnalysisResponseMatches, srtAnalysisStorageKey, SRT_TRANSCRIPT_SOURCE,
@@ -45,6 +49,7 @@ function videoStorageChanged(event: StorageEvent) {
   videoAliases.storageChanged(event.key)
   if (event.key === null || event.key === srtAnalysisStorageKey(selectedVideoId.value)) syncSrtReceipt()
   if (event.key === null || event.key === localWhisperStorageKey(selectedVideoId.value)) syncLocalWhisperReceipt()
+  if (event.key === null || event.key === analysisRoughCutStorageKey(selectedVideoId.value)) syncAnalysisRoughCutReceipt()
 }
 const selectedVideoId = ref(''), selectedJob = ref<AnalysisJob | null>(null)
 const executorScope = ref<{ jobId: string | null; state: ExecutorState }>()
@@ -72,6 +77,8 @@ const srtReading = ref(false), srtError = ref(''), absentSrtKey = ref('')
 const localWhisperCapability = shallowRef<ReturnType<typeof parseLocalWhisperCapability>>(null)
 let localWhisperProbe: AbortController | null = null
 const localWhisperReceipt = shallowRef<LocalWhisperReceipt | null>(null), absentLocalWhisperKey = ref('')
+const roughCutInstruction = ref(''), roughCutBudget = ref<number | ''>(DEFERRED_ROUGH_CUT_MIN_CALLS)
+const analysisRoughCutReceipt = shallowRef<AnalysisRoughCutReceipt | null>(null), absentAnalysisRoughCutKey = ref('')
 const importedSubtitle = shallowRef<ImportedSubtitle | null>(null)
 const importedSubtitleRead = shallowRef<AbortController | null>(null), importedSubtitleFailed = ref(false)
 let srtReadVersion = 0
@@ -85,6 +92,8 @@ watch([selectedVideoId, () => selectedSourceVideo.value?.content_hash], (_curren
   splitAsr.value = false
   syncSrtReceipt()
   syncLocalWhisperReceipt()
+  roughCutInstruction.value = ''; roughCutBudget.value = DEFERRED_ROUGH_CUT_MIN_CALLS
+  syncAnalysisRoughCutReceipt()
   cancelImportedSubtitleRead()
   importedSubtitle.value = null; importedSubtitleFailed.value = false
   const video = selectedSourceVideo.value
@@ -171,13 +180,14 @@ const editorsDirty = computed(() => !!reviewEditor.value?.dirty || !!intentEdito
 const editorsPending = computed(() => !!reviewEditor.value?.pending || !!intentEditor.value?.pending || !!agentEditor.value?.pending || !!transcriptEditor.value?.pending)
 const canStageImportedSubtitle = computed(() => online.value && !pending.value && !selectedJob.value && activeTab.value === 'task'
   && (!continuation.value || newRunSettings.value) && !editorsDirty.value && !editorsPending.value
-  && !selectedSrt.value && !srtReceipt.value && !localWhisperReceipt.value)
+  && !selectedSrt.value && !srtReceipt.value && !localWhisperReceipt.value
+  && (!analysisRoughCutReceipt.value || analysisRoughCutReceipt.value.analysis.mode === 'srt'))
 const canUseSampleSubtitle = computed(() => fullWorkbench.value && canStageImportedSubtitle.value
   && !srtReading.value && !sampleLoading.value && isWorkbenchSampleVideo(selectedSourceVideo.value))
 const existingSample = computed(() => videos.value.find(isWorkbenchSampleVideo))
 const canImportSample = computed(() => fullWorkbench.value && online.value && !loading.value && !pending.value
   && !editorsDirty.value && !editorsPending.value
-  && !selectedSrt.value && !srtReceipt.value && !localWhisperReceipt.value && !srtReading.value)
+  && !selectedSrt.value && !srtReceipt.value && !localWhisperReceipt.value && !analysisRoughCutReceipt.value && !srtReading.value)
 const canResumeFromAsr = computed(() => analysisCanResume(selectedJob.value, editorsDirty.value, !!pending.value || editorsPending.value))
 const streamMode = ref<StreamMode>('idle')
 let timer: number | undefined, refreshing = false, stopped = false, selectionVersion = 0
@@ -215,6 +225,15 @@ const asrEstimate = computed(() => {
 })
 const analysisStartReview = shallowRef<AnalysisStartReview | null>(null)
 const localWhisperReady = computed(() => localWhisperCapability.value?.workerAvailable === true)
+const canCreateAnalysis = computed(() => !!selectedVideoId.value && !pending.value && online.value
+  && !srtReceipt.value && !localWhisperReceipt.value && !analysisRoughCutReceipt.value && !analysisStartReview.value
+  && (transcriptMode.value !== 'srt' || !!selectedSrt.value && !srtReading.value)
+  && (transcriptMode.value !== 'local' || localWhisperReady.value))
+const canReplayAnalysisRoughCut = computed(() => {
+  const receipt = analysisRoughCutReceipt.value
+  return !!receipt && absentAnalysisRoughCutKey.value === receipt.key
+    && (receipt.analysis.mode !== 'srt' || !srtReading.value && selectedSrt.value?.sha256 === receipt.analysis.subtitle_sha256)
+})
 const resumeUsesOcr = computed(() => (selectedJob.value?.config?.visual_provider ?? 'ocr') === 'ocr')
 const analysisIssues = computed(() => analysisStartIssues(setupExecutorState.value,
   selectedJob.value ? resumeUsesOcr.value : visualProvider.value === 'ocr',
@@ -224,6 +243,7 @@ let analysisSetupVersion = 0
 watch([selectedVideoId, () => currentVideo.value?.content_hash, () => selectedJob.value?.id,
   () => selectedJob.value?.state_version, activeTab, fullWorkbench, online, transcriptMode, splitAsr, visualProvider,
   maxOcrFrames, maxTextCalls, recoveryBudget, () => selectedSrt.value, srtReading, () => srtReceipt.value, editorsDirty, editorsPending,
+  roughCutInstruction, roughCutBudget, analysisRoughCutReceipt,
   () => transcriptMode.value === 'local' ? localWhisperReady.value : true,
   () => JSON.stringify(analysisIssues.value)], () => {
   analysisSetupVersion++
@@ -236,7 +256,7 @@ function allowAnalysisStart(operation: AnalysisStartReview['operation'], input: 
     if (reviewed !== analysisStartReview.value || reviewed.operation !== operation || reviewed.input !== input) return false
   } else if (!retrying && analysisIssues.value.length) {
     analysisStartReview.value = { operation, input, issues: analysisIssues.value,
-      usesAsr: operation === 'create' && transcriptMode.value === 'asr' }
+      usesAsr: operation !== 'resume' && transcriptMode.value === 'asr' }
     return false
   }
   analysisStartReview.value = null
@@ -246,6 +266,7 @@ function allowAnalysisStart(operation: AnalysisStartReview['operation'], input: 
 function confirmAnalysisStart(review: AnalysisStartReview) {
   if (review === analysisStartReview.value) {
     if (review.operation === 'resume') void resumeFromAsr(review)
+    else if (review.operation === 'rough-cut') void reserveWithAnalysis(review)
     else void createJob(review)
   }
 }
@@ -256,13 +277,15 @@ function dismissAnalysisStart(review: AnalysisStartReview) {
   const version = analysisSetupVersion
   void nextTick(() => {
     if (!stopped && version === analysisSetupVersion && activeTab.value === 'task' && !document.hidden) {
-      document.getElementById(review.operation === 'resume' ? 'analysis-resume-button' : 'analysis-create-button')?.focus()
+      document.getElementById(review.operation === 'resume' ? 'analysis-resume-button'
+        : review.operation === 'rough-cut' ? 'analysis-create-and-reserve-button' : 'analysis-create-button')?.focus()
     }
   })
 }
 
 const canChangeAnalysisSetup = computed(() => fullWorkbench.value && activeTab.value === 'task' && !!currentVideo.value && !selectedJob.value && online.value
-  && !pending.value && !srtReceipt.value && !localWhisperReceipt.value && !editorsDirty.value && !editorsPending.value)
+  && !pending.value && !srtReceipt.value && !localWhisperReceipt.value && !analysisRoughCutReceipt.value
+  && !editorsDirty.value && !editorsPending.value)
 const canProbeLocalWhisper = computed(() => fullWorkbench.value && online.value && activeTab.value === 'task'
   && !!currentVideo.value && !selectedJob.value)
 function probeLocalWhisper() {
@@ -534,6 +557,9 @@ function formatError(error: unknown) {
     LOCAL_WHISPER_UNAVAILABLE: '未检测到可执行本地 Whisper 转写的 Worker。启动已安装本地模型的 Worker 后再试。',
     LOCAL_WHISPER_RECEIPT_PENDING: '这条视频的本地 Whisper 分析有一笔提交待核对，请先处理原提交。',
     JOB_SRT_RECEIPT_PENDING: '这条素材有待核对的字幕分析提交，请先核对原提交。',
+    ANALYSIS_ROUGH_CUT_RECEIPT_PENDING: '这条素材有一笔分析与粗剪预约待核对。请先处理原提交。',
+    INVALID_ANALYSIS_ROUGH_CUT_RECEIPT: '未能核对原分析与粗剪预约，已保留原提交。',
+    INVALID_DEFERRED_ROUGH_CUT: '请填写粗剪要求，并选择 2～24 次文本模型调用上限。',
     INVALID_SUBTITLE_SRT: '这份字幕未通过校验。请检查 UTF-8 编码和时间码，确保字幕按时间排列、各段互不重叠。',
   }
   const message = translated[code] ?? `操作未完成：${code}`
@@ -729,12 +755,13 @@ async function uploaded(video: VideoAsset, subtitle?: AnalysisSrt) {
     selectedVideoId.value = video.id; selectVideo()
     activeTab.value = 'task'
     notice.value = '已选用该视频，可以继续已有分析或创建分析。'
-    if (subtitle && !srtReceipt.value) {
+    const reservation = analysisRoughCutReceipt.value
+    if (subtitle && !srtReceipt.value && (!reservation || reservation.analysis.mode === 'srt' && subtitle.sha256 === reservation.analysis.subtitle_sha256)) {
       srtReadVersion++; cancelImportedSubtitleRead(); importedSubtitleFailed.value = false
       selectedSrt.value = subtitle; srtError.value = ''; transcriptMode.value = 'srt'; newRunSettings.value = true
       notice.value = '视频与配套字幕已选用。请核对设置后创建分析，ASR 调用为 0 次。'
       void nextTick(() => document.getElementById('analysis-srt-picker')?.focus())
-    } else if (subtitle) notice.value = '视频已保存。这条视频有待核对的字幕分析提交，配套字幕未替换原提交。'
+    } else if (subtitle) notice.value = '视频已保存。这条视频的分析提交待核对，配套字幕未替换原提交。'
     else void nextTick(() => document.getElementById('source-video')?.focus())
   } else notice.value = '视频已保存。当前审核和任务选择保持不变，可在视频来源中选择新视频。'
   await refresh()
@@ -836,7 +863,7 @@ async function submitLocalWhisperJob(reviewed?: AnalysisStartReview, replay = fa
         return null
       }
       const stored = getLocalWhisperReceipt(video)
-      if (original ? !sameLocalWhisperReceipt(stored, original) : !!stored || !!getSrtReceipt(video)) {
+      if (original ? !sameLocalWhisperReceipt(stored, original) : !!stored || !!getSrtReceipt(video) || !!getAnalysisRoughCutReceipt(video)) {
         throw new ApiError('LOCAL_WHISPER_RECEIPT_PENDING')
       }
       if (original) return original
@@ -914,7 +941,9 @@ async function stageSrtFile(file: File, expected?: { sha256: string; sizeBytes: 
     if (expected && (file.size !== expected.sizeBytes || value.sha256 !== expected.sha256))
       throw new Error('配套样片字幕校验失败，请选择自己的字幕文件。')
     selectedSrt.value = value
-    if (srtReceipt.value && value.sha256 !== srtReceipt.value.subtitle_sha256) srtError.value = '这份字幕与原提交不同。请重新选择原字幕文件。'
+    const combined = analysisRoughCutReceipt.value?.analysis
+    const originalHash = srtReceipt.value?.subtitle_sha256 ?? (combined?.mode === 'srt' ? combined.subtitle_sha256 : undefined)
+    if (originalHash && value.sha256 !== originalHash) srtError.value = '这份字幕与原提交不同。请重新选择原字幕文件。'
   } catch (error) {
     if (!stopped && version === srtReadVersion) srtError.value = error instanceof Error ? error.message : '无法读取这份字幕。'
   } finally {
@@ -957,6 +986,11 @@ async function stageImportedSubtitle() {
     await withSrtReceiptLock(video, () => {
       if (!current()) return
       if (getSrtReceipt(video)) { syncSrtReceipt(); return }
+      const combined = analysisRoughCutReceipt.value?.analysis
+      if (combined?.mode === 'srt' && subtitle.sha256 !== combined.subtitle_sha256) {
+        srtError.value = '随链接导入的字幕与原提交不同。请选择原字幕文件。'
+        return
+      }
       selectedSrt.value = subtitle
       transcriptMode.value = 'srt'
     })
@@ -1041,6 +1075,7 @@ async function submitSrtJob(replay = false, reviewed?: AnalysisStartReview) {
       const stored = getSrtReceipt(video)
       if (original ? !sameSrtReceipt(stored, original) : !!stored) throw new ApiError('JOB_SRT_RECEIPT_PENDING')
       if (!original && getLocalWhisperReceipt(video)) throw new ApiError('LOCAL_WHISPER_RECEIPT_PENDING')
+      if (!original && getAnalysisRoughCutReceipt(video)) throw new ApiError('ANALYSIS_ROUGH_CUT_RECEIPT_PENDING')
       if (original) return original
       const value = { key: crypto.randomUUID(), video_id: video.id, video_sha256: video.content_hash, subtitle_sha256: subtitle.sha256, config }
       localStorage.setItem(srtAnalysisStorageKey(video.id), JSON.stringify(value))
@@ -1082,6 +1117,136 @@ async function reconcileSrtJob(discard = false) {
     } else showError(error)
   } finally { if (version === selectionVersion) pending.value = '' }
 }
+function getAnalysisRoughCutReceipt(video: VideoAsset) {
+  const raw = localStorage.getItem(analysisRoughCutStorageKey(video.id))
+  if (!raw) return null
+  try { return parseAnalysisRoughCutReceipt(JSON.parse(raw), video) } catch { return null }
+}
+function syncAnalysisRoughCutReceipt() {
+  const video = selectedSourceVideo.value
+  let receipt: AnalysisRoughCutReceipt | null = null
+  try { if (video) receipt = getAnalysisRoughCutReceipt(video) } catch { /* Required storage is checked before sending. */ }
+  analysisRoughCutReceipt.value = receipt
+  if (receipt) transcriptMode.value = receipt.analysis.mode
+  if (receipt?.key !== absentAnalysisRoughCutKey.value) absentAnalysisRoughCutKey.value = ''
+}
+function combinedAnalysisScope(video: VideoAsset, version: number) {
+  return srtScopeCurrent(video, version) && activeTab.value === 'task' && !selectedJob.value
+    && !editorsDirty.value && !editorsPending.value
+}
+async function clearAnalysisRoughCutReceipt(video: VideoAsset, receipt: AnalysisRoughCutReceipt) {
+  const cleared = await withSrtReceiptLock(video, () => {
+    const current = getAnalysisRoughCutReceipt(video)
+    if (!current) return true
+    if (JSON.stringify(current) !== JSON.stringify(receipt)) return false
+    localStorage.removeItem(analysisRoughCutStorageKey(video.id))
+    return true
+  })
+  syncAnalysisRoughCutReceipt()
+  return cleared
+}
+async function acceptAnalysisRoughCut(raw: unknown, video: VideoAsset, receipt: AnalysisRoughCutReceipt, version: number) {
+  if (!combinedAnalysisScope(video, version)) return
+  if (!raw || typeof raw !== 'object' || !('id' in raw) || typeof raw.id !== 'string') throw new SnapshotError()
+  const job = parseAnalysisSnapshot(raw, raw.id)
+  if (!analysisRoughCutSnapshotMatches(job, receipt)) throw new SnapshotError()
+  const accepted = latestSnapshot(job)
+  const result = await api<unknown>(`/api/jobs/submissions/${receipt.key}/rough-cut`)
+  if (!combinedAnalysisScope(video, version)) return
+  const reservation = analysisRoughCutReservation(result, accepted, video, receipt)
+  const cleared = await clearAnalysisRoughCutReceipt(video, receipt)
+  if (!combinedAnalysisScope(video, version) || !cleared || analysisRoughCutReceipt.value) return
+  if (!jobs.value.some(value => value.id === accepted.id)) jobs.value.unshift(accepted)
+  adoptHttpSnapshot(accepted)
+  const url = new URL(location.href); url.searchParams.set('job', accepted.id); history.replaceState({}, '', url)
+  roughCutInstruction.value = ''; roughCutBudget.value = DEFERRED_ROUGH_CUT_MIN_CALLS
+  notice.value = reservation.status === 'WAITING'
+    ? '分析与粗剪预约已保存。可以关闭网页，分析完成后工作台会开始粗剪。'
+    : '已核对原分析与粗剪预约。可在任务详情查看当前状态。'
+  await refresh()
+}
+async function reserveWithAnalysis(reviewed?: AnalysisStartReview, replay = false) {
+  const video = selectedSourceVideo.value
+  if (stopped || !video || !fullWorkbench.value || !online.value || pending.value || activeTab.value !== 'task'
+    || document.hidden || selectedJob.value || editorsDirty.value || editorsPending.value) return
+  syncAnalysisRoughCutReceipt()
+  const existing = analysisRoughCutReceipt.value
+  if (replay ? !existing || absentAnalysisRoughCutKey.value !== existing.key
+    : !!existing || !!srtReceipt.value || !!localWhisperReceipt.value) return
+  const subtitle = selectedSrt.value
+  let receipt = existing
+  if (!receipt) {
+    const mode = transcriptMode.value
+    if (mode === 'srt' && (!subtitle || srtReading.value) || mode === 'local' && !localWhisperReady.value) return
+    if (!Number.isInteger(maxTextCalls.value) || maxTextCalls.value < 1 || maxTextCalls.value > 100) {
+      errorMessage.value = '文本请求上限须为 1～100 的整数。'; return
+    }
+    try {
+      const config = newAnalysisConfig(visualProvider.value, maxTextCalls.value, maxOcrFrames.value)
+      const analysis = mode === 'srt' ? { mode, config: { ...config, max_asr_submissions: 0 }, subtitle_sha256: subtitle?.sha256 }
+        : mode === 'local' ? { mode, config: localWhisperSettings(config),
+          after_generation: jobs.value.reduce((latest, job) => job.video_id === video.id ? Math.max(latest, job.generation) : latest, 0) }
+          : { mode, config: cloudAnalysisSettings(config, splitAsr.value) }
+      receipt = parseAnalysisRoughCutReceipt({ key: crypto.randomUUID(), video_id: video.id, video_sha256: video.content_hash, analysis,
+        rough_cut: { instruction: roughCutInstruction.value.trim(), max_text_calls: roughCutBudget.value } }, video)
+    } catch (error) { errorMessage.value = error instanceof RangeError ? error.message : '分析设置无效。'; return }
+    if (!receipt) { showError(new ApiError('INVALID_DEFERRED_ROUGH_CUT')); return }
+    if (!allowAnalysisStart('rough-cut', JSON.stringify({ analysis: receipt.analysis, rough_cut: receipt.rough_cut }), reviewed)) return
+  }
+  const payload = analysisRoughCutSubmission(receipt, subtitle)
+  if (!payload) return
+  const frozen = receipt
+  const setupVersion = analysisSetupVersion
+  const version = ++selectionVersion
+  detailRecovery.cancel(); detailConnectionError.value = ''
+  pending.value = 'rough-cut-create'; errorMessage.value = ''; notice.value = ''
+  try {
+    const stored = await withSrtReceiptLock(video, () => {
+      if (!combinedAnalysisScope(video, version) || document.hidden || setupVersion !== analysisSetupVersion) return false
+      const current = getAnalysisRoughCutReceipt(video)
+      if ((existing ? JSON.stringify(current) !== JSON.stringify(existing) : !!current) || getSrtReceipt(video) || getLocalWhisperReceipt(video))
+        throw new ApiError('ANALYSIS_ROUGH_CUT_RECEIPT_PENDING')
+      localStorage.setItem(analysisRoughCutStorageKey(video.id), JSON.stringify(frozen))
+      return true
+    })
+    if (!stored || !combinedAnalysisScope(video, version)) return
+    syncAnalysisRoughCutReceipt(); absentAnalysisRoughCutKey.value = ''
+    if (document.hidden) return
+    const raw = await post<unknown>(ANALYSIS_WITH_ROUGH_CUT, payload, { 'Idempotency-Key': frozen.key })
+    await acceptAnalysisRoughCut(raw, video, frozen, version)
+  } catch (error) {
+    if (!combinedAnalysisScope(video, version)) return
+    if (error instanceof ApiError && error.status === 404 && ['HTTP_404', 'RESOURCE_NOT_FOUND'].includes(error.code)) {
+      errorMessage.value = '当前服务暂未提供联动预约。可核对原提交，再更新服务或只创建分析。'
+    } else showError(error instanceof Error && error.message === 'INVALID_ANALYSIS_ROUGH_CUT_RECEIPT'
+      ? new ApiError(error.message) : error)
+  } finally { if (version === selectionVersion) pending.value = '' }
+}
+async function reconcileAnalysisRoughCut(discard = false) {
+  const video = selectedSourceVideo.value, receipt = analysisRoughCutReceipt.value
+  if (stopped || !video || !receipt || !fullWorkbench.value || !online.value || pending.value || activeTab.value !== 'task'
+    || document.hidden || selectedJob.value || discard && absentAnalysisRoughCutKey.value !== receipt.key) return
+  const version = ++selectionVersion
+  detailRecovery.cancel(); detailConnectionError.value = ''
+  pending.value = 'rough-cut-check'; errorMessage.value = ''; notice.value = ''; absentAnalysisRoughCutKey.value = ''
+  try {
+    const raw = await api<unknown>(`/api/jobs/submissions/${receipt.key}`).catch(error => {
+      if (error instanceof ApiError && error.status === 404 && error.code === 'JOB_SUBMISSION_NOT_FOUND') return null
+      throw error
+    })
+    if (!combinedAnalysisScope(video, version)) return
+    if (raw) { await acceptAnalysisRoughCut(raw, video, receipt, version); return }
+    if (discard) {
+      if (await clearAnalysisRoughCutReceipt(video, receipt) && combinedAnalysisScope(video, version)) {
+        roughCutInstruction.value = receipt.rough_cut.instruction; roughCutBudget.value = receipt.rough_cut.max_text_calls
+        notice.value = '已放弃这次未提交的分析与预约。'
+      }
+    } else absentAnalysisRoughCutKey.value = receipt.key
+  } catch (error) {
+    if (combinedAnalysisScope(video, version)) showError(error instanceof Error && error.message === 'INVALID_ANALYSIS_ROUGH_CUT_RECEIPT'
+      ? new ApiError(error.message) : error)
+  } finally { if (version === selectionVersion) pending.value = '' }
+}
 async function createJob(reviewed?: AnalysisStartReview) {
   if (stopped || !fullWorkbench.value || !online.value || activeTab.value !== 'task' || selectedJob.value
     || !selectedVideoId.value || pending.value) return
@@ -1090,6 +1255,8 @@ async function createJob(reviewed?: AnalysisStartReview) {
   if (srtReceipt.value) { showError(new ApiError('JOB_SRT_RECEIPT_PENDING')); return }
   syncLocalWhisperReceipt()
   if (localWhisperReceipt.value) { showError(new ApiError('LOCAL_WHISPER_RECEIPT_PENDING')); return }
+  syncAnalysisRoughCutReceipt()
+  if (analysisRoughCutReceipt.value) { showError(new ApiError('ANALYSIS_ROUGH_CUT_RECEIPT_PENDING')); return }
   if (transcriptMode.value === 'local') { await submitLocalWhisperJob(reviewed); return }
   if (transcriptMode.value === 'srt') { await submitSrtJob(false, reviewed); return }
   if (!Number.isInteger(maxTextCalls.value) || maxTextCalls.value < 1 || maxTextCalls.value > 100) { errorMessage.value = '文本请求上限须为 1～100 的整数。'; return }
@@ -1413,7 +1580,7 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); localWhisperPr
                   <button class="primary" :disabled="!!pending" @click="openTask(continuation.id)">{{ continuation.status === 'REVIEW_READY' ? '继续审核' : '查看进度' }} →</button>
                 </div>
                 <button v-if="fullWorkbench && continuation" class="text-button new-run-toggle" :aria-expanded="newRunSettings" aria-controls="analysis-new-settings" @click="newRunSettings = !newRunSettings">{{ newRunSettings ? '收起新分析设置' : '重新分析此视频' }}</button>
-                <div v-if="fullWorkbench && (!continuation || newRunSettings || srtReceipt || localWhisperReceipt)" id="analysis-new-settings">
+                <div v-if="fullWorkbench && (!continuation || newRunSettings || srtReceipt || localWhisperReceipt || analysisRoughCutReceipt)" id="analysis-new-settings">
                 <p class="help">分析完成后，可从原句选片、调整剪点并导出。</p>
                 <div v-if="srtReceipt" class="analysis-srt-receipt" role="status">
                   <b>字幕分析原提交待核对</b>
@@ -1441,7 +1608,20 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); localWhisperPr
                     </template>
                   </div>
                 </div>
-                <fieldset class="analysis-transcript-mode" :disabled="!!pending || !!srtReceipt || !!localWhisperReceipt">
+                <div v-if="analysisRoughCutReceipt" class="analysis-srt-receipt" role="status">
+                  <b>分析与粗剪预约原提交待核对</b>
+                  <p class="help analysis-reservation-instruction">原要求：{{ analysisRoughCutReceipt.rough_cut.instruction }}</p>
+                  <p class="help">分析最多 {{ analysisRoughCutReceipt.analysis.config.max_text_calls }} 次文本请求 · 粗剪最多 {{ analysisRoughCutReceipt.rough_cut.max_text_calls }} 次</p>
+                  <p v-if="absentAnalysisRoughCutKey === analysisRoughCutReceipt.key" class="help">{{ analysisRoughCutReceipt.analysis.mode === 'srt' ? '服务端暂未查到原提交。请选择同一份字幕后重试。' : '服务端暂未查到原提交。可按原设置重试。' }}</p>
+                  <div class="actions">
+                    <button id="verify-analysis-rough-cut" type="button" class="secondary" :disabled="!!pending || !online" @click="reconcileAnalysisRoughCut()">{{ pending === 'rough-cut-check' ? '正在核对…' : '核对原分析与预约' }}</button>
+                    <template v-if="absentAnalysisRoughCutKey === analysisRoughCutReceipt.key">
+                      <button type="button" class="primary" :disabled="!!pending || !online || !canReplayAnalysisRoughCut" @click="reserveWithAnalysis(undefined, true)">按原要求重试</button>
+                      <button type="button" class="text-button" :disabled="!!pending || !online" @click="reconcileAnalysisRoughCut(true)">放弃原提交</button>
+                    </template>
+                  </div>
+                </div>
+                <fieldset class="analysis-transcript-mode" :disabled="!!pending || !!srtReceipt || !!localWhisperReceipt || !!analysisRoughCutReceipt">
                   <legend>转写来源</legend>
                   <label><input v-model="transcriptMode" type="radio" name="analysis-transcript-mode" value="asr">自动语音转写</label>
                   <label v-if="localWhisperCapability || transcriptMode === 'local' || localWhisperReceipt"><input v-model="transcriptMode" type="radio" name="analysis-transcript-mode" value="local" :disabled="!localWhisperReady" aria-describedby="analysis-local-whisper-help">本地 Whisper 转写</label>
@@ -1452,7 +1632,7 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); localWhisperPr
                     ? '支持最多 150 分钟的有声视频。Worker 本地转写，云端 ASR 调用为 0 次；话题分析仍使用所配置的文本模型。'
                     : '未检测到本地 Whisper Worker。Docker 启动包可使用 --setup-local-asr 安装模型并启动。' }}
                 </p>
-                <div v-if="transcriptMode === 'asr' && !srtReceipt && !localWhisperReceipt" class="analysis-srt-file">
+                <div v-if="transcriptMode === 'asr' && !srtReceipt && !localWhisperReceipt && !analysisRoughCutReceipt" class="analysis-srt-file">
                   <label><input v-model="splitAsr" type="checkbox" :disabled="!!pending" aria-describedby="analysis-split-asr-help"> 按 15 分钟分段转写</label>
                   <p id="analysis-split-asr-help" class="help">已完成的段可在重试时复用。分段模式最多处理 {{ CHUNKED_ASR_MAX_MINUTES }} 分钟，首轮与补交共用 {{ CHUNKED_ASR_MAX_SUBMISSIONS }} 次提交额度。</p>
                   <div v-if="asrEstimate && (asrEstimate.overLimit || asrEstimate.chunks > 1 || splitAsr)" id="analysis-asr-preview" class="analysis-asr-preview" role="status">
@@ -1477,7 +1657,7 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); localWhisperPr
                   <div class="analysis-srt-actions">
                     <button id="analysis-srt-picker" type="button" class="secondary" :disabled="!!pending"
                       aria-describedby="analysis-srt-status analysis-srt-help" @click="srtFileInput?.click()">
-                      {{ srtReceipt ? '重新选择原字幕' : selectedSrt ? '更换字幕文件' : '选择字幕文件' }}
+                      {{ srtReceipt || analysisRoughCutReceipt?.analysis.mode === 'srt' ? '重新选择原字幕' : selectedSrt ? '更换字幕文件' : '选择字幕文件' }}
                     </button>
                     <span id="analysis-srt-status" class="analysis-srt-status" role="status">
                       <template v-if="srtReading && !importedSubtitleRead">正在读取字幕…</template>
@@ -1494,7 +1674,7 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); localWhisperPr
                   :key="selectedVideoId + ':' + selectedSourceVideo?.content_hash"
                   :original-url="`/api/videos/${encodeURIComponent(selectedVideoId)}/content?download=original`"
                   @choose-subtitles="focusSubtitlePicker" />
-                <details v-if="!srtReceipt && !localWhisperReceipt" class="analysis-options"><summary id="analysis-options-toggle">分析选项 <span>{{ transcriptMode === 'srt' ? '已有字幕' : transcriptMode === 'local' ? '本地 Whisper' : '语音转写' }}{{ visualProvider === 'ocr' ? ' + 画面文字' : '' }} · 文本上限 {{ maxTextCalls }} 次</span></summary>
+                <details v-if="!srtReceipt && !localWhisperReceipt && !analysisRoughCutReceipt" class="analysis-options"><summary id="analysis-options-toggle">分析选项 <span>{{ transcriptMode === 'srt' ? '已有字幕' : transcriptMode === 'local' ? '本地 Whisper' : '语音转写' }}{{ visualProvider === 'ocr' ? ' + 画面文字' : '' }} · 文本上限 {{ maxTextCalls }} 次</span></summary>
                 <label class="field-label" for="visual-provider">画面证据</label><select id="visual-provider" v-model="visualProvider" :disabled="!!pending || !!srtReceipt"><option value="ocr">本地 OCR · 识别画面文字</option><option value="none">仅使用{{ transcriptMode === 'srt' || srtReceipt ? '已有字幕' : '语音转写' }}</option></select>
                 <template v-if="visualProvider === 'ocr'">
                   <label class="field-label" for="ocr-frame-budget">画面取样上限</label><div class="number-field"><input id="ocr-frame-budget" v-model.number="maxOcrFrames" type="number" min="1" max="120" step="1" :disabled="!!pending || !!srtReceipt"><span>帧 / 本次分析</span></div>
@@ -1503,11 +1683,14 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); localWhisperPr
                 <label class="field-label" for="text-budget">文本请求上限</label><div class="number-field"><input id="text-budget" v-model.number="maxTextCalls" type="number" min="1" max="100" step="1" :disabled="!!pending || !!srtReceipt"><span>次 / 本次分析</span></div><p class="help">每 10 分钟转写窗口通常需要 1 次文本请求，自动恢复和格式修复计入上限。默认 24 次。{{ transcriptMode !== 'asr' ? '本次云端 ASR 上限为 0 次。' : splitAsr ? `分段 ASR 最多提交 ${CHUNKED_ASR_MAX_SUBMISSIONS} 次，含重试。` : '整段 ASR 最多提交 1 次。' }}</p>
                 </details>
                 <AnalysisReadiness v-if="currentVideo && online" :state="setupExecutorState"
-                  :use-ocr="(srtReceipt?.config.visual_provider ?? localWhisperReceipt?.config.visual_provider ?? visualProvider) === 'ocr'" :reuse-asr="transcriptMode !== 'asr' || !!srtReceipt || !!localWhisperReceipt"
+                  :use-ocr="(analysisRoughCutReceipt?.analysis.config.visual_provider ?? srtReceipt?.config.visual_provider ?? localWhisperReceipt?.config.visual_provider ?? visualProvider) === 'ocr'" :reuse-asr="transcriptMode !== 'asr' || !!srtReceipt || !!localWhisperReceipt"
                   :can-use-subtitles="canChangeAnalysisSetup" :can-skip-ocr="canChangeAnalysisSetup"
                   @use-subtitles="useExistingSubtitles" @skip-ocr="skipAnalysisOcr" />
-                <button id="analysis-create-button" class="primary create-button" :disabled="!selectedVideoId || !!pending || !online || !!srtReceipt || !!localWhisperReceipt || !!analysisStartReview || transcriptMode === 'srt' && (!selectedSrt || srtReading) || transcriptMode === 'local' && !localWhisperReady" @click="createJob()">{{ pending === 'create' ? '正在创建…' : '创建分析任务' }} <span>→</span></button>
-                <AnalysisStartReviewPanel v-if="analysisStartReview?.operation === 'create'" :review="analysisStartReview" :busy="!!pending"
+                <button id="analysis-create-button" class="primary create-button" :disabled="!canCreateAnalysis" @click="createJob()">{{ pending === 'create' ? '正在创建…' : '创建分析任务' }} <span>→</span></button>
+                <AnalysisRoughCutSetup v-if="!srtReceipt && !localWhisperReceipt && !analysisRoughCutReceipt" :key="selectedVideoId"
+                  v-model:instruction="roughCutInstruction" v-model:budget="roughCutBudget" :disabled="!!pending"
+                  :submit-disabled="!canCreateAnalysis" @submit="reserveWithAnalysis()" />
+                <AnalysisStartReviewPanel v-if="analysisStartReview && analysisStartReview.operation !== 'resume'" :review="analysisStartReview" :busy="!!pending"
                   @confirm="confirmAnalysisStart" @dismiss="dismissAnalysisStart" />
                 <p class="footnote">关闭页面后，任务仍在后台运行。</p>
                 </div>
