@@ -683,3 +683,106 @@ def test_validate_result_cli_selects_independent_topic_contract(tmp_path, capsys
     assert main(["validate-result", str(tmp_path / "analysis-result.json")]) == 0
     assert json.loads(capsys.readouterr().out) == {"status": "valid", "schema_version": "1.0",
         "data_kind": "model_result", "segments": 1}
+
+
+def test_window_progress_counts_nonempty_windows_after_saved_metadata_repair(tmp_path):
+    source = utterances()
+    for row in source[2:]:
+        row["start_ms"] += 6000
+        row["end_ms"] += 6000
+    events, requests = [], []
+    replies = [
+        {"topics": [topic("u0")]},
+        {"topics": [{**topic("u2"), "keywords": [f"关键词{i}" for i in range(10)]}]},
+        {"topics": [topic("u2", title="缓存击穿")]},
+    ]
+
+    def observe(completed, total):
+        assert total == 2, "Empty two-second source windows are not model work"
+        state = json.loads((tmp_path / "topics/state.json").read_text(encoding="utf-8"))
+        assert state["completed_windows"] == list(range(completed))
+        if completed:
+            accepted = json.loads((tmp_path / f"topics/window-{completed - 1:04d}-accepted.json")
+                                  .read_text(encoding="utf-8"))
+            assert accepted[0]["ids"] == (["u0", "u1"] if completed == 1 else ["u2", "u3"])
+        events.append((completed, total))
+
+    def provider(request):
+        requests.append(json.loads(request.content))
+        assert len(requests) <= len(replies), "No extra request is allowed for progress"
+        assert events == ([(0, 2)] if len(requests) == 1 else [(0, 2), (1, 2)])
+        return httpx.Response(200, json=raw(replies[len(requests) - 1]))
+
+    with httpx.Client(transport=httpx.MockTransport(provider), trust_env=False) as client:
+        result = discover_topics(source, 12000, tmp_path, client=client, api_key="synthetic-key",
+            job_id="j", video_id="v", window_ms=2000, context_ms=0, max_calls=3,
+            window_progress=observe)
+    assert events == [(0, 2), (1, 2), (2, 2)] and len(requests) == 3
+    assert [segment["audio_evidence_utterance_ids"] for segment in result["segments"]] == [
+        ["u0", "u1"], ["u2", "u3"]]
+    state = json.loads((tmp_path / "topics/state.json").read_text(encoding="utf-8"))
+    assert [(call["window_index"], call["attempt"]) for call in state["calls"]] == [
+        (0, 0), (1, 0), (1, 1)]
+    assert state["calls"][1]["validation_feedback"]["rule"] == "KEYWORD_LIMIT"
+
+
+def test_window_progress_revalidates_cached_windows_without_calls_or_identity_changes(tmp_path):
+    requests = []
+
+    def provider(request):
+        payload = json.loads(json.loads(request.content)["input"]["messages"][1]["content"])
+        requests.append(payload)
+        return httpx.Response(200, json=raw({"topics": [topic(payload["core_first_utterance_id"])]}))
+
+    options = {"api_key": "synthetic-key", "job_id": "j", "video_id": "v", "window_ms": 2000}
+    with httpx.Client(transport=httpx.MockTransport(provider), trust_env=False) as client:
+        original = discover_topics(utterances(), 4000, tmp_path, client=client, **options)
+    assert len(requests) == 2
+    frozen = {path.relative_to(tmp_path): path.read_bytes() for path in tmp_path.rglob("*.json")}
+    events = []
+
+    def observe(completed, total):
+        assert total == 2
+        state = json.loads((tmp_path / "topics/state.json").read_text(encoding="utf-8"))
+        assert state["completed_windows"] == [0, 1]
+        for index in range(completed):
+            accepted = json.loads((tmp_path / f"topics/window-{index:04d}-accepted.json")
+                                  .read_text(encoding="utf-8"))
+            assert accepted[0]["ids"] == (["u0", "u1"] if index == 0 else ["u2", "u3"])
+        events.append((completed, total))
+
+    with httpx.Client(transport=httpx.MockTransport(lambda request:
+            pytest.fail("Progress replay must not dispatch a new provider request"))) as client:
+        replay = discover_topics(utterances(), 4000, tmp_path, client=client,
+                                 window_progress=observe, **options)
+    assert replay == original and events == [(0, 2), (1, 2), (2, 2)]
+    assert {path.relative_to(tmp_path): path.read_bytes() for path in tmp_path.rglob("*.json")} == frozen
+
+
+@pytest.mark.parametrize("failure", ["configuration", "missing_key", "checkpoint"])
+def test_window_progress_never_announces_unvalidated_inputs(tmp_path, monkeypatch, failure):
+    monkeypatch.setenv("LIVECUT_TEXT_API_STYLE", "dashscope")
+    monkeypatch.delenv("LIVECUT_TEXT_BASE_URL", raising=False)
+    monkeypatch.delenv("LIVECUT_TEXT_API_KEY", raising=False)
+    monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
+    events = []
+    options = {"api_key": "synthetic-key", "job_id": "synthetic-job", "video_id": "synthetic-video"}
+    expected = "INVALID_INPUT"
+    if failure == "configuration":
+        options["window_ms"] = 0
+    elif failure == "missing_key":
+        options["api_key"] = ""
+        expected = "MISSING_API_KEY"
+    else:
+        run(tmp_path, [{"topics": [topic("u0")]}])
+        path = tmp_path / "topics/state.json"
+        state = json.loads(path.read_text(encoding="utf-8"))
+        state["completed_windows"] = [0, 0]
+        path.write_text(json.dumps(state), encoding="utf-8")
+        expected = "INVALID_CHECKPOINT"
+    with httpx.Client(transport=httpx.MockTransport(lambda request:
+            pytest.fail("Invalid input must not dispatch"))) as client:
+        with pytest.raises(SegmentationError) as error:
+            discover_topics(utterances(), 4000, tmp_path, client=client,
+                            window_progress=lambda completed, total: events.append((completed, total)), **options)
+    assert error.value.code == expected and events == []

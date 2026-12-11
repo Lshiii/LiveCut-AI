@@ -364,6 +364,7 @@ class StageContext:
     source_client: WorkerClient | None = None
     publish_checkpoint: Callable[[Path], None] | None = None
     asr_chunk: tuple[int, int, int, int] | None = None
+    topic_window_progress: Callable[[int, int], None] | None = None
 
     def source_path(self, *, verify: bool = True) -> Path:
         lease, guard = self.lease, self.guard.check
@@ -1245,6 +1246,45 @@ class StageWorker:
             guard.check()
 
         context.render_progress = render_progress
+        if (lease.stage_type == "SEGMENT" and lease.config.get("analysis_mode") == "topics"
+                and "clip_request" not in lease.config):
+            topic_progress_supported = True
+
+            def topic_window_progress(completed, total):
+                nonlocal topic_progress_supported
+                guard.check()
+                if not topic_progress_supported:
+                    return
+                deadline = self._monotonic() + min(2, guard.remaining_seconds())
+                try:
+                    with self._client_scope(deadline=deadline, guard=guard.check):
+                        receipt = self.client.callback("topic-window-progress", lease.stage_id, {
+                            **lease.credentials, "completed_windows": completed, "total_windows": total,
+                        })
+                    stage = receipt.get("stage")
+                    if (receipt.get("outcome") not in {"ACCEPTED", "ALREADY_APPLIED"}
+                            or not isinstance(stage, dict) or stage.get("id") != lease.stage_id
+                            or type(stage.get("attempt")) is not int or stage["attempt"] != lease.attempt):
+                        raise WorkerClientError("INVALID_TOPIC_PROGRESS_RESPONSE", retryable=True)
+                except WorkerClientError as error:
+                    if (error.code in {"STALE_ATTEMPT", "LEASE_EXPIRED", "WORKER_UNAUTHORIZED", "WORKER_FORBIDDEN"}
+                            or error.status_code in {401, 403, 409, 410}):
+                        guard.lose()
+                        raise
+                    elif error.status_code == 404:
+                        # Old backends lack this optional observation route.
+                        topic_progress_supported = False
+                    elif error.retryable:
+                        # Avoid another bounded network wait on every window.
+                        # A fresh attempt creates a new observer and tries again.
+                        topic_progress_supported = False
+                    else:
+                        raise
+                    # Transient observation failures must not turn a completed
+                    # window into failed work or repeat a paid model request.
+                guard.check()
+
+            context.topic_window_progress = topic_window_progress
         if lease.required_worker_protocol == CHUNKED_ASR_PROTOCOL:
             def publish_checkpoint(path):
                 reference = context.artifact("asr_checkpoint", path)
@@ -2093,7 +2133,8 @@ class AnalysisStageExecutor:
                         job_id=lease.job_id, asr_model_id=config.get("asr_model", "paraformer-v2"),
                         analysis_generation=lease.generation,
                         max_calls=config.get("max_text_calls", 12), visual_observations=observations,
-                        base_url=os.environ.get("LIVECUT_TEXT_BASE_URL"), local_prompt_profile=profile)
+                        base_url=os.environ.get("LIVECUT_TEXT_BASE_URL"), local_prompt_profile=profile,
+                        window_progress=context.topic_window_progress)
                 elif config.get("analysis_mode", "commerce") == "commerce":
                     discover_products(
                         transcript, media["duration_ms"], _native_path(directory), client=client,

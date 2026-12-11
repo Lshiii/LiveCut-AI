@@ -211,6 +211,64 @@ class JobProtocolIntegrationTests {
     }
 
     @Test
+    void topicWindowsPublishMonotonicProgressForTheCurrentAttemptOnly() {
+        JsonNode topicJob = create();
+        String jobId = topicJob.path("id").asText();
+        JsonNode media = claim(stage(topicJob, "MEDIA").path("id").asText(), "topic-media", UUID.randomUUID().toString());
+        error(worker("POST", stagePath(media, "topic-window-progress"),
+                withCredential(media, "completed_windows", 0, "total_windows", 3)), 409, "TOPIC_WINDOW_PROGRESS_NOT_SUPPORTED");
+        assertEquals(200, worker("POST", stagePath(media, "complete"), completion(media)).statusCode());
+        JsonNode asr = claim(stage(get(jobId), "ASR").path("id").asText(), "topic-asr", UUID.randomUUID().toString());
+        assertEquals(200, worker("POST", stagePath(asr, "complete"), completion(asr)).statusCode());
+        String stageId = stage(get(jobId), "SEGMENT").path("id").asText();
+        JsonNode first = claim(stageId, "topic-segment", UUID.randomUUID().toString());
+        String route = stagePath(first, "topic-window-progress");
+        assertFalse(stage(get(jobId), "SEGMENT").has("topic_window_progress"));
+        var initial = withCredential(first, "completed_windows", 0, "total_windows", 3);
+        var completeTwo = withCredential(first, "completed_windows", 2, "total_windows", 3);
+        long before = get(jobId).path("state_version").asLong();
+        var accepted = worker("POST", route, initial);
+        assertEquals(200, accepted.statusCode(), text(accepted));
+        assertEquals("ACCEPTED", json(accepted).path("outcome").asText());
+        assertEquals(before + 1, get(jobId).path("state_version").asLong());
+        assertEquals(200, worker("POST", route, completeTwo).statusCode());
+        JsonNode live = get(jobId);
+        JsonNode progress = JSON.valueToTree(Map.of("completed_windows", 2, "total_windows", 3));
+        assertEquals(progress, stage(live, "SEGMENT").path("topic_window_progress"));
+        assertTrue(live.path("stages").valueStream()
+                .filter(row -> !"SEGMENT".equals(row.path("stage_type").asText())).noneMatch(row -> row.has("topic_window_progress")));
+        for (var duplicateOrStale : List.of(initial, completeTwo)) {
+            assertEquals("ALREADY_APPLIED", json(worker("POST", route, duplicateOrStale)).path("outcome").asText());
+        }
+        for (var invalid : List.of(
+                withCredential(first, "completed_windows", 3, "total_windows", 4),
+                withCredential(first, "completed_windows", 0, "total_windows", 0),
+                withCredential(first, "completed_windows", 0, "total_windows", 41),
+                withCredential(first, "completed_windows", 4, "total_windows", 3),
+                withCredential(first, "completed_windows", -1, "total_windows", 3),
+                withCredential(first, "completed_windows", "2", "total_windows", 3))) {
+            error(worker("POST", route, invalid), 400, "INVALID_TOPIC_WINDOW_PROGRESS");
+        }
+        var malformed = new java.util.HashMap<String, Object>(initial);
+        malformed.put("retry", true);
+        error(worker("POST", route, malformed), 400, "INVALID_TOPIC_WINDOW_PROGRESS");
+        assertEquals(live, get(jobId));
+
+        jdbc().update("UPDATE job_stage SET lease_until=DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 1 SECOND) WHERE id=?", stageId);
+        error(worker("POST", route, completeTwo), 409, "STALE_ATTEMPT");
+        expireAndRecover(stageId);
+        assertEquals(progress, stage(get(jobId), "SEGMENT").path("topic_window_progress"));
+        JsonNode second = claim(stageId, "topic-segment", UUID.randomUUID().toString());
+        assertEquals(2, second.path("attempt").asInt());
+        assertFalse(stage(get(jobId), "SEGMENT").has("topic_window_progress"));
+        error(worker("POST", route, completeTwo), 409, "STALE_ATTEMPT");
+        assertEquals(200, worker("POST", route, withCredential(second, "completed_windows", 1, "total_windows", 3)).statusCode());
+        assertEquals(200, send("POST", "/api/jobs/" + jobId + "/cancel", null, null, null).statusCode());
+        assertEquals(1, stage(get(jobId), "SEGMENT").path("topic_window_progress").path("completed_windows").asInt());
+        error(worker("POST", route, withCredential(second, "completed_windows", 2, "total_windows", 3)), 409, "STALE_ATTEMPT");
+    }
+
+    @Test
     void chunkedAsrUsesProtocol31AndCanBeReusedWithoutAnyNewAsrCalls() {
         var capability = send("GET", "/api/job-capabilities/chunked-asr", null, null, null);
         assertEquals(200, capability.statusCode());

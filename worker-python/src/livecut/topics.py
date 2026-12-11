@@ -4,6 +4,7 @@ import json
 import math
 import re
 from pathlib import Path
+from typing import Callable
 
 import httpx
 
@@ -192,12 +193,14 @@ def discover_topics(utterances: list[dict], duration_ms: int, output_dir: str | 
                     window_ms: int = 600000, context_ms: int = 30000,
                     visual_observations: list[dict] | None = None,
                     client: httpx.Client | None = None, timeout_seconds: float = 300,
-                    local_prompt_profile: str | None = None) -> dict:
+                    local_prompt_profile: str | None = None,
+                    window_progress: Callable[[int, int], None] | None = None) -> dict:
     items = _inputs(utterances, duration_ms)
     observations = _visual_input(visual_observations, duration_ms)
     if (type(window_ms) is not int or window_ms <= 0 or type(context_ms) is not int or context_ms < 0
             or type(max_calls) is not int or not 0 <= max_calls <= 100
-            or type(analysis_generation) is not int or analysis_generation < 1):
+            or type(analysis_generation) is not int or analysis_generation < 1
+            or window_progress is not None and not callable(window_progress)):
         raise SegmentationError("INVALID_INPUT", "Invalid topic window, generation or request budget")
     windows = _windows(items, duration_ms, window_ms, context_ms)
     if (any(not isinstance(value, str) or not _ID_PATTERN.fullmatch(value)
@@ -240,6 +243,8 @@ def discover_topics(utterances: list[dict], duration_ms: int, output_dir: str | 
         _save(state_path, state)
         if windows and key == "":
             raise SegmentationError("MISSING_API_KEY", "set LIVECUT_TEXT_API_KEY or pass api_key")
+        if windows and window_progress is not None:
+            window_progress(0, len(windows))
         active = client or _new_text_client(timeout_seconds, key)
         owned = client is None
         chapters = []
@@ -320,6 +325,8 @@ def discover_topics(utterances: list[dict], duration_ms: int, output_dir: str | 
                 if index not in state["completed_windows"]:
                     state["completed_windows"].append(index)
                 _save(state_path, state)
+                if window_progress is not None:
+                    window_progress(index + 1, len(windows))
         finally:
             if owned:
                 active.close()

@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.JsonNode;
 
 @RestController
 @RequestMapping("/internal/stages")
@@ -52,6 +53,10 @@ public class StageController {
     }
     @PostMapping("/{id}/text-progress")
     public StageActionResult textProgress(@PathVariable String id,@RequestBody JobModels.TextProgressRequest request){return service.textProgress(id,request);}
+    @PostMapping("/{id}/topic-window-progress")
+    public StageActionResult topicWindowProgress(@PathVariable String id, @RequestBody JsonNode request) {
+        return service.topicWindowProgress(id, request);
+    }
     @PostMapping("/{id}/render-progress")
     public StageActionResult renderProgress(@PathVariable String id,@RequestBody tools.jackson.databind.JsonNode request){return service.renderProgress(id,request);}
 

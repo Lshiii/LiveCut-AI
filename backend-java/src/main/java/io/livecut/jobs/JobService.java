@@ -34,6 +34,7 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /** Stage lifecycle and fenced execution; READY notifications commit with state. Parent locks precede stages. */
@@ -42,6 +43,8 @@ import tools.jackson.databind.ObjectMapper;
 public class JobService {
     private static final List<String> FLOW = List.of("MEDIA", "ASR", "SEGMENT", "TIMELINE");
     private static final Set<String> CONFIG_FIELDS = Set.of("asr_model", "text_model", "text_fallback_models", "visual_provider", "max_text_calls", "max_asr_submissions", "ocr_sampling", "ocr_max_frames", "analysis_mode", ChunkedAsr.CONFIG_KEY);
+    private static final Set<String> TOPIC_PROGRESS_FIELDS = Set.of("attempt", "run_token", "completed_windows", "total_windows");
+    private static final int MAX_TOPIC_WINDOWS = 40;
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final RowMapper<StageRow> STAGE = (row, index) -> new StageRow(
             row.getString("id"), row.getString("job_id"), row.getString("stage_type"), row.getString("shard_key"),
@@ -51,7 +54,8 @@ public class JobService {
             row.getString("manifest_key"), row.getString("manifest_hash"), row.getString("error_code"),
             row.getString("owner_type"), row.getString("owner_id"),
             StageDiagnostics.read(row.getString("diagnostic_json"), row.getString("error_code"), row.getInt("attempt")),TextExecutionPolicy.readProgress(row.getString("text_progress_json")),row.getInt("required_worker_protocol"),
-            row.getObject("asr_completed_chunks") == null ? null : new AsrChunkProgress(row.getInt("asr_completed_chunks"), row.getInt("asr_total_chunks")));
+            row.getObject("asr_completed_chunks") == null ? null : new AsrChunkProgress(row.getInt("asr_completed_chunks"), row.getInt("asr_total_chunks")),
+            row.getObject("topic_completed_windows") == null ? null : new TopicWindowProgress(row.getInt("topic_completed_windows"), row.getInt("topic_total_windows")));
     private final StageWakeups wakeups;
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transaction;
@@ -388,7 +392,7 @@ public class JobService {
             String token = UUID.randomUUID().toString();
             Instant deadline = now.plusSeconds(hardDeadlineSeconds);
             Instant lease = minimum(now.plusSeconds(leaseSeconds), deadline);
-            jdbc.update("UPDATE job_stage SET status='RUNNING',attempt=attempt+1,run_token=?,worker_id=?,worker_session_id=?,lease_until=?,hard_deadline_at=?,error_code=NULL,diagnostic_json=NULL,text_progress_json=NULL,render_progress_json=NULL,oss_prepared_manifest_hash=NULL,oss_prepared_clip_hash=NULL,oss_prepared_clip_bytes=NULL,updated_at=CURRENT_TIMESTAMP(6) WHERE id=? AND status='READY'",
+            jdbc.update("UPDATE job_stage SET status='RUNNING',attempt=attempt+1,run_token=?,worker_id=?,worker_session_id=?,lease_until=?,hard_deadline_at=?,error_code=NULL,diagnostic_json=NULL,text_progress_json=NULL,render_progress_json=NULL,topic_completed_windows=NULL,topic_total_windows=NULL,oss_prepared_manifest_hash=NULL,oss_prepared_clip_hash=NULL,oss_prepared_clip_bytes=NULL,updated_at=CURRENT_TIMESTAMP(6) WHERE id=? AND status='READY'",
                     token, worker, session, timestamp(lease), timestamp(deadline), stageId);
             StageRow current = stage(stageId, true);
             jdbc.update("UPDATE stage_claim_request SET outcome='CLAIMED',attempt=?,run_token=? WHERE worker_id=? AND claim_request_id=?", current.attempt(), token, worker, claimId);
@@ -476,6 +480,41 @@ public class JobService {
             jdbc.update("UPDATE job_stage SET render_progress_json=?,updated_at=CURRENT_TIMESTAMP(6) WHERE id=?",JSON.writeValueAsString(progress),locked.stage().id());
             touchParent(locked.stage(),null);return action("ACCEPTED",locked.stage().id());
         });
+    }
+
+    public StageActionResult topicWindowProgress(String stageId, JsonNode request) {
+        if (request == null || !request.isObject() || !request.propertyNames().equals(TOPIC_PROGRESS_FIELDS)
+                || !request.path("attempt").isIntegralNumber() || !request.path("attempt").canConvertToInt()
+                || !request.path("run_token").isTextual()
+                || !request.path("completed_windows").isIntegralNumber() || !request.path("completed_windows").canConvertToInt()
+                || !request.path("total_windows").isIntegralNumber() || !request.path("total_windows").canConvertToInt()) {
+            throw invalidTopicProgress();
+        }
+        var credential = new Credential(request.path("attempt").intValue(), request.path("run_token").textValue());
+        int completed = request.path("completed_windows").intValue();
+        int total = request.path("total_windows").intValue();
+        if (total < 1 || total > MAX_TOPIC_WINDOWS || completed < 0 || completed > total) throw invalidTopicProgress();
+
+        return transaction.execute(status -> {
+            var locked = lockActiveStage(stageId, credential);
+            var stage = locked.stage();
+            if (!stage.leaseUntil().isAfter(locked.dbNow())) throw stale();
+            if (!"ANALYSIS".equals(stage.ownerType()) || !"SEGMENT".equals(stage.stageType())
+                    || !"topics".equals(readConfig(job(locked.jobId(), false)).get("analysis_mode"))) {
+                throw conflict("TOPIC_WINDOW_PROGRESS_NOT_SUPPORTED", "Only topic analysis stages can publish topic window progress");
+            }
+            var previous = stage.topicWindowProgress();
+            if (previous != null && total != previous.totalWindows()) throw invalidTopicProgress();
+            if (previous != null && completed <= previous.completedWindows()) return action("ALREADY_APPLIED", stage.id());
+            jdbc.update("UPDATE job_stage SET topic_completed_windows=?,topic_total_windows=?,updated_at=CURRENT_TIMESTAMP(6) WHERE id=?",
+                    completed, total, stage.id());
+            touchParent(stage, null);
+            return action("ACCEPTED", stage.id());
+        });
+    }
+
+    private static JobException invalidTopicProgress() {
+        return bad("INVALID_TOPIC_WINDOW_PROGRESS", "Invalid topic window progress payload");
     }
 
     /** Publish bytes while the Worker keeps its lease alive. No DB lock spans the OSS request. */
@@ -783,7 +822,7 @@ public class JobService {
         return new StageSnapshot(row.id(), row.stageType(), row.shardKey(), row.status(), row.attempt(),
                 row.leaseUntil(), row.hardDeadlineAt(), row.nextRunAt(), row.inputHash(),
                 publicView ? null : row.checkpointKey(), publicView ? null : row.manifestKey(), row.manifestHash(), row.errorCode(), row.diagnostic(),
-                row.textProgress(), row.asrChunkProgress());
+                row.textProgress(), row.asrChunkProgress(), row.topicWindowProgress());
     }
 
     private StageActionResult action(String outcome, String stageId) { return new StageActionResult(outcome, stageSnapshot(stage(stageId, true), false)); }

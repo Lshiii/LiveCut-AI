@@ -11,9 +11,11 @@ export interface VideoAsset {
   created_at: string
 }
 export interface AsrChunkProgress { completed_chunks: number; total_chunks: number }
+export interface TopicWindowProgress { completed_windows: number; total_windows: number }
 export interface Stage {
   id: string; stage_type: string; status: string; attempt: number; error_code: string | null
   diagnostic?: StageDiagnostic; text_progress?: TextProgress; asr_chunk_progress?: AsrChunkProgress
+  topic_window_progress?: TopicWindowProgress
 }
 export interface JobActions {
   can_cancel: boolean

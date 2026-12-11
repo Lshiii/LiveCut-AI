@@ -117,6 +117,31 @@ test('only the ASR stage of a split job exposes bounded saved-chunk progress', (
   }
 })
 
+test('topic window progress is optional and bounded to an executed SEGMENT of a topic analysis', () => {
+  const base = { ...job(), config: { analysis_mode: 'topics' } }
+  const pair = { completed_windows: 0, total_windows: 13 }
+  const withProgress = (progress: unknown, mode = 'topics', attempt = 2, status = 'RUNNING') => ({
+    ...base, config: { analysis_mode: mode },
+    stages: base.stages.map(stage => ({ ...stage, status, attempt, topic_window_progress: progress })),
+  })
+  const windows = (input: typeof base) => parseAnalysisSnapshot(input, input.id).stages
+    .filter(stage => Object.hasOwn(stage, 'topic_window_progress'))
+  for (const status of ['RUNNING', 'FAILED', 'RETRY_WAIT', 'CANCELLED', 'SUCCEEDED']) {
+    const accepted = windows(withProgress({ ...pair, provider_request_id: 'private' }, 'topics', 2, status))
+    assert.equal(accepted.length, 1)
+    assert.equal(accepted[0]!.stage_type, 'SEGMENT')
+    assert.deepEqual(accepted[0]!.topic_window_progress, pair)
+  }
+  const complete = { completed_windows: 40, total_windows: 40 }
+  assert.deepEqual(windows(withProgress(complete))[0]!.topic_window_progress, complete)
+  for (const input of [base, withProgress(pair, 'commerce'), withProgress(pair, 'topics', 0),
+    ...[null, {}, [-1, 3], { completed_windows: -1, total_windows: 1 },
+      { completed_windows: 2, total_windows: 1 }, { completed_windows: 0, total_windows: 41 },
+      { completed_windows: 0, total_windows: 0 }, { completed_windows: 1.5, total_windows: 4 },
+      { completed_windows: 0, total_windows: '13' }].map(value => withProgress(value)),
+  ]) assert.deepEqual(windows(input), [])
+})
+
 test('only a valid snapshot establishes live state; versions never regress and equal-version actions remain fresh', async () => {
   const { stream, sources, snapshots, polls, clock, urls } = setup()
   stream.select(id(1), job()); assert.equal(urls[0], `/api/jobs/${id(1)}/events`)

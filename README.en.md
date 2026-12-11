@@ -32,7 +32,7 @@ In a **2-hour, 3-minute** CS50 lecture, transcript retrieval found no eligible c
 | Pull a specific explanation out of an hour-long recording | Describe what to keep or exclude. Review the candidate's source sentences and elapsed time. An optional second model can flag missing context. |
 | Find when something was said or shown | Search the transcript or ask the video assistant. On-demand vision can check specific frames. Whole-video rough cut can also reuse published OCR from the same analysis to locate on-screen text before checking the actual frame. [Screen-text rough cut](docs/37-按需求检索与剪辑方案.md#用画面文字定位粗剪候选) |
 | Finish the cut with a human in control | Keep or remove passages by sentence, audition joins, and adjust the cut points. In **人工精剪** (fine cut), export the current trims as an MP4 up to three minutes, or hand off an editable OpenTimelineIO timeline. |
-| Diagnose a long-running job | Inspect processing status, model request limits, and recovery state. Saved drafts and export revisions stay tied to their source. |
+| Diagnose a long-running job | See how many chapter-analysis windows have passed validation, then inspect model request limits and recovery state. Saved drafts and export revisions stay tied to their source. |
 
 ## Try the demo
 

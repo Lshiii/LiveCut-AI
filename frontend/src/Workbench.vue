@@ -1179,6 +1179,10 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelSampleRe
                         <small role="status">已保存 {{ stage.asr_chunk_progress.completed_chunks }} / {{ stage.asr_chunk_progress.total_chunks }} 段转写<template v-if="stage.status === 'RUNNING' && stage.asr_chunk_progress.completed_chunks === stage.asr_chunk_progress.total_chunks"> · 等待整片转写完成</template></small>
                         <progress class="stage-progress" :value="stage.asr_chunk_progress.completed_chunks" :max="stage.asr_chunk_progress.total_chunks" aria-label="已保存的分段转写进度"></progress>
                       </template>
+                      <template v-if="stage.topic_window_progress">
+                        <small role="status">已校验 {{ stage.topic_window_progress.completed_windows }} / {{ stage.topic_window_progress.total_windows }} 个话题分析窗口<template v-if="stage.status === 'RUNNING' && stage.topic_window_progress.completed_windows === stage.topic_window_progress.total_windows"> · 正在汇总阶段结果</template></small>
+                        <progress class="stage-progress" :value="stage.topic_window_progress.completed_windows" :max="stage.topic_window_progress.total_windows" aria-label="话题分析窗口进度"></progress>
+                      </template>
                       <TextRequestProgress v-if="stage.stage_type === 'SEGMENT'" :progress="stage.text_progress" :terminal="['SUCCEEDED', 'FAILED', 'CANCELLED', 'SKIPPED'].includes(stage.status)" text-configuration />
                       <p v-if="stage.error_code === 'INVALID_SRT_TRANSCRIPT'" class="help">请检查这份字幕是否对应当前 MP4，且所有时间码都在原片时长内。修正后新建分析再提交。</p>
                       <FailureDiagnostic :diagnostic="stage.diagnostic" :error-code="stage.error_code" :attempt="stage.attempt" :text-configuration="stage.stage_type === 'SEGMENT'" />
