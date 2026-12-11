@@ -148,6 +148,55 @@ class ClipRequestIntegrationTests {
         assertTrue(responseJson(send("GET", receipt + "/rough-cut", null, null, false), 200).path("request").isNull());
     }
 
+    @Test void videoRoughCutReturnFindsTheLatestBoundReservationWithoutStartingWork() throws Exception {
+        var source = fixture();
+        var other = fixture();
+        var oldReservation = responseJson(send("POST", deferredPath(source), deferredInput(source),
+            UUID.randomUUID().toString(), false), 200);
+        var input = JSON.createObjectNode().put("video_id", source.video());
+        input.putObject("config").put("analysis_mode", "topics").put("visual_provider", "none");
+        var newAnalysis = responseJson(send("POST", "/api/jobs", input, UUID.randomUUID().toString(), false), 201);
+        var newer = new Fixture(newAnalysis.path("id").asText(), source.video(), source.hash(), source.utterances());
+        ownJobs.add(newer.job());
+        var unchangedOlderAnalysis = jobs.get(source.job());
+        var unchangedNewerAnalysis = jobs.get(newer.job());
+        var unchangedResponse = send("GET", videoDeferredPath(source.video()), null, null, false);
+        assertEquals("no-store", unchangedResponse.headers().firstValue("Cache-Control").orElseThrow());
+        var unchanged = responseJson(unchangedResponse, 200);
+        assertEquals(oldReservation, unchanged.path("request"));
+        assertEquals("REVIEW_READY", unchanged.path("analysis_status").asText());
+        assertEquals(unchangedOlderAnalysis, jobs.get(source.job()));
+        assertEquals(unchangedNewerAnalysis, jobs.get(newer.job()));
+        assertNoDeferredExecution(source);
+        assertNoDeferredExecution(newer);
+        var empty = videoDeferredRequest(other);
+        assertTrue(empty.path("request").isNull());
+        assertTrue(empty.path("analysis_status").isNull());
+        assertDeferredError(send("GET", videoDeferredPath(UUID.randomUUID().toString()), null, null, false),
+            404, "VIDEO_NOT_FOUND");
+        assertDeferredError(send("GET", videoDeferredPath("invalid-id"), null, null, false),
+            400, "INVALID_VIDEO_ID");
+
+        String olderCancel = deferredPath(source) + "/" + oldReservation.path("id").asText() + "/cancel";
+        responseJson(send("POST", olderCancel, null, null, false), 200);
+        assertEquals(empty, videoDeferredRequest(source));
+        var newReservation = responseJson(send("POST", deferredPath(newer),
+            deferredInput(newer).put("generation", newAnalysis.path("generation").intValue()),
+            UUID.randomUUID().toString(), false), 200);
+        var olderReplacement = responseJson(send("POST", deferredPath(source), deferredInput(source),
+            UUID.randomUUID().toString(), false), 200);
+        var latest = videoDeferredRequest(source);
+        assertEquals(newReservation, latest.path("request"));
+        assertEquals("QUEUED", latest.path("analysis_status").asText());
+
+        String newerCancel = deferredPath(newer) + "/" + newReservation.path("id").asText() + "/cancel";
+        responseJson(send("POST", newerCancel, null, null, false), 200);
+        assertEquals(olderReplacement, videoDeferredRequest(source).path("request"));
+        jdbc.update("UPDATE deferred_rough_cut SET video_sha256=? WHERE id=?", "0".repeat(64),
+            olderReplacement.path("id").asText());
+        assertEquals(empty, videoDeferredRequest(source));
+    }
+
     @Test void deferredRoughCutSurvivesRestartAndDispatchesOneBoundedRequestAfterTimelineCompletes() throws Exception {
         var source = fixture();
         var timeline = pauseTimelineBeforeCompletion(source);
@@ -188,6 +237,9 @@ class ClipRequestIntegrationTests {
         var submitted = deferredRequest(source);
         assertEquals(queued.path("id"), submitted.path("id"));
         assertEquals("SUBMITTED", submitted.path("status").asText());
+        var videoReservation = videoDeferredRequest(source);
+        assertEquals(submitted, videoReservation.path("request"));
+        assertEquals("REVIEW_READY", videoReservation.path("analysis_status").asText());
         String requestId = submitted.path("clip_request_id").asText();
         assertFalse(requestId.isBlank());
         var request = responseJson(send("GET", "/api/clip-requests/" + requestId, null, null, false), 200);
@@ -330,6 +382,10 @@ class ClipRequestIntegrationTests {
         assertTrue(failed.path("clip_request_id").isNull());
         assertEquals("ARTIFACT_HASH_MISMATCH", failed.path("error_code").asText());
         assertEquals("REVIEW_READY", jobs.get(invalidSource.job()).status());
+        assertTrue(videoDeferredRequest(cancelledSource).path("request").isNull());
+        var failedVideoReservation = videoDeferredRequest(invalidSource);
+        assertEquals(failed, failedVideoReservation.path("request"));
+        assertEquals("REVIEW_READY", failedVideoReservation.path("analysis_status").asText());
         assertEquals(0, deferredDispatcher().dispatchReady());
         assertNoDeferredExecution(cancelledSource);
         assertNoDeferredExecution(invalidSource);
@@ -370,6 +426,9 @@ class ClipRequestIntegrationTests {
         assertEquals("FAILED", jobs.get(source.job()).status());
         assertEquals(0, deferredDispatcher().dispatchReady());
         assertEquals(queued, deferredRequest(source));
+        var videoReservation = videoDeferredRequest(source);
+        assertEquals(queued, videoReservation.path("request"));
+        assertEquals("FAILED", videoReservation.path("analysis_status").asText());
         assertNoDeferredExecution(source);
 
         responseJson(send("POST", "/api/jobs/" + source.job() + "/retry", null, null, false), 200);
@@ -2248,6 +2307,14 @@ class ClipRequestIntegrationTests {
 
     private static String deferredPath(Fixture source) {
         return "/api/jobs/" + source.job() + "/deferred-rough-cut";
+    }
+
+    private static String videoDeferredPath(String videoId) {
+        return "/api/videos/" + videoId + "/deferred-rough-cut";
+    }
+
+    private JsonNode videoDeferredRequest(Fixture source) throws Exception {
+        return responseJson(send("GET", videoDeferredPath(source.video()), null, null, false), 200);
     }
 
     private static ObjectNode deferredInput(Fixture source) {

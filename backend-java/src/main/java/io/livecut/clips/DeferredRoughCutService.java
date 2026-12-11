@@ -41,6 +41,10 @@ public class DeferredRoughCutService {
 
     @JsonInclude(JsonInclude.Include.ALWAYS)
     public record CurrentRequest(Reservation request) {}
+
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    public record VideoRequest(Reservation request, @JsonProperty("analysis_status") String analysisStatus) {}
+
     public record StartupBrief(String instruction, int maxTextCalls) {}
 
     private record Brief(String video, String hash, int generation, String instruction, int budget) {}
@@ -75,6 +79,38 @@ public class DeferredRoughCutService {
                 WHERE j.id = ?
                 """, (rs, row) -> new CurrentRequest(rs.getString("id") == null ? null : reservation(rs)), job);
         if (rows.isEmpty()) throw missingJob();
+        return rows.getFirst();
+    }
+
+    public VideoRequest latestForVideo(String videoId) {
+        String video;
+        try {
+            video = UUID.fromString(videoId).toString();
+            if (!video.equalsIgnoreCase(videoId)) throw new IllegalArgumentException();
+        } catch (IllegalArgumentException failure) {
+            throw new JobException(HttpStatus.BAD_REQUEST, "INVALID_VIDEO_ID", "Video ID must be a UUID");
+        }
+        var rows = jdbc.query("""
+                SELECT r.*, j.status AS analysis_status
+                FROM video_asset v
+                LEFT JOIN deferred_rough_cut r ON r.reservation_order = (
+                    SELECT candidate.reservation_order
+                    FROM analysis_job source
+                    JOIN deferred_rough_cut candidate ON candidate.job_id = source.id
+                        AND candidate.video_id = source.video_id AND candidate.generation = source.generation
+                    WHERE source.video_id = v.id AND candidate.video_sha256 = v.content_hash
+                        AND candidate.status <> 'CANCELLED'
+                    ORDER BY source.generation DESC, candidate.reservation_order DESC
+                    LIMIT 1
+                )
+                LEFT JOIN analysis_job j ON j.id = r.job_id
+                WHERE v.id = ?
+                """, (rs, row) -> rs.getString("id") == null
+                    ? new VideoRequest(null, null)
+                    : new VideoRequest(reservation(rs), rs.getString("analysis_status")), video);
+        if (rows.isEmpty()) {
+            throw new JobException(HttpStatus.NOT_FOUND, "VIDEO_NOT_FOUND", "Video was not found");
+        }
         return rows.getFirst();
     }
 

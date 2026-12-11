@@ -25,6 +25,26 @@ type Reservation = Omit<typeof accepted, 'clip_request_id'> & {
   clip_request_id: string | null
 }
 
+test('the asset reservation response uses the original analysis generation and exact clip ID', () => {
+  const request = { ...accepted, generation: 4, status: 'SUBMITTED', clip_request_id: clipRequestId }
+  assert.deepEqual(deferredRoughCut.parseAssetRoughCut({ request, analysis_status: 'REVIEW_READY' }, source),
+    { request, analysisStatus: 'REVIEW_READY' })
+  assert.equal(deferredRoughCut.parseAssetRoughCut({ request: null, analysis_status: null }, source), null)
+})
+
+test('the asset reservation rejects malformed, cancelled, and foreign responses', () => {
+  const request = { ...accepted, status: 'WAITING' }
+  for (const invalid of [
+    { request: null, analysis_status: 'REVIEW_READY' },
+    { request, analysis_status: null },
+    { request: { ...request, video_id: clipRequestId }, analysis_status: 'RUNNING' },
+    { request: { ...request, video_sha256: 'b'.repeat(64) }, analysis_status: 'RUNNING' },
+    { request: { ...request, generation: 0 }, analysis_status: 'RUNNING' },
+    { request: { ...request, status: 'CANCELLED' }, analysis_status: 'CANCELLED' },
+    { request: { ...request, status: 'SUBMITTED' }, analysis_status: 'REVIEW_READY' },
+  ]) assert.throws(() => deferredRoughCut.parseAssetRoughCut(invalid, source), /INVALID_DEFERRED_ROUGH_CUT_RESPONSE/)
+})
+
 function fixture(t: TestContext) {
   const root = hostNode('root')
   const calls: [string, ...unknown[]][] = []

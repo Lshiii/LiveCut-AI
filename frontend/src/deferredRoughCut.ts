@@ -15,6 +15,11 @@ export interface DeferredRoughCut {
   instruction: string; max_text_calls: number; status: Status; clip_request_id: string | null; error_code: string | null
 }
 
+export type AssetRoughCut = {
+  request: DeferredRoughCut
+  analysisStatus: 'QUEUED' | 'RUNNING' | 'REVIEW_READY' | 'FAILED' | 'CANCELLED'
+}
+
 function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value)
 }
@@ -55,4 +60,19 @@ export function parseDeferredRoughCut(value: unknown, source: WaitingRoughCutSou
 export function parseDeferredRoughCutList(value: unknown, source: WaitingRoughCutSource): DeferredRoughCut | null {
   if (!record(value) || !Object.hasOwn(value, 'request')) throw new Error('INVALID_DEFERRED_ROUGH_CUT_RESPONSE')
   return value.request === null ? null : parseDeferredRoughCut(value.request, source)
+}
+
+export function parseAssetRoughCut(value: unknown, source: Pick<WaitingRoughCutSource, 'videoId' | 'videoHash'>): AssetRoughCut | null {
+  if (!record(value)) throw new Error('INVALID_DEFERRED_ROUGH_CUT_RESPONSE')
+  if (value.request === null && value.analysis_status === null) return null
+  const status = value.analysis_status
+  const request = value.request
+  if (status !== 'QUEUED' && status !== 'RUNNING' && status !== 'REVIEW_READY' && status !== 'FAILED' && status !== 'CANCELLED'
+    || !record(request) || typeof request.job_id !== 'string' || !uuid.test(request.job_id)
+    || typeof request.generation !== 'number' || !Number.isSafeInteger(request.generation) || request.generation < 1) {
+    throw new Error('INVALID_DEFERRED_ROUGH_CUT_RESPONSE')
+  }
+  const verified = parseDeferredRoughCut(request, { ...source, jobId: request.job_id, generation: request.generation })
+  if (verified.status === 'CANCELLED') throw new Error('INVALID_DEFERRED_ROUGH_CUT_RESPONSE')
+  return { request: verified, analysisStatus: status }
 }

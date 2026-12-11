@@ -6,6 +6,7 @@ import UploadPanel from './UploadPanel.vue'
 import SourceImportPanel from './SourceImportPanel.vue'
 import SourceStudio from './SourceStudio.vue'
 import EditStartPanel from './EditStartPanel.vue'
+import DeferredRoughCutShortcut from './DeferredRoughCutShortcut.vue'
 import WaitingRoughCutBriefPanel from './WaitingRoughCutBrief.vue'
 import FailureDiagnostic from './FailureDiagnostic.vue'
 import TextRequestProgress from './TextRequestProgress.vue'
@@ -29,7 +30,7 @@ import { analysisCanResume, analysisResumeInput, analysisResumeReceipt, analysis
 import { analysisStartIssues, type AnalysisStartReview } from './analysisStart'
 import { ANALYSIS_WITH_ROUGH_CUT, analysisRoughCutReservation, analysisRoughCutSnapshotMatches, analysisRoughCutStorageKey,
   analysisRoughCutSubmission, parseAnalysisRoughCutReceipt, type AnalysisRoughCutReceipt } from './analysisRoughCut'
-import { DEFERRED_ROUGH_CUT_MIN_CALLS } from './deferredRoughCut'
+import { DEFERRED_ROUGH_CUT_MIN_CALLS, type AssetRoughCut } from './deferredRoughCut'
 import { DetailRecovery, isConnectionErrorCode } from './connectionRecovery'
 import { continuationForVideo, workbenchTasks, type TaskListScope } from './workbenchTasks'
 import { parseSrtAnalysisReceipt, readAnalysisSrt, srtAnalysisResponseMatches, srtAnalysisStorageKey, SRT_TRANSCRIPT_SOURCE,
@@ -475,6 +476,36 @@ function openTask(id: string) {
   closeTasks()
   void loadDetail(id)
 }
+async function openAssetRoughCut({ request: reservation }: AssetRoughCut) {
+  const { job_id, video_id, video_sha256, generation, clip_request_id } = reservation
+  const assetSelected = () => !stopped && fullWorkbench.value && online.value && !document.hidden
+    && activeTab.value === 'task' && !newRunSettings.value && !pending.value && !editorsDirty.value && !editorsPending.value
+    && currentVideo.value?.id === video_id && currentVideo.value.content_hash === video_sha256
+  if (selectedJob.value || !assetSelected()) return
+  const request = ++requestedTab
+  editorEntry = null
+  openingTool = true
+  const matches = (job: AnalysisJob | null) => {
+    const source = waitingRoughCutSource(job, currentVideo.value)
+    return source?.jobId === job_id && source.videoId === video_id
+      && source.videoHash === video_sha256 && source.generation === generation
+  }
+  await loadDetail(job_id, false, false, job => {
+    if (request !== requestedTab || !assetSelected()) return false
+    if (!matches(job)) throw new SnapshotError()
+    return true
+  })
+  // Keep the task pane active while the default selected-job watcher runs.
+  await nextTick()
+  if (request !== requestedTab) return
+  openingTool = false
+  if (!assetSelected() || !matches(selectedJob.value)) return
+  const tab = clip_request_id && topicResultsAvailable.value ? 'clips' : 'task'
+  if (tab === 'clips' && clip_request_id) await setTab('clips', { clipRequestId: clip_request_id })
+  if (matches(selectedJob.value) && activeTab.value === tab && document.activeElement === document.body) {
+    document.getElementById(`workbench-tab-${tab}`)?.focus()
+  }
+}
 async function chooseUpload() {
   if (!fullWorkbench.value) return
   cancelSampleRead()
@@ -597,7 +628,7 @@ function useAgentClipAnchor(value: AnswerClipSelection) {
   void handoffAgentClip(editor => editor.prefillAnswerClip(value), '剪辑区域有未提交内容或来源变动，请先核对并处理当前草稿。',
     '所选原句与回答来源已填入单目标剪辑要求，请核对后手动查找片段。')
 }
-async function loadDetail(id: string, background = false, allowPending = false) {
+async function loadDetail(id: string, background = false, allowPending = false, accept?: (result: AnalysisJob) => boolean) {
   if (stopped || !canSelect(id, allowPending)) return
   const version = background ? selectionVersion : ++selectionVersion
   if (!background) { detailRecovery.cancel(); detailConnectionError.value = '' }
@@ -606,6 +637,7 @@ async function loadDetail(id: string, background = false, allowPending = false) 
     const raw = await api<unknown>(`/api/jobs/${encodeURIComponent(id)}`)
     if (stopped || version !== selectionVersion || !canSelect(id, allowPending)) return
     const result = parseAnalysisSnapshot(raw, id)
+    if (accept && (!accept(result) || !accept(latestSnapshot(result)))) return
     if (!background && selectedJob.value?.id !== result.id) notice.value = ''
     adoptHttpSnapshot(result)
     if (!background) {
@@ -622,7 +654,7 @@ async function loadDetail(id: string, background = false, allowPending = false) 
     if (version === selectionVersion) {
       if (connectionFailure(error)) {
         detailConnectionError.value = formatError(error)
-        if (!background) detailRecovery.queue(id, version)
+        if (!background && !accept) detailRecovery.queue(id, version)
       } else {
         detailConnectionError.value = ''; detailRecovery.cancel(); showError(error)
       }
@@ -1158,6 +1190,7 @@ async function acceptAnalysisRoughCut(raw: unknown, video: VideoAsset, receipt: 
   if (!combinedAnalysisScope(video, version) || !cleared || analysisRoughCutReceipt.value) return
   if (!jobs.value.some(value => value.id === accepted.id)) jobs.value.unshift(accepted)
   adoptHttpSnapshot(accepted)
+  try { localStorage.setItem('livecut.last-video', video.id) } catch { /* optional local preference */ }
   const url = new URL(location.href); url.searchParams.set('job', accepted.id); history.replaceState({}, '', url)
   roughCutInstruction.value = ''; roughCutBudget.value = DEFERRED_ROUGH_CUT_MIN_CALLS
   notice.value = reservation.status === 'WAITING'
@@ -1500,6 +1533,11 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); localWhisperPr
           <component :is="editorComponents.clips" v-if="selectedJob && currentVideo && topicMode && editorOpened('clips')" :key="`intent-${selectedJob.id}`" ref="intentEditor" :video-name="currentVideo.original_filename" :playheads="sourcePlayheads" @select-range="setTab('transcript', 'range')" :active="activeTab === 'clips'" :job-id="selectedJob.id" :video-url="currentVideo.content_url" :video-id="currentVideo.id" :video-hash="currentVideo.content_hash" :allow-ai-requests="fullWorkbench" :sample-rough-cut="sampleRoughCutAvailable" />
         </div>
         <div id="workbench-pane-task" v-show="activeTab === 'task'" class="workbench-pane task-pane" role="tabpanel" aria-labelledby="workbench-tab-task"><SourceStudio v-if="currentVideo || selectedJob || videos.length" ref="taskStudio" :video="currentVideo" :active="activeTab === 'task'" :setup-first="!selectedJob" :playheads="sourcePlayheads" @cover="rememberCover">
+          <template v-if="fullWorkbench && currentVideo && !selectedJob && !newRunSettings" #reservation>
+            <DeferredRoughCutShortcut :key="`${currentVideo.id}:${currentVideo.content_hash}`"
+              :video-id="currentVideo.id" :video-hash="currentVideo.content_hash" :active="activeTab === 'task' && online"
+              :disabled="!!pending || editorsDirty || editorsPending" @open="openAssetRoughCut" />
+          </template>
           <template v-if="fullWorkbench && topicToolsAvailable && !newRunSettings" #start>
             <EditStartPanel :disabled="!!pending || (!!waitingBriefPanel?.scheduledClipId && !online)" :sample-rough-cut="sampleRoughCutAvailable"
               :prepared-rough-cut="!!waitingBriefPanel?.canContinue" :scheduled-rough-cut="!!waitingBriefPanel?.scheduledClipId"

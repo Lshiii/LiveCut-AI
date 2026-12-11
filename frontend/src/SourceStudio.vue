@@ -215,7 +215,10 @@ onBeforeUnmount(() => {
       </div>
       <p v-if="clockError" class="clock-error" role="alert">{{ clockError }}</p>
     </section>
-    <aside class="studio-inspector" :aria-label="compose ? '剪辑要求' : '素材与任务设置'"><slot name="start"/><slot /></aside>
+    <aside class="studio-inspector" :aria-label="compose ? '剪辑要求' : '素材与任务设置'">
+      <div v-if="$slots.reservation || $slots.start" class="studio-start"><slot name="reservation"/><slot name="start"/></div>
+      <slot />
+    </aside>
     <section class="source-timeline" aria-label="原片时间线">
       <header><h2><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"/><path d="M3 15h12m-12 4h8m5-4h5"/></svg>原片时间线</h2>
         <span v-if="duration" class="readout">{{ topicTime(duration) }}</span></header>
@@ -265,6 +268,7 @@ header svg { color:var(--workspace-muted); }
 .volume-control:hover .volume-popup,.volume-control:focus-within .volume-popup { display:block; }
 .studio-inspector { display:flex; flex-direction:column; }
 .studio-inspector > :deep(*) { flex:none; }
+.studio-start:empty { display:none; }
 .source-timeline { grid-column:1/-1; padding:0 15px 18px; }
 .source-timeline header { padding:8px 0; } .ruler { display:flex; justify-content:space-between; height:28px; margin:0 1px 4px; font-size:10px; color:var(--workspace-muted); background:repeating-linear-gradient(90deg,var(--workspace-control-border) 0 1px,transparent 1px 2.5%) left bottom/100% 5px no-repeat; }
 .film-row { height:clamp(65px,10vh,96px); position:relative; isolation:isolate; background:var(--studio-well); border:1px solid #427970; border-radius:5px; }
@@ -286,7 +290,8 @@ header svg { color:var(--workspace-muted); }
   .compose-desk .studio-inspector { grid-row:1; } .compose-desk .source-timeline { grid-row:3; }
   .setup-first .studio-inspector { grid-row:1; } .setup-first .source-timeline { grid-row:3; }
   .has-start .studio-inspector { display:contents; }
-  .has-start .studio-inspector > :deep(.edit-start) { grid-row:1; }
+  .has-start .studio-start { grid-row:1; }
+  .has-start .studio-start > :deep(.asset-deferred-rough-cut) { margin:0 0 8px; }
   .has-start .monitor { grid-row:2; } .has-start .source-timeline { grid-row:3; }
 }
 </style>

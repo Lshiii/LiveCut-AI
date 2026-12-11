@@ -12,27 +12,33 @@ import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
 
 @RestController
-@RequestMapping("/api/jobs/{jobId}/deferred-rough-cut")
+@RequestMapping("/api")
 public class DeferredRoughCutController {
+    private static final String JOB_PATH = "/jobs/{jobId}/deferred-rough-cut";
     private final DeferredRoughCutService requests;
 
     public DeferredRoughCutController(DeferredRoughCutService requests) {
         this.requests = requests;
     }
 
-    @GetMapping
+    @GetMapping(JOB_PATH)
     public ResponseEntity<DeferredRoughCutService.CurrentRequest> current(@PathVariable String jobId) {
         return noStore(requests.current(jobId));
     }
 
-    @PostMapping
+    @GetMapping("/videos/{videoId}/deferred-rough-cut")
+    public ResponseEntity<DeferredRoughCutService.VideoRequest> latestForVideo(@PathVariable String videoId) {
+        return noStore(requests.latestForVideo(videoId));
+    }
+
+    @PostMapping(JOB_PATH)
     public ResponseEntity<DeferredRoughCutService.Reservation> arm(@PathVariable String jobId,
             @RequestBody(required = false) JsonNode body,
             @RequestHeader(value = "Idempotency-Key", required = false) String key) {
         return noStore(requests.arm(jobId, body, key));
     }
 
-    @PostMapping("/{id}/cancel")
+    @PostMapping(JOB_PATH + "/{id}/cancel")
     public ResponseEntity<DeferredRoughCutService.Reservation> cancel(@PathVariable String jobId,
             @PathVariable String id) {
         return noStore(requests.cancel(jobId, id));
