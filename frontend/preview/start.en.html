@@ -343,8 +343,8 @@
               <a class="button button-primary" href="./livecut-workbench-fast.zip" download="livecut-workbench-fast.zip">Download quick-start ZIP</a>
             </div>
             <ol id="own-video-ai-steps" aria-label="From your video to a rough cut">
-              <li>Install <a href="https://docs.docker.com/compose/install/">Docker with Compose 2.17+</a> and <a href="https://www.python.org/downloads/">Python 3.11+</a>. Extract the ZIP. <a href="#local-whisper-setup">Set up local Whisper and Qwen</a> for a video without subtitles, or <a href="#local-text-model">set up Qwen alone</a> if you have subtitles. You can also <a href="#hosted-text-setup">use a hosted model</a>.</li>
-              <li>Import an H.264 MP4. If you have matching SRT or WebVTT subtitles, import them with the video and choose <strong>已有字幕</strong> (existing subtitles). Otherwise choose <strong>本地 Whisper 转写</strong> (local Whisper) or a configured cloud transcription provider.</li>
+              <li>Install <a href="https://docs.docker.com/compose/install/">Docker with Compose 2.17+</a> and <a href="https://www.python.org/downloads/">Python 3.11+</a>, then extract the ZIP. If you have subtitles, set up a <a href="#hosted-text-setup">hosted text model</a> or <a href="#local-text-model">local Qwen</a>. For a video without subtitles, use <a href="#hosted-text-local-whisper">hosted text with local Whisper</a> or <a href="#local-whisper-setup">run both models locally</a>.</li>
+              <li>Import an H.264 MP4. Import matching SRT or WebVTT files with it and choose <strong>已有字幕</strong> (existing subtitles), or choose <strong>本地 Whisper 转写</strong> (local Whisper) to transcribe speech.</li>
               <li>Expand <strong>分析并预约粗剪</strong> (analyze and schedule a rough cut). Describe what to keep and exclude, and give a target length. You can also create an analysis first and plan the cut once it finishes.</li>
               <li>Review the source, adjust and select candidates, then save and confirm before generating an MP4. Optional frame verification needs a vision service. You can leave it off for a text rough cut.</li>
             </ol>
@@ -375,6 +375,13 @@
               <li>Setup checks the running local Linux container engine, then asks for your model settings. Key input is hidden. The launcher saves the settings and opens your browser when the workbench is ready. Setup sends no model requests.</li>
               <li>For later runs, double-click <code>Start-Workbench.cmd</code> or run the Python launcher without flags. This uses saved settings and can open the workbench without keys. Before creating an analysis, you can <a href="https://github.com/Lshiii/LiveCut-AI/blob/main/docs/quickstart.en.md#test-text-model">test the text-model connection</a> separately with at most one request.</li>
             </ol>
+            <section id="hosted-text-local-whisper" class="first-agent-cut" aria-labelledby="hosted-text-local-whisper-title" tabindex="-1">
+              <h4 id="hosted-text-local-whisper-title">Hosted text model + local Whisper</h4>
+              <p><a href="#hosted-text-setup">Set up your hosted text model</a>, then run the command for your system from the extracted folder. The first run downloads and verifies the Whisper base model (about 142 MiB).</p>
+              <pre aria-label="Windows PowerShell"><code>.\Start-Workbench.cmd --setup-local-asr</code></pre>
+              <pre aria-label="macOS or Linux"><code>python3 scripts/start-workbench.py --setup-local-asr</code></pre>
+              <p>Once you see <code>Local Whisper transcription: READY</code>, import an MP4 with speech and select <strong>本地 Whisper 转写</strong> (local Whisper). Audio transcription runs locally. The hosted text model handles chapter analysis and rough-cut planning.</p>
+            </section>
             <section id="local-text-model" class="first-agent-cut" aria-labelledby="local-text-model-title" tabindex="-1">
               <h4 id="local-text-model-title">Run a rough cut with a local model and no text API key</h4>
               <p>Extract the current quick-start ZIP and open a terminal in that folder. The command below checks Docker, downloads the Qwen3-4B GGUF used in the sample run (about 2.5 GB), verifies its size and SHA-256, and starts the workbench.</p>
@@ -398,7 +405,7 @@
               <p>GGUF handles chapter analysis and rough-cut planning. You can analyze a video directly with matching subtitles. <a class="text-link" href="https://github.com/Lshiii/LiveCut-AI/blob/main/docs/quickstart.en.md#local-subtitles">Generate a separate subtitle file</a> · <a class="text-link" href="https://github.com/Lshiii/LiveCut-AI/blob/main/docs/quickstart.en.md#use-a-local-gguf-model-with-docker">Local model setup and Docker test</a></p>
               <div id="local-whisper-setup" class="first-agent-cut">
                 <h5>Run the full workflow locally on a video without subtitles</h5>
-                <p>Run the following command from the current quick-start ZIP. It downloads and verifies Qwen3-4B (about 2.5 GB) and multilingual Whisper base (142 MiB). If your text model is set up, use <code>--setup-local-asr</code> to add local transcription.</p>
+                <p>Run the following command from the current quick-start ZIP. It downloads and verifies Qwen3-4B (about 2.5 GB) and multilingual Whisper base (142 MiB).</p>
                 <pre aria-label="Windows PowerShell"><code>.\Start-Workbench.cmd --setup-local</code></pre>
                 <pre aria-label="macOS or Linux"><code>python3 scripts/start-workbench.py --setup-local-model --setup-local-asr</code></pre>
                 <p>Initial setup requires internet access. Import an MP4 with speech and choose <strong>本地 Whisper 转写</strong> (local Whisper) as the transcript source. The limit is 150 minutes. The Worker checkpoints each 15-minute chunk. In a 16-minute, 13-second test, the restarted Worker reused the first chunk and transcribed only the second. <a class="text-link" href="https://github.com/Lshiii/LiveCut-AI/actions/runs/48763470285">See the restart test</a></p>

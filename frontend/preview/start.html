@@ -343,8 +343,8 @@
               <a class="button button-primary" href="./livecut-workbench-fast.zip" download="livecut-workbench-fast.zip">下载快速启动 ZIP</a>
             </div>
             <ol id="own-video-ai-steps" aria-label="从自己的视频到粗剪">
-              <li>准备 <a href="https://docs.docker.com/compose/install/">Docker 和 Compose 2.17+</a>、<a href="https://www.python.org/downloads/">Python 3.11+</a>。解压 ZIP 后，无字幕可<a href="#local-whisper-setup">一起安装本地 Whisper 和 Qwen</a>，有字幕可<a href="#local-text-model">只安装 Qwen</a>。也可<a href="#hosted-text-setup">使用云端模型</a>。</li>
-              <li>导入 H.264 MP4。有 SRT 或 WebVTT 时一起导入，并选「已有字幕」。无字幕可选「本地 Whisper 转写」或已配置的云端转写服务。</li>
+              <li>准备 <a href="https://docs.docker.com/compose/install/">Docker 和 Compose 2.17+</a>、<a href="https://www.python.org/downloads/">Python 3.11+</a>，解压 ZIP。已有字幕时，配置<a href="#hosted-text-setup">云端文本模型</a>或<a href="#local-text-model">本地 Qwen</a>。没有字幕时，用<a href="#hosted-text-local-whisper">云端文本模型 + 本地 Whisper</a>，或<a href="#local-whisper-setup">全程使用本地模型</a>。</li>
+              <li>导入 H.264 MP4。配套 SRT 或 WebVTT 可一起导入，选「已有字幕」。用 Whisper 时，在「转写来源」选择「本地 Whisper 转写」。</li>
               <li>展开「分析并预约粗剪」，写明要保留、排除的内容和时长，一次提交分析与预约。也可以先创建分析，完成后再生成粗剪。</li>
               <li>回看原片，调整并选中候选，保存和确认后生成独立 MP4。按需画面核验需要另配视觉服务，普通文本粗剪不需要开启。</li>
             </ol>
@@ -375,6 +375,13 @@
               <li>启动器检查本机运行中的 Docker Linux 引擎后，会询问文本模型配置。密钥输入不回显。保存后自动启动，工作台就绪即打开浏览器。这一步不请求模型服务。</li>
               <li>后续可直接双击 <code>Start-Workbench.cmd</code>，或运行不带参数的 Python 启动命令，复用配置。没有密钥也可以先打开工作台。创建分析前可单独<a href="https://github.com/Lshiii/LiveCut-AI#test-text-model">检查文本模型连接</a>，这会发送最多一次检查请求。</li>
             </ol>
+            <section id="hosted-text-local-whisper" class="first-agent-cut" aria-labelledby="hosted-text-local-whisper-title" tabindex="-1">
+              <h4 id="hosted-text-local-whisper-title">云端文本模型 + 本地 Whisper</h4>
+              <p>先<a href="#hosted-text-setup">配置云端文本模型</a>，再在解压目录运行对应命令。首次运行会联网下载并校验约 142 MiB 的 Whisper base 模型。</p>
+              <pre aria-label="Windows PowerShell"><code>.\Start-Workbench.cmd --setup-local-asr</code></pre>
+              <pre aria-label="macOS 或 Linux"><code>python3 scripts/start-workbench.py --setup-local-asr</code></pre>
+              <p>看到 <code>Local Whisper transcription: READY</code> 后，导入有声 MP4 并选择「本地 Whisper 转写」。音频在本机转写，章节分析和粗剪使用云端文本模型。</p>
+            </section>
             <section id="local-text-model" class="first-agent-cut" aria-labelledby="local-text-model-title" tabindex="-1">
               <h4 id="local-text-model-title">用本地模型生成粗剪，无需文本 API 密钥</h4>
               <p>解压当前快速启动 ZIP，在解压目录打开终端。下方命令先检查 Docker，再下载样片实测使用的 Qwen3-4B GGUF（约 2.5 GB），核对大小和 SHA-256 后启动工作台。</p>
@@ -398,7 +405,7 @@
               <p>GGUF 负责章节分析和粗剪。有配套字幕的视频可直接分析。 <a class="text-link" href="https://github.com/Lshiii/LiveCut-AI#local-subtitles">单独生成字幕</a> · <a class="text-link" href="https://github.com/Lshiii/LiveCut-AI/blob/main/docs/38-文本请求自动恢复.md#docker-local-model-run">复跑 Docker 验收</a></p>
               <div id="local-whisper-setup" class="first-agent-cut">
                 <h5>无字幕视频也可全程使用本地模型</h5>
-                <p>从当前快速启动包运行以下命令，下载并校验约 2.5 GB 的 Qwen3-4B 和 142 MiB 的多语言 Whisper base。已有文本模型时，可只用 <code>--setup-local-asr</code> 增加本地转写。</p>
+                <p>从当前快速启动包运行以下命令，下载并校验约 2.5 GB 的 Qwen3-4B 和 142 MiB 的多语言 Whisper base。</p>
                 <pre aria-label="Windows PowerShell"><code>.\Start-Workbench.cmd --setup-local</code></pre>
                 <pre aria-label="macOS 或 Linux"><code>python3 scripts/start-workbench.py --setup-local-model --setup-local-asr</code></pre>
                 <p>首次准备需要联网。导入有声 MP4 后，在「转写来源」选择「本地 Whisper 转写」。支持最长 150 分钟，Worker 每 15 分钟保存一段。16 分 13 秒双段样本实测，重启后复用第一段，只转写第二段。 <a class="text-link" href="https://github.com/Lshiii/LiveCut-AI/actions/runs/48763470285">查看续跑验收</a></p>

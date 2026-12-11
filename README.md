@@ -18,7 +18,7 @@
 | --- | --- |
 | 剪一条本机视频 | 打开 MP4、MOV 或 WebM，按字幕选段或接续 LiveCut 导出的 OTIO，微调剪点后再导出。 [剪自己的视频](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN) |
 | 看完整的复核与导出流程 | 用 Docker 打开示例工作台，复核预置的候选并生成独立 MP4。 [启动 Docker 演示](#用-docker-启动) |
-| 用一句话粗剪自己的长视频 | 在完整工作台配置文本模型，先用样片和配套字幕跑一次，也可上传自己的 MP4，选择自动转写或已有字幕。 [试跑 Agent](#first-agent-cut) · [下载快速启动 ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip) · [启动和配置](#用-docker-处理自己的视频) |
+| 用一句话粗剪自己的长视频 | 在完整工作台配置文本模型，上传 MP4 后使用配套字幕或本地 Whisper。 [试跑 Agent](#first-agent-cut) · [下载快速启动 ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip) · [启动和配置](#用-docker-处理自己的视频) · [无字幕视频](#hosted-text-local-whisper) |
 
 | 你想做的事 | 工作台怎么帮你 |
 | --- | --- |
@@ -230,6 +230,8 @@ uv run --frozen --no-sync python scripts/demo-workbench.py --jar $jar
 
 两个包的启动和模型配置步骤相同。解压后，在包含 `scripts/` 和 `infra/` 的目录打开终端。要在解压前校验下载，可在 PowerShell 运行 `Get-FileHash .\livecut-workbench-fast.zip -Algorithm SHA256`，将结果与对应的校验文件比较。使用源码包时，换成它的文件名和校验文件。
 
+<a id="hosted-text-setup"></a>
+
 要使用云端文本模型，在终端运行 `--setup`。启动器先检查本机运行中的 Docker Linux 引擎，再用向导配置云端文本模型。保存配置后启动工作台，服务就绪即打开浏览器。此流程不请求模型服务。 [免文本 API 密钥启动](#在-docker-中使用本地-gguf-模型)
 
 | 系统 | 配置并启动 | 直接启动 |
@@ -241,13 +243,26 @@ Windows 入口会选择已安装的 Python 3.11+；也可用 `py -3.11 scripts/s
 
 向导会在 `.env.workbench` 尚不存在时创建它，并分别生成数据库应用密码、数据库管理员密码和 Worker 口令。可选百炼 **qwen-plus**、DeepSeek **deepseek-flash** 或自定义 **HTTPS OpenAI 兼容服务**。密钥输入不回显，经 Docker Compose 校验后保存在 `.env.workbench`。可用 `--configure-text` 先保存云端设置，再用 `--use-hosted` 启动并应用。需要验证当前 Worker 能否连接模型时，单独运行 `--check-text`。
 
-文本模型和语音转写分别配置。使用匹配的 SRT 或 WebVTT 时，选择「已有字幕」。没有字幕时，可用现有 Docker 环境运行 Whisper 生成 SRT，或填写 `.env.workbench` 的 `DASHSCOPE_API_KEY`，在工作台选择「自动语音转写」。 [在本机生成字幕](#local-subtitles) · [检查文本模型](#test-text-model)
+有匹配的 SRT 或 WebVTT 时，在工作台选择「已有字幕」。如果使用云端语音转写，在 `.env.workbench` 填写 `DASHSCOPE_API_KEY`，重启后选择「自动语音转写」。文本模型向导只配置文本服务。 [在本机单独生成字幕](#local-subtitles) · [检查文本模型](#test-text-model)
+
+<a id="hosted-text-local-whisper"></a>
+
+#### 云端文本模型 + 本地 Whisper
+
+有声视频没有字幕时，请使用 [当前 Pages 快速启动 ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip) 或 `main` 分支源码。先运行 [`--setup`](#hosted-text-setup) 配置云端文本模型，再在同一目录运行下方命令。已有云端文本配置可直接启用 Whisper。
+
+| 系统 | 启用本地 Whisper |
+| --- | --- |
+| Windows PowerShell | `.\Start-Workbench.cmd --setup-local-asr` |
+| macOS 或 Linux | `python3 scripts/start-workbench.py --setup-local-asr` |
+
+首次联网下载并校验约 142 MiB 的 Whisper base 模型。看到 `Local Whisper transcription: READY` 后，导入有声 MP4，在「转写来源」选「本地 Whisper 转写」。音频由本机 Worker 转写，章节分析和粗剪使用已配置的云端文本模型。之后直接启动即可复用配置。 [启动页操作步骤](https://lshiii.github.io/LiveCut-AI/start.html#hosted-text-local-whisper)
 
 #### 在 Docker 中使用本地 GGUF 模型
 
 处理没有字幕的有声视频时，可同时启用本地 Whisper 和 Qwen。解压最新快速启动包后，Windows PowerShell 运行 `.\Start-Workbench.cmd --setup-local`，macOS 或 Linux 运行 `python3 scripts/start-workbench.py --setup-local-model --setup-local-asr`。首次启动下载并核对 Qwen（约 2.5 GB）与 Whisper base（约 142 MiB）。启动后导入 MP4，在「转写来源」选「本地 Whisper 转写」。有声视频最长 150 分钟。 [启动与操作步骤](https://lshiii.github.io/LiveCut-AI/start.html#local-whisper-setup)
 
-已有文本模型时，只需运行 `--setup-local-asr`。之后按原方法打开工作台即可复用。可运行 `--disable-local-asr` 停用，已分析任务和下载缓存可继续保留。转写在 Worker 的 CPU 上执行，云端 ASR 额度为 0。由新版 Worker 处理的新任务会每 15 分钟保存一段。Worker 中断后，新一次执行先核对已保存的分段，再从剩余部分继续。话题分析失败后也可复用已完成的转写。
+本地转写在 Worker 的 CPU 上执行，云端 ASR 调用为 0。新版 Worker 每 15 分钟保存一段，重试时先核对已保存的分段，再转写剩余部分。话题分析失败后也可复用已完成的转写。可运行 `--disable-local-asr` 停用本地转写并保留已分析任务和下载缓存。
 
 用当前下载包或最新源码，在解压目录或仓库根目录运行下方命令。启动器先检查 Docker，再下载样片实测所用的 **Qwen3-4B-Instruct-2507 Q4_K_M**（约 2.5 GB），核对文件大小和 SHA-256 后启动工作台。首次准备模型和镜像需要联网。文本模型用本机 CPU 做章节分析和粗剪，无需文本 API 密钥。
 

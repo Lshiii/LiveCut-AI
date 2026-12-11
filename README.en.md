@@ -18,7 +18,7 @@ The browser demo uses a 25-second synthetic lesson. You can review a prepared ca
 | --- | --- |
 | Cut a video you already have | Open an MP4, MOV, or WebM. Select subtitle cues or pick up a LiveCut OTIO timeline, then refine and export the cut. [Open the local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) |
 | See the full review and export workflow | Open the workbench with a built-in sample and a ready-to-review plan. [Run the Docker demo](#run-with-docker) |
-| Use AI to find moments in your own video | Start the full workbench with Docker. Try the browser sample with its matching SRT, or upload your own MP4 up to 2 GiB by default, configurable up to 8 GiB. [Make your first Agent cut](docs/quickstart.en.md#first-agent-cut) · [Download quick-start ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip) · [Setup guide](docs/quickstart.en.md#start-with-docker) |
+| Use AI to find moments in your own video | Start the full workbench with Docker. Try the sample with its matching SRT, or upload your own MP4 up to 2 GiB by default, configurable up to 8 GiB. [Make your first Agent cut](docs/quickstart.en.md#first-agent-cut) · [Download quick-start ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip) · [Setup guide](#use-your-own-video) · [Video without subtitles](#hosted-text-local-whisper) |
 
 ## What you can do
 
@@ -150,13 +150,30 @@ Install Python 3.11+ and Docker with a local Linux container engine. Use Compose
 
 For a local text model, run `.\Start-Workbench.cmd --setup-local-model` on Windows or `python3 scripts/start-workbench.py --setup-local-model` on macOS or Linux. The launcher downloads and verifies the tested Qwen3-4B GGUF (about 2.5 GB), then starts the workbench. If the download stops, rerun the same command to resume. The model runs on your CPU and needs no text API key. You can supply matching subtitles or enable local Whisper directly in the workbench. [Local model setup](docs/quickstart.en.md#use-a-local-gguf-model-with-docker)
 
-Use the same launcher with `--setup` to configure and launch a hosted text model, or `--use-hosted` to switch back to saved hosted settings for future starts. Once the workbench is open, `--check-text` checks the selected running model with at most one fixed request. You can also open the workbench before configuring a model. [English quickstart](docs/quickstart.en.md)
+<a id="hosted-text-setup"></a>
+
+Run `.\Start-Workbench.cmd --setup` on Windows PowerShell or `python3 scripts/start-workbench.py --setup` on macOS or Linux to configure a hosted text model and start the workbench. To switch back to saved hosted settings, use `--use-hosted`. Once the workbench is open, `--check-text` checks the running model with at most one request. [English quickstart](docs/quickstart.en.md)
 
 These commands apply to the current Pages downloads above or the latest source. The ZIPs with the same names on GitHub Releases are pinned to `v0.1.0-preview.1`. Follow that release’s instructions to reproduce the preview. [Pinned preview and SHA-256 checksums](https://github.com/Lshiii/LiveCut-AI/releases/tag/v0.1.0-preview.1)
 
+<a id="hosted-text-local-whisper"></a>
+
+#### Hosted text model + local Whisper
+
+For a video with speech and no subtitles, use the [current Pages quick-start ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip) or the `main` branch. Run [`--setup`](#hosted-text-setup), then use the command for your platform from the same folder. If your hosted text model is already configured, go straight to enabling Whisper.
+
+| Platform | Enable local Whisper |
+| --- | --- |
+| Windows PowerShell | `.\Start-Workbench.cmd --setup-local-asr` |
+| macOS or Linux | `python3 scripts/start-workbench.py --setup-local-asr` |
+
+The first run downloads and verifies the Whisper base model (about 142 MiB). Once you see `Local Whisper transcription: READY`, import the MP4 and select **本地 Whisper 转写** (local Whisper) as the transcript source. The local Worker transcribes the audio. Your configured hosted text model handles chapter analysis and rough-cut planning. The launcher remembers these settings. [Startup steps](https://lshiii.github.io/LiveCut-AI/start.en.html#hosted-text-local-whisper)
+
+#### Analyze and cut a video
+
 In the full workbench, click **导入样片与字幕** (import sample and subtitles) on the start screen or in the media library. If the 25-second lesson is already in your library, click **选用内置样片** (use built-in sample) to open it and continue any existing analysis. To start a new analysis, check the matching SRT under **已有字幕** (existing subtitles), then click **创建分析任务** (create analysis). The workflow uses your configured text model and makes zero speech transcription calls. [Get the input files and brief](docs/quickstart.en.md#first-agent-cut)
 
-Analysis uses a configured text model and can start from cloud transcription or matching UTF-8 SRT or WebVTT subtitles. Local silent screen recordings can also use the subtitle workflow. Their MP4 and OTIO exports have a picture track only. Vision and local OCR can be enabled in the Docker workbench. Public single-video link import supports YouTube, Bilibili, and Douyin. When a YouTube import yields one eligible public creator-supplied subtitle track, you can select it to skip speech transcription. [Configure and test the text model](docs/quickstart.en.md#test-text-model) · [Use existing subtitles](docs/quickstart.en.md#use-existing-subtitles) · [Enable Docker OCR](docs/quickstart.en.md#docker-local-ocr) · [Link import details](docs/81-视频链接导入.md)
+Choose **已有字幕** for matching UTF-8 SRT or WebVTT files. To use cloud transcription, set `DASHSCOPE_API_KEY` separately in `.env.workbench`, restart, then choose **自动语音转写** (automatic cloud transcription). Silent screen recordings with subtitles export MP4 and OTIO with a picture track only. Vision and local OCR can be enabled in the Docker workbench. Public single-video link import supports YouTube, Bilibili, and Douyin. When a YouTube import yields one eligible public creator-supplied subtitle track, you can select it to skip speech transcription. [Configure and test the text model](docs/quickstart.en.md#test-text-model) · [Use existing subtitles](docs/quickstart.en.md#use-existing-subtitles) · [Enable Docker OCR](docs/quickstart.en.md#docker-local-ocr) · [Link import details](docs/81-视频链接导入.md)
 
 If cloud transcription fails, choose **使用已有字幕新建分析** in the task details to start a separate analysis from matching SRT or WebVTT on the same video. It uses zero ASR requests and preserves the original task and call history.
 
