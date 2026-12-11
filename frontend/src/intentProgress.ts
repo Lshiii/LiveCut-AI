@@ -61,7 +61,8 @@ export function parseIntentProgress(raw: unknown, verified: IntentSnapshot, prev
       id: verified.stage.id, stage_type: verified.stage.stage_type, status: raw.stage.status, attempt: raw.stage.attempt,
       error_code: raw.stage.error_code,
       diagnostic: parseDiagnostic(stage.diagnostic, raw.stage.attempt, raw.stage.error_code),
-      text_progress: parseTextProgress(stage.text_progress),
+      // Requeue may retain the last attempt's event until a new worker claims the stage.
+      text_progress: stage.status === 'READY' ? undefined : parseTextProgress(stage.text_progress),
     },
     ...(queueReason ? { queue_reason: queueReason } : {}),
   }

@@ -90,6 +90,10 @@ test('clip queue reasons can change at the same version and only describe a read
     previous = parseIntentProgress({ ...raw, queue_reason: reason }, verified, previous)
     assert.equal(previous.queue_reason, reason)
   }
+  const priorTextProgress: TextProgress = { state: 'REQUESTING', attempt_number: 1, max_attempts: 3,
+    provider: 'primary', model_id: 'deepseek-flash', timeout_seconds: 90, elapsed_seconds: 8, retry_in_seconds: 0 }
+  const staleEvent = { ...raw, stage: { ...stage, text_progress: priorTextProgress } }
+  assert.equal(parseIntentProgress(staleEvent, verified, previous).stage.text_progress, undefined)
   assert.equal(parseIntentProgress({ ...raw, queue_reason: 'PRIVATE_WORKER_DETAILS' }, verified, previous).queue_reason, undefined)
   assert.equal(parseIntentProgress({ ...raw, queue_reason: '__proto__' }, verified, previous).queue_reason, undefined)
   for (const stageStatus of ['RUNNING', 'RETRY_WAIT']) {
