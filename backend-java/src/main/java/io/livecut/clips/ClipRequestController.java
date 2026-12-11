@@ -4,7 +4,9 @@ import java.util.Locale;
 import io.livecut.downloads.JsonAttachment;
 import io.livecut.exports.ExportModels;
 import io.livecut.exports.ExportService;
+import io.livecut.jobs.JobException;
 import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import tools.jackson.databind.JsonNode;
@@ -118,8 +120,11 @@ public class ClipRequestController {
     @GetMapping("/api/clip-requests/{id}")
     public ClipRequestModels.Snapshot get(@PathVariable String id){return requests.get(id);}
     @GetMapping("/api/clip-requests/{id}/progress")
-    public ResponseEntity<ClipRequestModels.Progress> progress(@PathVariable String id) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(requests.progress(id));
+    public ResponseEntity<ClipRequestModels.Progress> progress(@PathVariable String id,
+            @RequestParam(value="include_queue_reason", defaultValue="false") String includeQueueReason) {
+        if (!"true".equals(includeQueueReason) && !"false".equals(includeQueueReason))
+            throw new JobException(HttpStatus.BAD_REQUEST, "INVALID_ARGUMENT", "include_queue_reason must be true or false");
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(requests.progress(id, "true".equals(includeQueueReason)));
     }
     @PostMapping("/api/clip-requests/{id}/manual-reviews")
     public JsonNode manualReview(@PathVariable String id,@RequestBody JsonNode request,@RequestHeader(value="Idempotency-Key",required=false) String key){return requests.createManualReview(id,request,key);}

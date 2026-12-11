@@ -160,6 +160,8 @@
 .intent-fine-delivery small { color: var(--workspace-muted, #675f56); line-height: 1.55; }
 .intent-search-state { max-width: 760px; padding: clamp(16px, 3cqi, 32px); border: 1px solid var(--workspace-border, #e4e0d8); border-radius: 12px; background: var(--workspace-surface, #fff); }
 .intent-search-state > h3 { font-size: 20px; }
+.intent-queue-hint { margin: 10px 0; padding: 8px 11px; border-left: 2px solid var(--workspace-accent); border-radius: 4px; background: var(--workspace-accent-soft); color: var(--workspace-text); font-size: 13px; line-height: 1.55; }
+.intent-queue-hint[data-reason="NO_EXECUTOR"] { border-color: var(--studio-warning); background: color-mix(in srgb, var(--studio-warning) 10%, var(--workspace-surface)); }
 .intent-search-state .intent-current-instruction { margin-block: 12px; white-space: pre-wrap; line-height: 1.7; overflow-wrap: anywhere; }
 .intent-search-meta { display: flex; flex-wrap: wrap; gap: 8px 14px; font-size: 12px; color: var(--workspace-muted, #675f56); }
 .intent-search-meta b { color: var(--workspace-text, #292621); font-variant-numeric: tabular-nums; }

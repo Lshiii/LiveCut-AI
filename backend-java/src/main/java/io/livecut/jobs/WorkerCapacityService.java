@@ -130,7 +130,7 @@ public class WorkerCapacityService {
         if (!additionalSlot) { return true; }
         List<Occupancy> occupancy = occupancy(now);
         if (busy(workerId, occupancy) >= worker.slots()) { return false; }
-        return resources(type).stream().allMatch(resource->resourceBusy(resource,occupancy)<limits.get(resource));
+        return hasSharedCapacity(type, occupancy);
     }
 
     public Snapshot snapshot(String requestedJob) {
@@ -182,6 +182,26 @@ public class WorkerCapacityService {
     }
 
     private boolean online(Instance worker, Instant now) { return worker.accepting() && worker.seen().plusSeconds(timeout).isAfter(now); }
+    /** Advisory capacity for the frozen stage in the caller's read-only snapshot. */
+    public String queuedStageReason(String jobId, String type, int protocol, Instant observedAt) {
+        requiredProtocol(protocol);
+        // Unregistered v1 workers may claim with no visible worker or shared capacity.
+        if (!required && protocol == 1) return null;
+        List<Instance> compatible = jdbc.query("""
+            SELECT * FROM worker_instance
+            WHERE accepting=TRUE AND last_seen_at>? AND (target_job_id IS NULL OR target_job_id=?)
+            """, ROW, Timestamp.from(observedAt.minusSeconds(timeout)), jobId).stream()
+            .filter(worker -> worker.types().contains(type) && worker.protocols().contains(protocol)).toList();
+        if (compatible.isEmpty()) return "NO_EXECUTOR";
+        List<Occupancy> occupancy = occupancy(observedAt);
+        if (compatible.stream().allMatch(worker -> busy(worker.id(), occupancy) >= worker.slots())) return "BUSY";
+        return hasSharedCapacity(type, occupancy) ? "AVAILABLE" : "RESOURCE_BUSY";
+    }
+
+    private boolean hasSharedCapacity(String type, List<Occupancy> occupancy) {
+        return resources(type).stream().allMatch(resource -> resourceBusy(resource, occupancy) < limits.get(resource));
+    }
+
     /** Advisory snapshot of what could run now. Claim still checks capacity under its locks. */
     ReadyCapabilities readyCapabilities(String workerId,String sessionId,String requestedJob){
         String id=identifier(workerId),session=uuid(sessionId);

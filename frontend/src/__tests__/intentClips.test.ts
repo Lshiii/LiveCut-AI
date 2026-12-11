@@ -8,7 +8,7 @@ import { editIntentBoundary, intentCanCancel, intentCanConfirm, intentCanExport,
   supportsVisualRoughCut, WHOLE_VIDEO_ROUGH_CUT, WHOLE_VIDEO_VISUAL_ROUGH_CUT, type IntentSnapshot } from '../intentClips.ts'
 import { clipVisualFrameUrl, type IntentVisualReview } from '../intentVisualReview.ts'
 import { intentSaveRecovered } from '../intentSaveRecovery.ts'
-import { intentIsActive, intentProgressRouteMissing, parseIntentProgress } from '../intentProgress.ts'
+import { intentIsActive, intentProgressRouteMissing, intentQueueReasonCopy, parseIntentProgress } from '../intentProgress.ts'
 
 const JOB = '11111111-1111-4111-8111-111111111111'
 const REQUEST = '22222222-2222-4222-8222-222222222222'
@@ -76,6 +76,27 @@ test('only an actual missing progress route allows legacy detail polling', () =>
   for (const code of ['HTTP_404', 'RESOURCE_NOT_FOUND']) assert.equal(intentProgressRouteMissing({ status: 404, code }), true)
   for (const failure of [{ status: 404, code: 'CLIP_REQUEST_NOT_FOUND' }, { status: 500, code: 'RESOURCE_NOT_FOUND' },
     { code: 'HTTP_404' }, new Error('NETWORK_UNAVAILABLE')]) assert.equal(intentProgressRouteMissing(failure), false)
+})
+
+test('clip queue reasons can change at the same version and only describe a ready stage', () => {
+  const full = snapshot()
+  const verified: IntentSnapshot = { ...full, status: 'RUNNING', state_version: 5, plan: null, plan_hash: null,
+    stage: { ...full.stage, status: 'READY' } }
+  const { id, job_id, video_id, status, state_version, budget, stage } = verified
+  const raw = { id, job_id, video_id, status, state_version, budget, stage }
+  let previous = parseIntentProgress(raw, verified)
+  assert.equal(previous.queue_reason, undefined)
+  for (const reason of Object.keys(intentQueueReasonCopy)) {
+    previous = parseIntentProgress({ ...raw, queue_reason: reason }, verified, previous)
+    assert.equal(previous.queue_reason, reason)
+  }
+  assert.equal(parseIntentProgress({ ...raw, queue_reason: 'PRIVATE_WORKER_DETAILS' }, verified, previous).queue_reason, undefined)
+  assert.equal(parseIntentProgress({ ...raw, queue_reason: '__proto__' }, verified, previous).queue_reason, undefined)
+  for (const stageStatus of ['RUNNING', 'RETRY_WAIT']) {
+    const next = parseIntentProgress({ ...raw, state_version: 6, queue_reason: 'BUSY',
+      stage: { ...stage, status: stageStatus } }, verified, previous)
+    assert.equal(next.queue_reason, undefined)
+  }
 })
 
 test('a two-goal plan retains disjoint parts and maps non-lexicographic source IDs in source order', () => {

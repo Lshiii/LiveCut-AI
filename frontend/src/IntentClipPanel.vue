@@ -36,7 +36,7 @@ import { validateTranscriptRange } from './transcriptRange'
 import { intentSaveRecovered } from './intentSaveRecovery'
 import { IntentRefreshScheduler, intentHistoryHasActiveWork, type IntentRefreshLease } from './intentRefreshScheduler'
 import { IntentHistoryError, IntentHistoryPager, cacheLegacyIntentDetails, mergeVerifiedIntentDetail, readIntentHistory, type IntentHistoryNavigation } from './intentHistory'
-import { intentIsActive, intentProgressRouteMissing, parseIntentProgress, type IntentProgress } from './intentProgress'
+import { intentIsActive, intentProgressRouteMissing, intentQueueReasonCopy, intentQueueReasonLifetimeMs, parseIntentProgress, type IntentProgress } from './intentProgress'
 import { workbenchSampleRoughCutBrief } from './workbenchSample'
 import { WAITING_ROUGH_CUT_LIMIT } from './waitingRoughCutBrief'
 import { intentCanCancel, intentCanConfirm, intentCanExport, intentCanResume, intentDeliveryOrder, intentOutputValidation, intentPayload, intentResumeReceipt,
@@ -84,11 +84,21 @@ const error = ref(''), refreshError = ref(''), notice = ref(''), loading = ref(t
 const unreadableDetailId = ref('')
 const observedProgress = shallowRef<{ id: string; value: IntentProgress } | null>(null)
 const currentProgress = computed(() => observedProgress.value?.id === snapshot.value?.id ? observedProgress.value?.value : undefined)
+const queueReasonFresh = ref(false)
+let queueReasonExpiry: ReturnType<typeof setTimeout> | undefined
+function keepQueueReasonFor(milliseconds: number) {
+  if (queueReasonExpiry !== undefined) clearTimeout(queueReasonExpiry)
+  queueReasonExpiry = undefined
+  queueReasonFresh.value = milliseconds > 0
+  if (queueReasonFresh.value) queueReasonExpiry = setTimeout(() => { queueReasonFresh.value = false }, milliseconds)
+}
 // Terminal progress only prompts a full read. It never enables review or mutation controls.
 const waitProgress = computed(() => intentIsActive(currentProgress.value) ? currentProgress.value : snapshot.value)
 const waitingForStatus = computed(() => snapshot.value?.id === unreadableDetailId.value
   && (snapshot.value.status === 'QUEUED' || snapshot.value.status === 'RUNNING'))
 const publishingResult = computed(() => !!currentProgress.value && !intentIsActive(currentProgress.value) && intentIsActive(snapshot.value))
+const queueReason = computed(() => queueReasonFresh.value && !waitingForStatus.value
+  ? currentProgress.value?.queue_reason : undefined)
 const searchHeading = computed(() => {
   if (waitingForStatus.value) return '正在重新读取执行状态'
   if (publishingResult.value) return '正在读取本次查找结果'
@@ -539,6 +549,7 @@ function cancelHistoryRead() { historyVersion++; historyScope.invalidate(); hist
 let progressRouteAvailable = true, forceDetailRefresh = false
 function refresh() {
   historyProbeRequested = true; forceDetailRefresh = true; progressRouteAvailable = true
+  keepQueueReasonFor(0)
   cancelHistoryRead()
   return refreshScheduler.restart()
 }
@@ -609,14 +620,17 @@ async function refreshNow(lease: IntentRefreshLease) {
       if (!forceDetail && progressRouteAvailable && known?.id === requestId && known.plan === null
         && intentIsActive(known) && !publishingResult.value) {
         try {
-          const raw = await api<unknown>(`${path}/progress`, { signal: read.signal })
+          const started = performance.now()
+          const raw = await api<unknown>(`${path}/progress?include_queue_reason=true`, { signal: read.signal })
           if (!stillSelected()) return
           const latest = parseIntentProgress(raw, known, progress)
           observedProgress.value = { id: requestId, value: latest }
+          keepQueueReasonFor(latest.queue_reason ? started + intentQueueReasonLifetimeMs - performance.now() : 0)
           stillWaiting = intentIsActive(latest)
           unreadableDetailId.value = ''
         } catch (error) {
           if (!stillSelected()) return
+          keepQueueReasonFor(0)
           if (!intentProgressRouteMissing(error)) throw error
           progressRouteAvailable = false
         }
@@ -1361,7 +1375,7 @@ watch(intentView, () => { focusVersion++; pauseMedia() }, { flush: 'sync' })
 watch(sourceContextOpen, open => { if (!open) { stopSequencePreview(); sourcePlayer.value?.pause() } }, { flush: 'sync' })
 watch(outputPartsSignature, () => { stopSequencePreview() }, { flush: 'sync' })
 watch(() => props.videoUrl, () => { pauseMedia() }, { flush: 'sync' })
-watch([selectedId, () => props.videoUrl, () => props.jobId], () => { observedProgress.value = null; sourceClockMs.value = null; fineCutChoice.value = ''; stopSequencePreview(); closeFineCut(false) }, { flush: 'sync' })
+watch([selectedId, () => props.videoUrl, () => props.jobId], () => { observedProgress.value = null; keepQueueReasonFor(0); sourceClockMs.value = null; fineCutChoice.value = ''; stopSequencePreview(); closeFineCut(false) }, { flush: 'sync' })
 watch([() => snapshot.value?.revision, () => snapshot.value?.plan_hash], () => {
   if (timelineSeek.value || preparedSequence?.startAtEditMs !== undefined || sequenceState.value?.id.startsWith('cursor:')) stopSequencePreview()
 }, { flush: 'sync' })
@@ -1369,7 +1383,10 @@ watch(pending, value => { if (value) stopSequencePreview() }, { flush: 'sync' })
 watch(() => props.active, value => { if (value === false) { focusVersion++; closeHistory(false); pauseMedia() } }, { flush: 'sync' })
 watch([() => props.active, previewPageVisible, pending, () => !!captionEditor.value?.pending], syncRefreshLifecycle, { flush: 'sync' })
 watch([() => props.active, previewPageVisible, pending], ([active, visible, writing]) => {
-  if (active === false || !visible || writing) cancelHistoryRead()
+  if (active === false || !visible || writing) {
+    keepQueueReasonFor(0)
+    cancelHistoryRead()
+  }
 }, { flush: 'sync' })
 watch(hasActiveRefreshWork, () => refreshScheduler.reschedule(), { flush: 'sync' })
 onMounted(() => {
@@ -1383,7 +1400,7 @@ onMounted(() => {
   })
   if (intentPanel.value) contextObserver.observe(intentPanel.value)
 })
-onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose(); refreshScheduler.dispose(); selectionVersion++; focusVersion++; closeRangePicker(false); pauseMedia(); contextObserver?.disconnect(); scope.dispose(); window.removeEventListener('beforeunload', unload); window.removeEventListener('focus', windowFocused); document.removeEventListener('visibilitychange', updatePreviewVisibility) })
+onBeforeUnmount(() => { stopped = true; keepQueueReasonFor(0); historyVersion++; historyScope.dispose(); refreshScheduler.dispose(); selectionVersion++; focusVersion++; closeRangePicker(false); pauseMedia(); contextObserver?.disconnect(); scope.dispose(); window.removeEventListener('beforeunload', unload); window.removeEventListener('focus', windowFocused); document.removeEventListener('visibilitychange', updatePreviewVisibility) })
 </script>
 
 <template>
@@ -1512,6 +1529,7 @@ onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose()
               </div>
               <section v-if="!snapshot.plan" class="intent-search-state" aria-label="片段查找进度">
                 <h3 aria-live="polite">{{ searchHeading }}</h3>
+                <p v-if="queueReason" class="intent-queue-hint" :data-reason="queueReason" role="status">{{ intentQueueReasonCopy[queueReason] }}</p>
                 <p class="intent-current-instruction">{{ snapshot.instruction }}</p>
                 <p class="help">{{ waitingForStatus ? '暂时无法取得最新状态。页面会自动重读，也可以手动刷新。'
                   : ['FAILED', 'CANCELLED'].includes(snapshot.status) ? snapshot.output_policy === WHOLE_VIDEO_VISUAL_ROUGH_CUT

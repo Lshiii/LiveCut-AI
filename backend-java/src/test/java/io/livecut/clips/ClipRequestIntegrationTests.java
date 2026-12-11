@@ -247,6 +247,104 @@ class ClipRequestIntegrationTests {
         }
     }
 
+    @Test void optedInProgressUsesTheFrozenStageAndWorkerCapacity() throws Exception {
+        Fixture fixture = fixture(), other = fixture();
+        var request = textRoughCut(fixture);
+        String path = "/api/clip-requests/" + request.id() + "/progress";
+        assertEquals(400, send("GET", path + "?include_queue_reason=invalid", null, null, false).statusCode());
+        assertFalse(JSON.readTree(send("GET", path, null, null, false).body()).has("queue_reason"));
+        assertFalse(clipProgress(create(fixture, 4)).has("queue_reason")); // Unregistered v1 workers can claim here.
+        registerQueueWorker(fixture, List.of("SEGMENT"), List.of(1, 29));
+        registerQueueWorker(fixture, List.of("MEDIA"), List.of(30));
+        registerQueueWorker(other, List.of("SEGMENT"), List.of(30));
+        String retired = registerQueueWorker(fixture, List.of("SEGMENT"), List.of(30));
+        jdbc.update("UPDATE worker_instance SET last_seen_at=DATE_SUB(CURRENT_TIMESTAMP(6),INTERVAL 1 HOUR) WHERE worker_id=?", retired);
+        String offline = registerQueueWorker(fixture, List.of("SEGMENT"), List.of(30));
+        jdbc.update("UPDATE worker_instance SET accepting=FALSE WHERE worker_id=?", offline);
+        assertEquals("NO_EXECUTOR", clipProgress(request).path("queue_reason").asText());
+
+        String worker = registerQueueWorker(fixture, List.of("SEGMENT"), List.of(30));
+        var available = clipProgress(request);
+        assertEquals("AVAILABLE", available.path("queue_reason").asText());
+        assertEquals(request.stateVersion(), available.path("state_version").asLong());
+        assertFalse(available.has("workers"));
+        assertFalse(available.toString().contains(worker));
+        var occupying = claimQueueWorker(textRoughCut(fixture), worker);
+        assertEquals("BUSY", clipProgress(request).path("queue_reason").asText());
+        jobs.fail(occupying.stageId(), new FailRequest(occupying.attempt(), occupying.runToken(), "WORKER_TEMPORARY_FAILURE", false));
+
+        var lease = claimQueueWorker(request, worker);
+        assertFalse(clipProgress(request).has("queue_reason"));
+        jobs.fail(lease.stageId(), new FailRequest(lease.attempt(), lease.runToken(), "WORKER_TEMPORARY_FAILURE", true));
+        assertEquals("RETRY_WAIT", clipProgress(request).path("stage").path("status").asText());
+        assertFalse(clipProgress(request).has("queue_reason"));
+        jobs.recoverExpired();
+        var requeued = clipProgress(request);
+        assertEquals("RUNNING", requeued.path("status").asText());
+        assertEquals("READY", requeued.path("stage").path("status").asText());
+        assertEquals("AVAILABLE", requeued.path("queue_reason").asText());
+
+        jdbc.update("UPDATE job_stage SET next_run_at=DATE_ADD(CURRENT_TIMESTAMP(6),INTERVAL 1 HOUR) WHERE id=?", request.stage().id());
+        assertFalse(clipProgress(request).has("queue_reason"));
+        clips.cancel(request.id());
+        assertFalse(clipProgress(request).has("queue_reason"));
+    }
+
+    @Test void optedInVisualProgressObservesSharedMediaCapacityWithoutTakingItsLock() throws Exception {
+        Fixture fixture = fixture(), other = fixture();
+        var originalModel = org.springframework.test.util.ReflectionTestUtils.getField(clips, "configuredVisualModel");
+        ClipRequestModels.Snapshot request;
+        try {
+            org.springframework.test.util.ReflectionTestUtils.setField(clips, "configuredVisualModel", "qwen-plus");
+            request = clips.create(fixture.job(), new ClipRequestModels.CreateRequest("找出画面变化", 3, null, null, ClipVisualReview.POLICY),
+                "visual-queue-" + UUID.randomUUID());
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(clips, "configuredVisualModel", originalModel);
+        }
+        registerQueueWorker(fixture, List.of("SEGMENT"), List.of(18));
+        assertEquals("NO_EXECUTOR", clipProgress(request).path("queue_reason").asText());
+        registerQueueWorker(fixture, List.of("VISUAL_ROUGH_CUT"), List.of(18));
+        assertEquals("AVAILABLE", clipProgress(request).path("queue_reason").asText());
+
+        jdbc.update("UPDATE job_stage SET status='RUNNING',worker_id=?,lease_until=DATE_ADD(CURRENT_TIMESTAMP(6),INTERVAL 1 HOUR)," +
+                "hard_deadline_at=DATE_ADD(CURRENT_TIMESTAMP(6),INTERVAL 2 HOUR) WHERE job_id=? AND stage_type='MEDIA'",
+            "unregistered-running-worker", other.job());
+        var template = new org.springframework.transaction.support.TransactionTemplate(app.getBean(org.springframework.transaction.PlatformTransactionManager.class));
+        template.executeWithoutResult(status -> {
+            jdbc.queryForObject("SELECT id FROM executor_capacity_lock WHERE id=1 FOR UPDATE", Integer.class);
+            jdbc.queryForObject("SELECT id FROM job_stage WHERE id=? FOR UPDATE", String.class, request.stage().id());
+            var pending = CompletableFuture.supplyAsync(() -> assertDoesNotThrow(() -> clipProgress(request)));
+            assertEquals("RESOURCE_BUSY", assertDoesNotThrow(() -> pending.get(5, java.util.concurrent.TimeUnit.SECONDS)).path("queue_reason").asText());
+        });
+        jdbc.update("UPDATE job_stage SET lease_until=DATE_SUB(CURRENT_TIMESTAMP(6),INTERVAL 1 SECOND) WHERE job_id=? AND stage_type='MEDIA'", other.job());
+        assertEquals("AVAILABLE", clipProgress(request).path("queue_reason").asText());
+    }
+
+    private ClipRequestModels.Snapshot textRoughCut(Fixture fixture) {
+        return clips.create(fixture.job(), new ClipRequestModels.CreateRequest("提炼核心解释", 2, null, null, ClipOutputPolicy.WHOLE_VIDEO),
+            "queue-" + UUID.randomUUID());
+    }
+
+    private JsonNode clipProgress(ClipRequestModels.Snapshot request) throws Exception {
+        var response = send("GET", "/api/clip-requests/" + request.id() + "/progress?include_queue_reason=true", null, null, false);
+        assertEquals(200, response.statusCode(), () -> new String(response.body(), StandardCharsets.UTF_8));
+        return JSON.readTree(response.body());
+    }
+
+    private String registerQueueWorker(Fixture target, List<String> stages, List<Integer> protocols) {
+        String worker = "clip-queue-test-" + UUID.randomUUID();
+        ownWorkers.add(worker);
+        app.getBean(WorkerCapacityService.class).register(new WorkerModels.Registration(worker, UUID.randomUUID().toString(), stages, 1, target.job(), protocols));
+        return worker;
+    }
+
+    private ClaimResult claimQueueWorker(ClipRequestModels.Snapshot request, String worker) {
+        String session = jdbc.queryForObject("SELECT session_id FROM worker_instance WHERE worker_id=?", String.class, worker);
+        var claim = jobs.claim(new ClaimRequest(request.stage().id(), worker, UUID.randomUUID().toString(), request.jobId(), session));
+        assertEquals("CLAIMED", claim.outcome());
+        return claim;
+    }
+
     private JsonNode assertProgressMatchesDetail(ClipRequestModels.Snapshot request) throws Exception {
         String path = "/api/clip-requests/" + request.id();
         var response = send("GET", path + "/progress", null, null, false);

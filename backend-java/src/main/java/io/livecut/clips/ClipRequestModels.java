@@ -42,7 +42,8 @@ public final class ClipRequestModels {
     /** Read-only request status without the editable plan or frozen transcript. */
     public record Progress(String id, @JsonProperty("job_id") String jobId,
         @JsonProperty("video_id") String videoId, String status,
-        @JsonProperty("state_version") long stateVersion, Budget budget, Stage stage) {}
+        @JsonProperty("state_version") long stateVersion, Budget budget, Stage stage,
+        @JsonProperty("queue_reason") @JsonInclude(JsonInclude.Include.NON_NULL) String queueReason) {}
     /** Metadata only: this is neither an editable plan nor proof of its frozen source. */
     public record HistoryItem(String id,@JsonProperty("job_id") String jobId,
         @JsonProperty("video_id") String videoId,String instruction,String status,

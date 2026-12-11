@@ -14,6 +14,7 @@ import io.livecut.jobs.JobException;
 import io.livecut.jobs.JobModels.StageRow;
 import io.livecut.jobs.StageDiagnostics;
 import io.livecut.jobs.TextExecutionPolicy;
+import io.livecut.jobs.WorkerCapacityService;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -32,7 +33,11 @@ public class ClipRequestService {
     private final JdbcTemplate jdbc;
     private final ArtifactVerifier artifacts;
     private final TransactionTemplate tx;
+    private final TransactionTemplate progressRead;
     private final ClipManualReview manual;
+    private final WorkerCapacityService workers;
+    @Value("${livecut.jobs.max-attempts:3}")
+    private int maxStageAttempts;
     @Value("${LIVECUT_TEXT_MODEL:}")
     private String preferredTextModel;
     @Value("${LIVECUT_TEXT_FALLBACK_MODELS:}")
@@ -46,8 +51,12 @@ public class ClipRequestService {
         return ClipIndependentReview.validModel(configuredReviewer) && !configuredReviewer.equalsIgnoreCase(preferredTextModel);
     }
     private record FrozenSource(String video,String hash,String transcriptKey,String transcriptHash,long duration,JsonNode utterances,String model,JsonNode topicHints) {}
-    public ClipRequestService(JdbcTemplate jdbc,ArtifactVerifier artifacts,PlatformTransactionManager manager,ClipManualReview manual,StageWakeups wakeups){
-        this.wakeups=wakeups;this.jdbc=jdbc;this.artifacts=artifacts;this.manual=manual;tx=new TransactionTemplate(manager);tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+    public ClipRequestService(JdbcTemplate jdbc,ArtifactVerifier artifacts,PlatformTransactionManager manager,
+            ClipManualReview manual,StageWakeups wakeups,WorkerCapacityService workers){
+        this.wakeups=wakeups;this.jdbc=jdbc;this.artifacts=artifacts;this.manual=manual;this.workers=workers;
+        tx=new TransactionTemplate(manager);tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        progressRead=new TransactionTemplate(manager);progressRead.setReadOnly(true);
+        progressRead.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
     }
     public Snapshot create(String parentId,CreateRequest input,String key){
         String parent=uuid(parentId);String instruction=input==null?null:input.instruction();
@@ -85,12 +94,28 @@ public class ClipRequestService {
     }
     public Page list(String parentId){String parent=uuid(parentId);return tx.execute(status->{lockAnalysis(parent);return new Page(jdbc.queryForList("SELECT * FROM clip_request WHERE job_id=? ORDER BY created_at DESC,id DESC LIMIT 100",parent).stream().map(this::snapshot).toList());});}
     public Snapshot get(String id){return tx.execute(status->snapshot(lockPublicOwner(uuid(id))));}
-    public Progress progress(String requestId) {
+    public Progress progress(String requestId, boolean includeQueueReason) {
         String id = uuid(requestId);
+        if (!includeQueueReason) return readProgress(id, false).progress();
+        return progressRead.execute(tx -> {
+            ProgressLookup lookup = readProgress(id, true);
+            Progress progress = lookup.progress();
+            if (lookup.protocol() == null) return progress;
+            String reason = workers.queuedStageReason(progress.jobId(), progress.stage().stageType(),
+                lookup.protocol(), lookup.observedAt());
+            return new Progress(progress.id(), progress.jobId(), progress.videoId(), progress.status(),
+                progress.stateVersion(), progress.budget(), progress.stage(), reason);
+        });
+    }
+
+    private record ProgressLookup(Progress progress, Integer protocol, Instant observedAt) {}
+
+    private ProgressLookup readProgress(String id, boolean includeQueueReason) {
         return jdbc.query("""
             SELECT r.id,r.job_id,r.video_id,r.status,r.state_version,r.max_text_calls,r.text_calls_reserved,
-                   j.id AS parent_id,s.id AS stage_id,s.stage_type,s.status AS stage_status,
-                   s.attempt,s.error_code,s.diagnostic_json,s.text_progress_json
+                   j.id AS parent_id,j.status AS parent_status,s.id AS stage_id,s.stage_type,s.status AS stage_status,
+                   s.attempt,s.error_code,s.diagnostic_json,s.text_progress_json,s.required_worker_protocol,
+                   s.next_run_at<=CURRENT_TIMESTAMP(6) AS due,CURRENT_TIMESTAMP(6) AS observed_at
             FROM clip_request r
             LEFT JOIN analysis_job j ON j.id=r.job_id
             LEFT JOIN job_stage s ON s.owner_type='CLIP_REQUEST' AND s.owner_id=r.id AND s.job_id=r.job_id
@@ -106,11 +131,17 @@ public class ClipRequestService {
             Stage stage = new Stage(stageId, rs.getString("stage_type"), rs.getString("stage_status"), attempt,
                 errorCode, StageDiagnostics.read(rs.getString("diagnostic_json"), errorCode, attempt),
                 TextExecutionPolicy.readProgress(rs.getString("text_progress_json")));
+            String requestStatus = rs.getString("status");
             Progress result = new Progress(rs.getString("id"), rs.getString("job_id"), rs.getString("video_id"),
-                rs.getString("status"), rs.getLong("state_version"),
-                new Budget(rs.getInt("max_text_calls"), rs.getInt("text_calls_reserved")), stage);
+                requestStatus, rs.getLong("state_version"),
+                new Budget(rs.getInt("max_text_calls"), rs.getInt("text_calls_reserved")), stage, null);
+            boolean queued = includeQueueReason && "READY".equals(stage.status()) && "REVIEW_READY".equals(rs.getString("parent_status"))
+                && ("QUEUED".equals(requestStatus) || "RUNNING".equals(requestStatus)) && rs.getBoolean("due")
+                && attempt < maxStageAttempts;
+            Integer protocol = queued ? rs.getInt("required_worker_protocol") : null;
+            Instant observedAt = queued ? rs.getTimestamp("observed_at").toInstant() : null;
             if (rs.next()) throw conflict("CLIP_STAGE_UNAVAILABLE", "Clipping stage is unavailable");
-            return result;
+            return new ProgressLookup(result, protocol, observedAt);
         }, id);
     }
     public JsonNode createManualReview(String id,JsonNode body,String key){

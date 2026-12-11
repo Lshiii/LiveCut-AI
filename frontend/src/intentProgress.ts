@@ -1,8 +1,17 @@
 import { parseDiagnostic } from './diagnostics.ts'
+import type { ExecutorReason } from './executors.ts'
 import { IntentResponseError, type IntentSnapshot } from './intentClips.ts'
 import { parseTextProgress } from './textProgress.ts'
 
-export type IntentProgress = Pick<IntentSnapshot, 'status' | 'state_version' | 'budget' | 'stage'>
+export type IntentProgress = Pick<IntentSnapshot, 'status' | 'state_version' | 'budget' | 'stage'> & { queue_reason?: ExecutorReason }
+export const intentQueueReasonLifetimeMs = 12_000
+
+export const intentQueueReasonCopy: Record<ExecutorReason, string> = {
+  NO_EXECUTOR: '暂无支持本次剪辑的执行器在线。可以启动工作台的 Worker，或核对当前 Worker 的版本和任务配置。',
+  BUSY: '支持本次剪辑的执行器并发已满。等正在处理的任务释放槽位后，当前请求可被领取。',
+  RESOURCE_BUSY: '当前剪辑所需的处理资源已占满。资源释放后，执行器可继续领取任务。',
+  AVAILABLE: '检测到支持本次剪辑的执行器有空闲容量，正在等待领取。',
+}
 
 export function intentIsActive(value: Pick<IntentSnapshot, 'status'> | null | undefined): boolean {
   return value?.status === 'QUEUED' || value?.status === 'RUNNING'
@@ -16,7 +25,7 @@ function count(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 
-const progressKeys = new Set(['id', 'job_id', 'video_id', 'status', 'state_version', 'budget', 'stage'])
+const progressKeys = new Set(['id', 'job_id', 'video_id', 'status', 'state_version', 'budget', 'stage', 'queue_reason'])
 const stageKeys = new Set(['id', 'stage_type', 'status', 'attempt', 'error_code', 'diagnostic', 'text_progress'])
 const stageStatusByRequest: Record<IntentSnapshot['status'], readonly string[]> = {
   QUEUED: ['READY'], RUNNING: ['READY', 'RUNNING', 'RETRY_WAIT'],
@@ -42,6 +51,8 @@ export function parseIntentProgress(raw: unknown, verified: IntentSnapshot, prev
     throw new IntentResponseError()
   }
   const stage = raw.stage
+  const queueReason = stage.status === 'READY' && typeof raw.queue_reason === 'string'
+    && Object.hasOwn(intentQueueReasonCopy, raw.queue_reason) ? raw.queue_reason as ExecutorReason : undefined
   return {
     status: raw.status as IntentSnapshot['status'],
     state_version: raw.state_version,
@@ -52,6 +63,7 @@ export function parseIntentProgress(raw: unknown, verified: IntentSnapshot, prev
       diagnostic: parseDiagnostic(stage.diagnostic, raw.stage.attempt, raw.stage.error_code),
       text_progress: parseTextProgress(stage.text_progress),
     },
+    ...(queueReason ? { queue_reason: queueReason } : {}),
   }
 }
 
