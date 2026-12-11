@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import tempfile
@@ -27,6 +28,7 @@ _HASH = re.compile(r"[a-f0-9]{64}")
 _CLOCK = r"([0-9]{2,4}):([0-5][0-9]):([0-5][0-9]),([0-9]{3})"
 _TIMING = re.compile(rf"{_CLOCK} *--> *{_CLOCK}")
 _CONTROLS = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f\ud800-\udfff\ufeff]")
+_LOGGER = logging.getLogger(__name__)
 
 
 def _hash(path: Path, guard) -> str:
@@ -94,36 +96,43 @@ def _milliseconds(fields) -> int:
 
 def subtitle_rows(raw: bytes, duration_ms: int, start_ms: int, chunk: int, first: int) -> list[dict]:
     """Match the standalone helper's strict SRT bounds, including its 20-ms end rounding."""
+    def invalid(reason: str, *, cue: int = 0, left: int = 0, right: int = 0, previous: int = 0) -> ASRError:
+        _LOGGER.warning("Local Whisper subtitle rejected: %s (chunk=%d cue=%d start_ms=%d end_ms=%d "
+                        "previous_end_ms=%d chunk_duration_ms=%d bytes=%d)",
+                        reason, chunk, cue, left, right, previous, duration_ms, len(raw))
+        return ASRError("INVALID_LOCAL_ASR_TRANSCRIPT", "Local Whisper returned invalid subtitle evidence")
+
+    if len(raw) > MAX_TEXT_BYTES:
+        raise invalid("size_limit")
     try:
-        if len(raw) > MAX_TEXT_BYTES:
-            raise ValueError
         text = raw.decode("utf-8-sig").replace("\r\n", "\n")
-        if _CONTROLS.search(text):
-            raise ValueError
-        blocks = re.split(r"\n(?:[^\S\n]*\n)+", text.strip()) if text.strip() else []
-        if len(blocks) > MAX_ROWS:
-            raise ValueError
-        rows, previous = [], 0
-        for block in blocks:
-            count, _, rest = block.partition("\n")
-            timing, _, words = rest.partition("\n")
-            match = _TIMING.fullmatch(timing.strip())
-            if not re.fullmatch(r"[0-9]+", count.strip()) or match is None:
-                raise ValueError
-            left, right = _milliseconds(match.groups()[:4]), _milliseconds(match.groups()[4:])
-            words = words.strip()
-            if (not previous <= left < right <= duration_ms + 20 or left >= duration_ms or not words
-                    or len(words.encode("utf-16-le")) // 2 > 2000
-                    or any(_TIMING.fullmatch(line.strip()) for line in words.split("\n"))):
-                raise ValueError
-            right = min(right, duration_ms)
-            rows.append({"utterance_id": f"whisper_u{first + len(rows):06d}",
-                         "source_chunk_id": f"local_whisper_c{chunk:03d}",
-                         "start_ms": start_ms + left, "end_ms": start_ms + right, "text": words})
-            previous = right
-        return rows
-    except (UnicodeError, ValueError):
-        raise ASRError("INVALID_LOCAL_ASR_TRANSCRIPT", "Local Whisper returned invalid subtitle evidence") from None
+    except UnicodeError:
+        raise invalid("invalid_utf8") from None
+    if _CONTROLS.search(text):
+        raise invalid("unsupported_character")
+    blocks = re.split(r"\n(?:[^\S\n]*\n)+", text.strip()) if text.strip() else []
+    if len(blocks) > MAX_ROWS:
+        raise invalid("cue_limit")
+    rows, previous = [], 0
+    for cue, block in enumerate(blocks, 1):
+        count, _, rest = block.partition("\n")
+        timing, _, words = rest.partition("\n")
+        match = _TIMING.fullmatch(timing.strip())
+        if not re.fullmatch(r"[0-9]+", count.strip()) or match is None:
+            raise invalid("invalid_cue_structure", cue=cue)
+        left, right = _milliseconds(match.groups()[:4]), _milliseconds(match.groups()[4:])
+        if not previous <= left < right <= duration_ms + 20 or left >= duration_ms:
+            raise invalid("invalid_timestamps", cue=cue, left=left, right=right, previous=previous)
+        words = words.strip()
+        if (not words or len(words.encode("utf-16-le")) // 2 > 2000
+                or any(_TIMING.fullmatch(line.strip()) for line in words.split("\n"))):
+            raise invalid("invalid_cue_text", cue=cue, left=left, right=right, previous=previous)
+        right = min(right, duration_ms)
+        rows.append({"utterance_id": f"whisper_u{first + len(rows):06d}",
+                     "source_chunk_id": f"local_whisper_c{chunk:03d}",
+                     "start_ms": start_ms + left, "end_ms": start_ms + right, "text": words})
+        previous = right
+    return rows
 
 
 def _cached_rows(rows, *, chunk: int, start: int, end: int, first: int) -> list[dict]:
@@ -300,7 +309,11 @@ def transcribe_local(context) -> tuple[Path, Path]:
                               "--output-srt", "--output-file", str(prefix)],
                              guard=guard, seconds=min(1800, context.guard.remaining_seconds()))
                     subtitle = prefix.with_suffix(".srt")
-                    if subtitle.is_symlink() or not subtitle.is_file() or subtitle.stat().st_size > MAX_TEXT_BYTES:
+                    if subtitle.is_symlink() or not subtitle.is_file():
+                        _LOGGER.warning("Local Whisper did not create a regular subtitle file (chunk=%d)", index + 1)
+                        raise ASRError("INVALID_LOCAL_ASR_TRANSCRIPT", "Local Whisper did not publish bounded subtitles")
+                    if subtitle.stat().st_size > MAX_TEXT_BYTES:
+                        _LOGGER.warning("Local Whisper exceeded the subtitle file size limit (chunk=%d)", index + 1)
                         raise ASRError("INVALID_LOCAL_ASR_TRANSCRIPT", "Local Whisper did not publish bounded subtitles")
                     part = subtitle_rows(subtitle.read_bytes(), right - left, left, index + 1, len(rows) + 1)
                 guard()
