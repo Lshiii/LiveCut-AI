@@ -24,7 +24,7 @@ STORAGE = PurePosixPath("/app/data/storage")
 def check_docker(args, directory, bundle, helper, video):
     """Forward the real Docker CLI unchanged, recording this invocation's isolation flags."""
     assert sys.platform == "linux", "The container smoke targets Linux x64"
-    for name in ("infra/docker-local-asr.Dockerfile", "infra/docker-local-asr.Dockerfile.dockerignore"):
+    for name in ("infra/docker-local-asr.Dockerfile", "infra/docker-local-asr.Dockerfile.dockerignore", "infra/build-whisper.sh"):
         assert (bundle / name).read_bytes() == (ROOT / name).read_bytes(), name
     docker = shutil.which("docker")
     assert docker, "Docker CLI is required"

@@ -1036,8 +1036,8 @@ class LauncherTests(unittest.TestCase):
     def test_local_whisper_is_remembered_after_worker_registration_and_can_be_disabled(self):
         launcher.initialize(self.env_file)
         original = self.env_file.read_bytes()
-        text = self.env_file.with_name("verified text.gguf")
-        audio = self.env_file.with_name("verified speech.bin")
+        text = self.env_file.parent.resolve() / "verified text.gguf"
+        audio = self.env_file.parent.resolve() / "verified speech.bin"
         speech_preference = self.env_file.with_name(self.env_file.name + ".local-asr.json")
         text_preference = self.env_file.with_name(self.env_file.name + ".local-model.json")
         audio.write_bytes(b"model fixture")
@@ -1309,7 +1309,7 @@ class WindowsEntryTests(unittest.TestCase):
         self.root.mkdir()
         members = {"Start-Workbench.cmd", "scripts/start-workbench.py", "scripts/transcribe-local.py",
                    "infra/compose.workbench.yml", "infra/.env.workbench.example",
-                   "infra/docker-local-asr.Dockerfile", "infra/docker-local-asr.Dockerfile.dockerignore"}
+                   "infra/docker-local-asr.Dockerfile", "infra/docker-local-asr.Dockerfile.dockerignore", "infra/build-whisper.sh"}
         archive = os.environ.get("LIVECUT_TEST_WORKBENCH_ARCHIVE")
         if archive:
             members.add("docker-demo.compose.json")
