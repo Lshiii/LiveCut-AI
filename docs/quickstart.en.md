@@ -131,16 +131,18 @@ Select or drop one MP4 and its matching subtitle file together. The analysis for
 
 ### Generate subtitles locally with Whisper
 
-Prepare Python 3.11+ and a multilingual `ggml-base.bin` model file. If the local Docker Linux engine from the Workbench setup is running, use `--docker` to run Whisper and FFmpeg in a container. The first build needs internet access for the base image and dependencies. The transcription container runs on your computer with networking disabled and mounts the video and model read-only. It needs no API key. [Download the multilingual model](https://huggingface.co/ggerganov/whisper.cpp/blob/0b364b566045a405be7225ee1e415a073e04da77/ggml-base.bin)
+With Python 3.11+ and the local Docker Linux engine from Workbench setup, use `--docker` to run Whisper and FFmpeg in a container. `--download-model` lets the script fetch a pinned multilingual Whisper model, `ggml-base.bin` (about 142 MiB), when needed. Preparing the image and model for the first time requires internet access. During transcription, the container has networking disabled and mounts the video and model read-only. No API key is needed.
 
-Open a terminal in the extracted current Workbench ZIP or the source checkout. Replace both example paths with your files. [Download the current Workbench](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip)
+Open a terminal in the extracted current Workbench ZIP or the latest source checkout. Replace the example path with your video. [Download the current Workbench](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip)
 
 | System | Command |
 | --- | --- |
-| Windows PowerShell | `py -3.11 scripts/transcribe-local.py "C:\path\video.mp4" --model "C:\path\ggml-base.bin" --docker` |
-| macOS or Linux | `python3 scripts/transcribe-local.py "/path/video.mp4" --model "/path/ggml-base.bin" --docker` |
+| Windows PowerShell | `py -3.11 scripts/transcribe-local.py "C:\path\video.mp4" --docker --download-model` |
+| macOS or Linux | `python3 scripts/transcribe-local.py "/path/video.mp4" --docker --download-model` |
 
-For the native path, omit `--docker` and install the official whisper.cpp `whisper-cli`, FFmpeg, and ffprobe. Put them on `PATH` or pass their paths with `--whisper`, `--ffmpeg`, or `--ffprobe`. If your Windows device enforces application control, use a Whisper executable approved by your administrator. [Whisper setup and releases](https://github.com/ggml-org/whisper.cpp#quick-start) · [FFmpeg downloads](https://ffmpeg.org/download.html)
+The script verifies the download by size and SHA-256 and reuses a verified copy. The default cache is `~/.cache/livecut-ai/whisper`. Use `--model-cache DIRECTORY` to change it. If you already have a model, use `--model PATH` in place of `--download-model`. [Download the pinned model manually](https://huggingface.co/ggerganov/whisper.cpp/blob/0b364b566045a405be7225ee1e415a073e04da77/ggml-base.bin)
+
+For the native path, omit `--docker`, pass `--model PATH`, and install the official whisper.cpp `whisper-cli`, FFmpeg, and ffprobe. Put them on `PATH` or pass their paths with `--whisper`, `--ffmpeg`, or `--ffprobe`. If your Windows device enforces application control, use a Whisper executable approved by your administrator. [Whisper setup and releases](https://github.com/ggml-org/whisper.cpp#quick-start) · [FFmpeg downloads](https://ffmpeg.org/download.html)
 
 The command processes an MP4 with audio up to 150 minutes. Use `--language en` or `--language zh` to specify the source language. The SRT is written next to the MP4 by default. Use `--output` for a different file. For Docker, use an existing, writable local destination folder that supports hard links. Existing files are protected. The command exits after it writes the SRT. Review the text and timestamps, then import the video and SRT together or attach the SRT as **已有字幕**. You can run text analysis and rough cuts with a separate local GGUF model. [Use a local GGUF model](#use-a-local-gguf-model-with-docker)
 

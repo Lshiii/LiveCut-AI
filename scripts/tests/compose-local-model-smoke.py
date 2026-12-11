@@ -7,6 +7,7 @@ import json
 import os
 import re
 import runpy
+import shutil
 import socket
 import subprocess
 import sys
@@ -29,6 +30,7 @@ SPEECH_SOURCE = {"course": "https://cs50.harvard.edu/web/weeks/0/", "license": "
 SPEECH_WINDOWS = {"field_value_mapping": (25650, 42320), "full_name_example": (42320, 52400),
                   "placeholder": (0, 18060), "submit_button": (55850, 73470)}
 SPEECH_REQUIRED_MS = {"field_value_mapping": 15003, "full_name_example": 7560}
+SPEECH_MODEL_SHA256 = "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"
 
 
 def sha256_file(path: Path) -> str:
@@ -55,8 +57,7 @@ def decoded_audio_peak(command, film: Path, output: Path) -> float:
     return peak
 
 
-def speech_input(command, bundle: Path, output: Path, source: Path, whisper: Path, model: Path
-                 ) -> tuple[str, list[tuple[int, int, str]], dict]:
+def speech_input(command, bundle: Path, output: Path, source: Path) -> tuple[str, list[tuple[int, int, str]], dict]:
     probe = media_info(command, source)
     assert 0 < source.stat().st_size <= 12 * 1024 * 1024, "Use the short CS50 acceptance excerpt"
     assert sorted((row["codec_type"], row["codec_name"]) for row in probe["streams"]) == [
@@ -69,17 +70,28 @@ def speech_input(command, bundle: Path, output: Path, source: Path, whisper: Pat
 
     helper = bundle / "scripts/transcribe-local.py"
     assert helper.read_bytes() == (ROOT / "scripts/transcribe-local.py").read_bytes()
-    subtitles = output / "speech-generated.srt"
-    command([sys.executable, str(helper), str(source), "--model", str(model), "--whisper", str(whisper),
-             "--language", "en", "--output", str(subtitles)], timeout=300)
-    srt = subtitles.read_bytes()
+    host_whisper_available = shutil.which("whisper-cli") is not None
     implementation = runpy.run_path(str(helper))
+    assert implementation["DEFAULT_MODEL_SHA256"] == SPEECH_MODEL_SHA256
+    cache = bundle.parent / "downloaded-whisper-model"
+    cache.mkdir()  # Every smoke starts with a new empty model cache.
+    subtitles = output / "speech-generated.srt"
+    command([sys.executable, str(helper), str(source), "--docker", "--download-model", "--model-cache", str(cache),
+             "--language", "en", "--output", str(subtitles)], timeout=900)
+    model, = cache.glob("*.bin")
+    assert not model.is_symlink() and model.resolve(strict=True).parent == cache.resolve(strict=True)
+    assert model.stat().st_size == implementation["DEFAULT_MODEL_BYTES"]
+    assert sha256_file(model) == SPEECH_MODEL_SHA256
+    srt = subtitles.read_bytes()
     cues = implementation["subtitle_cues"](srt, duration_ms)
     assert implementation["render_srt"](cues) == srt, "Use the exact SRT published by the packaged helper"
     assert len(cues) >= 3, "Expected separate speech cues over the three passages"
     provenance = {**SPEECH_SOURCE, "input_sha256": sha256_file(source), "input_duration_ms": duration_ms,
                   "input_streams": probe["streams"], "speech_model_sha256": sha256_file(model),
-                  "whisper_executable_sha256": sha256_file(whisper), "language": "en", "local_asr_runs": 1,
+                  "asr_backend": "docker_whisper_cpp", "model_acquisition": "packaged_download_model_fresh_cache",
+                  "speech_model_bytes": model.stat().st_size, "native_whisper_used": False,
+                  "host_whisper_available": host_whisper_available,
+                  "language": "en", "local_asr_runs": 1,
                   "subtitle_sha256": hashlib.sha256(srt).hexdigest(), "subtitle_count": len(cues)}
     (output / "speech-input.json").write_text(json.dumps(provenance, indent=2) + "\n", encoding="utf-8")
     return srt.decode("utf-8"), cues, provenance
@@ -126,8 +138,7 @@ def speech_candidate(cut: dict, cues: list[tuple[int, int, str]], provenance: di
     return result
 
 
-def run(model: Path, output: Path, directory: Path, *, speech_source: Path | None = None,
-        whisper: Path | None = None, speech_model: Path | None = None):
+def run(model: Path, output: Path, directory: Path, *, speech_source: Path | None = None):
     api_client = runpy.run_path(str(ROOT / "scripts/tests/compose-workbench-smoke.py"))["api_client"]
     wait_for = runpy.run_path(str(ROOT / "scripts/tests/compose-workbench-smoke.py"))["wait_for"]
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
@@ -179,9 +190,8 @@ def run(model: Path, output: Path, directory: Path, *, speech_source: Path | Non
 
     speech = speech_source is not None
     if speech:
-        assert whisper is not None and speech_model is not None
         source = speech_source
-        subtitles, generated_cues, speech_provenance = speech_input(command, bundle, output, source, whisper, speech_model)
+        subtitles, generated_cues, speech_provenance = speech_input(command, bundle, output, source)
     else:
         source = SAMPLE / "lesson.mp4"
         subtitles = (SAMPLE / "lesson.srt").read_text(encoding="utf-8")
@@ -314,14 +324,8 @@ if __name__ == "__main__":
     parser.add_argument("--model", required=True, type=Path)
     parser.add_argument("--output-dir", required=True, type=Path)
     parser.add_argument("--speech-source", type=Path, help="CS50 HTML form excerpt with audio and no subtitle track")
-    parser.add_argument("--whisper", type=Path, help="Local whisper-cli executable for the speech excerpt")
-    parser.add_argument("--speech-model", type=Path, help="Local Whisper model for the speech excerpt")
     args = parser.parse_args()
-    speech_paths = (args.speech_source, args.whisper, args.speech_model)
-    if any(speech_paths) and not all(speech_paths):
-        parser.error("--speech-source, --whisper and --speech-model must be supplied together")
-    speech_source, whisper, speech_model = (value.resolve(strict=True) if value else None for value in speech_paths)
+    speech_source = args.speech_source.resolve(strict=True) if args.speech_source else None
     args.output_dir.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory(prefix="livecut-local-compose-qa-") as work:
-        run(args.model.resolve(strict=True), args.output_dir.resolve(), Path(work),
-            speech_source=speech_source, whisper=whisper, speech_model=speech_model)
+        run(args.model.resolve(strict=True), args.output_dir.resolve(), Path(work), speech_source=speech_source)

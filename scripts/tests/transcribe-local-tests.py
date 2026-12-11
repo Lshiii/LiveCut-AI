@@ -3,6 +3,7 @@
 import argparse
 import contextlib
 import csv
+import hashlib
 import importlib.util
 import io
 import os
@@ -11,6 +12,7 @@ import struct
 import subprocess
 import tempfile
 import unittest
+import urllib.error
 import wave
 from pathlib import Path
 from unittest.mock import patch
@@ -19,6 +21,64 @@ SCRIPT = Path(__file__).resolve().parent.parent / "transcribe-local.py"
 SPEC = importlib.util.spec_from_file_location("transcribe_local", SCRIPT)
 TRANSCRIBE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(TRANSCRIBE)
+
+
+class WhisperModelCacheTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="livecut-model-cache-")
+        self.addCleanup(directory.cleanup)
+        self.cache = Path(directory.name) / "local models"
+        self.payload = b"pinned test model"
+        checksum = hashlib.sha256(self.payload).hexdigest()
+        self.target = self.cache / f"ggml-base-{checksum[:12]}.bin"
+        model_pin = patch.multiple(TRANSCRIBE, DEFAULT_MODEL_BYTES=len(self.payload), DEFAULT_MODEL_SHA256=checksum)
+        model_pin.start()
+        self.addCleanup(model_pin.stop)
+
+    def test_publishes_only_verified_bytes_and_reuses_without_network(self):
+        with patch.object(TRANSCRIBE.urllib.request, "build_opener") as opener, contextlib.redirect_stdout(io.StringIO()):
+            opener.return_value.open.return_value = io.BytesIO(self.payload)
+            self.assertEqual(TRANSCRIBE.download_whisper_model(self.cache), self.target)
+            self.assertEqual(TRANSCRIBE.download_whisper_model(self.cache), self.target)
+            opener.return_value.open.assert_called_once()
+            self.assertEqual(opener.return_value.open.call_args.args[0].full_url, TRANSCRIBE.DEFAULT_MODEL_URL)
+        self.assertEqual(self.target.read_bytes(), self.payload)
+        self.assertEqual(list(self.cache.iterdir()), [self.target])
+
+    def test_bad_or_interrupted_download_never_publishes(self):
+        for payload in (self.payload[:-1], self.payload + b"x", bytes(len(self.payload))):
+            with self.subTest(payload=payload), patch.object(TRANSCRIBE.urllib.request, "build_opener") as opener, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                opener.return_value.open.return_value = io.BytesIO(payload)
+                with self.assertRaisesRegex(TRANSCRIBE.TranscriptionError, "expected size and SHA-256"):
+                    TRANSCRIBE.download_whisper_model(self.cache)
+                self.assertEqual(list(self.cache.iterdir()), [])
+        with patch.object(TRANSCRIBE.urllib.request, "build_opener") as opener, contextlib.redirect_stdout(io.StringIO()):
+            opener.return_value.open.side_effect = urllib.error.URLError("network lost")
+            with self.assertRaisesRegex(TRANSCRIBE.TranscriptionError, "Could not complete"):
+                TRANSCRIBE.download_whisper_model(self.cache)
+        self.assertEqual(list(self.cache.iterdir()), [])
+
+    def test_corrupt_cache_is_reported_and_concurrent_valid_publication_is_reused(self):
+        self.cache.mkdir()
+        self.target.write_bytes(b"existing unverified file")
+        with patch.object(TRANSCRIBE.urllib.request, "build_opener") as opener:
+            with self.assertRaisesRegex(TRANSCRIBE.TranscriptionError, "cached Whisper model failed verification"):
+                TRANSCRIBE.download_whisper_model(self.cache)
+            opener.assert_not_called()
+        self.assertEqual(self.target.read_bytes(), b"existing unverified file")
+        self.target.unlink()
+
+        def competing_writer(_temporary, target):
+            target.write_bytes(self.payload)
+            raise FileExistsError
+
+        with patch.object(TRANSCRIBE.urllib.request, "build_opener") as opener, \
+                patch.object(TRANSCRIBE, "publish_file", side_effect=competing_writer), contextlib.redirect_stdout(io.StringIO()):
+            opener.return_value.open.return_value = io.BytesIO(self.payload)
+            self.assertEqual(TRANSCRIBE.download_whisper_model(self.cache), self.target)
+        self.assertEqual(self.target.read_bytes(), self.payload)
+        self.assertEqual(list(self.cache.iterdir()), [self.target])
 
 
 class DockerTranscriptionTests(unittest.TestCase):

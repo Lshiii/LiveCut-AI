@@ -330,19 +330,21 @@ uv run --frozen --no-sync python -m livecut check-text
 
 #### 用 Whisper 在本机生成字幕
 
-没有配套字幕时，可在原片所在的电脑上生成 SRT，再导入工作台。准备 Python 3.11+ 和多语种 `ggml-base.bin` 模型。若已为工作台安装 Docker 并启动 Linux 容器引擎，可用 `--docker` 在容器中运行 Whisper 和 FFmpeg，无需另外在宿主机安装这两个工具。 [多语种模型下载](https://huggingface.co/ggerganov/whisper.cpp/blob/0b364b566045a405be7225ee1e415a073e04da77/ggml-base.bin)
+没有配套字幕时，可用 Python 3.11+ 和工作台所用的本机 Docker Linux 容器引擎生成 SRT。`--docker` 会在容器中运行 Whisper 和 FFmpeg，`--download-model` 会在需要时获取固定版本的多语种 Whisper 模型 `ggml-base.bin`（约 142 MiB）。
 
-从当前工作台 ZIP 的解压目录或最新源码根目录运行，将示例路径换成实际文件。首次运行会联网拉取基础镜像并构建转写镜像。推理在本机的无网络容器中运行，无需 API 密钥。MP4 和模型按只读方式挂载。 [下载当前工作台](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip)
+从当前工作台 ZIP 的解压目录或最新源码根目录运行，将示例路径换成实际文件。首次准备镜像和模型需要联网。转写在本机的无网络容器中运行，无需 API 密钥。MP4 和模型按只读方式挂载。 [下载当前工作台](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip)
 
 ```powershell
-py -3.11 scripts/transcribe-local.py "C:\path\video.mp4" --model "C:\path\ggml-base.bin" --docker
+py -3.11 scripts/transcribe-local.py "C:\path\video.mp4" --docker --download-model
 ```
 
 ```sh
-python3 scripts/transcribe-local.py "/path/video.mp4" --model "/path/ggml-base.bin" --docker
+python3 scripts/transcribe-local.py "/path/video.mp4" --docker --download-model
 ```
 
-也可以直接使用本机工具。去掉 `--docker`，将官方 whisper.cpp 的 `whisper-cli`、FFmpeg 和 ffprobe 加入 `PATH`，或用 `--whisper`、`--ffmpeg`、`--ffprobe` 指定程序路径。Windows 上若有应用控制策略，请使用管理员批准的 Whisper 可执行文件。 [Whisper 安装说明与发行包](https://github.com/ggml-org/whisper.cpp#quick-start) · [FFmpeg 下载](https://ffmpeg.org/download.html)
+脚本会校验下载文件的大小和 SHA-256，之后直接复用通过校验的缓存。默认目录是 `~/.cache/livecut-ai/whisper`，也可加 `--model-cache DIRECTORY` 指定目录。已有模型时，可用 `--model PATH` 代替 `--download-model`。 [手动下载固定版本的模型](https://huggingface.co/ggerganov/whisper.cpp/blob/0b364b566045a405be7225ee1e415a073e04da77/ggml-base.bin)
+
+原生运行可去掉 `--docker`，保留 `--model PATH`。将官方 whisper.cpp 的 `whisper-cli`、FFmpeg 和 ffprobe 加入 `PATH`，或用 `--whisper`、`--ffmpeg`、`--ffprobe` 指定程序路径。Windows 上若有应用控制策略，请使用管理员批准的 Whisper 可执行文件。 [Whisper 安装说明与发行包](https://github.com/ggml-org/whisper.cpp#quick-start) · [FFmpeg 下载](https://ffmpeg.org/download.html)
 
 脚本处理最长 150 分钟的有声 MP4。需要手动指定语言时可加 `--language zh` 或 `--language en`。字幕默认保存为原片旁的同名 `.srt`，也可用 `--output` 指定新文件，已有字幕文件会保留。用 Docker 时，选择一个已存在、可写且支持硬链接的本地输出文件夹。命令生成字幕后结束。先核对字幕内容与时间，再将原片和字幕一起导入工作台，或在「已有字幕」里选用。章节分析和粗剪可继续使用本地 GGUF 文本模型。 [启动本地文本模型](#在-docker-中使用本地-gguf-模型)
 

@@ -3,6 +3,7 @@
 import argparse
 import csv
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -11,11 +12,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.error
+import urllib.request
 import wave
 from collections.abc import Callable
 from contextlib import contextmanager
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from pathlib import Path
+from urllib.parse import urlsplit
 
 MAX_DURATION_MS = 150 * 60 * 1000
 MAX_SRT_BYTES = 1024 * 1024
@@ -30,6 +35,10 @@ TIMING_LINE = re.compile(rf"{TIMESTAMP} *--> *{TIMESTAMP}")
 UNSUPPORTED_CHARACTERS = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f\ufeff]")
 DOCKERFILE = "infra/docker-local-asr.Dockerfile"
 LOCAL_DOCKER = re.compile(r"unix:///[^\r\n\x00]+|npipe:(?://|////)\./pipe/[^/\\\r\n\x00]+", re.I)
+DEFAULT_MODEL_URL = ("https://huggingface.co/ggerganov/whisper.cpp/resolve/"
+                     "0b364b566045a405be7225ee1e415a073e04da77/ggml-base.bin")
+DEFAULT_MODEL_BYTES = 147_951_465
+DEFAULT_MODEL_SHA256 = "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"
 
 
 class TranscriptionError(Exception):
@@ -154,6 +163,14 @@ def checked_srt(raw: bytes, duration_ms: int) -> tuple[bytes, int]:
     return render_srt(cues), len(cues)
 
 
+def publish_file(temporary: Path, output: Path) -> None:
+    if os.name == "nt":
+        temporary.rename(output)
+    else:
+        # A same-directory hard link publishes a complete file without replacing another writer's output.
+        os.link(temporary, output)
+
+
 def publish_new(output: Path, payload: bytes) -> None:
     temporary = None
     try:
@@ -162,11 +179,7 @@ def publish_new(output: Path, payload: bytes) -> None:
             stream.write(payload)
             stream.flush()
             os.fsync(stream.fileno())
-        if os.name == "nt":
-            temporary.rename(output)
-        else:
-            # A same-directory hard link publishes a complete file without replacing another writer's output.
-            os.link(temporary, output)
+        publish_file(temporary, output)
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
@@ -295,23 +308,28 @@ def clear_checkpoint(checkpoint: Path) -> None:
         print("Saved the final SRT. The checkpoint directory could not be removed.", file=sys.stderr)
 
 
-def transcription_paths(args: argparse.Namespace) -> tuple[Path, Path, Path]:
+def transcription_paths(args: argparse.Namespace) -> tuple[Path, Path]:
     source = args.video.expanduser().resolve(strict=True)
-    model = args.model.expanduser().resolve(strict=True)
     if not source.is_file() or source.suffix.lower() != ".mp4":
         raise TranscriptionError("Choose an existing local MP4 file.")
-    if not model.is_file():
-        raise TranscriptionError("Choose an existing local whisper.cpp model file.")
     output = args.output.expanduser().absolute() if args.output else source.with_suffix(".srt")
     if output.suffix.lower() != ".srt" or not output.parent.is_dir():
         raise TranscriptionError("Choose an .srt output path in an existing local folder.")
     if os.path.lexists(output):
         raise TranscriptionError("The output SRT already exists. Choose a new --output path.")
-    return source, model, output
+    return source, output
+
+
+def local_model_path(path: Path) -> Path:
+    model = path.expanduser().resolve(strict=True)
+    if not model.is_file():
+        raise TranscriptionError("Choose an existing local whisper.cpp model file.")
+    return model
 
 
 def transcribe(args: argparse.Namespace) -> None:
-    source, model, output = transcription_paths(args)
+    source, output = transcription_paths(args)
+    model = local_model_path(args.model)
     ffprobe, ffmpeg, whisper = (executable(tool) for tool in (args.ffprobe, args.ffmpeg, args.whisper))
     identity = source_identity(source)
     model_identity = source_identity(model)
@@ -366,13 +384,69 @@ def docker_mount(source: Path, target: str, *, readonly: bool = False) -> str:
     return line.getvalue().removesuffix("\r\n")
 
 
+class ModelDownloadRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urlsplit(newurl).scheme != "https":
+            raise TranscriptionError("The Whisper model download attempted to leave HTTPS.")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def verified_cached_model(target: Path) -> bool:
+    if not os.path.lexists(target):
+        return False
+    if (target.is_symlink() or not target.is_file() or target.stat().st_size != DEFAULT_MODEL_BYTES
+            or digest(target) != DEFAULT_MODEL_SHA256):
+        raise TranscriptionError("The cached Whisper model failed verification. "
+                                 "Choose another --model-cache directory or supply a verified file with --model.")
+    return True
+
+
+def download_whisper_model(directory: Path) -> Path:
+    directory = directory.expanduser().resolve()
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / f"ggml-base-{DEFAULT_MODEL_SHA256[:12]}.bin"
+    if verified_cached_model(target):
+        print("Using the verified cached Whisper model.", flush=True)
+        return target
+    print("Downloading the pinned multilingual Whisper model (about 142 MiB)…", flush=True)
+    temporary = None
+    try:
+        opener = urllib.request.build_opener(ModelDownloadRedirects())
+        request = urllib.request.Request(DEFAULT_MODEL_URL, headers={"User-Agent": "LiveCut-AI/local-asr"})
+        limit = time.monotonic() + 300
+        with tempfile.NamedTemporaryFile(prefix=".whisper-", suffix=".part", dir=directory, delete=False) as stream:
+            temporary = Path(stream.name)
+            received, hashed = 0, hashlib.sha256()
+            with opener.open(request, timeout=25) as response:
+                while received <= DEFAULT_MODEL_BYTES:
+                    if time.monotonic() >= limit:
+                        raise TranscriptionError("The Whisper model download timed out. Try again.")
+                    chunk = response.read1(min(1024 * 1024, DEFAULT_MODEL_BYTES - received + 1))
+                    if not chunk:
+                        break
+                    received += len(chunk)
+                    hashed.update(chunk)
+                    stream.write(chunk)
+            if received != DEFAULT_MODEL_BYTES or hashed.hexdigest() != DEFAULT_MODEL_SHA256:
+                raise TranscriptionError("The downloaded Whisper model did not match its expected size and SHA-256.")
+            stream.flush()
+            os.fsync(stream.fileno())
+        try:
+            publish_file(temporary, target)
+        except FileExistsError:
+            if not verified_cached_model(target):
+                raise TranscriptionError("The Whisper model cache changed during download. Try again.") from None
+        return target
+    except (urllib.error.URLError, http.client.HTTPException, TimeoutError):
+        raise TranscriptionError("Could not complete the Whisper model download. Try again or supply --model.") from None
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def transcribe_with_docker(args: argparse.Namespace) -> int:
-    source, model, output = transcription_paths(args)
-    mounts = [
-        docker_mount(source, "/input/source.mp4", readonly=True),
-        docker_mount(model, "/input/model.bin", readonly=True),
-        docker_mount(output.parent.resolve(strict=True), "/output"),
-    ]
+    source, output = transcription_paths(args)
+    model = local_model_path(args.model) if args.model is not None else None
     root = Path(__file__).resolve().parents[1]
     recipe = root / DOCKERFILE
     inputs = (recipe, recipe.with_suffix(recipe.suffix + ".dockerignore"), Path(__file__).resolve())
@@ -396,6 +470,14 @@ def transcribe_with_docker(args: argparse.Namespace) -> int:
     if info.returncode or not info.stdout.startswith("linux "):
         raise TranscriptionError("Start your local Docker engine in Linux container mode and try again.")
     security = json.loads(info.stdout.removeprefix("linux "))
+    if model is None:
+        cache = args.model_cache or Path.home() / ".cache" / "livecut-ai" / "whisper"
+        model = download_whisper_model(cache)
+    mounts = [
+        docker_mount(source, "/input/source.mp4", readonly=True),
+        docker_mount(model, "/input/model.bin", readonly=True),
+        docker_mount(output.parent.resolve(strict=True), "/output"),
+    ]
     fingerprint = hashlib.sha256()
     for path in inputs:
         fingerprint.update(bytes.fromhex(digest(path)))
@@ -430,7 +512,10 @@ def transcribe_with_docker(args: argparse.Namespace) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("video", type=Path, metavar="INPUT.mp4", help="Original local MP4 with a speech track")
-    parser.add_argument("--model", type=Path, required=True, help="Local whisper.cpp model file (GGML .bin)")
+    models = parser.add_mutually_exclusive_group(required=True)
+    models.add_argument("--model", type=Path, help="Local whisper.cpp model file (GGML .bin)")
+    models.add_argument("--download-model", action="store_true", help="Download and cache the verified multilingual model")
+    parser.add_argument("--model-cache", type=Path, help="Cache folder for --download-model (default ~/.cache/livecut-ai/whisper)")
     parser.add_argument("--docker", action="store_true", help="Use Docker for Whisper, FFmpeg and ffprobe")
     parser.add_argument("--whisper", help="Native whisper-cli path if it is not on PATH")
     parser.add_argument("--ffmpeg", help="Native ffmpeg path if it is not on PATH")
@@ -441,6 +526,10 @@ def main() -> int:
     args = parser.parse_args()
     if re.fullmatch(r"[a-z]{2,3}|auto", args.language) is None:
         parser.error("--language must be auto or a lowercase Whisper language code such as zh or en")
+    if args.download_model and not args.docker:
+        parser.error("--download-model requires --docker")
+    if args.model_cache is not None and not args.download_model:
+        parser.error("--model-cache requires --download-model")
     if args.docker and any(value is not None for value in (args.whisper, args.ffmpeg, args.ffprobe)):
         parser.error("--docker supplies its own tools; omit --whisper, --ffmpeg and --ffprobe")
     args.whisper = args.whisper if args.whisper is not None else "whisper-cli"
