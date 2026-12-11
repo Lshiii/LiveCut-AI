@@ -26,12 +26,14 @@ const configured: Readiness = { asr: 'CONFIGURED', text: 'CONFIGURED', ocr: 'CON
 const missing: Readiness = { asr: 'MISSING', text: 'MISSING', ocr: 'MISSING' }
 const hostedTextGuide = 'https://github.com/Lshiii/LiveCut-AI#test-text-model'
 const localTextGuide = 'https://lshiii.github.io/LiveCut-AI/start.html#local-text-model'
+const localWhisperGuide = 'https://lshiii.github.io/LiveCut-AI/start.html#hosted-text-local-whisper'
 
 function mount(t: TestContext, initial: Record<string, unknown> = {}) {
   const root = hostNode('root'), emitted: string[] = []
   let props = { state: state(configured), ...initial }
   const render = () => hostRenderer.render(h(component, { ...props,
-    onUseSubtitles: () => emitted.push('use-subtitles'), onSkipOcr: () => emitted.push('skip-ocr') }), root)
+    onUseSubtitles: () => emitted.push('use-subtitles'), onUseLocalWhisper: () => emitted.push('use-local-whisper'),
+    onSkipOcr: () => emitted.push('skip-ocr') }), root)
   render()
   t.after(() => hostRenderer.render(null, root))
   const nodes = () => allHostNodes(root)
@@ -72,6 +74,14 @@ test('compact check stays hidden for configured, unknown, missing legacy metadat
   }
   await ui.update({ state: state({ ...configured, asr: 'MISSING', ocr: 'MISSING' }), reuseAsr: true, useOcr: false })
   assert.equal(ui.sections().length, 0, 'Uploaded subtitles and disabled OCR do not need ASR or OCR configuration')
+})
+
+test('first sample guidance checks its text model even without a cloud transcription key', async t => {
+  const ui = mount(t, { compact: true, reuseAsr: true, state: state(missing) })
+  assert.match(ui.text(), /请配置文本模型/)
+  assert.doesNotMatch(ui.text(), /DASHSCOPE_API_KEY|语音转写/)
+  await ui.update({ state: state({ ...configured, asr: 'MISSING' }) })
+  assert.equal(ui.sections().length, 0)
 })
 
 for (const status of ['loading', 'stale', 'unavailable'] as const) {
@@ -145,6 +155,36 @@ for (const status of ['MISSING', 'INVALID'] as const) {
     assert.deepEqual(ui.emitted, ['use-subtitles'])
   })
 }
+
+test('Whisper setup links to the installation recipe until a compatible Worker is ready', async t => {
+  const ui = mount(t, { state: state({ ...configured, asr: 'MISSING' }), canUseSubtitles: true })
+  const link = () => ui.links().find(node => node.props.href === localWhisperGuide)
+  const action = () => ui.button('改用本地 Whisper')
+  assert.equal(link(), undefined)
+  assert.equal(action(), undefined)
+  await ui.update({ localWhisper: 'setup' })
+  assert.match(ui.text(), /--setup-local-asr/)
+  assert.match(ui.text(), /云端自动语音转写需要.*DASHSCOPE_API_KEY/)
+  assert.ok(link())
+  assert.equal(action(), undefined)
+  await ui.update({ localWhisper: 'ready' })
+  assert.equal(link(), undefined)
+  assert.deepEqual(ui.emitted, [])
+  assert.ok(ui.button('使用已有字幕'))
+  const click = action()?.props.onClick
+  assert.equal(typeof click, 'function')
+  await click()
+  assert.deepEqual(ui.emitted, ['use-local-whisper'])
+  for (const unavailable of [
+    { state: state({ ...configured, asr: 'MISSING' }, 'stale') },
+    { state: state(configured) }, { reuseAsr: true }, { compact: true }, { localWhisper: undefined },
+  ]) {
+    await ui.update({ state: state({ ...configured, asr: 'MISSING' }), localWhisper: 'ready', reuseAsr: false, compact: false, ...unavailable })
+    assert.equal(action(), undefined)
+    await click()
+    assert.deepEqual(ui.emitted, ['use-local-whisper'])
+  }
+})
 
 for (const status of ['MISSING', 'INVALID', 'NO_EXECUTOR'] as const) {
   test(`selected OCR with ${status} can be removed only by an explicit allowed action`, async t => {

@@ -8,9 +8,10 @@ const props = defineProps<{
   reuseAsr?: boolean
   compact?: boolean
   canUseSubtitles?: boolean
+  localWhisper?: 'setup' | 'ready'
   canSkipOcr?: boolean
 }>()
-const emit = defineEmits<{ 'use-subtitles': []; 'skip-ocr': [] }>()
+const emit = defineEmits<{ 'use-subtitles': []; 'use-local-whisper': []; 'skip-ocr': [] }>()
 const checks = computed(() => analysisReadinessChecks(props.state, !!props.useOcr, !!props.reuseAsr))
 const labels = {
   CONFIGURED: '检测到配置',
@@ -33,6 +34,7 @@ const nextSteps = computed(() => {
 })
 const needsOcrSetup = computed(() => nextSteps.value.ocr || nextSteps.value.ocrWorker)
 const canChooseSubtitle = computed(() => !props.compact && props.canUseSubtitles && nextSteps.value.asr)
+const canChooseLocalWhisper = computed(() => !props.compact && props.localWhisper === 'ready' && nextSteps.value.asr)
 const canTurnOffOcr = computed(() => !props.compact && props.canSkipOcr && needsOcrSetup.value)
 const canTestText = computed(() => !props.compact && props.state.status === 'fresh'
   && checks.value.some(check => check.key === 'text' && check.status === 'CONFIGURED'))
@@ -40,6 +42,7 @@ const configGuide = 'https://github.com/Lshiii/LiveCut-AI#本地启动'
 const localSubtitlesGuide = 'https://github.com/Lshiii/LiveCut-AI#local-subtitles'
 const textGuide = 'https://github.com/Lshiii/LiveCut-AI#test-text-model'
 const localTextGuide = 'https://lshiii.github.io/LiveCut-AI/start.html#local-text-model'
+const localWhisperGuide = 'https://lshiii.github.io/LiveCut-AI/start.html#hosted-text-local-whisper'
 const workerGuide = 'https://github.com/Lshiii/LiveCut-AI#开发模式与计算-worker'
 const dockerOcrGuide = 'https://github.com/Lshiii/LiveCut-AI#docker-local-ocr'
 const compactHint = computed(() => {
@@ -50,6 +53,7 @@ const compactHint = computed(() => {
   return '画面文字分析需要 OCR 依赖和文本模型。可按启动方式开启，或仅使用转写。'
 })
 function chooseSubtitle() { if (canChooseSubtitle.value) emit('use-subtitles') }
+function chooseLocalWhisper() { if (canChooseLocalWhisper.value) emit('use-local-whisper') }
 function turnOffOcr() { if (canTurnOffOcr.value) emit('skip-ocr') }
 </script>
 
@@ -81,7 +85,8 @@ function turnOffOcr() { if (canTurnOffOcr.value) emit('skip-ocr') }
         </div>
       </dl>
       <div v-if="nextSteps.available" class="readiness-actions">
-        <div v-if="canChooseSubtitle || canTurnOffOcr" class="readiness-shortcuts">
+        <div v-if="canChooseSubtitle || canChooseLocalWhisper || canTurnOffOcr" class="readiness-shortcuts">
+          <button v-if="canChooseLocalWhisper" type="button" class="secondary" @click="chooseLocalWhisper">改用本地 Whisper</button>
           <button v-if="canChooseSubtitle" type="button" class="secondary" @click="chooseSubtitle">使用已有字幕</button>
           <button v-if="canTurnOffOcr" type="button" class="secondary" @click="turnOffOcr">仅使用转写</button>
         </div>
@@ -90,7 +95,7 @@ function turnOffOcr() { if (canTurnOffOcr.value) emit('skip-ocr') }
           <p>Docker 版可用 <code>--setup</code> 配置云端文本模型。手动配置百炼默认模型时，使用 <code>DASHSCOPE_API_KEY</code>。连接 OpenAI 兼容云端文本服务时，设置 <code>LIVECUT_TEXT_API_STYLE=openai</code>，再填 <code>LIVECUT_TEXT_BASE_URL</code>、<code>LIVECUT_TEXT_MODEL</code> 和 <code>LIVECUT_TEXT_API_KEY</code>。</p>
           <p>本地 GGUF 文本模型无需云端 API 密钥。Docker 版可用 <code>--local-model</code> 启动，或用 <code>--select-local-model</code> 保存本地模型供以后启动时复用。</p>
         </template>
-        <p v-if="nextSteps.asr">自动语音转写需要 <span v-if="nextSteps.text">DashScope 凭证</span><code v-else>DASHSCOPE_API_KEY</code>。有匹配的 SRT 或 WebVTT 时，可以使用已有字幕。分析仍需要文本模型。</p>
+        <p v-if="nextSteps.asr">云端自动语音转写需要 <code>DASHSCOPE_API_KEY</code>。有匹配的 SRT 或 WebVTT 时可直接使用。选择本地转写或已有字幕后，章节分析仍使用配置好的文本模型。</p>
         <template v-if="needsOcrSetup">
           <p>画面文字分析需要同一个 Worker 安装本地 OCR 依赖并配置文本模型。</p>
           <p>使用 Docker 时，在 <code>.env.workbench</code> 或 <code>--env-file</code> 指定的文件中设置 <code>LIVECUT_WORKBENCH_OCR=1</code>，再运行原有启动命令。原生运行可按 Worker 启动方法安装 OCR 依赖。</p>
@@ -108,6 +113,7 @@ function turnOffOcr() { if (canTurnOffOcr.value) emit('skip-ocr') }
         </div>
       </div>
       <p v-else>此处检查 Worker 的本地配置。模型服务在分析时连接。</p>
+      <p v-if="localWhisper === 'setup'">需要本地转写时，在 Docker 版启动目录运行 <code>--setup-local-asr</code>。 <a :href="localWhisperGuide" target="_blank" rel="noopener noreferrer">查看本地 Whisper 启用步骤</a></p>
       <a v-if="canTestText" :href="textGuide" target="_blank" rel="noopener noreferrer">测试文本模型连接</a>
     </template>
   </section>

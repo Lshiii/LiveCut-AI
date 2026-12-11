@@ -287,6 +287,12 @@ function dismissAnalysisStart(review: AnalysisStartReview) {
 const canChangeAnalysisSetup = computed(() => fullWorkbench.value && activeTab.value === 'task' && !!currentVideo.value && !selectedJob.value && online.value
   && !pending.value && !srtReceipt.value && !localWhisperReceipt.value && !analysisRoughCutReceipt.value
   && !editorsDirty.value && !editorsPending.value)
+const localWhisperAlternative = computed(() => {
+  if (!canChangeAnalysisSetup.value || transcriptMode.value === 'srt' || selectedSrt.value || srtReading.value
+    || !localWhisperCapability.value) return undefined
+  if (!localWhisperReady.value) return 'setup'
+  if (transcriptMode.value === 'asr') return 'ready'
+})
 const canProbeLocalWhisper = computed(() => fullWorkbench.value && online.value && activeTab.value === 'task'
   && !!currentVideo.value && !selectedJob.value)
 function probeLocalWhisper() {
@@ -320,6 +326,15 @@ function focusSubtitlePicker() {
   if (!canChangeAnalysisSetup.value) return
   if (transcriptMode.value !== 'srt') useExistingSubtitles()
   else document.getElementById('analysis-srt-picker')?.focus()
+}
+function useLocalWhisper() {
+  if (localWhisperAlternative.value !== 'ready' || document.hidden) return
+  const version = selectionVersion
+  transcriptMode.value = 'local'
+  void nextTick(() => {
+    if (!stopped && selectionVersion === version && canChangeAnalysisSetup.value && localWhisperReady.value
+      && transcriptMode.value === 'local' && !document.hidden) document.getElementById('analysis-local-whisper')?.focus()
+  })
 }
 function skipAnalysisOcr() {
   if (!canChangeAnalysisSetup.value || visualProvider.value !== 'ocr') return
@@ -1661,14 +1676,14 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); localWhisperPr
                 </div>
                 <fieldset class="analysis-transcript-mode" :disabled="!!pending || !!srtReceipt || !!localWhisperReceipt || !!analysisRoughCutReceipt">
                   <legend>转写来源</legend>
-                  <label><input v-model="transcriptMode" type="radio" name="analysis-transcript-mode" value="asr">自动语音转写</label>
-                  <label v-if="localWhisperCapability || transcriptMode === 'local' || localWhisperReceipt"><input v-model="transcriptMode" type="radio" name="analysis-transcript-mode" value="local" :disabled="!localWhisperReady" aria-describedby="analysis-local-whisper-help">本地 Whisper 转写</label>
+                  <label><input v-model="transcriptMode" type="radio" name="analysis-transcript-mode" value="asr">云端自动语音转写</label>
+                  <label v-if="localWhisperCapability || transcriptMode === 'local' || localWhisperReceipt"><input id="analysis-local-whisper" v-model="transcriptMode" type="radio" name="analysis-transcript-mode" value="local" :disabled="!localWhisperReady" aria-describedby="analysis-local-whisper-help">本地 Whisper 转写</label>
                   <label><input v-model="transcriptMode" type="radio" name="analysis-transcript-mode" value="srt">已有字幕</label>
                 </fieldset>
                 <p v-if="localWhisperCapability || transcriptMode === 'local' || localWhisperReceipt" id="analysis-local-whisper-help" class="help">
                   {{ localWhisperReady
                     ? '支持最多 150 分钟的有声视频。Worker 本地转写，云端 ASR 调用为 0 次；话题分析仍使用所配置的文本模型。'
-                    : '未检测到本地 Whisper Worker。Docker 启动包可使用 --setup-local-asr 安装模型并启动。' }}
+                    : '当前没有可执行本地 Whisper 的 Worker。' }}
                 </p>
                 <div v-if="transcriptMode === 'asr' && !srtReceipt && !localWhisperReceipt && !analysisRoughCutReceipt" class="analysis-srt-file">
                   <label><input v-model="splitAsr" type="checkbox" :disabled="!!pending" aria-describedby="analysis-split-asr-help"> 按 15 分钟分段转写</label>
@@ -1722,8 +1737,8 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); localWhisperPr
                 </details>
                 <AnalysisReadiness v-if="currentVideo && online" :state="setupExecutorState"
                   :use-ocr="(analysisRoughCutReceipt?.analysis.config.visual_provider ?? srtReceipt?.config.visual_provider ?? localWhisperReceipt?.config.visual_provider ?? visualProvider) === 'ocr'" :reuse-asr="transcriptMode !== 'asr' || !!srtReceipt || !!localWhisperReceipt"
-                  :can-use-subtitles="canChangeAnalysisSetup" :can-skip-ocr="canChangeAnalysisSetup"
-                  @use-subtitles="useExistingSubtitles" @skip-ocr="skipAnalysisOcr" />
+                  :can-use-subtitles="canChangeAnalysisSetup" :local-whisper="localWhisperAlternative" :can-skip-ocr="canChangeAnalysisSetup"
+                  @use-subtitles="useExistingSubtitles" @use-local-whisper="useLocalWhisper" @skip-ocr="skipAnalysisOcr" />
                 <button id="analysis-create-button" class="primary create-button" :disabled="!canCreateAnalysis" @click="createJob()">{{ pending === 'create' ? '正在创建…' : '创建分析任务' }} <span>→</span></button>
                 <AnalysisRoughCutSetup v-if="!srtReceipt && !localWhisperReceipt && !analysisRoughCutReceipt" :key="selectedVideoId"
                   v-model:instruction="roughCutInstruction" v-model:budget="roughCutBudget" :disabled="!!pending"
@@ -1754,7 +1769,7 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); localWhisperPr
                 </div>
               </section>
             </div>
-            <AnalysisReadiness class="first-analysis-readiness" :state="setupExecutorState" compact />
+            <AnalysisReadiness class="first-analysis-readiness" :state="setupExecutorState" compact reuse-asr />
           </section>
           <div v-else class="import-stage" role="status">{{ demoMode ? '等待演示素材就绪…' : '正在读取工作台…' }}</div>
           <details v-if="!selectedJob && !videos.length && online" class="executor-disclosure"><summary>执行服务状态</summary><ExecutorStatus :job="null" @snapshot-state="updateExecutorState" /></details>
