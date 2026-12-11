@@ -5,6 +5,7 @@ import { SequencePreview, type SequencePreviewPart, type SequencePreviewState } 
 import { topicTime } from '../src/topics'
 import { transcriptTime } from '../src/transcriptSearch'
 import { parseLocalOtio } from './localOtio'
+import PreviewShareFeedback from './PreviewShareFeedback.vue'
 import './replay.css'
 
 declare const __CS50_ROUGH_CUT_OTIO__: string
@@ -16,7 +17,7 @@ const exactBrief = 'Make one beginner-friendly recap in at most 2 minutes. Keep 
 const copy = {
   'zh-CN': {
     language: '显示语言', back: '返回长视频实测', title: '试听这份 CS50 粗剪',
-    intro: '按已记录的选段连续播放两段讲解，试听中间的接缝。此页不生成新方案，也不请求模型。',
+    intro: '从 CS50 官方原片连续回放这次实测保留的两段讲解，无需安装或配置密钥。',
     video: 'CS50 官方原片选段播放器', play: '回放整条粗剪', stop: '停止', mute: '静音',
     cut: '粗剪时间', source: '原片时间', parts: '已记录的两个区间',
     request: '本次剪辑要求', exactBrief: '查看实际提交的英文要求', runDoc: '查看实测记录',
@@ -30,13 +31,15 @@ const copy = {
     durationNote: '选段合计 113.860 秒。原验收导出的 MP4 为 113.917 秒。浏览器跳转是试听辅助，不替代成片核验。',
     attribution: '原片来自 Brian Yu 的 CS50 Web Programming with Python and JavaScript（2020）。视频直接由 CS50 官方 CDN 提供。',
     course: '课程与来源说明', edit: '选择本机原片继续精剪', timeline: '下载已记录的 OTIO', ownVideo: '用 AI 粗剪自己的视频',
+    share: '分享这次粗剪', shareLabel: '粗剪回放链接', shareManual: '复制链接即可分享这次实测和两个选段。', copied: '已复制回放链接。', closeShare: '关闭链接',
+    repository: 'GitHub 项目',
     sample: '试剪 25 秒样片',
     editNote: '继续精剪与导出需要在本机编辑器选择对应的官方原片。此页不会下载、上传或修改你的文件。',
     progress: '已播放的粗剪时长',
   },
   en: {
     language: 'Display language', back: 'Back to the long-video test', title: 'Listen to this CS50 rough cut',
-    intro: 'Play the two recorded selections in sequence and listen to their join. This page makes no new plan or model request.',
+    intro: 'Play the two intervals kept in this test, streamed from the official CS50 lecture. No installation or API key needed.',
     video: 'Official CS50 source interval player', play: 'Play the full cut', stop: 'Stop', mute: 'Mute',
     cut: 'Cut time', source: 'Source time', parts: 'The two recorded intervals',
     request: 'The editing brief', exactBrief: 'Read the exact brief', runDoc: 'Read the test record',
@@ -50,6 +53,8 @@ const copy = {
     durationNote: 'The selected intervals total 113.860 seconds. The MP4 exported in the original test ran for 113.917 seconds. Browser playback is a review aid, not export verification.',
     attribution: 'Source: Brian Yu, CS50 Web Programming with Python and JavaScript (2020). Video streams directly from the official CS50 CDN.',
     course: 'Course and source information', edit: 'Choose the local source and refine this cut', timeline: 'Download the recorded OTIO', ownVideo: 'Use AI to cut your own video',
+    share: 'Share this cut', shareLabel: 'Rough cut replay link', shareManual: 'Copy the link to share this recorded cut and its two source intervals.', copied: 'Replay link copied.', closeShare: 'Close link',
+    repository: 'View on GitHub',
     sample: 'Try editing the 25-second sample',
     editNote: 'Editing and export require choosing the matching official video in the local editor. This page does not download, upload or modify your files.',
     progress: 'Played cut duration',
@@ -64,13 +69,22 @@ const landing = computed(() => locale.value === 'zh-CN' ? './start.html' : './st
 const overview = computed(() => `${landing.value}#whole-course-cut`)
 const sample = computed(() => `./?lang=${locale.value}&case=short`)
 const runRecord = computed(() => `${runDoc}#whole-course-bridge-run${locale.value === 'en' ? '-en' : ''}`)
+const shareUrl = computed(() => {
+  const url = new URL(location.href)
+  url.search = new URLSearchParams({ lang: locale.value }).toString()
+  url.hash = ''
+  return url.href
+})
 const player = ref<HTMLVideoElement | null>(null), sequence = shallowRef<SequencePreviewState | null>(null)
+const monitor = ref<HTMLElement | null>(null), shareButton = ref<HTMLButtonElement | null>(null)
+const shareFeedback = shallowRef<{ state: 'copied' } | { state: 'manual'; focusLink: boolean } | null>(null)
 const status = ref<Status>('idle'), cutMs = ref(0), sourceMs = ref(0), muted = ref(false), selectedPart = ref<number | null>(null)
 const timeline = (() => { try { return parseLocalOtio(__CS50_ROUGH_CUT_OTIO__) } catch { return null } })()
 const parts = timeline?.parts ?? [], spans = editSpans(parts), total = spans.at(-1)?.editEndMs ?? 0
 const valid = !!timeline && timeline.source.filename === 'lecture0-360p.mp4' && parts.length === 2 && total > 0
 const showCover = computed(() => status.value === 'idle' || status.value === 'stopped' || status.value === 'failed')
 let attempt = 0, stopped = false, timer: ReturnType<typeof setTimeout> | undefined
+let shareAttempt = 0
 let waiting: { token: number; parts: readonly SequencePreviewPart[] } | null = null
 let rangeBase = 0, rangeEnd = 0
 const preview = new SequencePreview((value, reason) => {
@@ -81,6 +95,7 @@ const preview = new SequencePreview((value, reason) => {
   else if (reason === 'cancelled' && status.value !== 'failed') status.value = 'stopped'
 })
 watch(locale, value => {
+  if (shareFeedback.value?.state !== 'manual') { shareAttempt++; shareFeedback.value = null }
   document.documentElement.lang = value
   document.title = `${copy[value].title} · LiveCut AI`
   const url = new URL(location.href); url.searchParams.set('lang', value); history.replaceState(null, '', url)
@@ -131,6 +146,34 @@ function play(partIndex: number | null = null) {
     void video.play().catch(() => { if (!stopped && token === attempt && waiting) fail() })
   }
 }
+function playInterval(index: number) {
+  if (!valid || document.hidden || stopped || !player.value) return
+  play(index)
+  const panel = monitor.value
+  const screen = player.value.getBoundingClientRect()
+  if (panel && (screen.top < 0 || screen.bottom > window.innerHeight)) {
+    panel.focus({ preventScroll: true })
+    panel.scrollIntoView({ block: 'start' })
+  }
+}
+async function copyShareLink() {
+  const token = ++shareAttempt
+  const focus = document.activeElement
+  shareFeedback.value = null
+  try {
+    await navigator.clipboard.writeText(shareUrl.value)
+    if (token === shareAttempt) shareFeedback.value = { state: 'copied' }
+  } catch {
+    if (token === shareAttempt) {
+      shareFeedback.value = { state: 'manual', focusLink: document.activeElement === focus || document.activeElement === shareButton.value }
+    }
+  }
+}
+function closeShare() {
+  shareAttempt++
+  shareFeedback.value = null
+  shareButton.value?.focus({ preventScroll: true })
+}
 function onMedia(event: Event) {
   const video = player.value
   if (!video || event.target !== video || stopped) return
@@ -157,23 +200,26 @@ function onMedia(event: Event) {
 function toggleMute() { muted.value = !muted.value; if (player.value) player.value.muted = muted.value }
 function hidden() { if (document.hidden) stop(true) }
 onMounted(() => document.addEventListener('visibilitychange', hidden))
-onBeforeUnmount(() => { stopped = true; stop(true); document.removeEventListener('visibilitychange', hidden) })
+onBeforeUnmount(() => { stopped = true; shareAttempt++; stop(true); document.removeEventListener('visibilitychange', hidden) })
 </script>
 
 <template>
   <div class="course-replay">
     <header class="replay-header">
       <a class="replay-brand" :href="overview">LiveCut AI</a>
-      <div class="replay-languages" role="group" :aria-label="t.language">
-        <button type="button" lang="zh-CN" :aria-pressed="locale === 'zh-CN'" @click="locale = 'zh-CN'">中文</button>
-        <button type="button" lang="en" :aria-pressed="locale === 'en'" @click="locale = 'en'">English</button>
+      <div class="replay-header-actions">
+        <a href="https://github.com/Lshiii/LiveCut-AI">{{ t.repository }}</a>
+        <div class="replay-languages" role="group" :aria-label="t.language">
+          <button type="button" lang="zh-CN" :aria-pressed="locale === 'zh-CN'" @click="locale = 'zh-CN'">中文</button>
+          <button type="button" lang="en" :aria-pressed="locale === 'en'" @click="locale = 'en'">English</button>
+        </div>
       </div>
     </header>
     <main>
       <h1>{{ t.title }}</h1><p class="replay-intro">{{ t.intro }}</p>
       <p v-if="!valid" role="alert">{{ t.timelineFailed }}</p>
       <div v-else class="replay-layout">
-        <section class="replay-monitor" :aria-label="t.video" :data-cover="showCover">
+        <section ref="monitor" class="replay-monitor" tabindex="-1" :aria-label="t.video" :data-cover="showCover">
           <div class="replay-screen">
             <video id="course-replay-video" ref="player" preload="none" playsinline :aria-label="t.video"
               @loadedmetadata="onMedia" @loadeddata="onMedia" @playing="onMedia" @timeupdate="onMedia"
@@ -194,9 +240,16 @@ onBeforeUnmount(() => { stopped = true; stop(true); document.removeEventListener
           <div class="replay-controls">
             <button id="course-replay-stop" type="button" :disabled="status !== 'playing' && status !== 'loading'" @click="stop(true)">{{ t.stop }}</button>
             <button type="button" :aria-pressed="muted" @click="toggleMute">{{ t.mute }}</button>
+            <button id="course-replay-share" ref="shareButton" type="button" @click="copyShareLink">{{ t.share }}</button>
           </div>
           <p id="course-replay-status" role="status" aria-live="polite" :data-status="status">{{ t[status] }}</p>
-          <a v-if="status === 'failed'" class="replay-sample-link" :href="sample">{{ t.sample }}</a>
+          <div v-if="status === 'failed'" class="replay-fallback">
+            <a v-if="selectedPart !== null" :href="fallback(parts[selectedPart]!)" target="_blank" rel="noopener noreferrer">{{ t.original }}</a>
+            <a :href="sample">{{ t.sample }}</a>
+          </div>
+          <div class="replay-share-feedback">
+            <PreviewShareFeedback id="course-replay-share-url" :url="shareUrl" :result="shareFeedback" :copy="t" @close="closeShare" />
+          </div>
         </section>
         <section class="replay-intervals" aria-labelledby="replay-intervals-heading">
           <div class="replay-brief">
@@ -214,7 +267,7 @@ onBeforeUnmount(() => { stopped = true; stop(true); document.removeEventListener
               <h3>{{ t.names[index] }}</h3>
               <p class="replay-timecode">{{ transcriptTime(part.start_ms, true) }}–{{ transcriptTime(part.end_ms, true) }}</p>
               <p class="replay-reason">{{ t.reasons[index] }}</p>
-              <button type="button" :data-replay-part="index" :aria-pressed="selectedPart === index && !!sequence" @click="play(index)">{{ t.part }}</button>
+              <button type="button" aria-controls="course-replay-video" :data-replay-part="index" :aria-pressed="selectedPart === index && !!sequence" @click="playInterval(index)">{{ t.part }}</button>
               <a :href="fallback(part)" target="_blank" rel="noopener noreferrer">{{ t.original }}</a>
             </li>
           </ol>

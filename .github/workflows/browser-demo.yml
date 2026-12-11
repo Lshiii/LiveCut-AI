@@ -69,6 +69,7 @@ jobs:
       html_sha256: ${{ steps.artifact.outputs.html_sha256 }}
       local_html_sha256: ${{ steps.artifact.outputs.local_html_sha256 }}
       replay_html_sha256: ${{ steps.artifact.outputs.replay_html_sha256 }}
+      replay_card_sha256: ${{ steps.artifact.outputs.replay_card_sha256 }}
       start_html_sha256: ${{ steps.artifact.outputs.start_html_sha256 }}
       start_en_html_sha256: ${{ steps.artifact.outputs.start_en_html_sha256 }}
       compose_sha256: ${{ steps.artifact.outputs.compose_sha256 }}
@@ -506,7 +507,8 @@ jobs:
 
           root = Path("preview/dist")
           worker = "local-offline-worker.js"
-          required = {"index.html", "local.html", "replay.html", "start.html", "start.en.html", "docker-demo.compose.json", "livecut-workbench.zip", "livecut-workbench.sha256",
+          replay_card = "cs50-replay-card.png"
+          required = {"index.html", "local.html", "replay.html", replay_card, "start.html", "start.en.html", "docker-demo.compose.json", "livecut-workbench.zip", "livecut-workbench.sha256",
                       "livecut-workbench-fast.zip", "livecut-workbench-fast.sha256",
                       "sitemap.xml", worker, "THIRD-PARTY-NOTICES.md", "sample/lesson.mp4", "sample/lesson.srt", "social-preview.jpg", local_cut, whole_course_otio,
                       *proof_image_digests}
@@ -643,6 +645,20 @@ jobs:
           replay = ReplayPage()
           replay.feed((root / "replay.html").read_text(encoding="utf-8"))
           assert replay.app_mounts == 1 and replay.canonical == ["https://lshiii.github.io/LiveCut-AI/replay.html"]
+          assert replay.meta.get("og:type") == ["website"] and replay.meta.get("og:url") == replay.canonical
+          assert replay.meta.get("twitter:card") == ["summary_large_image"]
+          assert replay.meta.get("og:image") == [f"https://lshiii.github.io/LiveCut-AI/{replay_card}"]
+          assert replay.meta.get("og:image:type") == ["image/png"]
+          assert replay.meta.get("og:image:width") == ["1200"] and replay.meta.get("og:image:height") == ["630"]
+          for key in ("title", "description", "image", "image:alt"):
+              fields = replay.meta.get("og:" + key, [])
+              assert len(fields) == 1 and fields[0]
+              assert replay.meta.get("twitter:" + key) == fields
+          assert all(text in replay.meta["og:image:alt"][0] for text in ("CS50", "2:03:31.625", "1:53.860", "Sass"))
+          with (root / replay_card).open("rb") as card:
+              header = card.read(24)
+          assert header[:8] == b"\x89PNG\r\n\x1a\n" and header[12:16] == b"IHDR"
+          assert (int.from_bytes(header[16:20], "big"), int.from_bytes(header[20:24], "big")) == (1200, 630)
           assert len(replay.modules) == 1 and re.fullmatch(r"\./assets/[\w.-]+\.js", replay.modules[0])
           assert (root / replay.modules[0]).is_file(), "Replay module must be packaged beside the page"
           assert {"./start.html#whole-course-cut", "./start.en.html#whole-course-cut"} <= replay.fallback_links
@@ -677,6 +693,7 @@ jobs:
                   ("html_sha256", "index.html"),
                   ("local_html_sha256", "local.html"),
                   ("replay_html_sha256", "replay.html"),
+                  ("replay_card_sha256", replay_card),
                   ("start_html_sha256", "start.html"),
                   ("start_en_html_sha256", "start.en.html"),
                   ("compose_sha256", "docker-demo.compose.json"),
@@ -820,6 +837,7 @@ jobs:
           HTML_SHA256: ${{ needs.build.outputs.html_sha256 }}
           LOCAL_HTML_SHA256: ${{ needs.build.outputs.local_html_sha256 }}
           REPLAY_HTML_SHA256: ${{ needs.build.outputs.replay_html_sha256 }}
+          REPLAY_CARD_SHA256: ${{ needs.build.outputs.replay_card_sha256 }}
           START_HTML_SHA256: ${{ needs.build.outputs.start_html_sha256 }}
           START_EN_HTML_SHA256: ${{ needs.build.outputs.start_en_html_sha256 }}
           COMPOSE_SHA256: ${{ needs.build.outputs.compose_sha256 }}
@@ -842,6 +860,7 @@ jobs:
             if curl --fail --silent --show-error --compressed --max-time 8 "${base}?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/demo.html" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}local.html?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/local.html" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}replay.html?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/replay.html" &&
+               curl --fail --silent --show-error --max-time 8 "${base}cs50-replay-card.png?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/cs50-replay-card.png" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}start.html?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/start.html" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}start.en.html?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/start.en.html" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}docker-demo.compose.json?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/docker-demo.compose.json" &&
@@ -863,7 +882,7 @@ jobs:
                printf '%s  livecut-workbench.zip\n' "$WORKBENCH_SHA256" | cmp --silent - "$RUNNER_TEMP/livecut-workbench.sha256" &&
                printf '%s  livecut-workbench-fast.zip\n' "$WORKBENCH_FAST_SHA256" | cmp --silent - "$RUNNER_TEMP/livecut-workbench-fast.sha256" &&
                printf '%s  %s\n' "$HTML_SHA256" "$RUNNER_TEMP/demo.html" "$LOCAL_HTML_SHA256" "$RUNNER_TEMP/local.html" \
-                 "$REPLAY_HTML_SHA256" "$RUNNER_TEMP/replay.html" \
+                 "$REPLAY_HTML_SHA256" "$RUNNER_TEMP/replay.html" "$REPLAY_CARD_SHA256" "$RUNNER_TEMP/cs50-replay-card.png" \
                  "$START_HTML_SHA256" "$RUNNER_TEMP/start.html" "$START_EN_HTML_SHA256" "$RUNNER_TEMP/start.en.html" \
                  "$COMPOSE_SHA256" "$RUNNER_TEMP/docker-demo.compose.json" "$WORKBENCH_SHA256" "$RUNNER_TEMP/livecut-workbench.zip" \
                  "$WORKBENCH_FAST_SHA256" "$RUNNER_TEMP/livecut-workbench-fast.zip" \

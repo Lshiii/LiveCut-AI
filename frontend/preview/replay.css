@@ -10,11 +10,13 @@ button[aria-pressed="true"] { background: #f3e2d4; }
 .course-replay { max-width: 1280px; margin: auto; padding: 22px 32px 42px; }
 .replay-header { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding-bottom: 22px; border-bottom: 1px solid #e4e0d8; }
 .replay-brand { font-size: 18px; font-weight: 650; color: #292621; text-decoration: none; }
+.replay-header-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px 14px; }
 .replay-languages { display: flex; gap: 6px; }
 h1 { font-size: clamp(25px, 3.2vw, 36px); line-height: 1.25; margin: 30px 0 12px; font-weight: 650; letter-spacing: -.025em; }
 .replay-intro { max-width: 58em; color: #675f56; margin: 0 0 25px; }
 .replay-layout { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 24px; align-items: start; }
-.replay-monitor { min-width: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; }
+.replay-monitor { min-width: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; scroll-margin-top: 12px; }
+.replay-monitor:focus-visible { outline: 2px solid #a94424; outline-offset: 4px; }
 .replay-screen { grid-area: 1 / 1 / 2 / -1; aspect-ratio: 16/9; background: #211f1b; border-radius: 12px; position: relative; overflow: hidden; }
 .replay-screen video { width: 100%; height: 100%; display: block; object-fit: contain; }
 .replay-placeholder { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; padding: 17% 12px 0; color: #f7eee3; background: radial-gradient(ellipse at top, #5d4639, #211f1b 72%); pointer-events: none; }
@@ -32,7 +34,15 @@ h1 { font-size: clamp(25px, 3.2vw, 36px); line-height: 1.25; margin: 30px 0 12px
 .replay-monitor[data-cover="true"] .replay-controls { grid-column: 1 / -1; }
 #course-replay-status { grid-row: 5; grid-column: 1 / -1; min-height: 2em; margin: 0; color: #675f56; font-size: 13px; }
 #course-replay-status[data-status="failed"] { color: #962e21; }
-.replay-sample-link { grid-row: 6; grid-column: 1 / -1; justify-self: start; }
+.replay-fallback { grid-row: 6; grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.replay-share-feedback { grid-column: 1 / -1; min-width: 0; }
+.replay-share-feedback .preview-share-panel { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px 9px; margin: 8px 0; padding: 10px; border: 1px solid #e4e0d8; border-radius: 8px; background: #fff; }
+.replay-share-feedback label, .replay-share-feedback .preview-share-panel p { grid-column: 1 / -1; margin: 0; }
+.replay-share-feedback .preview-share-panel p { grid-row: 3; color: #675f56; font-size: 13px; }
+.replay-share-feedback .preview-share-panel button { grid-area: 2 / 2; }
+.replay-share-feedback input { width: 100%; min-width: 0; padding: 7px; border: 1px solid #93897d; border-radius: 6px; font: 12px ui-monospace, Consolas, monospace; }
+.replay-share-feedback .preview-share-notice { margin: 3px 0; color: #794026; font-size: 13px; font-weight: 650; }
+.replay-share-feedback .preview-screen-reader { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .replay-intervals h2 { font-size: 16px; margin: 0 0 10px; }
 .replay-brief { margin: 0 0 20px; padding-bottom: 14px; border-bottom: 1px solid #e4e0d8; }
 .replay-brief p, .replay-reason { font-size: 13px; line-height: 1.5; color: #675f56; margin: 0 0 11px; }
