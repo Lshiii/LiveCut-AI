@@ -380,7 +380,7 @@
               <p>解压当前快速启动 ZIP，在解压目录打开终端。下方命令先检查 Docker，再下载样片实测使用的 Qwen3-4B GGUF（约 2.5 GB），核对大小和 SHA-256 后启动工作台。</p>
               <pre aria-label="Windows PowerShell"><code>.\Start-Workbench.cmd --setup-local-model</code></pre>
               <pre aria-label="macOS 或 Linux"><code>python3 scripts/start-workbench.py --setup-local-model</code></pre>
-              <p>启动器会复用校验通过的缓存，本地服务就绪后会记住模型。下次双击 <code>Start-Workbench.cmd</code> 或直接运行 Python 启动命令即可复用。模型在本机 CPU 上运行，启动时不执行文本推理。</p>
+              <p>Qwen 下载中断后，重跑同一条命令即可续传。本地服务就绪后会记住模型，下次双击 <code>Start-Workbench.cmd</code> 或直接运行 Python 启动命令即可复用。模型在本机 CPU 上运行，启动时不执行文本推理。</p>
               <p>在 Linux 容器中用 Qwen3-4B 处理这条 25 秒样片，复用配套字幕。1 次章节分析、2 次粗剪请求，保留 <strong>00:13.500–00:25.000</strong> 的两句，导出 11.500 秒 MP4。</p>
               <details class="focused-step local-model-result">
                 <summary id="local-model-result-title">播放本地模型导出的 11.500 秒成片</summary>

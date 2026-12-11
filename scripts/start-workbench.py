@@ -9,6 +9,8 @@ import os
 import re
 import runpy
 import secrets
+import ssl
+import stat
 import subprocess
 import sys
 import tempfile
@@ -17,6 +19,7 @@ import urllib.error
 import urllib.request
 import warnings
 import webbrowser
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -394,9 +397,111 @@ def publish_default_gguf(temporary: Path, target: Path) -> None:
         os.link(temporary, target)
 
 
+def open_cache_file(path: Path):
+    flags = os.O_RDWR | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        before = path.lstat()
+        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
+            raise OSError("Unsafe cache entry")
+        descriptor = os.open(path, flags)
+    try:
+        opened, current = os.fstat(descriptor), path.lstat()
+        if (not stat.S_ISREG(current.st_mode) or opened.st_nlink != 1
+                or (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino)):
+            raise OSError("Unsafe cache entry")
+        return os.fdopen(descriptor, "r+b")
+    except BaseException:
+        os.close(descriptor)
+        raise
+
+
+@contextmanager
+def lock_gguf_cache(path: Path):
+    with open_cache_file(path) as stream:
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                # The byte-range lock can cover the first byte of an empty file.
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise LaunchError("Another launcher is downloading this Qwen model. Wait for it or use another --gguf-cache.") from None
+        yield
+
+
+def qwen_response_range(response, offset: int) -> tuple[int, int]:
+    headers = getattr(response, "headers", {})
+    content_range = headers.get("Content-Range")
+    invalid = "The Qwen download returned an unexpected byte range. Rerun setup to retry."
+    if response.status == 200 and content_range is None:
+        start, end = 0, DEFAULT_GGUF_MODEL_BYTES - 1
+    elif response.status == 206:
+        match = re.fullmatch(r"bytes ([0-9]{1,20})-([0-9]{1,20})/([0-9]{1,20})", content_range or "")
+        if not match:
+            raise LaunchError(invalid)
+        start, end, total = map(int, match.groups())
+        if start != offset or not start <= end < total or total != DEFAULT_GGUF_MODEL_BYTES:
+            raise LaunchError(invalid)
+    else:
+        raise LaunchError(invalid)
+    if (headers.get("Content-Encoding", "identity").lower() != "identity"
+            or headers.get("Content-Length") not in (None, str(end - start + 1))):
+        raise LaunchError(invalid)
+    return start, end
+
+
+def download_gguf(stream, received: int) -> None:
+    mib = 1024 * 1024
+    interval = 128 * mib
+    next_progress = (received // interval + 1) * interval
+    if received:
+        print(f"Resuming the Qwen3-4B download at {received // mib} of {DEFAULT_GGUF_MODEL_BYTES // mib} MiB.", flush=True)
+    else:
+        print("Downloading the pinned Qwen3-4B GGUF (about 2.5 GB)…", flush=True)
+    deadline = time.monotonic() + 35 * 60
+    opener = urllib.request.build_opener(GgufDownloadRedirects())
+    while received < DEFAULT_GGUF_MODEL_BYTES:
+        if time.monotonic() >= deadline:
+            raise LaunchError("The Qwen download timed out. Rerun the same setup command to resume.")
+        request = urllib.request.Request(DEFAULT_GGUF_MODEL_URL, headers={
+            "User-Agent": "LiveCut-AI/workbench", "Accept-Encoding": "identity", "Range": f"bytes={received}-",
+        })
+        with opener.open(request, timeout=25) as response:
+            start, end = qwen_response_range(response, received)
+            if start != received:
+                print("The download server returned the full model. Restarting the download from byte zero.", flush=True)
+                stream.seek(0)
+                stream.truncate()
+                received, next_progress = 0, interval
+            while received <= end:
+                if time.monotonic() >= deadline:
+                    raise LaunchError("The Qwen download timed out. Rerun the same setup command to resume.")
+                data = response.read1(min(mib, end - received + 2))
+                if not data:
+                    raise LaunchError("The Qwen download ended early. Rerun the same setup command to resume.")
+                if len(data) > end - received + 1:
+                    stream.truncate(start)
+                    raise LaunchError("The Qwen download exceeded its advertised byte range. Rerun setup to retry.")
+                stream.write(data)
+                received += len(data)
+                if received >= next_progress:
+                    print(f"Downloaded {received // mib} of {DEFAULT_GGUF_MODEL_BYTES // mib} MiB.", flush=True)
+                    next_progress += interval
+            # Some transports cannot detect an oversized unframed body from Content-Length.
+            if response.read1(1):
+                stream.truncate(start)
+                raise LaunchError("The Qwen download exceeded its advertised byte range. Rerun setup to retry.")
+        stream.flush()
+
+
 def prepare_default_local_model(cache: Path) -> tuple[Path, str]:
     """Download one pinned model to its cache, or verify the existing cache entry."""
-    temporary = None
     try:
         directory = cache.expanduser().resolve()
         directory.mkdir(parents=True, exist_ok=True)
@@ -406,63 +511,55 @@ def prepare_default_local_model(cache: Path) -> tuple[Path, str]:
             print("Using the verified cached Qwen3-4B model.", flush=True)
             return result
 
-        print("Downloading the pinned Qwen3-4B GGUF (about 2.5 GB)…", flush=True)
-        opener = urllib.request.build_opener(GgufDownloadRedirects())
-        request = urllib.request.Request(DEFAULT_GGUF_MODEL_URL,
-            headers={"User-Agent": "LiveCut-AI/workbench", "Range": "bytes=0-"})
-        deadline = time.monotonic() + 35 * 60
-        with tempfile.NamedTemporaryFile(prefix=".qwen-model-", suffix=".part", dir=directory, delete=False) as stream:
-            temporary = Path(stream.name)
-            received, hashed = 0, hashlib.sha256()
-            progress_interval = 128 * 1024 * 1024
-            next_progress = progress_interval
-            with opener.open(request, timeout=25) as response:
-                full_range = f"bytes 0-{DEFAULT_GGUF_MODEL_BYTES - 1}/{DEFAULT_GGUF_MODEL_BYTES}"
-                if response.status != 200 and not (
-                        response.status == 206 and response.headers.get("Content-Range") == full_range):
-                    raise LaunchError("The Qwen model download did not return a complete file. Try again.")
-                while received <= DEFAULT_GGUF_MODEL_BYTES:
-                    if time.monotonic() >= deadline:
-                        raise LaunchError("The Qwen model download timed out. Try again or supply your own GGUF.")
-                    chunk = response.read1(min(1024 * 1024, DEFAULT_GGUF_MODEL_BYTES - received + 1))
-                    if not chunk:
-                        break
-                    received += len(chunk)
-                    hashed.update(chunk)
-                    stream.write(chunk)
-                    if received >= next_progress:
-                        print(f"Downloaded {received // (1024 * 1024)} of {DEFAULT_GGUF_MODEL_BYTES // (1024 * 1024)} MiB.",
-                              flush=True)
-                        next_progress += progress_interval
-            if received != DEFAULT_GGUF_MODEL_BYTES or hashed.hexdigest() != DEFAULT_GGUF_MODEL_SHA256:
-                raise LaunchError("The downloaded Qwen model did not match its expected size and SHA-256.")
-            stream.flush()
-            stream.seek(0)
-            if stream.read(4) != b"GGUF":
-                raise LaunchError("The downloaded Qwen model is not a readable GGUF file.")
-            if os.name == "posix":
-                # The llama.cpp service runs under its own UID and mounts this public model read-only.
-                os.fchmod(stream.fileno(), 0o644)
-            os.fsync(stream.fileno())
-        try:
-            publish_default_gguf(temporary, target)
-        except FileExistsError:
-            # Another invocation can finish in parallel. Check its bytes before reuse.
-            return checked_default_gguf(target)
-        print("The Qwen3-4B model passed SHA-256 verification.", flush=True)
-        return target, "livecut-local-" + DEFAULT_GGUF_MODEL_SHA256
-    except (urllib.error.URLError, http.client.HTTPException, TimeoutError):
-        raise LaunchError("Could not download the Qwen model. Check your network and try again, "
-                          "or supply a downloaded file with --select-local-model.") from None
+        partial = target.with_suffix(".gguf.part")
+        with lock_gguf_cache(target.with_suffix(".gguf.lock")):
+            if os.path.lexists(target):
+                return checked_default_gguf(target)
+            discard = False
+            try:
+                with open_cache_file(partial) as stream:
+                    received = stream.seek(0, os.SEEK_END)
+                    if received > DEFAULT_GGUF_MODEL_BYTES:
+                        stream.seek(0)
+                        stream.truncate()
+                        received = 0
+                    try:
+                        if received < DEFAULT_GGUF_MODEL_BYTES:
+                            download_gguf(stream, received)
+                    finally:
+                        discard = stream.seek(0, os.SEEK_END) == 0
+                    if stream.tell() != DEFAULT_GGUF_MODEL_BYTES:
+                        discard = True
+                        raise LaunchError("The downloaded Qwen model did not match its expected size. Rerun setup to download it again.")
+                    stream.seek(0)
+                    if hashlib.file_digest(stream, "sha256").hexdigest() != DEFAULT_GGUF_MODEL_SHA256:
+                        discard = True
+                        raise LaunchError("The downloaded Qwen model did not match its expected size and SHA-256. Rerun setup to download it again.")
+                    stream.seek(0)
+                    if stream.read(4) != b"GGUF":
+                        discard = True
+                        raise LaunchError("The downloaded Qwen model is not a readable GGUF file.")
+                    if os.name == "posix":
+                        # The llama.cpp service uses a separate UID and mounts this public model read-only.
+                        os.fchmod(stream.fileno(), 0o644)
+                    os.fsync(stream.fileno())
+                try:
+                    publish_default_gguf(partial, target)
+                except FileExistsError:
+                    discard = True
+                    return checked_default_gguf(target)
+                discard = True
+                print("The Qwen3-4B model passed SHA-256 verification.", flush=True)
+                return target, "livecut-local-" + DEFAULT_GGUF_MODEL_SHA256
+            finally:
+                if discard:
+                    partial.unlink(missing_ok=True)
+    except (urllib.error.URLError, http.client.HTTPException, TimeoutError, ConnectionError, ssl.SSLError):
+        raise LaunchError("Could not download the Qwen model. Check your network and rerun the same setup command "
+                          "to resume, or supply a GGUF file with --select-local-model.") from None
     except (OSError, RuntimeError):
         raise LaunchError("Could not write the Qwen model cache. Check free space and directory permissions "
                           "or choose another --gguf-cache.") from None
-    finally:
-        if temporary is not None:
-            try:
-                temporary.unlink(missing_ok=True)
-            except OSError:
-                pass
 
 
 def start_with_local_models(compose: list[str], env: dict[str, str],

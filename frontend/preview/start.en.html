@@ -380,7 +380,7 @@
               <p>Extract the current quick-start ZIP and open a terminal in that folder. The command below checks Docker, downloads the Qwen3-4B GGUF used in the sample run (about 2.5 GB), verifies its size and SHA-256, and starts the workbench.</p>
               <pre aria-label="Windows PowerShell"><code>.\Start-Workbench.cmd --setup-local-model</code></pre>
               <pre aria-label="macOS or Linux"><code>python3 scripts/start-workbench.py --setup-local-model</code></pre>
-              <p>The launcher reuses a verified cache and remembers the model once the local service is ready. Next time, double-click <code>Start-Workbench.cmd</code> or run the Python launcher without options. The model runs on your CPU. Startup sends no inference requests.</p>
+              <p>If the Qwen download is interrupted, rerun the same command to resume. The launcher remembers the verified model once the local service is ready. Next time, double-click <code>Start-Workbench.cmd</code> or run the Python launcher without options. The model runs on your CPU. Startup sends no inference requests.</p>
               <p>In a Linux container, Qwen3-4B used the 25-second lesson and its matching SRT. One topic request and two planning requests kept both cues at <strong>00:13.500–00:25.000</strong> and produced an 11.500-second MP4.</p>
               <details class="focused-step local-model-result">
                 <summary id="local-model-result-title">Play the 11.500-second export from the local model run</summary>

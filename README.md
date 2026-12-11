@@ -256,7 +256,7 @@ Windows 入口会选择已安装的 Python 3.11+；也可用 `py -3.11 scripts/s
 | Windows PowerShell | `.\Start-Workbench.cmd --setup-local-model` | `.\Start-Workbench.cmd --check-text` |
 | macOS 或 Linux | `python3 scripts/start-workbench.py --setup-local-model` | `python3 scripts/start-workbench.py --check-text` |
 
-启动器复用 `~/.cache/livecut-ai/gguf` 中校验通过的模型。直接运行 Python 脚本时，可给 `--setup-local-model` 加上 `--gguf-cache PATH` 来选择缓存目录。本地文本服务就绪后，模型路径会保存在 `.env.workbench.local-model.json` 中。下次双击 `Start-Workbench.cmd`，或运行不带参数的 Python 启动命令，即可复用。启动时不执行文本推理，单独运行 `--check-text` 可发送最多一次固定检查请求。
+启动器复用 `~/.cache/livecut-ai/gguf` 中校验通过的模型。Qwen 下载中断后，重跑同一条安装命令即可从缓存续传。直接运行 Python 脚本时，可给 `--setup-local-model` 加上 `--gguf-cache PATH` 来选择缓存目录。本地文本服务就绪后，模型路径会保存在 `.env.workbench.local-model.json` 中。下次双击 `Start-Workbench.cmd`，或运行不带参数的 Python 启动命令，即可复用。启动时不执行文本推理，单独运行 `--check-text` 可发送最多一次固定检查请求。
 
 已有支持 JSON 输出的单文件 GGUF 指令模型时，运行 `--select-local-model` 并粘贴文件路径。用自己的视频时，导入匹配原片的 SRT 或 WebVTT，或者先生成字幕。 [固定版本模型](https://huggingface.co/bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF/resolve/ae44f08e1392f39c0e474af10c3ff8355c8b6688/Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf) · [本地生成字幕](#local-subtitles) · [试跑 Agent 样片](#first-agent-cut)
 

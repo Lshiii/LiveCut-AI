@@ -19,7 +19,7 @@ import warnings
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
 SCRIPTS = Path(__file__).resolve().parents[1]
@@ -742,6 +742,7 @@ class LauncherTests(unittest.TestCase):
         contents = b"GGUF pinned chat model fixture"
         digest = hashlib.sha256(contents).hexdigest()
         target = cache / launcher.DEFAULT_GGUF_MODEL_FILENAME
+        lock = target.with_suffix(target.suffix + ".lock")
         preference = self.env_file.with_name(self.env_file.name + ".local-model.json")
         docker = DockerCommands()
         response = io.BytesIO(contents)
@@ -770,7 +771,7 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual([call.args for call in opened], [("http://127.0.0.1:18181/",)])
             self.assertEqual(json.loads(preference.read_bytes()), str(target.resolve()))
             self.assertEqual(target.read_bytes(), contents)
-            self.assertEqual(list(cache.iterdir()), [target])
+            self.assertEqual(set(cache.iterdir()), {target, lock})
             self.assertEqual(self.env_file.read_bytes(), original)
             self.assertNotIn(SECRET_MARKER, output)
             opener.return_value.open.assert_called_once()
@@ -802,6 +803,7 @@ class LauncherTests(unittest.TestCase):
         cache.mkdir()
         contents = b"GGUF correctly pinned test data"
         target = cache / launcher.DEFAULT_GGUF_MODEL_FILENAME
+        lock = target.with_suffix(target.suffix + ".lock")
         target.write_bytes(b"GGUF pre-existing bytes")
         if os.name == "posix":
             target.chmod(0o600)
@@ -824,7 +826,7 @@ class LauncherTests(unittest.TestCase):
             self.assertFalse(self.env_file.exists())
             self.assertFalse(opened)
             target.unlink()
-            downloads = {"short": (200, contents[:-1]), "long": (200, contents + b"x"),
+            downloads = {"long": (200, contents + b"x"),
                          "hash mismatch": (200, b"GGUF" + bytes(len(contents) - 4)),
                          "partial response": (206, contents),
                          "interrupted": (200, urllib.error.URLError(SECRET_MARKER))}
@@ -836,17 +838,135 @@ class LauncherTests(unittest.TestCase):
                     else:
                         response = io.BytesIO(payload)
                         response.status = http_status
-                        response.headers = {"Content-Range": f"bytes 1-{len(contents) - 1}/{len(contents)}"}
+                        response.headers = ({"Content-Range": f"bytes 1-{len(contents) - 1}/{len(contents)}"}
+                                            if http_status == 206 else {})
                         response.geturl = lambda: launcher.DEFAULT_GGUF_MODEL_URL
                         opener.return_value.open.return_value = response
                     code, output, opened = self.invoke("--setup-local-model", "--gguf-cache", str(cache), docker=docker)
                     self.assertEqual(code, 1, output)
                     self.assertNotIn(SECRET_MARKER, output)
                     self.assertFalse(any("up" in command for command in docker.commands))
-                    self.assertEqual(list(cache.iterdir()), [])
+                    self.assertEqual(list(cache.iterdir()), [lock])
                     self.assertEqual(preference.read_bytes(), previous)
                     self.assertFalse(self.env_file.exists())
                     self.assertFalse(opened)
+
+    def test_default_gguf_resumes_at_the_last_saved_byte_after_a_short_read_or_timeout(self):
+        contents = b"GGUF pinned model fixture with a known end"
+        digest = hashlib.sha256(contents).hexdigest()
+        last_byte = len(contents) - 1
+        first_end, interrupted_end = 8, 17
+
+        def ranged(start, end, body):
+            response = io.BytesIO(body)
+            response.status = 206
+            response.headers = {"Content-Range": f"bytes {start}-{end}/{len(contents)}"}
+            return response
+
+        for failure in ("short-read", "timeout"):
+            with self.subTest(failure=failure):
+                cache = self.env_file.with_name(failure)
+                target = cache / launcher.DEFAULT_GGUF_MODEL_FILENAME
+                part = target.with_suffix(target.suffix + ".part")
+                first = ranged(0, first_end - 1, contents[:first_end])
+                interrupted_bytes = contents[first_end:interrupted_end]
+                interrupted = ranged(first_end, last_byte, interrupted_bytes)
+                if failure == "timeout":
+                    interrupted.read1 = Mock(side_effect=[interrupted_bytes, TimeoutError(SECRET_MARKER)])
+                last = ranged(interrupted_end, last_byte, contents[interrupted_end:])
+                with (patch.multiple(launcher, DEFAULT_GGUF_MODEL_BYTES=len(contents),
+                                     DEFAULT_GGUF_MODEL_SHA256=digest),
+                      patch.object(launcher.urllib.request, "build_opener") as opener):
+                    request_open = opener.return_value.open
+                    request_open.side_effect = [first, interrupted, last]
+                    with self.assertRaises(launcher.LaunchError) as raised:
+                        launcher.prepare_default_local_model(cache)
+                    self.assertNotIn(SECRET_MARKER, str(raised.exception))
+                    self.assertFalse(target.exists())
+                    self.assertEqual(part.read_bytes(), contents[:interrupted_end])
+                    self.assertEqual(launcher.prepare_default_local_model(cache),
+                                     (target.resolve(), "livecut-local-" + digest))
+                    self.assertEqual(target.read_bytes(), contents)
+                    self.assertFalse(part.exists())
+                    result = [call.args[0].get_header("Range") for call in request_open.call_args_list]
+                    self.assertEqual(result, ["bytes=0-", f"bytes={first_end}-", f"bytes={interrupted_end}-"])
+
+    def test_default_gguf_rejects_an_unrelated_range_and_restarts_cleanly_if_range_is_ignored(self):
+        cache = self.env_file.with_name("cache")
+        contents = b"GGUF complete pinned model fixture"
+        digest = hashlib.sha256(contents).hexdigest()
+        first_end = 11
+        target = cache / launcher.DEFAULT_GGUF_MODEL_FILENAME
+        part = target.with_suffix(target.suffix + ".part")
+
+        first = io.BytesIO(contents[:first_end])
+        first.status = 200
+        first.headers = {}
+        wrong_start = io.BytesIO(contents[first_end:])
+        wrong_start.status = 206
+        wrong_start.headers = {"Content-Range": f"bytes {first_end + 1}-{len(contents) - 1}/{len(contents)}"}
+        full = io.BytesIO(contents)
+        full.status = 200
+        full.headers = {}
+
+        with (patch.multiple(launcher, DEFAULT_GGUF_MODEL_BYTES=len(contents), DEFAULT_GGUF_MODEL_SHA256=digest),
+              patch.object(launcher.urllib.request, "build_opener") as opener):
+            request_open = opener.return_value.open
+            request_open.side_effect = [first, wrong_start, full]
+            for _ in range(2):
+                with self.assertRaises(launcher.LaunchError):
+                    launcher.prepare_default_local_model(cache)
+                self.assertFalse(target.exists())
+                self.assertEqual(part.read_bytes(), contents[:first_end])
+            self.assertEqual(launcher.prepare_default_local_model(cache),
+                             (target.resolve(), "livecut-local-" + digest))
+            self.assertEqual(target.read_bytes(), contents)
+            self.assertFalse(part.exists())
+            ranges = [call.args[0].get_header("Range") for call in request_open.call_args_list]
+            self.assertEqual(ranges, ["bytes=0-", f"bytes={first_end}-", f"bytes={first_end}-"])
+
+    def test_default_gguf_never_publishes_a_completed_resume_with_a_wrong_digest(self):
+        cache = self.env_file.with_name("cache")
+        cache.mkdir()
+        contents = b"GGUF correctly pinned resumable model"
+        digest = hashlib.sha256(contents).hexdigest()
+        offset = 8
+        target = cache / launcher.DEFAULT_GGUF_MODEL_FILENAME
+        part = target.with_suffix(target.suffix + ".part")
+        part.write_bytes(contents[:offset])
+        response = io.BytesIO(contents[offset:-1] + b"x")
+        response.status = 206
+        response.headers = {"Content-Range": f"bytes {offset}-{len(contents) - 1}/{len(contents)}"}
+        with (patch.multiple(launcher, DEFAULT_GGUF_MODEL_BYTES=len(contents), DEFAULT_GGUF_MODEL_SHA256=digest),
+              patch.object(launcher.urllib.request, "build_opener") as opener):
+            opener.return_value.open.return_value = response
+            with self.assertRaisesRegex(launcher.LaunchError, "SHA-256"):
+                launcher.prepare_default_local_model(cache)
+            self.assertEqual(opener.return_value.open.call_args.args[0].get_header("Range"), f"bytes={offset}-")
+        self.assertFalse(target.exists())
+        self.assertFalse(part.exists())
+
+    def test_default_gguf_does_not_open_a_second_download_for_the_same_cache(self):
+        cache = self.env_file.with_name("cache")
+        contents = b"GGUF pinned model fixture for competing downloads"
+        digest = hashlib.sha256(contents).hexdigest()
+        target = cache / launcher.DEFAULT_GGUF_MODEL_FILENAME
+        response = io.BytesIO(contents)
+        response.status = 200
+        response.headers = {}
+
+        def open_while_other_launcher_is_active(_request, **_kwargs):
+            with self.assertRaisesRegex(launcher.LaunchError, "Another launcher is downloading"):
+                launcher.prepare_default_local_model(cache)
+            return response
+
+        with (patch.multiple(launcher, DEFAULT_GGUF_MODEL_BYTES=len(contents), DEFAULT_GGUF_MODEL_SHA256=digest),
+              patch.object(launcher.urllib.request, "build_opener") as opener):
+            opener.return_value.open.side_effect = open_while_other_launcher_is_active
+            self.assertEqual(launcher.prepare_default_local_model(cache), (target.resolve(), "livecut-local-" + digest))
+            self.assertEqual(launcher.prepare_default_local_model(cache), (target.resolve(), "livecut-local-" + digest))
+            opener.return_value.open.assert_called_once()
+        self.assertEqual(target.read_bytes(), contents)
 
     def test_default_gguf_requires_a_readable_header_even_if_bytes_and_hash_match(self):
         cache = self.env_file.with_name("cache")
@@ -854,12 +974,14 @@ class LauncherTests(unittest.TestCase):
         digest = hashlib.sha256(contents).hexdigest()
         response = io.BytesIO(contents)
         response.status = 200
+        response.headers = {}
         with (patch.multiple(launcher, DEFAULT_GGUF_MODEL_BYTES=len(contents), DEFAULT_GGUF_MODEL_SHA256=digest),
               patch.object(launcher.urllib.request, "build_opener") as opener):
             opener.return_value.open.return_value = response
             with self.assertRaisesRegex(launcher.LaunchError, "not a readable GGUF file"):
                 launcher.prepare_default_local_model(cache)
-        self.assertEqual(list(cache.iterdir()), [])
+        target = cache / launcher.DEFAULT_GGUF_MODEL_FILENAME
+        self.assertEqual(list(cache.iterdir()), [target.with_suffix(target.suffix + ".lock")])
 
     def test_explicit_local_setup_checks_engine_first_and_keeps_preferences_if_model_not_ready(self):
         cache = self.env_file.with_name("cache")
@@ -908,6 +1030,7 @@ class LauncherTests(unittest.TestCase):
         contents = b"GGUF valid pinned fixture"
         digest = hashlib.sha256(contents).hexdigest()
         target = cache / launcher.DEFAULT_GGUF_MODEL_FILENAME
+        lock = target.with_suffix(target.suffix + ".lock")
         for competing_bytes in (contents, b"GGUF invalid sibling"):
             with (self.subTest(competing_bytes=competing_bytes),
                   patch.multiple(launcher, DEFAULT_GGUF_MODEL_BYTES=len(contents), DEFAULT_GGUF_MODEL_SHA256=digest,
@@ -917,6 +1040,7 @@ class LauncherTests(unittest.TestCase):
                   patch.object(launcher, "publish_default_gguf") as publish):
                 response = io.BytesIO(contents)
                 response.status = 200
+                response.headers = {}
                 opener.return_value.open.return_value = response
 
                 def competing_writer(temporary, destination):
@@ -930,7 +1054,7 @@ class LauncherTests(unittest.TestCase):
                 status, output, opened = self.invoke("--setup-local-model", "--no-browser", docker=docker)
                 self.assertEqual(status, 0 if competing_bytes == contents else 1, output)
                 self.assertFalse(opened)
-                self.assertEqual(list(cache.iterdir()), [target])
+                self.assertEqual(set(cache.iterdir()), {target, lock})
                 self.assertEqual(target.read_bytes(), competing_bytes)
                 self.assertEqual(any("up" in command for command in docker.commands), competing_bytes == contents)
             target.unlink(missing_ok=True)
