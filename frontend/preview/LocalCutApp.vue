@@ -34,8 +34,8 @@ const copy = {
     cs50Next: '时间线已就绪。选择官方 360p 原片，再点击「应用时间线」。',
     cs50Choose: '选择 CS50 原片', cs50Download: '下载官方原片（约 568 MB）',
     aiWorkbench: '让 AI 按要求找片段', aiRequirements: '在本机用 Docker Linux 容器、Compose 2.17+ 和 Python 3.11+ 启动。首次启动需联网。AI 分析支持本地 GGUF 或云端文本模型。',
-    aiDownload: '下载快速启动 ZIP', aiSetup: '查看启动和配置步骤',
-    aiSetupUrl: './start.html#first-agent-cut',
+    aiDownload: '下载快速启动 ZIP', aiSetup: '用 AI 粗剪自己的视频',
+    aiSetupUrl: './start.html#own-video-ai',
     files: '本地素材', video: '视频（MP4、MOV、WebM）', srt: 'SRT 或 WebVTT 字幕（可选）', choose: '选择文件', replace: '更换文件',
     noVideo: '请选择浏览器可播放的视频。', noSrt: 'UTF-8 编码，最大 1 MiB。WebVTT 在本机转为 SRT。',
     loadingVideo: '正在读取视频信息…', checkingVideo: (name: string) => `正在检查 ${name} 是否可播放…`,
@@ -108,8 +108,8 @@ const copy = {
     cs50Next: 'The timeline is ready. Choose the official 360p video, then apply the timeline.',
     cs50Choose: 'Choose the CS50 source', cs50Download: 'Download the official video (about 568 MB)',
     aiWorkbench: 'Use AI to find clips', aiRequirements: 'Run locally with Docker Linux containers, Compose 2.17+, and Python 3.11+. First startup needs internet access. AI analysis supports a local GGUF or hosted text model.',
-    aiDownload: 'Download quick-start ZIP', aiSetup: 'View startup and setup steps',
-    aiSetupUrl: './start.en.html#first-agent-cut',
+    aiDownload: 'Download quick-start ZIP', aiSetup: 'Use AI to cut your own video',
+    aiSetupUrl: './start.en.html#own-video-ai',
     files: 'Local media', video: 'Video (MP4, MOV, WebM)', srt: 'SRT or WebVTT subtitles (optional)', choose: 'Choose file', replace: 'Replace file',
     noVideo: 'Choose a video your browser can play.', noSrt: 'UTF-8 encoded, up to 1 MiB. WebVTT converts to SRT in your browser.',
     loadingVideo: 'Reading video information…', checkingVideo: (name: string) => `Checking whether ${name} can play…`,
@@ -930,7 +930,7 @@ onBeforeUnmount(() => {
         <div><h2 id="local-ai-heading">{{ t.aiWorkbench }}</h2><p>{{ t.aiRequirements }}</p></div>
         <div class="local-ai-links">
           <a class="preview-link" href="./livecut-workbench-fast.zip" download="livecut-workbench-fast.zip">{{ t.aiDownload }}</a>
-          <a class="preview-link" :href="t.aiSetupUrl" target="_blank" rel="noopener noreferrer">{{ t.aiSetup }}</a>
+          <a id="local-own-video-ai" class="preview-link" :href="t.aiSetupUrl" target="_blank" rel="noopener noreferrer">{{ t.aiSetup }}</a>
         </div>
       </aside>
 

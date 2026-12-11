@@ -2,7 +2,7 @@
 
 **Find the part of a long video you want to keep, check the quoted evidence, and export the cut.**
 
-[**Try a sample edit without an API key**](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [Run the Agent in the Workbench](https://lshiii.github.io/LiveCut-AI/start.en.html#first-agent-cut) · [Download v0.1.0-preview.1](https://github.com/Lshiii/LiveCut-AI/releases/tag/v0.1.0-preview.1) · [简体中文](README.md)
+[**Try a sample edit without an API key**](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [Use AI to cut your own video](https://lshiii.github.io/LiveCut-AI/start.en.html#own-video-ai) · [Download v0.1.0-preview.1](https://github.com/Lshiii/LiveCut-AI/releases/tag/v0.1.0-preview.1) · [简体中文](README.md)
 
 Given a brief with no timestamps, LiveCut found the nested-list selector comparison and Sass success-message example in a **2-hour, 3-minute** CS50 lecture. It reused the official subtitles and existing chapter analysis, made **two live text-model requests**, and exported a **113.917-second** MP4 after confirmation. Load the replay to stream both recorded ranges in sequence from the official CS50 lecture. The selected ranges total **113.860 seconds**, with no new model requests. You can also apply the timeline to the official 360p MP4 on your device and refine it. [Play the rough cut in sequence](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en) · [Inspect the two source excerpts](https://lshiii.github.io/LiveCut-AI/start.en.html#whole-course-cut) · [Open this rough cut](https://lshiii.github.io/LiveCut-AI/local.html?lang=en&timeline=cs50) · [Verification and reproduction](docs/37-按需求检索与剪辑方案.md#whole-course-bridge-run-en)
 

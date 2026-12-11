@@ -320,7 +320,18 @@
         <div class="run-options">
           <article id="own-video-ai" tabindex="-1" aria-labelledby="own-video-ai-title">
             <h3 id="own-video-ai-title">用 AI 粗剪自己的视频</h3>
-            <p>导入 MP4 并描述想保留的内容。可以提供同一原片的 SRT 或 WebVTT，也可以在本机用 Whisper 生成 SRT。工作台内的自动语音转写和按需画面核验分别需要配置 ASR 和视觉服务。 <a class="text-link" href="https://github.com/Lshiii/LiveCut-AI#local-subtitles">在本机生成字幕</a></p>
+            <ol id="own-video-ai-steps" aria-label="从自己的视频到粗剪">
+              <li><a href="./livecut-workbench-fast.zip" download="livecut-workbench-fast.zip">下载当前工作台 ZIP</a>，选择<a href="#local-text-model">本地 GGUF 模型</a>或<a href="#hosted-text-setup">云端文本模型</a>启动。本地模型无需文本 API 密钥，云端模式需要对应服务的密钥。</li>
+              <li>导入 MP4 和同一原片的 SRT 或 WebVTT。没有字幕时，可先<a href="https://github.com/Lshiii/LiveCut-AI#local-subtitles">用 Whisper 在本机生成 SRT</a>，工具和模型需另行准备。工作台内的自动转写需要单独配置 ASR 服务。</li>
+              <li>使用字幕时选择「已有字幕」，再点「创建分析任务」。分析完成后，点「生成一条粗剪」，写明要保留、排除的内容和时长，再点「生成粗剪方案」。</li>
+              <li>回看原片，调整并选中候选，保存和确认后生成独立 MP4。按需画面核验需要另配视觉服务，普通文本粗剪不需要开启。</li>
+            </ol>
+            <p><a class="text-link" href="#first-agent-cut">也可先用 25 秒样片和配套字幕试跑完整流程</a></p>
+            <div id="local-speech-run" class="first-agent-cut">
+              <h4>一次真实有声视频的免云端密钥验收</h4>
+              <p>73.470 秒的 CS50 原片先由本机 Whisper 生成 22 条字幕，再导入工作台。CPU 上的 Qwen3-4B 用 1 次章节分析和 2 次粗剪请求，保留字段名对应提交值及全名字段示例，跳过占位提示和提交按钮讲解。确认后导出的 <strong>26.750 秒有声 MP4</strong> 通过音视频完整解码。</p>
+              <p>选段对应原片 <span class="timecode">00:31:21.970–00:31:48.690</span>，计划长 26.720 秒。<a class="text-link" href="https://cdn.cs50.net/web/2020/spring/lectures/0/lecture0-360p.mp4#t=1881.970,1908.690">在官方原片回看此段</a> · <a class="text-link" href="https://github.com/Lshiii/LiveCut-AI/actions/runs/48706833913">查看本次 CI 验收</a></p>
+            </div>
             <section id="first-agent-cut" class="first-agent-cut" aria-labelledby="first-agent-cut-title" tabindex="-1">
               <h4 id="first-agent-cut-title">用这份样片跑一次 Agent 粗剪</h4>
               <p>准备 Docker 的 Linux 容器引擎、Compose 2.17+、Python 3.11+，再选用云端文本模型或已有的本地 GGUF 模型。快速包内含已打包的网页与 Java 服务，首次启动仍需联网获取运行镜像、Worker 源码和依赖。</p>
@@ -331,7 +342,7 @@
               <p>也可从源码构建工作台，使用下方同一套启动步骤。<a class="text-link" href="./livecut-workbench.zip" download="livecut-workbench.zip">下载源码构建 ZIP</a> · <a class="text-link" href="./livecut-workbench.sha256">源码包 SHA-256</a></p>
               <p>本页 ZIP 随工作台更新。固定的预览版有单独的启动说明和校验文件。<a class="text-link" href="https://github.com/Lshiii/LiveCut-AI/releases/tag/v0.1.0-preview.1">GitHub 预览版 v0.1.0-preview.1</a></p>
               <p>使用云端文本模型时，准备对应服务的 API 密钥，按以下步骤启动。<a class="text-link" href="./?lang=zh-CN&amp;case=short">先免密钥试剪</a> · <a class="text-link" href="#local-text-model">用本地 GGUF 启动</a></p>
-              <ol>
+              <ol id="hosted-text-setup" tabindex="-1" aria-label="云端文本模型启动步骤">
                 <li>解压 ZIP，在包含 <code>Start-Workbench.cmd</code> 和 <code>scripts/</code> 的目录打开终端。Windows 运行 <code>.\Start-Workbench.cmd --setup</code>。macOS 或 Linux 运行 <code>python3 scripts/start-workbench.py --setup</code>。</li>
                 <li>启动器检查本机运行中的 Docker Linux 引擎后，会询问文本模型配置。密钥输入不回显。保存后自动启动，工作台就绪即打开浏览器。这一步不请求模型服务。</li>
                 <li>后续可直接双击 <code>Start-Workbench.cmd</code>，或运行不带参数的 Python 启动命令，复用配置。没有密钥也可以先打开工作台。创建分析前可单独<a href="https://github.com/Lshiii/LiveCut-AI#test-text-model">检查文本模型连接</a>，这会发送最多一次检查请求。</li>

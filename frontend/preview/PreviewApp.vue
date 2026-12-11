@@ -483,7 +483,7 @@ onBeforeUnmount(() => {
                 class="preview-post-export" role="group" :aria-label="t.postExportLinks">
                 <a class="preview-link" href="https://github.com/Lshiii/LiveCut-AI" target="_blank" rel="noopener noreferrer">{{ t.postExportGithub }}</a>
                 <a class="preview-link" href="https://github.com/Lshiii/LiveCut-AI/issues/new/choose" target="_blank" rel="noopener noreferrer">{{ t.postExportFeedback }}</a>
-                <a class="preview-link" :href="t.overviewUrl + '#first-agent-cut'" target="_blank" rel="noopener noreferrer">{{ t.postExportAgent }}</a>
+                <a id="preview-own-video-ai" class="preview-link" :href="t.overviewUrl + '#own-video-ai'" target="_blank" rel="noopener noreferrer">{{ t.postExportAgent }}</a>
                 <button id="preview-post-export-share" type="button" class="preview-link" @click="shareDemo('export', $event)">{{ t.postExportShare }}</button>
               </div>
               <PreviewShareFeedback id="preview-export-share-url" :url="shareUrl" :copy="t"

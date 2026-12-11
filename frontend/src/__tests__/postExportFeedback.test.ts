@@ -85,8 +85,8 @@ for (const filename of ['PreviewApp.vue', 'LocalCutApp.vue']) {
       const labels = locale === 'zh-CN' ? ['查看 GitHub', '反馈问题'] : ['View GitHub', 'Report a problem']
       const hrefs = ['https://github.com/Lshiii/LiveCut-AI', 'https://github.com/Lshiii/LiveCut-AI/issues/new/choose']
       if (filename === 'PreviewApp.vue') {
-        labels.push(locale === 'zh-CN' ? '用样片试跑 Agent' : 'Try an Agent rough cut')
-        hrefs.push(locale === 'zh-CN' ? './start.html#first-agent-cut' : './start.en.html#first-agent-cut')
+        labels.push(locale === 'zh-CN' ? '用 AI 粗剪自己的视频' : 'Use AI to cut your own video')
+        hrefs.push(locale === 'zh-CN' ? './start.html#own-video-ai' : './start.en.html#own-video-ai')
       }
       assert.deepEqual(ui.links().map(node => hostText(node)), labels)
       assert.deepEqual(ui.links().map(node => node.props.href), hrefs)
