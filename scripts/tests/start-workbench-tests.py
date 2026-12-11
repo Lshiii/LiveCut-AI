@@ -745,7 +745,8 @@ class LauncherTests(unittest.TestCase):
         preference = self.env_file.with_name(self.env_file.name + ".local-model.json")
         docker = DockerCommands()
         response = io.BytesIO(contents)
-        response.status = 200
+        response.status = 206
+        response.headers = {"Content-Range": f"bytes 0-{len(contents) - 1}/{len(contents)}"}
         response.geturl = lambda: launcher.DEFAULT_GGUF_MODEL_URL
 
         def open_download(request, **kwargs):
@@ -753,6 +754,7 @@ class LauncherTests(unittest.TestCase):
             self.assertFalse(any("up" in command for command in docker.commands))
             self.assertFalse(preference.exists())
             self.assertEqual(request.full_url, launcher.DEFAULT_GGUF_MODEL_URL)
+            self.assertEqual(request.get_header("Range"), "bytes=0-")
             self.assertIsNone(request.get_header("Authorization"))
             return response
 
@@ -825,6 +827,7 @@ class LauncherTests(unittest.TestCase):
                     else:
                         response = io.BytesIO(payload)
                         response.status = http_status
+                        response.headers = {"Content-Range": f"bytes 1-{len(contents) - 1}/{len(contents)}"}
                         response.geturl = lambda: launcher.DEFAULT_GGUF_MODEL_URL
                         opener.return_value.open.return_value = response
                     code, output, opened = self.invoke("--setup-local-model", "--gguf-cache", str(cache), docker=docker)
@@ -835,6 +838,19 @@ class LauncherTests(unittest.TestCase):
                     self.assertEqual(preference.read_bytes(), previous)
                     self.assertFalse(self.env_file.exists())
                     self.assertFalse(opened)
+
+    def test_default_gguf_requires_a_readable_header_even_if_bytes_and_hash_match(self):
+        cache = self.env_file.with_name("cache")
+        contents = b"wrong header with matching bytes and digest"
+        digest = hashlib.sha256(contents).hexdigest()
+        response = io.BytesIO(contents)
+        response.status = 200
+        with (patch.multiple(launcher, DEFAULT_GGUF_MODEL_BYTES=len(contents), DEFAULT_GGUF_MODEL_SHA256=digest),
+              patch.object(launcher.urllib.request, "build_opener") as opener):
+            opener.return_value.open.return_value = response
+            with self.assertRaisesRegex(launcher.LaunchError, "not a readable GGUF file"):
+                launcher.prepare_default_local_model(cache)
+        self.assertEqual(list(cache.iterdir()), [])
 
     def test_explicit_local_setup_checks_engine_first_and_keeps_preferences_if_model_not_ready(self):
         cache = self.env_file.with_name("cache")
@@ -896,7 +912,7 @@ class LauncherTests(unittest.TestCase):
 
                 def competing_writer(temporary, destination):
                     self.assertEqual(temporary.read_bytes(), contents)
-                    self.assertEqual(destination, target)
+                    self.assertEqual(destination, target.resolve())
                     destination.write_bytes(competing_bytes)
                     raise FileExistsError
 
@@ -908,7 +924,7 @@ class LauncherTests(unittest.TestCase):
                 self.assertEqual(list(cache.iterdir()), [target])
                 self.assertEqual(target.read_bytes(), competing_bytes)
                 self.assertEqual(any("up" in command for command in docker.commands), competing_bytes == contents)
-            target.unlink()
+            target.unlink(missing_ok=True)
 
     def test_pinned_gguf_download_redirects_require_https_on_hugging_face_hosts(self):
         request = launcher.urllib.request.Request(launcher.DEFAULT_GGUF_MODEL_URL)

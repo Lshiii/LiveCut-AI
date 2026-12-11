@@ -370,7 +370,8 @@ def prepare_default_local_model(cache: Path) -> tuple[Path, str]:
 
         print("Downloading the pinned Qwen3-4B GGUF (about 2.5 GB)…", flush=True)
         opener = urllib.request.build_opener(GgufDownloadRedirects())
-        request = urllib.request.Request(DEFAULT_GGUF_MODEL_URL, headers={"User-Agent": "LiveCut-AI/workbench"})
+        request = urllib.request.Request(DEFAULT_GGUF_MODEL_URL,
+            headers={"User-Agent": "LiveCut-AI/workbench", "Range": "bytes=0-"})
         deadline = time.monotonic() + 35 * 60
         with tempfile.NamedTemporaryFile(prefix=".qwen-model-", suffix=".part", dir=directory, delete=False) as stream:
             temporary = Path(stream.name)
@@ -378,7 +379,9 @@ def prepare_default_local_model(cache: Path) -> tuple[Path, str]:
             progress_interval = 128 * 1024 * 1024
             next_progress = progress_interval
             with opener.open(request, timeout=25) as response:
-                if response.status != 200:
+                full_range = f"bytes 0-{DEFAULT_GGUF_MODEL_BYTES - 1}/{DEFAULT_GGUF_MODEL_BYTES}"
+                if response.status != 200 and not (
+                        response.status == 206 and response.headers.get("Content-Range") == full_range):
                     raise LaunchError("The Qwen model download did not return a complete file. Try again.")
                 while received <= DEFAULT_GGUF_MODEL_BYTES:
                     if time.monotonic() >= deadline:
