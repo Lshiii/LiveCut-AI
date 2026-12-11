@@ -85,6 +85,34 @@ public class ClipRequestService {
     }
     public Page list(String parentId){String parent=uuid(parentId);return tx.execute(status->{lockAnalysis(parent);return new Page(jdbc.queryForList("SELECT * FROM clip_request WHERE job_id=? ORDER BY created_at DESC,id DESC LIMIT 100",parent).stream().map(this::snapshot).toList());});}
     public Snapshot get(String id){return tx.execute(status->snapshot(lockPublicOwner(uuid(id))));}
+    public Progress progress(String requestId) {
+        String id = uuid(requestId);
+        return jdbc.query("""
+            SELECT r.id,r.job_id,r.video_id,r.status,r.state_version,r.max_text_calls,r.text_calls_reserved,
+                   j.id AS parent_id,s.id AS stage_id,s.stage_type,s.status AS stage_status,
+                   s.attempt,s.error_code,s.diagnostic_json,s.text_progress_json
+            FROM clip_request r
+            LEFT JOIN analysis_job j ON j.id=r.job_id
+            LEFT JOIN job_stage s ON s.owner_type='CLIP_REQUEST' AND s.owner_id=r.id AND s.job_id=r.job_id
+            WHERE r.id=?
+            LIMIT 2
+            """, rs -> {
+            if (!rs.next()) throw missing("CLIP_REQUEST_NOT_FOUND");
+            if (rs.getString("parent_id") == null) throw missing("JOB_NOT_FOUND");
+            String stageId = rs.getString("stage_id");
+            if (stageId == null) throw conflict("CLIP_STAGE_UNAVAILABLE", "Clipping stage is unavailable");
+            int attempt = rs.getInt("attempt");
+            String errorCode = rs.getString("error_code");
+            Stage stage = new Stage(stageId, rs.getString("stage_type"), rs.getString("stage_status"), attempt,
+                errorCode, StageDiagnostics.read(rs.getString("diagnostic_json"), errorCode, attempt),
+                TextExecutionPolicy.readProgress(rs.getString("text_progress_json")));
+            Progress result = new Progress(rs.getString("id"), rs.getString("job_id"), rs.getString("video_id"),
+                rs.getString("status"), rs.getLong("state_version"),
+                new Budget(rs.getInt("max_text_calls"), rs.getInt("text_calls_reserved")), stage);
+            if (rs.next()) throw conflict("CLIP_STAGE_UNAVAILABLE", "Clipping stage is unavailable");
+            return result;
+        }, id);
+    }
     public JsonNode createManualReview(String id,JsonNode body,String key){
         String request=uuid(id);JsonNode input=ClipManualReview.input(body,key);String fingerprint=ClipManualReview.fingerprint(request,input);
         try{return tx.execute(status->{

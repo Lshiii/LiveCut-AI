@@ -171,6 +171,96 @@ class ClipRequestIntegrationTests {
             assertDoesNotThrow(()->assertEquals(request.id(),result.get(5,java.util.concurrent.TimeUnit.SECONDS).path("items").get(0).path("id").asText()));return null;});
     }
 
+    @Test void progressFollowsActiveAndTerminalRequestsWithoutCarryingEditAuthority() throws Exception {
+        Fixture fixture = fixture();
+        var request = create(fixture, 6);
+        JsonNode queued = assertProgressMatchesDetail(request);
+        assertEquals("QUEUED", queued.path("status").asText());
+        assertEquals("READY", queued.path("stage").path("status").asText());
+
+        var lease = claim(request);
+        String callId = UUID.randomUUID().toString().replace("-", "").repeat(2);
+        assertEquals("RESERVED", calls.reserve(new ReserveRequest(lease.stageId(), lease.attempt(), lease.runToken(),
+            callId, "b".repeat(64), "progress-test", "qwen-plus", "TEXT")).outcome());
+        var textProgress = Map.of("state", "RETRY_WAIT", "attempt_number", 2, "max_attempts", 3,
+            "provider", "primary", "model_id", "qwen-plus", "timeout_seconds", 90,
+            "elapsed_seconds", 90, "retry_in_seconds", 2);
+        var update = Map.of("attempt", lease.attempt(), "run_token", lease.runToken(), "progress", textProgress);
+        assertEquals(200, send("POST", "/internal/stages/" + lease.stageId() + "/text-progress", update, null, true).statusCode());
+        JsonNode running = assertProgressMatchesDetail(clips.get(request.id()));
+        assertEquals("RUNNING", running.path("status").asText());
+        assertEquals(1, running.path("budget").path("text_calls_reserved").asInt());
+        assertEquals(JSON.valueToTree(textProgress), running.path("stage").path("text_progress"));
+
+        jobs.complete(lease.stageId(), publishPlan(fixture, request, lease, null));
+        JsonNode ready = assertProgressMatchesDetail(clips.get(request.id()));
+        assertEquals("PLAN_READY", ready.path("status").asText());
+        assertEquals("SUCCEEDED", ready.path("stage").path("status").asText());
+        assertTrue(ready.path("state_version").asLong() > running.path("state_version").asLong());
+
+        var answer = readyAnswer(fixture, "VIDEO");
+        var anchored = anchor(fixture, answer, 4, "u1", "u3");
+        var anchoredLease = claim(anchored);
+        jobs.fail(anchoredLease.stageId(), new FailRequest(anchoredLease.attempt(), anchoredLease.runToken(), "TEXT_RETRIES_EXHAUSTED", false));
+        JsonNode failed = assertProgressMatchesDetail(clips.get(anchored.id()));
+        assertEquals("FAILED", failed.path("status").asText());
+        assertEquals("ANCHOR_CLIP", failed.path("stage").path("stage_type").asText());
+        assertEquals("TEXT_RETRIES_EXHAUSTED", failed.path("stage").path("diagnostic").path("error_code").asText());
+    }
+
+    @Test void progressDoesNotReadFrozenDocumentsOrTakeWriteLocks() throws Exception {
+        Fixture fixture = fixture();
+        var answer = readyAnswer(fixture, "VIDEO");
+        var request = anchor(fixture, answer, 4, "u1", "u3");
+        var lease = claim(request);
+        jobs.complete(lease.stageId(), publishAnchorPlan(fixture, request, lease, "FOUND", null));
+        String path = "/api/clip-requests/" + request.id() + "/progress";
+        var before = send("GET", path, null, null, false);
+        assertEquals(200, before.statusCode());
+        String padding = JSON.writeValueAsString(Map.of("test_padding", "x".repeat(2_000_000)));
+        jdbc.update("UPDATE clip_request SET source_json=?,source_answer_json=? WHERE id=?", padding, padding, request.id());
+        jdbc.update("UPDATE clip_plan_revision SET plan_json=? WHERE request_id=?", padding, request.id());
+
+        var template = new org.springframework.transaction.support.TransactionTemplate(app.getBean(org.springframework.transaction.PlatformTransactionManager.class));
+        var after = template.execute(status -> {
+            jdbc.queryForObject("SELECT id FROM analysis_job WHERE id=? FOR UPDATE", String.class, fixture.job());
+            jdbc.queryForObject("SELECT id FROM clip_request WHERE id=? FOR UPDATE", String.class, request.id());
+            jdbc.queryForObject("SELECT id FROM job_stage WHERE id=? FOR UPDATE", String.class, request.stage().id());
+            var response = CompletableFuture.supplyAsync(() -> assertDoesNotThrow(() -> send("GET", path, null, null, false)));
+            return assertDoesNotThrow(() -> response.get(5, java.util.concurrent.TimeUnit.SECONDS));
+        });
+        assertNotNull(after);
+        assertEquals(200, after.statusCode());
+        assertArrayEquals(before.body(), after.body());
+        assertTrue(after.body().length < 1024);
+    }
+
+    @Test void progressUsesTheExistingPublicIdAndMissingRequestErrors() throws Exception {
+        String id = UUID.randomUUID().toString();
+        for (String suffix : List.of("", "/progress")) {
+            var missing = send("GET", "/api/clip-requests/" + id + suffix, null, null, false);
+            assertEquals(404, missing.statusCode());
+            assertEquals("CLIP_REQUEST_NOT_FOUND", JSON.readTree(missing.body()).path("error_code").asText());
+            var invalid = send("GET", "/api/clip-requests/not-a-uuid" + suffix, null, null, false);
+            assertEquals(400, invalid.statusCode());
+            assertEquals("INVALID_ARGUMENT", JSON.readTree(invalid.body()).path("error_code").asText());
+        }
+    }
+
+    private JsonNode assertProgressMatchesDetail(ClipRequestModels.Snapshot request) throws Exception {
+        String path = "/api/clip-requests/" + request.id();
+        var response = send("GET", path + "/progress", null, null, false);
+        assertEquals(200, response.statusCode());
+        assertEquals("no-store", response.headers().firstValue("Cache-Control").orElseThrow());
+        JsonNode progress = JSON.readTree(response.body());
+        assertEquals(Set.of("id", "job_id", "video_id", "status", "state_version", "budget", "stage"), progress.propertyNames());
+        var fullResponse = send("GET", path, null, null, false);
+        assertEquals(200, fullResponse.statusCode());
+        JsonNode detail = JSON.readTree(fullResponse.body());
+        for (String name : progress.propertyNames()) assertEquals(detail.path(name), progress.path(name), name);
+        return progress;
+    }
+
     private void cloneHistoryRow(String seed,String id){jdbc.update("INSERT INTO clip_request (id,job_id,video_id,idempotency_key,request_hash,instruction,text_model_id,source_hash,transcript_hash,transcript_key,source_json,duration_ms,max_text_calls) SELECT ?,job_id,video_id,?,request_hash,instruction,text_model_id,source_hash,transcript_hash,transcript_key,source_json,duration_ms,max_text_calls FROM clip_request WHERE id=?",id,"history-"+id,seed);}
     private JsonNode history(String job,int limit,String cursor)throws Exception{var response=send("GET","/api/jobs/"+job+"/clip-request-history?limit="+limit+(cursor==null?"":"&cursor="+cursor),null,null,false);assertEquals(200,response.statusCode(),()->new String(response.body(),StandardCharsets.UTF_8));return JSON.readTree(response.body());}
     private void assertHistoryError(String job,String query,int status,String code)throws Exception{var response=send("GET","/api/jobs/"+job+"/clip-request-history"+query,null,null,false);assertEquals(status,response.statusCode());assertEquals(code,JSON.readTree(response.body()).path("error_code").asText());}

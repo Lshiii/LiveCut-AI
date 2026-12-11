@@ -177,7 +177,8 @@ export class IntentHistoryPager {
     this.items = this.legacyRows.slice(this.legacyOffset, this.legacyOffset + this.limit)
   }
   observeDetail(value: IntentSnapshot) {
-    const incoming = intentHistoryFromDetail(value, value.job_id)
+    // Callers supply a validated complete snapshot, never a history or progress projection.
+    const incoming = summaryFromValidatedDetail(value, value.job_id)
     this.items = this.items.map(item => item.id === incoming.id && incoming.state_version >= item.state_version && incoming.revision >= item.revision ? incoming : item)
   }
 }

@@ -8,6 +8,7 @@ import { editIntentBoundary, intentCanCancel, intentCanConfirm, intentCanExport,
   supportsVisualRoughCut, WHOLE_VIDEO_ROUGH_CUT, WHOLE_VIDEO_VISUAL_ROUGH_CUT, type IntentSnapshot } from '../intentClips.ts'
 import { clipVisualFrameUrl, type IntentVisualReview } from '../intentVisualReview.ts'
 import { intentSaveRecovered } from '../intentSaveRecovery.ts'
+import { intentIsActive, intentProgressRouteMissing, parseIntentProgress } from '../intentProgress.ts'
 
 const JOB = '11111111-1111-4111-8111-111111111111'
 const REQUEST = '22222222-2222-4222-8222-222222222222'
@@ -41,6 +42,41 @@ function snapshot(): IntentSnapshot {
         parts: [{ start_utterance_id: 'u50', end_utterance_id: 'u6', start_ms: 4000, end_ms: 6000 }], excluded: [], evidence_utterance_ids: ['u50', 'u6'] }],
       provenance: { text_model_id: 'qwen-plus', prompt_version: 'intent-clips-v1', retrieval_mode: 'bm25', index_hash: 'd'.repeat(64) } } }
 }
+
+test('clip progress is bound to verified active detail and cannot return plan authority', () => {
+  const verified: IntentSnapshot = { ...snapshot(), status: 'QUEUED', state_version: 1, plan: null, plan_hash: null,
+    budget: { max_text_calls: 6, text_calls_reserved: 0 }, stage: { ...snapshot().stage, status: 'READY', attempt: 0 } }
+  const { id, job_id, video_id } = verified
+  const raw = { id, job_id, video_id, status: 'RUNNING', state_version: 4,
+    budget: { max_text_calls: 6, text_calls_reserved: 2 }, stage: { ...verified.stage, status: 'RETRY_WAIT', attempt: 1,
+      text_progress: { state: 'RETRY_WAIT', attempt_number: 1, max_attempts: 3, timeout_seconds: 90, elapsed_seconds: 1,
+        retry_in_seconds: 2, provider: 'primary', model_id: 'deepseek-flash', raw_key: 'private' } } }
+  const parsed = parseIntentProgress(raw, verified)
+  assert.equal(parsed.stage.text_progress?.state, 'RETRY_WAIT')
+  assert.equal(parsed.budget.text_calls_reserved, 2)
+  assert.equal(intentIsActive(parsed), true)
+  assert.equal(JSON.stringify(parsed).includes('private'), false)
+  assert.ok(verified.utterances.length)
+  assert.equal(verified.status, 'QUEUED')
+  for (const other of [
+    { ...raw, id: job_id }, { ...raw, job_id: id }, { ...raw, video_id: id },
+    { ...raw, state_version: 3 }, { ...raw, budget: { ...raw.budget, text_calls_reserved: 1 } },
+    { ...raw, plan: snapshot().plan }, { ...raw, stage: { ...raw.stage, id, attempt: 2 } },
+    { ...raw, stage: { ...raw.stage, attempt: 0 } }, { ...raw, status: 'PLAN_READY' },
+  ]) assert.throws(() => parseIntentProgress(other, verified, parsed), IntentResponseError)
+  const ready = parseIntentProgress({ ...raw, status: 'PLAN_READY', state_version: 5,
+    stage: { ...raw.stage, status: 'SUCCEEDED', text_progress: null } }, verified, parsed)
+  assert.equal(intentIsActive(ready), false)
+  assert.equal(Object.hasOwn(ready, 'plan'), false)
+  assert.equal(Object.hasOwn(ready, 'confirmed_revisions'), false)
+  assert.throws(() => parseIntentProgress(raw, snapshot()), IntentResponseError)
+})
+
+test('only an actual missing progress route allows legacy detail polling', () => {
+  for (const code of ['HTTP_404', 'RESOURCE_NOT_FOUND']) assert.equal(intentProgressRouteMissing({ status: 404, code }), true)
+  for (const failure of [{ status: 404, code: 'CLIP_REQUEST_NOT_FOUND' }, { status: 500, code: 'RESOURCE_NOT_FOUND' },
+    { code: 'HTTP_404' }, new Error('NETWORK_UNAVAILABLE')]) assert.equal(intentProgressRouteMissing(failure), false)
+})
 
 test('a two-goal plan retains disjoint parts and maps non-lexicographic source IDs in source order', () => {
   const value = parseIntentSnapshot(snapshot(), JOB, REQUEST)

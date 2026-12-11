@@ -60,6 +60,8 @@
 
 只读分页历史使用 [clip-request-history.schema.json](./clip-request-history.schema.json)，独立于完整请求快照。摘要仅供浏览与刷新，不包含 ASR、方案、回答引用，也不能作为编辑/确认凭证；同任务 keyset 游标、微秒排序及兼容边界见 [轻量分页历史](../docs/60-轻量分页剪辑历史.md)。
 
+候选生成期间可读取 `GET /api/clip-requests/{id}/progress`。它沿用完整请求的身份、状态、版本、预算和阶段字段，省略原句、方案和确认版本。工作台在新选中请求、手动刷新和发现终态时读取完整详情。字段与整合规则见 [轻量进度读取](../docs/59-按需剪辑刷新与前台恢复.md#候选等待期间的轻量读取)。
+
 回答引用联动剪辑可在创建请求时携带 `source_answer:{turn_id,utterance_ids}`。Java 冻结的公开 `source_answer` 与私有 claim 的 `clip_request.answer_source` 使用 [answer-source.schema.json](./answer-source.schema.json)，旧普通请求为 null。冻结对象只接受同任务成功 VIDEO 回答的原引用，时间由原 ASR 映射；JSON Schema 之外另查 UTF-16 总长、摘要、顺序及完整原句。锚定使用专用 ANCHOR_CLIP/TEXT，`clip_plan` 仍为 v1.0：旧 answer-source 1.0 保持 anchor-clips-v1，新的 1.1 使用 anchor-clips-v2 与 Worker 协议 5；单目标候选均须完整保留全部锚句。普通请求使用 SEGMENT。对明确要求合成单条成片的新请求，Java 在创建时冻结 output_policy=single_montage_v1，要求 Worker 协议 7，校验 montage-clips-v1 方案恰有一个目标和一个输出。其余普通请求沿用 intent-clips-v1，继续请求继承原策略。恢复、人工修订及验收边界见 [回答原句联动剪辑](../docs/58-回答原句联动剪辑.md) 和 [上下文补全](../docs/82-问答覆盖与锚点上下文补全.md)。
 
 整片粗剪显式创建时携带 `output_policy: "whole_video_rough_cut_v1"`，需要至少 2 次文本预算。该模式在请求快照回显并参与幂等判定。私有 claim 携带与转写原句边界核对过的 `topic_hints`，阶段冻结执行协议。协议 10、20 至 27 发布 `rough-cut-clips-v1`，协议 28 发布 `rough-cut-clips-v2`，协议 29 发布 `rough-cut-clips-v3`，协议 30 发布 `rough-cut-clips-v4`。这些方案的唯一目标为 `montage`，输出一条。整片粗剪允许 `constraints.max_duration_ms`，初始自动区间的毫秒总和须小于等于上限。协议 29 和 30 的初始方案将相邻原句连续且首尾时间相接的保留区间合并，后续仍可人工拆分。 [整片粗剪](../docs/37-按需求检索与剪辑方案.md#整片粗剪)

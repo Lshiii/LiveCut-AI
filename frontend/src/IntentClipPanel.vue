@@ -36,6 +36,7 @@ import { validateTranscriptRange } from './transcriptRange'
 import { intentSaveRecovered } from './intentSaveRecovery'
 import { IntentRefreshScheduler, intentHistoryHasActiveWork, type IntentRefreshLease } from './intentRefreshScheduler'
 import { IntentHistoryError, IntentHistoryPager, cacheLegacyIntentDetails, mergeVerifiedIntentDetail, readIntentHistory, type IntentHistoryNavigation } from './intentHistory'
+import { intentIsActive, intentProgressRouteMissing, parseIntentProgress, type IntentProgress } from './intentProgress'
 import { workbenchSampleRoughCutBrief } from './workbenchSample'
 import { WAITING_ROUGH_CUT_LIMIT } from './waitingRoughCutBrief'
 import { intentCanCancel, intentCanConfirm, intentCanExport, intentCanResume, intentDeliveryOrder, intentOutputValidation, intentPayload, intentResumeReceipt,
@@ -81,15 +82,22 @@ let draftRestoreVersion = 0
 const saveNeedsCheck = ref(false)
 const error = ref(''), refreshError = ref(''), notice = ref(''), loading = ref(true)
 const unreadableDetailId = ref('')
+const observedProgress = shallowRef<{ id: string; value: IntentProgress } | null>(null)
+const currentProgress = computed(() => observedProgress.value?.id === snapshot.value?.id ? observedProgress.value?.value : undefined)
+// Terminal progress only prompts a full read. It never enables review or mutation controls.
+const waitProgress = computed(() => intentIsActive(currentProgress.value) ? currentProgress.value : snapshot.value)
 const waitingForStatus = computed(() => snapshot.value?.id === unreadableDetailId.value
   && (snapshot.value.status === 'QUEUED' || snapshot.value.status === 'RUNNING'))
+const publishingResult = computed(() => !!currentProgress.value && !intentIsActive(currentProgress.value) && intentIsActive(snapshot.value))
 const searchHeading = computed(() => {
   if (waitingForStatus.value) return '正在重新读取执行状态'
-  switch (snapshot.value?.status) {
+  if (publishingResult.value) return '正在读取本次查找结果'
+  switch (waitProgress.value?.status) {
     case 'FAILED': return '未能完成查找'
     case 'CANCELLED': return '本次查找已取消'
     case 'QUEUED': return '已提交，等待执行器领取'
-    default: return snapshot.value?.stage.status === 'RETRY_WAIT' ? '等待下一次重试'
+    default: return waitProgress.value?.stage.status === 'RETRY_WAIT' ? '等待下一次重试'
+      : waitProgress.value?.stage.status === 'READY' ? '等待执行器重新领取'
       : snapshot.value?.output_policy ? '正在从整段视频查找候选' : '正在查找候选片段'
   }
 })
@@ -216,7 +224,7 @@ const canCreate = computed(() => aiRequestsAllowed.value && budgetValid.value &&
   && !submittedInstruction.value.issue && !manualReviewProtected.value && !planDirty.value && !saveNeedsCheck.value && !planRevisionConflict.value && !rangePickerTarget.value)
 const canConfirm = computed(() => !manualReviewProtected.value && !saveNeedsCheck.value && !planRevisionConflict.value && !rangePickerTarget.value && !hasUnsubmittedInput.value && intentCanConfirm(snapshot.value, outputs.value, planDirty.value, pending.value))
 const canExport = computed(() => !manualReviewProtected.value && !saveNeedsCheck.value && !planRevisionConflict.value && !rangePickerTarget.value && !hasUnsubmittedInput.value && intentCanExport(snapshot.value, planDirty.value, pending.value))
-const canCancel = computed(() => intentCanCancel(snapshot.value, planDirty.value, pending.value))
+const canCancel = computed(() => !publishingResult.value && intentCanCancel(snapshot.value, planDirty.value, pending.value))
 const canResume = computed(() => aiRequestsAllowed.value && resumeBudgetValid.value && intentCanResume(snapshot.value, dirty.value, pending.value))
 const independentReport = computed(() => snapshot.value?.plan?.provenance.independent_review)
 const verdictByOutput = computed(() => new Map(independentReport.value?.verdicts.map(verdict => [verdict.output_id, verdict])))
@@ -490,6 +498,7 @@ function accept(value: IntentSnapshot, force = false) {
   if (force && latest.revision > value.revision) throw new ApiError('CLIP_PLAN_REVISION_CONFLICT')
   const recovered = !force && protectedDraft && (!pending.value || action.value === 'check-save') && intentSaveRecovered(known, latest, outputs.value, draftRevision.value)
   snapshot.value = latest
+  if (observedProgress.value?.id === latest.id && latest.state_version >= observedProgress.value.value.state_version) observedProgress.value = null
   unreadableDetailId.value = ''
   if (force || recovered || (!protectedDraft && !pending.value)) {
     outputs.value = latest.plan ? intentPayload(latest.plan.outputs).outputs : []
@@ -527,7 +536,12 @@ async function selectRequest(id: string) {
   await refreshScheduler.restart()
 }
 function cancelHistoryRead() { historyVersion++; historyScope.invalidate(); historyLoading.value = false; historyIsProbing = false }
-function refresh() { historyProbeRequested = true; cancelHistoryRead(); return refreshScheduler.restart() }
+let progressRouteAvailable = true, forceDetailRefresh = false
+function refresh() {
+  historyProbeRequested = true; forceDetailRefresh = true; progressRouteAvailable = true
+  cancelHistoryRead()
+  return refreshScheduler.restart()
+}
 async function refreshHistory(navigation: IntentHistoryNavigation = 'refresh', parent?: AbortSignal): Promise<boolean> {
   if (stopped || props.active === false || document.hidden || pending.value || navigation === 'refresh' && historyLoading.value) return false
   if (navigation !== 'refresh') { historyScope.invalidate(); historyVersion++ }
@@ -548,6 +562,8 @@ async function refreshHistory(navigation: IntentHistoryNavigation = 'refresh', p
       details.value = cacheLegacyIntentDetails(details.value, verified, jobId)
       history.value.acceptLegacy(result.rows, navigation)
     }
+    const selected = snapshot.value
+    if (selected?.job_id === jobId && selected.id === selectedId.value) history.value.observeDetail(selected)
     return true
   } catch (value) { if (current()) throw value; return false }
   finally { read.release(); if (!stopped && version === historyVersion) { historyLoading.value = false; historyIsProbing = false } }
@@ -566,40 +582,76 @@ async function refreshNow(lease: IntentRefreshLease) {
   if (stopped || pending.value || props.active === false || document.hidden) return
   const read = scope.begin(lease.signal), jobId = props.jobId
   const current = () => read.current() && lease.current() && jobId === props.jobId
+  const forceDetail = forceDetailRefresh
+  forceDetailRefresh = false
   let readingDetail = ''
+  // The initial page can choose a request. Later list reads should not delay its status or candidate.
+  const historyRead = refreshHistory('refresh', read.signal)
+    .then(updated => ({ updated, failure: null }), failure => ({ updated: false, failure }))
   try {
-    let historyFailure: unknown = null, historyUpdated = false
-    try { historyUpdated = await refreshHistory('refresh', read.signal) } catch (value) { historyFailure = value }
-    if (!current()) return
-    if (historyUpdated && !initialHistoryChecked) {
-      initialHistoryChecked = true
-      if (!selectedId.value && !dirty.value && history.value.items[0]) {
-        selectedId.value = history.value.items[0].id; defaultViewRequest = selectedId.value
+    if (!initialHistoryChecked && !selectedId.value) {
+      const historyResult = await historyRead
+      if (!current()) return
+      if (historyResult.updated) {
+        initialHistoryChecked = true
+        if (!selectedId.value && !dirty.value && history.value.items[0]) {
+          selectedId.value = history.value.items[0].id; defaultViewRequest = selectedId.value
+        }
       }
     }
     const requestId = selectedId.value
     if (requestId) {
       readingDetail = requestId
-      const detail = await api<unknown>(`/api/clip-requests/${requestId}`, { signal: read.signal })
-      if (!current() || selectedId.value !== requestId) return
-      const verified = await verifyIntentManualReviewSnapshot(parseIntentSnapshot(detail, jobId, requestId))
-      if (!current() || selectedId.value !== requestId) return
-      accept(verified)
+      const stillSelected = () => current() && selectedId.value === requestId
+      const path = `/api/clip-requests/${requestId}`, known = snapshot.value
+      const progress = currentProgress.value
+      let stillWaiting = false
+      if (!forceDetail && progressRouteAvailable && known?.id === requestId && known.plan === null
+        && intentIsActive(known) && !publishingResult.value) {
+        try {
+          const raw = await api<unknown>(`${path}/progress`, { signal: read.signal })
+          if (!stillSelected()) return
+          const latest = parseIntentProgress(raw, known, progress)
+          observedProgress.value = { id: requestId, value: latest }
+          stillWaiting = intentIsActive(latest)
+          unreadableDetailId.value = ''
+        } catch (error) {
+          if (!stillSelected()) return
+          if (!intentProgressRouteMissing(error)) throw error
+          progressRouteAvailable = false
+        }
+      }
+      if (!stillWaiting) {
+        const detail = await api<unknown>(path, { signal: read.signal })
+        if (!stillSelected()) return
+        const verified = await verifyIntentManualReviewSnapshot(parseIntentSnapshot(detail, jobId, requestId))
+        if (!stillSelected()) return
+        const observed = currentProgress.value
+        if (observed && (verified.state_version < observed.state_version
+          || verified.state_version === observed.state_version && verified.status !== observed.status
+          || !intentIsActive(observed) && verified.status !== observed.status)) throw new IntentResponseError()
+        accept(verified)
+      }
       readingDetail = ''
-      const exported = await api<{ items: unknown[] }>(`/api/clip-requests/${requestId}/exports`, { signal: read.signal })
-      if (!current() || selectedId.value !== requestId) return
-      if (!Array.isArray(exported.items)) throw new IntentResponseError()
-      const incoming = exported.items.map(value => {
-        if (!value || typeof value !== 'object' || !('id' in value) || typeof value.id !== 'string') throw new IntentResponseError()
-        return parseExportSnapshot(value, value.id, jobId)
-      })
-      batches.value = incoming.map(value => newestSnapshot(batches.value.find(known => known.id === value.id), value))
+      if (snapshot.value?.status === 'PLAN_READY') {
+        const exported = await api<{ items: unknown[] }>(`${path}/exports`, { signal: read.signal })
+        if (!stillSelected()) return
+        if (!Array.isArray(exported.items)) throw new IntentResponseError()
+        const incoming = exported.items.map(value => {
+          if (!value || typeof value !== 'object' || !('id' in value) || typeof value.id !== 'string') throw new IntentResponseError()
+          return parseExportSnapshot(value, value.id, jobId)
+        })
+        batches.value = incoming.map(value => newestSnapshot(batches.value.find(known => known.id === value.id), value))
+      }
       if (defaultViewRequest === requestId) {
         defaultViewRequest = ''
         if (!viewChosen && !dirty.value) intentView.value = batches.value.length ? 'deliveries' : 'review'
       }
     }
-    if (historyFailure) throw historyFailure
+    const historyResult = await historyRead
+    if (!current()) return
+    if (historyResult.updated) initialHistoryChecked = true
+    if (historyResult.failure) throw historyResult.failure
     refreshError.value = ''
   } catch (value) {
     if (current()) {
@@ -1309,7 +1361,7 @@ watch(intentView, () => { focusVersion++; pauseMedia() }, { flush: 'sync' })
 watch(sourceContextOpen, open => { if (!open) { stopSequencePreview(); sourcePlayer.value?.pause() } }, { flush: 'sync' })
 watch(outputPartsSignature, () => { stopSequencePreview() }, { flush: 'sync' })
 watch(() => props.videoUrl, () => { pauseMedia() }, { flush: 'sync' })
-watch([selectedId, () => props.videoUrl, () => props.jobId], () => { sourceClockMs.value = null; fineCutChoice.value = ''; stopSequencePreview(); closeFineCut(false) }, { flush: 'sync' })
+watch([selectedId, () => props.videoUrl, () => props.jobId], () => { observedProgress.value = null; sourceClockMs.value = null; fineCutChoice.value = ''; stopSequencePreview(); closeFineCut(false) }, { flush: 'sync' })
 watch([() => snapshot.value?.revision, () => snapshot.value?.plan_hash], () => {
   if (timelineSeek.value || preparedSequence?.startAtEditMs !== undefined || sequenceState.value?.id.startsWith('cursor:')) stopSequencePreview()
 }, { flush: 'sync' })
@@ -1337,7 +1389,7 @@ onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose()
 <template>
   <section ref="intentPanel" class="panel intent-panel" aria-label="按需求找片段" @keydown.esc="closeHistory()">
     <div class="intent-surface" :inert="historyOpen || manualReviewEditor?.opened || fineCutTarget ? true : undefined">
-      <header class="intent-toolbar"><h2>按需剪辑 <span v-if="snapshot" class="status">{{ waitingForStatus ? '状态待更新' : names[snapshot.status] }}</span></h2>
+      <header class="intent-toolbar"><h2>按需剪辑 <span v-if="waitProgress" class="status">{{ waitingForStatus ? '状态待更新' : publishingResult ? '读取结果' : names[waitProgress.status] }}</span></h2>
       <nav class="intent-view-tabs" role="tablist" aria-label="按需剪辑流程" @keydown="viewKey">
         <button v-if="aiRequestsAllowed" :id="`intent-view-${jobId}-compose`" role="tab" :aria-controls="`intent-page-${jobId}-compose`" :aria-selected="intentView === 'compose'" :tabindex="intentView === 'compose' ? 0 : -1" @click="setView('compose')">剪辑要求<span v-if="hasUnsubmittedInput" class="draft-dot" aria-label="有未提交要求"></span></button>
         <button :id="`intent-view-${jobId}-review`" role="tab" :aria-controls="`intent-page-${jobId}-review`" :aria-selected="intentView === 'review'" :tabindex="intentView === 'review' ? 0 : -1" :disabled="!snapshot" @click="setView('review')">核对方案<span v-if="planDirty" class="draft-dot" aria-label="有未保存修改"></span></button>
@@ -1465,11 +1517,12 @@ onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose()
                   : ['FAILED', 'CANCELLED'].includes(snapshot.status) ? snapshot.output_policy === WHOLE_VIDEO_VISUAL_ROUGH_CUT
                     ? '继续查找会复用原转写。需要核验画面时，视觉调用计入新的模型请求上限。'
                     : '继续查找会复用原转写，按新上限发起一次文本分析。'
-                  : '候选生成后会自动出现在这里。你也可以稍后从历史请求打开。' }}</p>
-                <div class="intent-search-meta"><span>{{ snapshot.output_policy === WHOLE_VIDEO_VISUAL_ROUGH_CUT ? '模型请求已预留' : '文本请求已预留' }} <b>{{ snapshot.budget.text_calls_reserved }} / {{ snapshot.budget.max_text_calls }}</b></span><span v-if="snapshot.output_policy">整片粗剪</span><span v-if="snapshot.output_policy === WHOLE_VIDEO_VISUAL_ROUGH_CUT">按需核验画面</span><span v-if="snapshot.review_mode">双模型复核</span><span v-if="snapshot.resumed_from_request_id">继续自 #{{ snapshot.resumed_from_request_id.slice(0, 8) }}</span></div>
-                <TextRequestProgress v-if="!waitingForStatus" :progress="snapshot.stage.text_progress" :terminal="['FAILED', 'CANCELLED'].includes(snapshot.status)" :text-configuration="snapshot.stage.stage_type === 'SEGMENT' && !snapshot.review_mode" />
+                  : publishingResult ? '读取完整结果后即可核对原句和时间范围。'
+                    : '候选生成后会自动出现在这里。你也可以稍后从历史请求打开。' }}</p>
+                <div class="intent-search-meta"><span>{{ snapshot.output_policy === WHOLE_VIDEO_VISUAL_ROUGH_CUT ? '模型请求已预留' : '文本请求已预留' }} <b>{{ (waitProgress ?? snapshot).budget.text_calls_reserved }} / {{ snapshot.budget.max_text_calls }}</b></span><span v-if="snapshot.output_policy">整片粗剪</span><span v-if="snapshot.output_policy === WHOLE_VIDEO_VISUAL_ROUGH_CUT">按需核验画面</span><span v-if="snapshot.review_mode">双模型复核</span><span v-if="snapshot.resumed_from_request_id">继续自 #{{ snapshot.resumed_from_request_id.slice(0, 8) }}</span></div>
+                <TextRequestProgress v-if="!waitingForStatus && !publishingResult" :progress="(waitProgress ?? snapshot).stage.text_progress" :terminal="['FAILED', 'CANCELLED'].includes(snapshot.status)" :text-configuration="snapshot.stage.stage_type === 'SEGMENT' && !snapshot.review_mode" />
                 <p v-if="snapshot.status === 'FAILED' && ['AGENT_SCREEN_SOURCE_INVALID', 'CLIP_SCREEN_SOURCE_INVALID'].includes(snapshot.stage.error_code ?? '')" class="intent-validation" role="status">已有画面文字文件缺失或来源不一致。可检查 OCR 产物，也可以用「仅用转写」新建粗剪。</p>
-                <FailureDiagnostic v-else-if="snapshot.status !== 'CANCELLED'" :error-code="snapshot.stage.error_code" :attempt="snapshot.stage.attempt" :text-configuration="snapshot.stage.stage_type === 'SEGMENT' && !snapshot.review_mode" />
+                <FailureDiagnostic v-else-if="snapshot.status !== 'CANCELLED' && !waitingForStatus && !publishingResult" :diagnostic="(waitProgress ?? snapshot).stage.diagnostic" :error-code="(waitProgress ?? snapshot).stage.error_code" :attempt="(waitProgress ?? snapshot).stage.attempt" :text-configuration="snapshot.stage.stage_type === 'SEGMENT' && !snapshot.review_mode" />
                 <div v-if="['QUEUED', 'RUNNING'].includes(snapshot.status)" class="intent-search-actions">
                   <button class="secondary" :disabled="!canCancel" @click="cancelRequest">{{ action === 'cancel' ? '正在取消…' : '取消本次查找' }}</button>
                 </div>

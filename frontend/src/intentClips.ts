@@ -1,4 +1,5 @@
 import { parseTextProgress, type TextProgress } from './textProgress.ts'
+import { parseDiagnostic, type StageDiagnostic } from './diagnostics.ts'
 import type { ExportJob } from './api.ts'
 import { validComponentCache, type MontageComponent } from './componentCandidates.ts'
 import { parseAnswerClipSource, sameAnswerClipSource, type AnswerClipSource } from './answerClip.ts'
@@ -56,7 +57,7 @@ export interface IntentSnapshot {
   status: 'QUEUED' | 'RUNNING' | 'PLAN_READY' | 'FAILED' | 'CANCELLED'; state_version: number
   created_at: string; updated_at: string
   budget: { max_text_calls: number; text_calls_reserved: number }
-  stage: { id: string; stage_type: string; status: string; attempt: number; error_code: string | null; text_progress?: TextProgress }
+  stage: { id: string; stage_type: string; status: string; attempt: number; error_code: string | null; diagnostic?: StageDiagnostic; text_progress?: TextProgress }
   source: { video_sha256: string; transcript_hash: string; duration_ms: number }
   source_answer?: AnswerClipSource | null
   manual_review?: IntentManualReview | null
@@ -266,8 +267,9 @@ export function parseIntentSnapshot(raw: unknown, jobId: string, requestId?: str
       : plan.provenance.independent_review !== undefined) invalid()
     if (!validComponentCache(plan as unknown as IntentPlan, utterances, raw.revision === 0)) invalid()
   }
-  const { text_progress: rawProgress, ...stage } = raw.stage
+  const { text_progress: rawProgress, diagnostic: rawDiagnostic, ...stage } = raw.stage
   const progress = parseTextProgress(rawProgress)
+  const diagnostic = parseDiagnostic(rawDiagnostic, raw.stage.attempt, raw.stage.error_code as string | null)
   const { resumed_from_request_id: resumedFrom, output_policy: outputPolicy, ...value } = raw
   let manualReview: IntentManualReview | null = null
   try { if (raw.manual_review !== undefined && raw.manual_review !== null) manualReview = parseIntentManualReview(raw.manual_review, raw as unknown as IntentSnapshot, raw as unknown as IntentSnapshot) }
@@ -275,7 +277,7 @@ export function parseIntentSnapshot(raw: unknown, jobId: string, requestId?: str
   if (Object.hasOwn(raw, 'manual_review') && raw.manual_review === undefined || manualReview && raw.status !== 'PLAN_READY') invalid()
   return { ...value, source_answer: sourceAnswer, ...(Object.hasOwn(raw, 'manual_review') ? { manual_review: manualReview } : {}), ...(typeof resumedFrom === 'string' ? { resumed_from_request_id: resumedFrom } : {}),
     ...(isIntentOutputPolicy(outputPolicy) ? { output_policy: outputPolicy } : {}),
-    stage: { ...stage, ...(progress ? { text_progress: progress } : {}) } } as unknown as IntentSnapshot
+    stage: { ...stage, ...(progress ? { text_progress: progress } : {}), ...(diagnostic ? { diagnostic } : {}) } } as unknown as IntentSnapshot
 }
 
 /** A continued request has new accounting, but exactly the same frozen media and instruction. */
