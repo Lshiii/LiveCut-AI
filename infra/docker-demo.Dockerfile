@@ -96,11 +96,6 @@ RUN if [ "$LIVECUT_WORKBENCH_OCR" = 1 ]; then \
         /app/.venv/bin/python -c 'from livecut.ocr_cache import default_runtime_identity; default_runtime_identity()'; \
     fi
 
-FROM runtime AS demo
-COPY scripts/demo-workbench.py ./scripts/
-USER 10001:10001
-ENTRYPOINT ["/app/.venv/bin/python", "scripts/demo-workbench.py", "--jar", "/app/livecut-workbench.jar", "--compose", "--no-browser"]
-
 FROM python:3.11-slim-bookworm@sha256:ef56ae98435cc40d8a27020b0b32a9941515acd5840f0fba34858bb34dd362d1 AS whisper-build
 RUN sed -i 's|^URIs: http://deb.debian.org/|URIs: https://deb.debian.org/|' /etc/apt/sources.list.d/debian.sources \
     && apt-get -o Acquire::Retries=2 -o Acquire::https::Timeout=20 update --error-on=any \
@@ -115,3 +110,9 @@ COPY --from=whisper-build /out/whisper-cli /usr/local/bin/whisper-cli
 COPY --from=whisper-build /out/LICENSE /usr/share/doc/whisper.cpp/LICENSE
 COPY --from=whisper-build /out/whisper-cli.sha256 /usr/local/share/livecut/whisper-cli.sha256
 RUN whisper-cli --version
+
+# Keep demo as the default target for existing unpinned Compose users.
+FROM runtime AS demo
+COPY scripts/demo-workbench.py ./scripts/
+USER 10001:10001
+ENTRYPOINT ["/app/.venv/bin/python", "scripts/demo-workbench.py", "--jar", "/app/livecut-workbench.jar", "--compose", "--no-browser"]
