@@ -30,6 +30,8 @@
 
 用一段 **73.470 秒、无字幕的 CS50 有声视频**跑通工作台内的免云端密钥粗剪。Worker 内的 Whisper 生成 22 条时间戳转写，云端 ASR 请求为 0。CPU 上的 Qwen3-4B 执行 2 次章节请求和 2 次粗剪请求，保留表单字段名如何对应提交值及全名字段示例，跳过占位提示和提交按钮讲解。确认后导出 **26.750 秒有声 MP4**，音视频完整解码通过。 [本地模型启动步骤](https://lshiii.github.io/LiveCut-AI/start.html#local-whisper-setup) · [真实验收与产物摘要](https://github.com/Lshiii/LiveCut-AI/actions/runs/48748326409) · [课程来源](https://cs50.harvard.edu/web/weeks/0/)
 
+**本地转写断点续跑。** 用 CS50 语音和静音拼成一条 **16 分 13 秒**的双段测试视频。第一段写入检查点后强制停止 Worker，重启后复用原有 22 条转写，只处理第二段。合并后有 42 条时间戳转写，云端 ASR 和文本模型请求均为 0。 [真实 Whisper 重启测试](https://github.com/Lshiii/LiveCut-AI/actions/runs/48763470285)
+
 在一条 **2 小时 3 分钟**的 CS50 课程中，转写检索没能在指定时段给出候选。程序沿原句时间补出短段，Agent 用两次文本请求和**一次视觉请求**，根据两张截图核对网页由红变蓝。人工确认后导出 **6.250 秒**样片。 [核对两张原片截图](https://lshiii.github.io/LiveCut-AI/start.html#focused-vision) · [免密钥复现取帧和导出](docs/87-按需视觉粗剪公开复现.md#local-verification) · [双候选画面对照](https://lshiii.github.io/LiveCut-AI/start.html#visual-comparison)
 
 在 **47 分钟带货直播回放**里，输入一句不含时间戳的要求，Agent 用两次文本模型请求选出鱼柳和玉米油的讲解。成片 **37.7 秒**，保留两种商品的名称和用途，在报价和算账口播前结束。 [回看原片区间](https://lshiii.github.io/LiveCut-AI/start.html#commerce-replay) · [直播粗剪实测](docs/85-剪辑候选离线对照评测.md#commerce-replay-evaluation)
