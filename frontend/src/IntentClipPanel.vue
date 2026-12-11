@@ -20,6 +20,7 @@ import { compilePaperCut, preparePaperCut, type PaperCutSource } from './paperCu
 import DraftBackupPanel from './DraftBackupPanel.vue'
 import IntentManualReviewPanel from './IntentManualReviewPanel.vue'
 import IntentVisualReviewPanel from './IntentVisualReview.vue'
+import IntentPartTranscript from './IntentPartTranscript.vue'
 import { effectiveIntentSelection, IntentManualReviewError, manualReviewConfirmation, manualReviewFreshConfirmation, manualReviewSelectedIds, manualReviewVerified, verifyIntentManualReviewSnapshot } from './intentManualReview'
 import { assessIntentDraft, captureIntentDraft, parseIntentDraft, restoreIntentDraft } from './intentDraft'
 import { CaptionBatchError, prepareCaptionBatch } from './captions'
@@ -1499,10 +1500,15 @@ onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose()
             <details class="intent-reason-details" :open="!!snapshot.output_policy || output.status !== 'FOUND'">
               <summary>{{ snapshot.output_policy ? '剪辑要求与选段说明' : output.title.trim() !== goal(output) ? '完整要求与选段说明' : '选段说明' }}</summary>
               <p v-if="snapshot.output_policy || output.title.trim() !== goal(output)" class="intent-original">{{ snapshot.output_policy ? snapshot.instruction : goal(output) }}</p>
+              <div v-if="snapshot.output_policy && snapshot.plan.constraints.exclude.length" class="intent-exclusion-requirements">
+                <strong>方案识别的排除要求</strong>
+                <ul><li v-for="item in snapshot.plan.constraints.exclude" :key="item">{{ item }}</li></ul>
+              </div>
               <p class="intent-reason">{{ output.reason }}</p>
             </details>
             <details v-if="output.evidence_utterance_ids.length" class="intent-evidence"><summary>依据原句 {{ output.evidence_utterance_ids.length }} 条</summary><button v-for="id in output.evidence_utterance_ids" :key="id" @click="locate(id)"><span>{{ topicTime(sourceTime(id)) }}</span>{{ sourceText(id) }}</button></details>
-            <details v-if="output.excluded.length" class="intent-excluded"><summary>排除内容 {{ output.excluded.length }} 条</summary><div v-for="(excluded, excludeIndex) in output.excluded" :key="excluded.utterance_id"><button class="text-button" @click="locate(excluded.utterance_id)">{{ topicTime(sourceTime(excluded.utterance_id)) }} {{ sourceText(excluded.utterance_id) }}</button><small>{{ excluded.reason }}</small><button class="text-button" :disabled="pending || manualReviewProtected" @click="unexclude(output, excludeIndex)">取消排除</button></div></details>
+            <details v-if="output.excluded.length" class="intent-excluded"><summary>已标记排除的原句 {{ output.excluded.length }} 条</summary><div v-for="(excluded, excludeIndex) in output.excluded" :key="excluded.utterance_id"><button class="text-button" @click="locate(excluded.utterance_id)">{{ topicTime(sourceTime(excluded.utterance_id)) }} {{ sourceText(excluded.utterance_id) }}</button><small>{{ excluded.reason }}</small><button class="text-button" :disabled="pending || manualReviewProtected" @click="unexclude(output, excludeIndex)">取消排除</button></div></details>
+            <p v-else-if="snapshot.output_policy && snapshot.plan.constraints.exclude.length && output.parts.length" class="help">方案没有标记排除的原句。请核对保留区间是否符合排除要求。</p>
             <div v-if="output.parts.length" class="intent-edit-tools">
               <button v-if="snapshot.output_policy" type="button" class="primary"
                 :disabled="!canPreviewSequence(output)" @click="previewSequence(output)">{{ sequenceSelected(output) ? '停止预览' : output.status === 'NEEDS_REVIEW' ? '回看待核对候选' : '预览粗剪样片' }}</button>
@@ -1531,6 +1537,8 @@ onBeforeUnmount(() => { stopped = true; historyVersion++; historyScope.dispose()
               <div class="intent-part-label"><b>保留第 {{ partIndex + 1 }} 段</b><div class="intent-part-actions"><button class="text-button" :disabled="!canPreviewSequence(output, partIndex)" :aria-label="`${sequenceSelected(output, partIndex) ? '停止预览' : '预览'}目标 ${index + 1} 第 ${partIndex + 1} 段`" @click="previewSequence(output, partIndex)">{{ sequenceSelected(output, partIndex) ? '停止本段' : '预览本段' }}</button><button class="text-button" :disabled="pending" @click="locate(part.start_utterance_id)">定位原视频 ↗</button></div></div>
               <div class="intent-boundaries"><button class="intent-boundary-button" :disabled="pending || manualReviewProtected || output.status === 'NOT_FOUND'" :aria-label="`调整目标 ${index + 1} 第 ${partIndex + 1} 段起始原句`" @click="openRangePicker(output, partIndex, 'start', $event)"><span>开始 <strong>{{ part.start_ms >= 0 ? topicTime(part.start_ms) : '未选择' }}</strong><small>调整 ↗</small></span><p>{{ part.start_utterance_id ? sourceText(part.start_utterance_id) : '选择要保留的第一句' }}</p></button><button class="intent-boundary-button" :disabled="pending || manualReviewProtected || output.status === 'NOT_FOUND'" :aria-label="`调整目标 ${index + 1} 第 ${partIndex + 1} 段结束原句`" @click="openRangePicker(output, partIndex, 'end', $event)"><span>结束 <strong>{{ part.end_ms >= 0 ? topicTime(part.end_ms) : '未选择' }}</strong><small>调整 ↗</small></span><p>{{ part.end_utterance_id ? sourceText(part.end_utterance_id) : '选择要保留的最后一句' }}</p></button></div>
               <button class="text-button intent-remove" :disabled="pending || manualReviewProtected" @click="removePart(output, partIndex)">移除此段</button>
+              <IntentPartTranscript v-if="snapshot.output_policy" :key="JSON.stringify([snapshot.id, part.start_utterance_id, part.end_utterance_id])"
+                :part="part" :utterances="snapshot.utterances" :disabled="pending || !mediaActive('review')" @seek="locateTime" />
             </div>
             <button v-if="output.status !== 'NOT_FOUND' && output.parts.length < 12" class="text-button" :disabled="pending || manualReviewProtected" @click="addPart(output)">＋ 增加保留区间</button>
             <label class="intent-title-label">成片标题<input v-model="output.title" maxlength="120" :disabled="pending || manualReviewProtected" :aria-label="`剪辑标题 ${index + 1}`"></label>

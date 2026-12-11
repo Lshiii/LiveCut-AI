@@ -189,6 +189,9 @@
 .intent-reason-details { margin: 10px 0 14px; color: var(--workspace-muted, #675f56); font-size: 13px; line-height: 1.75; }
 .intent-reason-details > summary { width: fit-content; max-width: 100%; cursor: pointer; padding: 3px 0; }
 .intent-reason-details > summary > span { color: var(--workspace-muted, #675f56); }
+.intent-exclusion-requirements { margin: 8px 0; padding: 8px 12px; border: 1px solid var(--workspace-border, #e4e0d8); border-radius: 8px; overflow-wrap: anywhere; }
+.intent-exclusion-requirements strong { color: var(--workspace-text, #292621); }
+.intent-exclusion-requirements ul { padding-inline-start: 18px; margin: 4px 0 0; }
 .intent-panel .intent-reason { margin: 6px 0 0; padding: 10px 12px; border-left: 2px solid var(--workspace-border, #e4e0d8); background: var(--workspace-canvas, #f4f3ef); color: var(--workspace-muted, #675f56); line-height: 1.85; }
 .intent-part { padding-top: 12px; margin-top: 12px; border-top: 1px solid var(--workspace-border, #e4e0d8); }
 .intent-part-label { justify-content: space-between; color: var(--workspace-text, #292621); font-size: 14px; }
