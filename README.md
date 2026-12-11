@@ -28,7 +28,7 @@
 
 ## 真实样例与实现
 
-用 Docker 在 CPU 上运行 **Qwen3-4B**。导入 25 秒样片和配套 SRT 后，实测通过 **1 次章节分析、2 次粗剪请求**保留讲清缓存复用条件的两句，导出 **11.500 秒** MP4。推理无需云端密钥。 [本地模型启动步骤](https://lshiii.github.io/LiveCut-AI/start.html#local-text-model) · [CI 验收记录](https://github.com/Lshiii/LiveCut-AI/actions/runs/48573626707)
+用一段 **73.470 秒、无字幕的 CS50 有声视频**验证免云端密钥粗剪。Whisper 在本机生成 22 条字幕，导入后 Docker 工作台用 CPU 上的 Qwen3-4B 执行 1 次章节分析和 2 次粗剪请求，保留表单字段名如何对应提交值及全名字段示例，跳过占位提示和提交按钮的讲解。确认方案后导出 **26.750 秒的有声 MP4**，音视频都能完整解码。 [本地转写](#local-subtitles) · [本地模型启动步骤](https://lshiii.github.io/LiveCut-AI/start.html#local-text-model) · [CI 验收记录](https://github.com/Lshiii/LiveCut-AI/actions/runs/48706833913) · [课程来源](https://cs50.harvard.edu/web/weeks/0/)
 
 在一条 **2 小时 3 分钟**的 CS50 课程中，转写检索没能在指定时段给出候选。程序沿原句时间补出短段，Agent 用两次文本请求和**一次视觉请求**，根据两张截图核对网页由红变蓝。人工确认后导出 **6.250 秒**样片。 [核对两张原片截图](https://lshiii.github.io/LiveCut-AI/start.html#focused-vision) · [免密钥复现取帧和导出](docs/87-按需视觉粗剪公开复现.md#local-verification) · [双候选画面对照](https://lshiii.github.io/LiveCut-AI/start.html#visual-comparison)
 
