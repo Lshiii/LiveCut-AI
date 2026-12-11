@@ -114,6 +114,151 @@ print(json.dumps({"runtime": runtime, "transcript": items["transcript"][1]}))
     return rows, runtime
 
 
+def upload_video(request, source: Path, name: str) -> dict:
+    boundary = uuid4().hex
+    header = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n"
+              "Content-Type: video/mp4\r\n\r\n").encode()
+    media = source.read_bytes()
+    uploaded, _ = request("/api/videos", method="POST", data=header + media + f"\r\n--{boundary}--\r\n".encode(),
+                          headers={"Content-Type": f"multipart/form-data; boundary={boundary}"}, status=201)
+    video = json.loads(uploaded)
+    assert video["content_hash"] == hashlib.sha256(media).hexdigest()
+    return video
+
+
+def whisper_checkpoint(command, compose, job_id, stage_id):
+    for identifier in (job_id, stage_id):
+        assert re.fullmatch(r"[a-f0-9-]{36}", identifier)
+    sql = (f"SELECT required_worker_protocol, attempt, checkpoint_key, checkpoint_hash FROM job_stage WHERE id='{stage_id}';"
+           f"SELECT COUNT(*) FROM model_call WHERE job_id='{job_id}' AND kind='ASR';")
+    raw = command([*compose, "exec", "-T", "mysql", "sh", "-ec",
+                   'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u "$MYSQL_USER" --batch --skip-column-names "$MYSQL_DATABASE"',
+                   ], stdin=sql, timeout=30, capture=True)
+    status, calls = raw.strip().splitlines()
+    protocol, attempt, key, digest = status.split("\t")
+    assert protocol == "33" and calls == "0", (protocol, calls)
+    assert re.fullmatch(r"[a-f0-9]{64}", digest)
+    read = command([*compose, "exec", "-T", "workbench", "python", "-c", """
+import hashlib, json, pathlib, sys
+root = pathlib.Path('/app/data/storage')
+key, digest, job, stage, attempt = sys.argv[1:]
+scope = root / "jobs" / job / "stages" / stage / "attempts"
+path = (root / key).resolve(strict=True)
+assert path.is_relative_to(scope)
+raw = path.read_bytes()
+assert hashlib.sha256(raw).hexdigest() == digest
+checkpoint = json.loads(raw)
+rows = []
+for item in checkpoint['completed']:
+    part = (root / item['key']).resolve(strict=True)
+    assert part.is_relative_to(scope)
+    data = part.read_bytes()
+    assert hashlib.sha256(data).hexdigest() == item['sha256']
+    rows.extend(json.loads(data))
+current_parts = sorted(str(item.relative_to(scope)) for item in (scope / attempt).glob('*/asr-local/c*/completed-*.json'))
+print(json.dumps({'completed': checkpoint['completed'], 'rows': rows, 'current_parts': current_parts}))
+""", key, digest, job_id, stage_id, attempt], timeout=30, capture=True)
+    return {**json.loads(read), "attempt": int(attempt)}
+
+
+def run_whisper_recovery(source: Path, output: Path, directory: Path) -> None:
+    smoke = runpy.run_path(str(ROOT / "scripts/tests/compose-workbench-smoke.py"))
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    archive = directory / "workbench.zip"
+    subprocess.run([sys.executable, str(ROOT / "scripts/make-public-workbench.py"), "--output", str(archive),
+                    "--revision", revision], cwd=ROOT, timeout=60, check=True)
+    bundle = directory / "workbench"
+    with ZipFile(archive) as contents:
+        contents.extractall(bundle)
+    settings = bundle / ".env.workbench"
+    launch = [sys.executable, str(bundle / "scripts/start-workbench.py"), "--env-file", str(settings), "--no-browser"]
+    compose = ["docker", "compose", "--env-file", str(settings), "-f", str(bundle / "infra/compose.workbench.yml")]
+    environment = {key: value for key, value in os.environ.items()
+                   if not key.upper().startswith(("LIVECUT_", "DASHSCOPE_", "COMPOSE_", "OSS_"))}
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+    environment.update(COMPOSE_PROJECT_NAME="livecut-whisper-recovery-" + uuid4().hex[:10],
+                       LIVECUT_WORKBENCH_PORT=str(port), LIVECUT_JOB_LEASE_SECONDS="40")
+    request, api = smoke["api_client"](port)
+
+    def command(args, *, timeout=120, capture=False, stdin=None):
+        return subprocess.run(args, cwd=bundle, env=environment, check=True, text=True,
+                              stdout=subprocess.PIPE if capture else None, timeout=timeout, input=stdin).stdout
+
+    # Two copies of the real speech, with the second starting exactly at the
+    # 15-minute boundary. Silence pads the first window without another source.
+    longer = directory / "two-chunks.mp4"
+    command(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-i", str(source), "-i", str(source),
+             "-filter_complex", "[0:a]apad=whole_dur=900[a0];[a0][1:a]concat=n=2:v=0:a=1[a];"
+             "[0:v]tpad=stop_mode=clone:stop_duration=900,fps=fps=1:start_time=0[v]",
+             "-map", "[v]", "-map", "[a]", "-shortest", "-c:v", "libx264", "-preset", "ultrafast",
+             "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", str(longer)])
+    duration = media_info(command, longer)
+    assert 970 <= float(duration["format"]["duration"]) <= 975
+    assert all(abs(float(row["start_time"])) < 0.001 for row in duration["streams"])
+    try:
+        command([*launch, "--setup-local-asr", "--whisper-cache", str(directory / "whisper")], timeout=1800)
+        video = upload_video(request, longer, "cs50-two-whisper-chunks.mp4")
+        job = api("/api/jobs", body={"video_id": video["id"], "config": {"analysis_mode": "topics", "visual_provider": "none",
+                  "max_text_calls": 0, "asr_strategy": "local_whisper_v1", "max_asr_submissions": 0}}, key=str(uuid4()))
+        job_url = "/api/jobs/" + job["id"]
+
+        def stage():
+            snapshot = api(job_url)
+            current, = [item for item in snapshot["stages"] if item["stage_type"] == "ASR"]
+            assert current["status"] not in {"FAILED", "CANCELLED"}, current
+            return current
+
+        def first_chunk():
+            current = stage()
+            return current if current.get("asr_chunk_progress") == {"completed_chunks": 1, "total_chunks": 2} else None
+
+        first = smoke["wait_for"](first_chunk, "first committed 15-minute Whisper chunk", seconds=1800)
+        assert first["status"] == "RUNNING" and first["attempt"] == 1, first
+        # Mark the target worker stopped in this disposable project only. Its
+        # original callback can no longer commit when the lease expires.
+        worker, = command([*compose, "ps", "-q", "worker"], capture=True).split()
+        assert re.fullmatch(r"[a-f0-9]{12,64}", worker)
+        command(["docker", "update", "--restart=no", worker])
+        command(["docker", "kill", "--signal", "KILL", worker])
+        retained = whisper_checkpoint(command, compose, job["id"], first["id"])
+        assert len(retained["completed"]) == 1 and retained["rows"]
+        assert all(row["end_ms"] <= 900000 for row in retained["rows"])
+
+        def requeued():
+            current = stage()
+            assert current.get("asr_chunk_progress") == {"completed_chunks": 1, "total_chunks": 2}, current
+            return current if current["status"] == "READY" else None
+
+        smoke["wait_for"](requeued, "expired Whisper lease returned to READY", seconds=90)
+        command(["docker", "start", worker])
+        def succeeded():
+            current = stage()
+            return current if current["status"] == "SUCCEEDED" else None
+
+        final_status = smoke["wait_for"](succeeded, "restarted Whisper transcript", seconds=600)
+        assert final_status["attempt"] == 2
+        final = whisper_checkpoint(command, compose, job["id"], first["id"])
+        assert final["completed"][:1] == retained["completed"]
+        assert len(final["completed"]) == 2 and len(final["current_parts"]) == 1 and "/c002/" in final["current_parts"][0]
+        snapshot = api(job_url)
+        rows, runtime = published_whisper(command, compose, snapshot, output)
+        assert rows == final["rows"] and rows[:len(retained["rows"])] == retained["rows"]
+        assert any(row["start_ms"] >= 900000 for row in rows[len(retained["rows"]):])
+        assert snapshot["budget"]["asr_calls_reserved"] == snapshot["budget"]["text_calls_reserved"] == 0
+        report = {"revision": revision, "source_duration_ms": round(float(duration["format"]["duration"]) * 1000),
+                  "video_sha256": video["content_hash"], "asr_attempts": final_status["attempt"], "first_chunk_rows": len(retained["rows"]),
+                  "transcript_rows": len(rows), "chunks_reused": 1, "chunks_new": 1, "cloud_asr_calls": 0,
+                  "text_requests": 0, "transcript_sha256": runtime["transcript_sha256"], "passed": True}
+        (output / "whisper-recovery.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps(report), flush=True)
+    finally:
+        if not (output / "whisper-recovery.json").exists():
+            command([*compose, "logs", "--tail", "100", "worker", "workbench"], timeout=30)
+        command([*compose, "down", "--volumes"], timeout=90)
+
+
 def speech_candidate(cut: dict, rows: list[dict], provenance: dict, output: Path) -> dict:
     cues = [(row["start_ms"], row["end_ms"], row["text"]) for row in rows]
     observed = [(row["start_ms"], row["end_ms"], row["text"]) for row in cut["utterances"]]
@@ -253,15 +398,8 @@ def run(model: Path | None, output: Path, directory: Path, *, speech_source: Pat
                           "assert not any(os.getenv(key) for key in ('LIVECUT_TEXT_API_KEY', 'DASHSCOPE_API_KEY', "
                           "'LIVECUT_TEXT_FALLBACK_API_KEY', 'LIVECUT_AGENT_VISUAL_API_KEY', 'LIVECUT_CLIP_REVIEW_API_KEY'))")
             command([*compose, "exec", "-T", "worker", "/app/.venv/bin/python", "-c", local_only], timeout=20)
-        boundary = uuid4().hex
         upload_name = "cs50-form-name.mp4" if speech else "lesson.mp4"
-        header = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{upload_name}\"\r\n"
-                  "Content-Type: video/mp4\r\n\r\n").encode()
-        media = source.read_bytes()
-        uploaded, _ = request("/api/videos", method="POST", data=header + media + f"\r\n--{boundary}--\r\n".encode(),
-                              headers={"Content-Type": f"multipart/form-data; boundary={boundary}"}, status=201)
-        video = json.loads(uploaded)
-        assert video["content_hash"] == hashlib.sha256(media).hexdigest()
+        video = upload_video(request, source, upload_name)
         source_config = {"video_id": video["id"], "config": {"analysis_mode": "topics", "visual_provider": "none",
                                                               "max_text_calls": 2}}
         if speech:
@@ -299,7 +437,7 @@ def run(model: Path | None, output: Path, directory: Path, *, speech_source: Pat
             ledger = command([*compose, "exec", "-T", "mysql", "sh", "-ec",
                               'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u "$MYSQL_USER" --batch --skip-column-names "$MYSQL_DATABASE"',
                              ], stdin=sql, timeout=30, capture=True)
-            assert ledger.split() == ["32", "0"], ledger
+            assert ledger.split() == ["33", "0"], ledger
         submitted = write(job_url + "/clip-requests", {"instruction": SPEECH_BRIEF if speech else BRIEF,
                                                         "output_policy": "whole_video_rough_cut_v1",
                                                         "max_text_calls": 4})
@@ -390,10 +528,16 @@ if __name__ == "__main__":
     models = parser.add_mutually_exclusive_group(required=True)
     models.add_argument("--model", type=Path)
     models.add_argument("--download-default-model", action="store_true", help="Run the packaged setup from an empty model cache")
+    models.add_argument("--whisper-recovery-source", type=Path, help="Use local Whisper only and interrupt after its first saved chunk")
     parser.add_argument("--output-dir", required=True, type=Path)
     parser.add_argument("--speech-source", type=Path, help="CS50 HTML form excerpt with audio and no subtitle track")
     args = parser.parse_args()
+    if args.whisper_recovery_source and args.speech_source:
+        parser.error("--whisper-recovery-source and --speech-source are separate scenarios")
     speech_source = args.speech_source.resolve(strict=True) if args.speech_source else None
     args.output_dir.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory(prefix="livecut-local-compose-qa-") as work:
-        run(args.model.resolve(strict=True) if args.model else None, args.output_dir.resolve(), Path(work), speech_source=speech_source)
+        if args.whisper_recovery_source:
+            run_whisper_recovery(args.whisper_recovery_source.resolve(strict=True), args.output_dir.resolve(), Path(work))
+        else:
+            run(args.model.resolve(strict=True) if args.model else None, args.output_dir.resolve(), Path(work), speech_source=speech_source)

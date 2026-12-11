@@ -311,6 +311,8 @@ const srtAnalysisJob = computed(() => selectedJob.value?.config?.transcript_sour
 const splitAsrJob = computed(() => selectedJob.value?.config?.asr_strategy === CHUNKED_ASR_STRATEGY)
 const localWhisperJob = computed(() => selectedJob.value?.config?.asr_strategy === LOCAL_WHISPER_STRATEGY)
 const splitAsrFailed = computed(() => splitAsrJob.value && selectedJob.value?.stages.some(stage => stage.stage_type === 'ASR' && stage.status === 'FAILED'))
+const localWhisperSavedOnFailure = computed(() => localWhisperJob.value && selectedJob.value?.stages.some(stage =>
+  stage.stage_type === 'ASR' && stage.status === 'FAILED' && stage.asr_chunk_progress))
 const subtitleRecovery = computed(() => analysisSubtitleRecovery(selectedJob.value))
 const completeCount = computed(() => selectedJob.value?.stages.filter(s => ['SUCCEEDED', 'SKIPPED'].includes(s.status)).length ?? 0)
 const retryExplanation = computed(() => analysisRetryExplanation(selectedJob.value))
@@ -1364,8 +1366,9 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); localWhisperPr
                       <b>{{ stageLabel(stage.stage_type) }}</b>
                       <small>{{ names[stage.status] ?? stage.status }}<template v-if="stage.attempt"> · 第 {{ stage.attempt }} 次执行</template></small>
                       <template v-if="stage.asr_chunk_progress">
-                        <small role="status">已保存 {{ stage.asr_chunk_progress.completed_chunks }} / {{ stage.asr_chunk_progress.total_chunks }} 段转写<template v-if="stage.status === 'RUNNING' && stage.asr_chunk_progress.completed_chunks === stage.asr_chunk_progress.total_chunks"> · 等待整片转写完成</template></small>
-                        <progress class="stage-progress" :value="stage.asr_chunk_progress.completed_chunks" :max="stage.asr_chunk_progress.total_chunks" aria-label="已保存的分段转写进度"></progress>
+                        <small role="status">{{ localWhisperJob ? '已校验保存' : '已保存' }} {{ stage.asr_chunk_progress.completed_chunks }} / {{ stage.asr_chunk_progress.total_chunks }} 段转写<template v-if="stage.status === 'RUNNING' && stage.asr_chunk_progress.completed_chunks === stage.asr_chunk_progress.total_chunks"> · 等待整片转写完成</template></small>
+                        <progress class="stage-progress" :value="stage.asr_chunk_progress.completed_chunks" :max="stage.asr_chunk_progress.total_chunks"
+                          :aria-label="localWhisperJob ? '已校验保存的本地转写进度' : '已保存的分段转写进度'"></progress>
                       </template>
                       <template v-if="stage.topic_window_progress">
                         <small role="status">已校验 {{ stage.topic_window_progress.completed_windows }} / {{ stage.topic_window_progress.total_windows }} 个话题分析窗口<template v-if="stage.status === 'RUNNING' && stage.topic_window_progress.completed_windows === stage.topic_window_progress.total_windows"> · 正在汇总阶段结果</template></small>
@@ -1382,7 +1385,7 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); localWhisperPr
 
                 <template v-if="fullWorkbench">
                 <p v-if="selectedJob.status === 'FAILED' && !selectedJob.actions?.can_retry" class="help" role="status">{{ retryExplanation }}</p>
-                <p v-else-if="selectedJob.actions?.can_retry" class="help"><template v-if="splitAsrFailed">重试沿用本任务。已完成的分段保留，已接单且有任务 ID 的分段会继续查询；结果未确认的分段不会重复提交。额度还够时，每个经服务商确认失败的分段最多补提交一次。</template><template v-else>重试仅恢复失败阶段，每阶段最多执行 {{ selectedJob.actions.max_attempts }} 次；模型请求仍受本任务原预算限制。</template></p>
+                <p v-else-if="selectedJob.actions?.can_retry" class="help"><template v-if="splitAsrFailed">重试沿用本任务。已完成的分段保留，已接单且有任务 ID 的分段会继续查询；结果未确认的分段不会重复提交。额度还够时，每个经服务商确认失败的分段最多补提交一次。</template><template v-else-if="localWhisperSavedOnFailure">重试时会先核对已保存的分段，校验通过后只转写剩余部分。云端 ASR 调用仍为 0 次。</template><template v-else>重试仅恢复失败阶段，每阶段最多执行 {{ selectedJob.actions.max_attempts }} 次；模型请求仍受本任务原预算限制。</template></p>
                 <div v-if="selectedJob.actions?.can_resume_from_asr" class="analysis-recovery">
                   <label class="field-label" for="recovery-text-budget">新文本请求上限</label><div class="number-field"><input id="recovery-text-budget" v-model.number="recoveryBudget" type="number" min="1" max="100" step="1" :disabled="!!pending"><span>次 / 新分析</span></div>
                   <p class="help">将复用已完成的{{ srtAnalysisJob ? '媒体准备与已有字幕' : '音频与转写' }}。使用当前文本模型重新分析，按新上限计数。ASR 调用为 0 次，原任务、审核、导出与调用记录保留。</p>

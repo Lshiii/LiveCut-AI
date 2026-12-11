@@ -84,7 +84,7 @@ def test_uploaded_srt_asr_protocol_wakeup():
     assert validate_wakeup(encoded(value), key=value["job_id"].encode()) == value
 
 
-@pytest.mark.parametrize("protocol", [31, 32])
+@pytest.mark.parametrize("protocol", [31, 32, 33])
 def test_dedicated_asr_protocol_can_only_wake_the_asr_stage(protocol):
     value = event(stage_type="ASR", required_worker_protocol=protocol)
     assert validate_wakeup(encoded(value)) == value

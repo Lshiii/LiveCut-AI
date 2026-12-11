@@ -18,7 +18,12 @@ class JobCapabilityController {
     ResponseEntity<Map<String, Object>> localWhisper() {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(Map.of("local_whisper_supported", true, "worker_protocol", LocalWhisperAsr.PROTOCOL,
-                        "worker_available", workers.localWhisperAvailable()));
+                        "worker_available", workers.availableLocalWhisperProtocol() > 0));
+    }
+
+    @GetMapping("/api/job-capabilities/local-whisper-checkpoint")
+    Map<String, Object> localWhisperCheckpoint() {
+        return Map.of("local_whisper_checkpoint_supported", true, "worker_protocol", LocalWhisperAsr.CHECKPOINT_PROTOCOL);
     }
 
     @GetMapping("/api/job-capabilities/chunked-asr")

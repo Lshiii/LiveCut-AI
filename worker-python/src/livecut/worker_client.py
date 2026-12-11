@@ -41,7 +41,7 @@ from .clip_vision_provider import (
     VISUAL_ROUGH_CUT_SCREEN_PROTOCOL,
     configured_clip_vision,
 )
-from .local_whisper_protocol import LOCAL_WHISPER_PROTOCOL
+from .local_whisper_protocol import LOCAL_WHISPER_CHECKPOINT_PROTOCOL, LOCAL_WHISPER_PROTOCOL
 from .srt_transcript import SILENT_SRT_PROTOCOL, UPLOADED_SRT_PROTOCOL
 from .text_resilience import DeadlineHTTPTransport, TextRecoveryError
 
@@ -369,6 +369,10 @@ class WorkerClient:
             raise WorkerClientError("INVALID_WORKER_PROTOCOL_CAPABILITY")
         # Registration establishes availability; an initially empty registry must not prevent it.
         return capability["local_whisper_supported"]
+
+    def local_whisper_checkpoint_supported(self) -> bool:
+        return self._context_capability("/api/job-capabilities/local-whisper-checkpoint",
+                                        "local_whisper_checkpoint_supported", LOCAL_WHISPER_CHECKPOINT_PROTOCOL)
 
     def independent_clip_review_supported(self) -> bool:
         try:

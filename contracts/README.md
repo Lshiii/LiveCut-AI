@@ -56,6 +56,8 @@
 
 本地转写由 `POST /api/jobs` 的 `config.asr_strategy=local_whisper_v1` 启用，分析模式为 topics。服务端固定 `asr_model=whisper.cpp`、`max_asr_submissions=0`，使用仅限 ASR 的 Worker 协议 32。`GET /api/job-capabilities/local-whisper` 用 `local_whisper_supported` 和 `worker_protocol` 声明协议，用 `worker_available` 表示是否有在线兼容 Worker。旧 Worker 仍可处理该任务的其他常规阶段。ASR 完成须一并提交标准转写和运行证明，Java 核对原音频、转写、模型摘要及每句时间边界。话题分析和粗剪仍使用独立配置的文本模型。
 
+支持续跑的 Worker 通过 `GET /api/job-capabilities/local-whisper-checkpoint` 核对协议 33。新建本地转写任务时优先冻结协议 33，仅有协议 32 Worker 时仍可新建协议 32 任务。协议 33 每完成一个 15 分钟分段，通过原有认证检查点接口提交连续前缀。Java 校验阶段租约、输入摘要、已发布音频、模型和运行时身份，并核对新增分段的内容与时间范围。重领时只返回已确认的前缀。最终转写须与完整前缀拼接后的原句一致。公开 `asr_chunk_progress` 只提供已保存段数和总段数。协议 32 的已有任务沿用原执行方式。
+
 ## 按需求剪辑 v1.0
 
 人工核对批次使用 [clip-manual-review.schema.json](./clip-manual-review.schema.json)。自动 clip-plan 1.0 不变，NEEDS_REVIEW 始终 enabled=false；独立人工集合绑定实际方案、来源、r0 及新修订，确认与导出额外绑定 review_hash。普通保存不继承核对，摘要不授人工权限，Worker 私有 claim 不增加字段。输入幂等、丢回执核对及消费端失效约束见 [人工选用协议](../docs/61-待核对候选人工选用.md)。Schema 检查结构，Java/前端另查整批顺序、UTF-16、摘要和来源。

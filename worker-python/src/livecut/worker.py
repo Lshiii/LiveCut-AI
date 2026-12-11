@@ -17,7 +17,7 @@ import time
 import traceback
 from contextlib import contextmanager, nullcontext
 from copy import deepcopy
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Callable, Iterator, Protocol
@@ -67,7 +67,12 @@ from .clip_vision_provider import (
 )
 from .contracts import validate_analysis_result
 from .kafka_wakeup import KafkaWakeup
-from .local_whisper_protocol import LOCAL_WHISPER_PROTOCOL, local_whisper_claim_matches
+from .local_whisper_protocol import (
+    LOCAL_WHISPER_CHECKPOINT_PROTOCOL,
+    LOCAL_WHISPER_PROTOCOL,
+    LOCAL_WHISPER_PROTOCOLS,
+    local_whisper_claim_matches,
+)
 from .media import _require_aligned_timeline, extract_audio, probe_media
 from .ocr import ocr_model_id
 from .ocr_cache import cached_observe_video_ocr
@@ -250,6 +255,8 @@ class Lease:
                 or not chunked_asr_claim_matches(value["config"], value["stage_type"], protocol)
                 or not local_whisper_claim_matches(value["config"], value["stage_type"], protocol)
                 or protocol == LOCAL_WHISPER_PROTOCOL and (value.get("checkpoint_key") is not None or value.get("checkpoint_hash") is not None)
+                or protocol == LOCAL_WHISPER_CHECKPOINT_PROTOCOL and (not isinstance(value.get("input_hash"), str)
+                      or not re.fullmatch(r"[a-f0-9]{64}", value["input_hash"]))
                 or not srt_claim_matches(value["config"], value["stage_type"], protocol)
                 or has_output_policy and output_policy not in ("single_montage_v1", "whole_video_rough_cut_v1", VISUAL_ROUGH_CUT_POLICY)
                 or protocol == 7 and output_policy != "single_montage_v1"
@@ -908,6 +915,7 @@ class StageWorker:
                 local_ready = getattr(self.executor, "local_whisper_supported", None)
                 if callable(local_ready) and local_ready(guard=self._registration_guard):
                     job_probes.append((LOCAL_WHISPER_PROTOCOL, "local_whisper_supported"))
+                    job_probes.append((LOCAL_WHISPER_CHECKPOINT_PROTOCOL, "local_whisper_checkpoint_supported"))
             if {"MEDIA", "ASR"}.intersection(capabilities):
                 job_probes.append((SILENT_SRT_PROTOCOL, "silent_srt_transcript_supported"))
         for protocol, probe_name in job_probes:
@@ -1150,7 +1158,7 @@ class StageWorker:
                         if (type(protocol) is not int or protocol not in (self._protocol_versions or (1,))
                                 or "required_worker_protocol" in row and not 2 <= protocol <= MAX_WORKER_PROTOCOL
                                 or (protocol in VISUAL_ROUGH_CUT_PROTOCOLS) != (row.get("stage_type") == VISUAL_ROUGH_CUT_STAGE)
-                                or protocol in {UPLOADED_SRT_PROTOCOL, CHUNKED_ASR_PROTOCOL, LOCAL_WHISPER_PROTOCOL} and row.get("stage_type") != "ASR"
+                                or protocol in {UPLOADED_SRT_PROTOCOL, CHUNKED_ASR_PROTOCOL, *LOCAL_WHISPER_PROTOCOLS} and row.get("stage_type") != "ASR"
                                 or protocol == SILENT_SRT_PROTOCOL and row.get("stage_type") not in {"MEDIA", "ASR"}
                                 or protocol in ROUGH_CUT_CHAPTER_PROTOCOLS and row.get("stage_type") != "SEGMENT"):
                             raise WorkerError("INVALID_WORKER_PROTOCOL")
@@ -1291,7 +1299,7 @@ class StageWorker:
                 guard.check()
 
             context.topic_window_progress = topic_window_progress
-        if lease.required_worker_protocol == CHUNKED_ASR_PROTOCOL:
+        if lease.required_worker_protocol in {CHUNKED_ASR_PROTOCOL, LOCAL_WHISPER_CHECKPOINT_PROTOCOL}:
             def publish_checkpoint(path):
                 reference = context.artifact("asr_checkpoint", path)
                 with self._client_scope(guard=guard.check):
@@ -1304,6 +1312,8 @@ class StageWorker:
                         or row.get("checkpoint_key") != reference["key"]):
                     raise WorkerError("INVALID_ASR_CHECKPOINT_RECEIPT")
                 guard.check()
+                if lease.required_worker_protocol == LOCAL_WHISPER_CHECKPOINT_PROTOCOL:
+                    context.lease = replace(context.lease, checkpoint_key=reference["key"], checkpoint_hash=reference["sha256"])
 
             context.publish_checkpoint = publish_checkpoint
         callback_path = self.journal_dir / "pending-callback.json"
@@ -2062,7 +2072,7 @@ class AnalysisStageExecutor:
             output = directory / "asr" / "transcript.json"
             _write(output, rows, guard=context.guard.check)
             artifacts = [context.artifact("transcript", output)]
-        elif lease.stage_type == "ASR" and protocol == LOCAL_WHISPER_PROTOCOL:
+        elif lease.stage_type == "ASR" and protocol in LOCAL_WHISPER_PROTOCOLS:
             from .local_whisper import transcribe_local
 
             if self.asr_reuse_source is not None:

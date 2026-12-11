@@ -7,6 +7,10 @@ on:
         description: 'Upload an uncaptioned CS50 excerpt and transcribe it inside the packaged Workbench'
         type: boolean
         default: false
+      whisper_recovery:
+        description: 'Restart the Whisper Worker after a checkpoint on a two-chunk video'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -28,7 +32,7 @@ jobs:
           python-version: '3.11'
       - run: bash .github/scripts/install-ffmpeg.sh
       - name: Prepare the uncaptioned CS50 excerpt
-        if: inputs.speech_source
+        if: inputs.speech_source || inputs.whisper_recovery
         shell: bash
         run: |
           assets="$RUNNER_TEMP/local-model-assets"
@@ -48,7 +52,14 @@ jobs:
         shell: bash
         env:
           VERIFY_SPEECH: ${{ inputs.speech_source }}
+          VERIFY_WHISPER_RECOVERY: ${{ inputs.whisper_recovery }}
         run: |
+          if [[ "$VERIFY_WHISPER_RECOVERY" == true ]]; then
+            python scripts/tests/compose-local-model-smoke.py \
+              --whisper-recovery-source "$RUNNER_TEMP/local-model-assets/cs50-speech.mp4" \
+              --output-dir "$RUNNER_TEMP/local-model-proof"
+            exit $?
+          fi
           speech_args=()
           if [[ "$VERIFY_SPEECH" == true ]]; then
             speech_args=(--speech-source "$RUNNER_TEMP/local-model-assets/cs50-speech.mp4")
@@ -56,14 +67,14 @@ jobs:
           python scripts/tests/compose-local-model-smoke.py \
             --download-default-model --output-dir "$RUNNER_TEMP/local-model-proof" "${speech_args[@]}"
       - uses: actions/upload-artifact@v7.0.2
-        if: ${{ !cancelled() && inputs.speech_source }}
+        if: ${{ !cancelled() && (inputs.speech_source || inputs.whisper_recovery) }}
         with:
           name: local-speech-cut-proof
           path: ${{ runner.temp }}/local-model-proof/*.json
           if-no-files-found: warn
           retention-days: 14
       - uses: actions/upload-artifact@v7.0.2
-        if: ${{ !inputs.speech_source }}
+        if: ${{ !inputs.speech_source && !inputs.whisper_recovery }}
         with:
           name: local-model-compose-proof
           path: |

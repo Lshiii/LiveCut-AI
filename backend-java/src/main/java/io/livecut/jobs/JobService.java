@@ -133,7 +133,8 @@ public class JobService {
                 if (videos.isEmpty()) { throw missing("VIDEO_NOT_FOUND", "Video was not found"); }
                 List<String> existing = jdbc.queryForList("SELECT id FROM analysis_job WHERE idempotency_key=?", String.class, key);
                 if (!existing.isEmpty()) { return existingCreate(existing.getFirst(), videoId, config, suppliedFields, requestHash); }
-                if (localWhisper && !workers.localWhisperAvailable()) {
+                int localProtocol = localWhisper ? workers.availableLocalWhisperProtocol() : 0;
+                if (localWhisper && localProtocol == 0) {
                     throw conflict("LOCAL_WHISPER_UNAVAILABLE", "No unscoped local Whisper worker is online");
                 }
                 int generation = jdbc.queryForObject("SELECT COALESCE(MAX(generation),0)+1 FROM analysis_job WHERE video_id=?", Integer.class, videoId);
@@ -146,7 +147,7 @@ public class JobService {
                             id, sourceHash, subtitles.sha256(), JSON.writeValueAsString(subtitles.cues()));
                 }
                 for (String type : FLOW) {
-                    int protocol = analysisProtocol(type, subtitles != null, chunkedAsr, localWhisper);
+                    int protocol = analysisProtocol(type, subtitles != null, chunkedAsr, localProtocol);
                     jdbc.update("INSERT INTO job_stage (id,job_id,owner_id,stage_type,shard_key,status,input_hash,required_worker_protocol) VALUES (?,?,?,?,'0',?,?,?)",
                             UUID.randomUUID().toString(), id, id, type, type.equals("MEDIA") ? "READY" : "BLOCKED",
                             sha256(sourceHash + "\n" + configHash + "\n" + type + "\n0"), protocol);
@@ -165,10 +166,10 @@ public class JobService {
         }
     }
 
-    private static int analysisProtocol(String type, boolean subtitles, boolean chunkedAsr, boolean localWhisper) {
+    private static int analysisProtocol(String type, boolean subtitles, boolean chunkedAsr, int localProtocol) {
         if ("ASR".equals(type)) {
             if (subtitles) return UploadedSubtitles.PROTOCOL;
-            if (localWhisper) return LocalWhisperAsr.PROTOCOL;
+            if (localProtocol > 0) return localProtocol;
             if (chunkedAsr) return ChunkedAsr.PROTOCOL;
         }
         return subtitles && "MEDIA".equals(type) ? UploadedSubtitles.SILENT_MEDIA_PROTOCOL : 1;
@@ -407,7 +408,7 @@ public class JobService {
                 return noClaim("NO_CAPACITY", stageId);
             }
             String token = UUID.randomUUID().toString();
-            int seconds = stage.requiredWorkerProtocol() == LocalWhisperAsr.PROTOCOL
+            int seconds = LocalWhisperAsr.protocol(stage.requiredWorkerProtocol())
                     ? localWhisperHardDeadlineSeconds : hardDeadlineSeconds;
             Instant deadline = now.plusSeconds(seconds);
             Instant lease = minimum(now.plusSeconds(leaseSeconds), deadline);
@@ -440,18 +441,34 @@ public class JobService {
                 throw conflict("CHECKPOINT_NOT_SUPPORTED", "Local Whisper retries use a new execution attempt");
             }
             boolean chunkedAsr = stage.requiredWorkerProtocol() == ChunkedAsr.PROTOCOL;
+            boolean checkpointedWhisper = stage.requiredWorkerProtocol() == LocalWhisperAsr.CHECKPOINT_PROTOCOL;
             if (chunkedAsr && !stage.leaseUntil().isAfter(locked.dbNow())) throw stale();
             artifactKey(stage, request.checkpointKey(), false);
             hash(request.checkpointHash(), "INVALID_MANIFEST_HASH");
-            var identity = artifactIdentity(stage, job(locked.jobId(), false));
+            var parent = job(locked.jobId(), false);
+            var identity = artifactIdentity(stage, parent);
+            LocalWhisperCheckpoint localCheckpoint = null;
+            if (checkpointedWhisper) {
+                requireLocalWhisperContext(stage, readConfig(parent), parent.get("preparation_source_json"));
+                var source = whisperMedia(stage, parent, true);
+                localCheckpoint = new LocalWhisperCheckpoint(artifactVerifier, identity, stage,
+                        LocalWhisperAsr.readSource(artifactVerifier, source.identity(), source.manifest()));
+            }
             if (request.checkpointKey().equals(stage.checkpointKey())) {
                 if (!request.checkpointHash().equals(stage.checkpointHash())) { throw conflict("CHECKPOINT_CONFLICT", "An immutable checkpoint has a different hash"); }
-                artifactVerifier.verifyCheckpoint(request.checkpointKey(), request.checkpointHash(), identity);
+                if (localCheckpoint == null) artifactVerifier.verifyCheckpoint(request.checkpointKey(), request.checkpointHash(), identity);
+                else {
+                    localCheckpoint.verifyReplay();
+                    requireLiveDeadline(stage, dbNow());
+                }
                 return action("ALREADY_APPLIED", stage.id());
             }
-            if (chunkedAsr) {
-                AsrChunkProgress progress = artifactVerifier.verifyAsrChunkCheckpoint(request.checkpointKey(), request.checkpointHash(),
+            if (chunkedAsr || localCheckpoint != null) {
+                AsrChunkProgress progress = localCheckpoint != null
+                        ? localCheckpoint.append(request.checkpointKey(), request.checkpointHash())
+                        : artifactVerifier.verifyAsrChunkCheckpoint(request.checkpointKey(), request.checkpointHash(),
                         identity, stage.inputHash(), stage.checkpointKey(), stage.checkpointHash());
+                if (checkpointedWhisper) requireLiveDeadline(stage, dbNow());
                 jdbc.update("UPDATE job_stage SET checkpoint_key=?,checkpoint_hash=?,asr_completed_chunks=?,asr_total_chunks=?,updated_at=CURRENT_TIMESTAMP(6) WHERE id=?",
                         request.checkpointKey(), request.checkpointHash(), progress.completedChunks(), progress.totalChunks(), stage.id());
             } else {
@@ -645,6 +662,7 @@ public class JobService {
             } else {
                 manifest = verifyResult(stage, job, request);
             }
+            if (stage.requiredWorkerProtocol() == LocalWhisperAsr.CHECKPOINT_PROTOCOL) requireLiveDeadline(stage, dbNow());
             jdbc.update("UPDATE job_stage SET status='SUCCEEDED',lease_until=NULL,manifest_key=?,manifest_hash=?,error_code=NULL,diagnostic_json=NULL,updated_at=CURRENT_TIMESTAMP(6) WHERE id=?", request.manifestKey(), request.manifestHash(), id);
             if (isExport(stage)) { exports.recordSuccess(stage, manifest, publishedInOss); }
             else if (isClipRequest(stage)) { clips.recordSuccess(stage,job,manifest); }
@@ -690,7 +708,7 @@ public class JobService {
 
     private static void requireLiveDeadline(StageRow stage, Instant now) {
         if (!stage.hardDeadlineAt().isAfter(now)
-                || stage.requiredWorkerProtocol() == LocalWhisperAsr.PROTOCOL && !stage.leaseUntil().isAfter(now)) {
+                || LocalWhisperAsr.protocol(stage.requiredWorkerProtocol()) && !stage.leaseUntil().isAfter(now)) {
             throw stale();
         }
     }
@@ -885,7 +903,7 @@ public class JobService {
         Map<String, Object> config = new TreeMap<>(readConfig(job));
         Object preparation = job.get("preparation_source_json");
         requireSilentMediaContext(stage, config, preparation);
-        if (stage.requiredWorkerProtocol() == LocalWhisperAsr.PROTOCOL) {
+        if (LocalWhisperAsr.protocol(stage.requiredWorkerProtocol())) {
             requireLocalWhisperContext(stage, config, preparation);
         } else if (LocalWhisperAsr.enabled(config)) {
             if ("ASR".equals(stage.stageType())) throw LocalWhisperAsr.invalidSource();
@@ -967,14 +985,14 @@ public class JobService {
         if (isAgentTurn(stage)) return agents.verifyResult(stage, job, request.manifestKey(), request.manifestHash());
         var identity = artifactIdentity(stage, job);
         var manifest = verifyAnalysisManifest(stage, identity, request.manifestKey(), request.manifestHash());
-        if (stage.requiredWorkerProtocol() == LocalWhisperAsr.PROTOCOL) {
+        if (LocalWhisperAsr.protocol(stage.requiredWorkerProtocol())) {
             requireLocalWhisperContext(stage, readConfig(job), job.get("preparation_source_json"));
-            StageRow media = stages(stage.jobId(), true).stream()
-                    .filter(row -> "MEDIA".equals(row.stageType()) && "SUCCEEDED".equals(row.status())).findFirst()
-                    .orElseThrow(LocalWhisperAsr::invalidSource);
-            var mediaIdentity = artifactIdentity(media, job);
-            var mediaManifest = verifyAnalysisManifest(media, mediaIdentity, media.manifestKey(), media.manifestHash());
-            LocalWhisperAsr.verify(artifactVerifier, identity, manifest, mediaIdentity, mediaManifest);
+            var source = whisperMedia(stage, job, false);
+            var publication = LocalWhisperAsr.verify(artifactVerifier, identity, manifest, source.identity(), source.manifest());
+            if (stage.requiredWorkerProtocol() == LocalWhisperAsr.CHECKPOINT_PROTOCOL) {
+                new LocalWhisperCheckpoint(artifactVerifier, identity, stage,
+                        LocalWhisperAsr.readSource(artifactVerifier, source.identity(), source.manifest())).verifyPublication(publication);
+            }
         }
         if (stage.requiredWorkerProtocol() == UploadedSubtitles.SILENT_MEDIA_PROTOCOL) {
             Object preparation = job.get("preparation_source_json");
@@ -1007,6 +1025,19 @@ public class JobService {
         return "MEDIA".equals(stage.stageType())
                 ? artifactVerifier.verifyMediaManifest(key, hash, identity, stage.requiredWorkerProtocol())
                 : artifactVerifier.verifyManifest(key, hash, identity);
+    }
+
+    private record WhisperMedia(ArtifactVerifier.ManifestIdentity identity, ArtifactVerifier.VerifiedManifest manifest) {}
+
+    private WhisperMedia whisperMedia(StageRow stage, Map<String, Object> job, boolean trustAcceptedAudio) {
+        StageRow media = stages(stage.jobId(), true).stream()
+                .filter(row -> "MEDIA".equals(row.stageType()) && "SUCCEEDED".equals(row.status())).findFirst()
+                .orElseThrow(LocalWhisperAsr::invalidSource);
+        var identity = artifactIdentity(media, job);
+        var manifest = trustAcceptedAudio
+                ? artifactVerifier.readAcceptedMediaManifest(media.manifestKey(), media.manifestHash(), identity)
+                : verifyAnalysisManifest(media, identity, media.manifestKey(), media.manifestHash());
+        return new WhisperMedia(identity, manifest);
     }
 
     private static boolean hasAudio(ArtifactVerifier.VerifiedManifest manifest) {

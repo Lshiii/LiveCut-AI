@@ -5,6 +5,7 @@ export const LOCAL_WHISPER_CAPABILITY = '/api/job-capabilities/local-whisper'
 export const LOCAL_WHISPER_STRATEGY = 'local_whisper_v1'
 export const LOCAL_WHISPER_ASR_MODEL = 'whisper.cpp'
 export const LOCAL_WHISPER_PROTOCOL = 32
+export const LOCAL_WHISPER_MAX_CHUNKS = 10
 
 export type LocalWhisperSource = Pick<VideoAsset, 'id' | 'content_hash'>
 export type LocalWhisperSettings = ReturnType<typeof newAnalysisConfig> & {

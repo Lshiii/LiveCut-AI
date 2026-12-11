@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { SnapshotError, SnapshotStream, isAnalysisTerminal, isExportTerminal, newestSnapshot, parseAnalysisSnapshot, parseExportSnapshot, type SnapshotEventSource, type StreamClock } from '../snapshotStream.ts'
 import { CHUNKED_ASR_STRATEGY } from '../chunkedAsr.ts'
+import { LOCAL_WHISPER_ASR_MODEL, LOCAL_WHISPER_STRATEGY } from '../localWhisper.ts'
 
 const id = (value: number) => `00000000-0000-4000-8000-${String(value).padStart(12, '0')}`
 function job(value = 1, version = 1, status = 'RUNNING') {
@@ -115,6 +116,29 @@ test('only the ASR stage of a split job exposes bounded saved-chunk progress', (
   ].map(progress => withProgress(split, progress))]) {
     assert.ok(parseAnalysisSnapshot(input, input.id).stages.every(stage => !Object.hasOwn(stage, 'asr_chunk_progress')))
   }
+})
+
+test('local Whisper exposes only verified saved-segment counts from an executed ASR stage', () => {
+  const ordinary = job()
+  const local = { ...ordinary,
+    config: { asr_strategy: LOCAL_WHISPER_STRATEGY, asr_model: LOCAL_WHISPER_ASR_MODEL, analysis_mode: 'topics', max_asr_submissions: 0 },
+    budget: { ...ordinary.budget, max_asr_submissions: 0, asr_calls_reserved: 0 },
+  }
+  const withProgress = (value: typeof ordinary, progress: unknown, status = 'RUNNING', attempt = 2) => ({ ...value,
+    stages: value.stages.map(stage => ({ ...stage, status, attempt, asr_chunk_progress: progress })),
+  })
+  const counts = { completed_chunks: 3, total_chunks: 9 }
+  for (const status of ['RUNNING', 'FAILED', 'READY', 'RETRY_WAIT', 'CANCELLED', 'SUCCEEDED']) {
+    const accepted = parseAnalysisSnapshot(withProgress(local, { ...counts, reused_chunks: 3, private_checkpoint_key: 'ignored' }, status), local.id)
+    assert.deepEqual(accepted.stages.find(stage => stage.stage_type === 'ASR')?.asr_chunk_progress, counts)
+    assert.ok(accepted.stages.filter(stage => stage.stage_type !== 'ASR').every(stage => !Object.hasOwn(stage, 'asr_chunk_progress')))
+    assert.equal(accepted.budget.max_asr_submissions, 0)
+  }
+  for (const input of [local, withProgress(ordinary, counts), withProgress(local, counts, 'READY', 0),
+    ...[null, { completed_chunks: 0, total_chunks: 9 }, { completed_chunks: 3, total_chunks: 11 },
+      { completed_chunks: 4, total_chunks: 3 }, { completed_chunks: 1.1, total_chunks: 3 },
+      { completed_chunks: '3', total_chunks: 9 }].map(counts => withProgress(local, counts)),
+  ]) assert.ok(parseAnalysisSnapshot(input, input.id).stages.every(stage => !Object.hasOwn(stage, 'asr_chunk_progress')))
 })
 
 test('topic window progress is optional and bounded to an executed SEGMENT of a topic analysis', () => {

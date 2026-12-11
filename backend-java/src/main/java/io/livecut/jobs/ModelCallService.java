@@ -265,7 +265,7 @@ public class ModelCallService {
     }
 
     private static void forbidLocalWhisperProvider(StageRow stage, JsonNode config) {
-        if (stage.requiredWorkerProtocol() == LocalWhisperAsr.PROTOCOL
+        if (LocalWhisperAsr.protocol(stage.requiredWorkerProtocol())
                 || LocalWhisperAsr.STRATEGY.equals(config.path(ChunkedAsr.CONFIG_KEY).asText())
                 || LocalWhisperAsr.MODEL.equals(config.path("asr_model").asText())) {
             throw error(HttpStatus.CONFLICT, "MODEL_CALL_FORBIDDEN", "Local Whisper cannot use a provider ASR request");

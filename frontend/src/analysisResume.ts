@@ -81,6 +81,8 @@ export function analysisSubtitleRecovery(job: AnalysisJob | null) {
       LOCAL_ASR_DURATION_LIMIT: '此音轨超过本地 Whisper 的 150 分钟处理上限。',
       INVALID_LOCAL_ASR_TRANSCRIPT: '本地 Whisper 未产生通过校验的转写。',
       INVALID_LOCAL_WHISPER_RESULT: '本地 Whisper 转写未通过来源校验。',
+      EMPTY_LOCAL_ASR_TRANSCRIPT: '本地 Whisper 未识别到可用的语音。',
+      LOCAL_ASR_INPUT_CHANGED: '音频或本地模型已变化，未能继续本次转写。',
     }
     const detail = localMessages[code] ?? '本地 Whisper 转写未完成。'
     return { kind: 'automatic-asr', message: `${detail} 也可为同一原片选用匹配的 SRT 或 WebVTT 重新分析。` }

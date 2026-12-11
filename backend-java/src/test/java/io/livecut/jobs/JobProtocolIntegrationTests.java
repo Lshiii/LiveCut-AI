@@ -409,6 +409,117 @@ class JobProtocolIntegrationTests {
     }
 
     @Test
+    void localWhisperCheckpointsSurviveRestartAndFenceImmutableChunksAcrossAttempts() throws Exception {
+        var support = send("GET", "/api/job-capabilities/local-whisper-checkpoint", null, null, null);
+        assertEquals(JSON.valueToTree(Map.of("local_whisper_checkpoint_supported", true, "worker_protocol", 33)), json(support));
+        registerLocalWorker(List.of("ASR"), List.of(32));
+        registerLocalWorker(List.of("ASR"), List.of(33));
+        assertTrue(json(send("GET", "/api/job-capabilities/local-whisper", null, null, null)).path("worker_available").asBoolean());
+        var source = create(UUID.randomUUID().toString(), Map.of("asr_strategy", "local_whisper_v1"));
+        String jobId = source.path("id").asText();
+        var media = claim(stage(source, "MEDIA").path("id").asText(), "whisper-media", UUID.randomUUID().toString());
+        int duration = 900_500;
+        assertEquals(200, worker("POST", stagePath(media, "complete"),
+                completion(media, Map.of("media_info", Map.of("duration_ms", duration, "audio_codec", "aac")))).statusCode());
+        String audio = fileHash(storageRoot.resolve(attemptPrefix(media) + "synthetic-audio.bin"));
+        var ready = get(jobId);
+        assertFalse(stage(ready, "ASR").has("asr_chunk_progress"));
+        error(worker("POST", "/internal/stages/claim", workerClaim(ready, "ASR", List.of(32))), 409, "WORKER_PROTOCOL_MISMATCH");
+        var first = claimRegistered(ready, "ASR", 33);
+        assertEquals(33, first.path("required_worker_protocol").intValue());
+        assertEquals(7170, initialDeadlineGap(first));
+        assertTrue(first.path("checkpoint_key").isMissingNode() || first.path("checkpoint_key").isNull());
+        error(worker("POST", "/internal/model-calls/reserve", reservation(first, "ASR", "whisper.cpp")), 409, "MODEL_CALL_FORBIDDEN");
+
+        var cue = Map.of("utterance_id", "whisper_u000001", "source_chunk_id", "local_whisper_c001",
+                "start_ms", 250, "end_ms", 1500, "text", "First retained local chunk.");
+        var firstRef = localChunk(first, 0, List.of(cue));
+        var firstDoc = localCheckpointData(first, audio, duration, List.of(firstRef));
+        var firstCheckpoint = localCheckpoint(first, firstDoc);
+        var wrongAudio = new java.util.LinkedHashMap<>(firstDoc);
+        wrongAudio.put("audio_sha256", HASH);
+        error(worker("POST", stagePath(first, "checkpoint"), localCheckpoint(first, wrongAudio)),
+                409, "INVALID_LOCAL_WHISPER_CHECKPOINT");
+        assertFalse(stage(get(jobId), "ASR").has("asr_chunk_progress"));
+        assertEquals("ACCEPTED", json(worker("POST", stagePath(first, "checkpoint"), firstCheckpoint)).path("outcome").asText());
+        assertEquals("ALREADY_APPLIED", json(worker("POST", stagePath(first, "checkpoint"), firstCheckpoint)).path("outcome").asText());
+        var progress = JSON.valueToTree(Map.of("completed_chunks", 1, "total_chunks", 2));
+        assertEquals(progress, stage(get(jobId), "ASR").path("asr_chunk_progress"));
+        assertTrue(stage(get(jobId), "ASR").path("checkpoint_key").isNull());
+
+        String stageId = first.path("stage_id").asText();
+        context.close();
+        startContext();
+        expireAndRecover(stageId);
+        assertEquals(progress, stage(get(jobId), "ASR").path("asr_chunk_progress"));
+        var next = claimRegistered(get(jobId), "ASR", 33);
+        assertEquals(2, next.path("attempt").intValue());
+        assertEquals(firstCheckpoint.get("checkpoint_key"), next.path("checkpoint_key").asText());
+        assertEquals(firstCheckpoint.get("checkpoint_hash"), next.path("checkpoint_hash").asText());
+        error(worker("POST", stagePath(first, "checkpoint"), firstCheckpoint), 409, "STALE_ATTEMPT");
+
+        var wrongCue = JSON.valueToTree(List.of(Map.of("utterance_id", "whisper_u000001", "source_chunk_id", "local_whisper_c001",
+                "start_ms", 250, "end_ms", 1500, "text", "A different line with plausible clock.")));
+        var goodCue = JSON.valueToTree(List.of(cue));
+        var early = completion(next, Map.of("transcript", wrongCue, "asr_runtime", localRuntime(wrongCue, audio)));
+        error(worker("POST", stagePath(next, "complete"), early), 409, "INVALID_LOCAL_WHISPER_CHECKPOINT");
+        var lastRef = localChunk(next, 1, List.of()); // An accepted silent chunk is still completed.
+        var wrongOldRef = localChunk(next, 0, List.of(cue));
+        error(worker("POST", stagePath(next, "checkpoint"), localCheckpoint(next,
+                localCheckpointData(next, audio, duration, List.of(wrongOldRef, lastRef)))), 409, "INVALID_LOCAL_WHISPER_CHECKPOINT");
+        var wrongLanguage = localCheckpointData(next, audio, duration, List.of(firstRef, lastRef));
+        wrongLanguage.put("language", "zh");
+        error(worker("POST", stagePath(next, "checkpoint"), localCheckpoint(next, wrongLanguage)),
+                409, "INVALID_LOCAL_WHISPER_CHECKPOINT");
+        var wrongBinary = localCheckpointData(next, audio, duration, List.of(firstRef, lastRef));
+        wrongBinary.put("binary_sha256", HASH);
+        error(worker("POST", stagePath(next, "checkpoint"), localCheckpoint(next, wrongBinary)),
+                409, "INVALID_LOCAL_WHISPER_CHECKPOINT");
+        assertEquals(progress, stage(get(jobId), "ASR").path("asr_chunk_progress"));
+
+        var correct = localCheckpoint(next, localCheckpointData(next, audio, duration, List.of(firstRef, lastRef)));
+        assertEquals("ACCEPTED", json(worker("POST", stagePath(next, "checkpoint"), correct)).path("outcome").asText());
+        assertEquals(2, stage(get(jobId), "ASR").at("/asr_chunk_progress/completed_chunks").intValue());
+        error(worker("POST", stagePath(next, "complete"), early), 409, "INVALID_LOCAL_WHISPER_CHECKPOINT");
+        Path rejectedManifest = storageRoot.resolve(String.valueOf(early.get("manifest_key")));
+        Files.delete(rejectedManifest);
+        var correctFinal = completion(next, Map.of("transcript", goodCue, "asr_runtime", localRuntime(goodCue, audio)));
+        assertEquals("ACCEPTED", json(worker("POST", stagePath(next, "complete"), correctFinal)).path("outcome").asText());
+        assertEquals("ALREADY_APPLIED", json(worker("POST", stagePath(next, "complete"), correctFinal)).path("outcome").asText());
+        assertEquals("READY", stage(get(jobId), "SEGMENT").path("status").asText());
+        assertEquals(0, get(jobId).at("/budget/asr_calls_reserved").intValue());
+        assertEquals(0, jdbc().queryForObject("SELECT COUNT(*) FROM model_call WHERE job_id=?", Integer.class, jobId));
+    }
+
+    private static Map<String, Object> localChunk(JsonNode claim, int index, Object rows) throws Exception {
+        String key = attemptPrefix(claim) + "asr-local/" + String.format(java.util.Locale.ROOT, "c%03d/", index + 1)
+                + "completed-" + UUID.randomUUID().toString().replace("-", "") + ".json";
+        Path file = storageRoot.resolve(key);
+        Files.createDirectories(file.getParent());
+        Files.write(file, JSON.writeValueAsBytes(rows));
+        return Map.of("index", index, "key", key, "sha256", fileHash(file));
+    }
+
+    private static Map<String, Object> localCheckpointData(JsonNode claim, String audio, int duration,
+            List<Map<String, Object>> chunks) {
+        return new java.util.LinkedHashMap<>(Map.ofEntries(
+                Map.entry("schema_version", "1.0"), Map.entry("strategy", "local_whisper_checkpoint_v1"),
+                Map.entry("video_sha256", claim.path("source_hash").asText()), Map.entry("audio_sha256", audio),
+                Map.entry("stage_input_hash", claim.path("input_hash").asText()), Map.entry("binary_sha256", OTHER_HASH),
+                Map.entry("model_sha256", LocalWhisperAsr.MODEL_SHA256), Map.entry("duration_ms", duration),
+                Map.entry("language", "en"), Map.entry("frame_count", duration * 16), Map.entry("chunk_seconds", 900),
+                Map.entry("chunk_count", 2), Map.entry("completed", chunks)));
+    }
+
+    private static Map<String, Object> localCheckpoint(JsonNode claim, Map<String, Object> payload) throws Exception {
+        String key = attemptPrefix(claim) + "asr-local/checkpoint-" + UUID.randomUUID().toString().replace("-", "") + ".json";
+        Path file = storageRoot.resolve(key);
+        Files.createDirectories(file.getParent());
+        Files.write(file, JSON.writeValueAsBytes(payload));
+        return withCredential(claim, "checkpoint_key", key, "checkpoint_hash", fileHash(file));
+    }
+
+    @Test
     void chunkedAsrUsesProtocol31AndCanBeReusedWithoutAnyNewAsrCalls() {
         var capability = send("GET", "/api/job-capabilities/chunked-asr", null, null, null);
         assertEquals(200, capability.statusCode());

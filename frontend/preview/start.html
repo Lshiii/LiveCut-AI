@@ -401,7 +401,7 @@
                 <p>从当前快速启动包运行以下命令，下载并校验约 2.5 GB 的 Qwen3-4B 和 142 MiB 的多语言 Whisper base。已有文本模型时，可只用 <code>--setup-local-asr</code> 增加本地转写。</p>
                 <pre aria-label="Windows PowerShell"><code>.\Start-Workbench.cmd --setup-local</code></pre>
                 <pre aria-label="macOS 或 Linux"><code>python3 scripts/start-workbench.py --setup-local-model --setup-local-asr</code></pre>
-                <p>首次准备需要联网。导入有声 MP4 后，在「转写来源」选择「本地 Whisper 转写」。支持最长 150 分钟，速度取决于本机 CPU。转写、章节分析及文本粗剪都无需云端密钥。</p>
+                <p>首次准备需要联网。导入有声 MP4 后，在「转写来源」选择「本地 Whisper 转写」。支持最长 150 分钟。新版 Worker 每 15 分钟保存一段，中断后可接着转写。转写、章节分析及文本粗剪都无需云端密钥。</p>
               </div>
             </section>
             <p>工作台打开后，在首页或左侧素材库点「导入样片与字幕」，上传 25 秒无声样片并选用配套 SRT。已入库时点「选用内置样片」，可接着用已有分析。首次分析请核对「已有字幕」，再点「创建分析任务」。语音转写调用额度为 0。</p>

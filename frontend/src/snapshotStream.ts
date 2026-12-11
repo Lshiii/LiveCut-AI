@@ -3,7 +3,7 @@ import { parseDiagnostic } from './diagnostics.ts'
 import { parseTextProgress } from './textProgress.ts'
 import { SRT_ASR_MODEL, SRT_TRANSCRIPT_SOURCE } from './srtAnalysis.ts'
 import { CHUNKED_ASR_MAX_SUBMISSIONS, CHUNKED_ASR_STRATEGY } from './chunkedAsr.ts'
-import { LOCAL_WHISPER_ASR_MODEL, LOCAL_WHISPER_STRATEGY } from './localWhisper.ts'
+import { LOCAL_WHISPER_ASR_MODEL, LOCAL_WHISPER_MAX_CHUNKS, LOCAL_WHISPER_STRATEGY } from './localWhisper.ts'
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
 const STAGE_STATUS = new Set(['BLOCKED', 'READY', 'RUNNING', 'RETRY_WAIT', 'SUCCEEDED', 'FAILED', 'CANCELLED', 'SKIPPED'])
@@ -59,15 +59,17 @@ export function parseAnalysisSnapshot(raw: unknown, id: string): AnalysisJob {
     } else invalid()
   }
   const splitAsr = object(raw.config) && raw.config.asr_strategy === CHUNKED_ASR_STRATEGY
+  const localWhisper = object(raw.config) && raw.config.asr_strategy === LOCAL_WHISPER_STRATEGY
+  const maxAsrChunks = splitAsr ? CHUNKED_ASR_MAX_SUBMISSIONS : localWhisper ? LOCAL_WHISPER_MAX_CHUNKS : 0
   const topics = object(raw.config) && raw.config.analysis_mode === 'topics'
   const stages = raw.stages.map(stage => {
     const { diagnostic: rawDiagnostic, text_progress: rawProgress, asr_chunk_progress: rawChunkProgress,
       topic_window_progress: rawWindowProgress, ...rest } = stage
     const diagnostic = parseDiagnostic(rawDiagnostic, stage.attempt, stage.error_code)
     const progress = stage.stage_type === 'SEGMENT' ? parseTextProgress(rawProgress) : undefined
-    const chunks = splitAsr && stage.stage_type === 'ASR' && object(rawChunkProgress)
+    const chunks = maxAsrChunks > 0 && stage.stage_type === 'ASR' && (!localWhisper || stage.attempt > 0) && object(rawChunkProgress)
       && integer(rawChunkProgress.completed_chunks, 1) && integer(rawChunkProgress.total_chunks, rawChunkProgress.completed_chunks)
-      && rawChunkProgress.total_chunks <= CHUNKED_ASR_MAX_SUBMISSIONS
+      && rawChunkProgress.total_chunks <= maxAsrChunks
       ? { completed_chunks: rawChunkProgress.completed_chunks, total_chunks: rawChunkProgress.total_chunks } : undefined
     const windows = topics && stage.stage_type === 'SEGMENT' && stage.attempt > 0 && object(rawWindowProgress)
       && integer(rawWindowProgress.completed_windows) && integer(rawWindowProgress.total_windows, 1)

@@ -2,14 +2,17 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import tempfile
 import wave
 from dataclasses import dataclass
 from pathlib import Path
+from uuid import uuid4
 
 from .asr import ASRError, _atomic_json, _exclusive_output, _read_json
+from .local_whisper_protocol import LOCAL_WHISPER_CHECKPOINT_PROTOCOL
 from .media import MediaError, _run_process
 
 MODEL_SHA256 = "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"
@@ -139,6 +142,86 @@ def _cached_rows(rows, *, chunk: int, start: int, end: int, first: int) -> list[
     return rows
 
 
+def _checkpoint_path(context, key, digest, filename: str, limit: int) -> Path:
+    from .worker import shared_path
+
+    lease = context.lease
+    prefix = re.escape(f"jobs/{lease.job_id}/stages/{lease.stage_id}/attempts/")
+    match = re.fullmatch(prefix + r"([1-9][0-9]*)/([A-Za-z0-9_-]{1,100})/asr-local/" + filename, key) if isinstance(key, str) and len(key) <= 1024 else None
+    if (match is None or not isinstance(digest, str) or not _HASH.fullmatch(digest)
+            or int(match[1]) > lease.attempt or int(match[1]) == lease.attempt and match[2] != lease.run_token):
+        raise ASRError("INVALID_CHECKPOINT", "Local Whisper checkpoint owner is invalid")
+    path = shared_path(context.storage_root, key, must_exist=True)
+    if (path.relative_to(context.storage_root.resolve()).as_posix() != key
+            or path.stat().st_size > limit or _hash(path, context.guard.check) != digest):
+        raise ASRError("INVALID_CHECKPOINT", "Local Whisper checkpoint is unsafe or changed")
+    return path
+
+
+def _read_checkpoint(path: Path):
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError
+            result[key] = value
+        return result
+
+    try:
+        return json.loads(path.read_bytes(), object_pairs_hook=unique,
+                          parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
+    except (OSError, ValueError, UnicodeError):
+        raise ASRError("INVALID_CHECKPOINT", "Local Whisper checkpoint JSON is invalid") from None
+
+
+def _load_completed(context, identity: dict) -> tuple[list[dict], list[list[dict]]]:
+    """Only Java's accepted cumulative pointer can authorize historical reuse."""
+    lease = context.lease
+    if lease.checkpoint_key is None and lease.checkpoint_hash is None:
+        return [], []
+    path = _checkpoint_path(context, lease.checkpoint_key, lease.checkpoint_hash,
+                            r"checkpoint-[a-f0-9]{32}\.json", 16_384)
+    data = _read_checkpoint(path)
+    if not isinstance(data, dict) or data.keys() != {*identity, "completed"}:
+        raise ASRError("INVALID_CHECKPOINT", "Local Whisper checkpoint shape is invalid")
+    if any(type(data[key]) is not type(value) or data[key] != value for key, value in identity.items()):
+        raise ASRError("LOCAL_ASR_INPUT_CHANGED", "Local Whisper checkpoint source or runtime changed")
+    references = data["completed"]
+    if not isinstance(references, list) or not 1 <= len(references) <= identity["chunk_count"]:
+        raise ASRError("INVALID_CHECKPOINT", "Local Whisper checkpoint prefix is invalid")
+    parts, count = [], 0
+    for index, record in enumerate(references):
+        context.guard.check()
+        if (not isinstance(record, dict) or record.keys() != {"index", "key", "sha256"}
+                or type(record["index"]) is not int or record["index"] != index):
+            raise ASRError("INVALID_CHECKPOINT", "Local Whisper checkpoint prefix is invalid")
+        path = _checkpoint_path(context, record["key"], record["sha256"],
+                                rf"c{index + 1:03d}/completed-[a-f0-9]{{32}}\.json", 4 * MAX_TEXT_BYTES)
+        begin, stop = index * CHUNK_FRAMES, min((index + 1) * CHUNK_FRAMES, identity["frame_count"])
+        part = _cached_rows(_read_checkpoint(path), chunk=index + 1, start=begin // 16,
+                            end=(stop + 15) // 16, first=count + 1)
+        parts.append(part)
+        count += len(part)
+    return references, parts
+
+
+def _write_once(path: Path, value, guard, limit: int) -> None:
+    """Unique names are never replaced; unaccepted partial files are never discovered."""
+    raw = (json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n").encode("utf-8")
+    if len(raw) > limit:
+        raise ASRError("INVALID_CHECKPOINT", "Local Whisper checkpoint is oversized")
+    guard()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with path.open("xb") as target:
+            target.write(raw)
+            target.flush()
+            os.fsync(target.fileno())
+    except OSError:
+        raise ASRError("STORAGE_ERROR", "Unable to persist a local Whisper checkpoint") from None
+    guard()
+
+
 def transcribe_local(context) -> tuple[Path, Path]:
     guard = context.guard.check
     guard()
@@ -158,18 +241,29 @@ def transcribe_local(context) -> tuple[Path, Path]:
         frames = min(source.getnframes(), duration * 16)
         if frames < 1:
             raise ASRError("INVALID_AUDIO", "Local Whisper requires nonempty audio")
+        durable = context.lease.required_worker_protocol == LOCAL_WHISPER_CHECKPOINT_PROTOCOL
+        if durable and (context.publish_checkpoint is None or not isinstance(context.lease.input_hash, str)
+                        or not _HASH.fullmatch(context.lease.input_hash)):
+            raise ASRError("INVALID_CHECKPOINT", "Local Whisper requires a leased checkpoint publisher")
         identity = {"schema_version": "1.0", "audio_sha256": audio_hash, "duration_ms": duration,
                     "frame_count": frames, "binary_sha256": runtime.binary_sha256, "model_sha256": MODEL_SHA256,
                     "language": runtime.language, "chunk_seconds": CHUNK_SECONDS,
                     "attempt": context.lease.attempt, "run_token": context.lease.run_token}
         state_path = directory / "state.json"
-        if state_path.exists() and (state_path.is_symlink() or not state_path.is_file() or state_path.stat().st_size > 16_384):
-            raise ASRError("INVALID_CHECKPOINT", "Local Whisper checkpoint is unsafe or oversized")
-        state = _read_json(state_path) if state_path.exists() else {"identity": identity, "completed": []}
-        if (not isinstance(state, dict) or state.keys() != {"identity", "completed"}
-                or state["identity"] != identity or not isinstance(state["completed"], list)
-                or len(state["completed"]) > (frames + CHUNK_FRAMES - 1) // CHUNK_FRAMES):
-            raise ASRError("INVALID_CHECKPOINT", "Local Whisper checkpoint identity changed")
+        if durable:
+            identity.pop("attempt")
+            identity.pop("run_token")
+            identity.update(strategy="local_whisper_checkpoint_v1", video_sha256=context.lease.source_hash,
+                            stage_input_hash=context.lease.input_hash, chunk_count=(frames + CHUNK_FRAMES - 1) // CHUNK_FRAMES)
+            completed, cached_parts = _load_completed(context, identity)
+        else:
+            if state_path.exists() and (state_path.is_symlink() or not state_path.is_file() or state_path.stat().st_size > 16_384):
+                raise ASRError("INVALID_CHECKPOINT", "Local Whisper checkpoint is unsafe or oversized")
+            state = _read_json(state_path) if state_path.exists() else {"identity": identity, "completed": []}
+            if (not isinstance(state, dict) or state.keys() != {"identity", "completed"}
+                    or state["identity"] != identity or not isinstance(state["completed"], list)
+                    or len(state["completed"]) > (frames + CHUNK_FRAMES - 1) // CHUNK_FRAMES):
+                raise ASRError("INVALID_CHECKPOINT", "Local Whisper checkpoint identity changed")
         rows = []
         for index, begin in enumerate(range(0, frames, CHUNK_FRAMES)):
             guard()
@@ -177,7 +271,9 @@ def transcribe_local(context) -> tuple[Path, Path]:
             left, right = begin // 16, (stop + 15) // 16
             filename = f"completed-c{index + 1:03d}.json"
             result = directory / filename
-            if index < len(state["completed"]):
+            if durable and index < len(cached_parts):
+                part = cached_parts[index]
+            elif not durable and index < len(state["completed"]):
                 record = state["completed"][index]
                 if (not isinstance(record, dict) or record.keys() != {"file", "sha256"} or record["file"] != filename
                         or result.is_symlink() or not result.is_file() or result.stat().st_size > 4 * MAX_TEXT_BYTES
@@ -208,9 +304,25 @@ def transcribe_local(context) -> tuple[Path, Path]:
                         raise ASRError("INVALID_LOCAL_ASR_TRANSCRIPT", "Local Whisper did not publish bounded subtitles")
                     part = subtitle_rows(subtitle.read_bytes(), right - left, left, index + 1, len(rows) + 1)
                 guard()
-                _atomic_json(result, part)
-                state["completed"].append({"file": filename, "sha256": _hash(result, guard)})
-                _atomic_json(state_path, state)
+                if durable:
+                    if (len(rows) + len(part) > MAX_ROWS
+                            or sum(len(row["text"].encode("utf-8")) for row in rows + part) > MAX_TEXT_BYTES):
+                        raise ASRError("INVALID_LOCAL_ASR_TRANSCRIPT", "Local Whisper transcript exceeds the supported limits")
+                    if _hash(audio, guard) != audio_hash or validated_runtime(guard=guard, probe=False) != runtime:
+                        raise ASRError("LOCAL_ASR_INPUT_CHANGED", "Local Whisper source or runtime changed")
+                    result = directory / f"c{index + 1:03d}" / f"completed-{uuid4().hex}.json"
+                    _write_once(result, part, guard, 4 * MAX_TEXT_BYTES)
+                    reference = context.artifact("asr_chunk", result)
+                    next_completed = [*completed, {"index": index, "key": reference["key"], "sha256": reference["sha256"]}]
+                    checkpoint = directory / f"checkpoint-{uuid4().hex}.json"
+                    _write_once(checkpoint, {**identity, "completed": next_completed}, guard, 16_384)
+                    context.publish_checkpoint(checkpoint)
+                    guard()
+                    completed = next_completed
+                else:
+                    _atomic_json(result, part)
+                    state["completed"].append({"file": filename, "sha256": _hash(result, guard)})
+                    _atomic_json(state_path, state)
             rows.extend(part)
             if len(rows) > MAX_ROWS or sum(len(row["text"].encode("utf-8")) for row in rows) > MAX_TEXT_BYTES:
                 raise ASRError("INVALID_LOCAL_ASR_TRANSCRIPT", "Local Whisper transcript exceeds the supported limits")

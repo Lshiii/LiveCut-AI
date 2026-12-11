@@ -224,6 +224,18 @@ public class ArtifactVerifier {
 
     private VerifiedManifest verifyManifest(String key, String expectedHash, ManifestIdentity expected,
                                              ExportIdentity export, String specialKind, String clipHash, long clipBytes) {
+        return verifyManifest(key, expectedHash, expected, export, specialKind, clipHash, clipBytes, false);
+    }
+
+    /** Re-read the immutable MEDIA receipt at its accepted hash; actual audio is rechecked on ASR completion. */
+    VerifiedManifest readAcceptedMediaManifest(String key, String expectedHash, ManifestIdentity expected) {
+        if (expected == null || !"MEDIA".equals(expected.stageType())) throw invalidReference();
+        return verifyManifest(key, expectedHash, expected, null, null, null, 0, true);
+    }
+
+    private VerifiedManifest verifyManifest(String key, String expectedHash, ManifestIdentity expected,
+                                             ExportIdentity export, String specialKind, String clipHash, long clipBytes,
+                                             boolean trustAcceptedAudio) {
         if (expected == null || !expected.attemptPrefix().concat("manifest.json").equals(key)) { throw invalidReference(); }
         byte[] bytes = verifiedBytes(key, expectedHash, expected.attemptPrefix(), MAX_MANIFEST_BYTES);
         JsonNode manifest;
@@ -297,6 +309,10 @@ public class ArtifactVerifier {
                 validateArtifactKey(artifactKey, expected.attemptPrefix());
                 if (!clipHash.equals(artifactHash)) throw hashMismatch();
                 size = clipBytes;
+            } else if (trustAcceptedAudio && "audio".equals(kind)) {
+                validateArtifactKey(artifactKey, expected.attemptPrefix());
+                requireHash(artifactHash);
+                size = 0; // Only the accepted digest is used during checkpoint publication.
             } else {
                 size = verifyFile(artifactKey, artifactHash, expected.attemptPrefix(), repeatedVisual||clipFrame?1024*1024:Long.MAX_VALUE);
             }
@@ -409,6 +425,13 @@ public class ArtifactVerifier {
         if (expected == null) { throw invalidReference(); }
         verifyFile(key, expectedHash, expected.attemptPrefix(), Long.MAX_VALUE);
         return confinedFile(key, expected.attemptPrefix());
+    }
+
+    JsonNode readLocalWhisperCheckpointJson(String key, String hash, String prefix, boolean chunk) {
+        int maximum = chunk ? MAX_ASR_CHUNK_TRANSCRIPT_BYTES : MAX_ASR_CHUNK_CHECKPOINT_BYTES;
+        try { return JSON.readTree(verifiedBytes(key, hash, prefix, maximum)); }
+        catch (JobException failure) { throw failure; }
+        catch (RuntimeException failure) { throw LocalWhisperCheckpoint.invalid(); }
     }
 
     /** A response may settle its original dispatched attempt after that lease is revoked. */
