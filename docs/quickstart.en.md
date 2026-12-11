@@ -135,6 +135,8 @@ With Python 3.11+ and the local Docker Linux engine from Workbench setup, use `-
 
 Open a terminal in the extracted current Workbench ZIP or the latest source checkout. Replace the example path with your video. [Download the current Workbench](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip)
 
+In the Workbench, open a new analysis for your video and expand **没有字幕？在本机生成 SRT** (generate subtitles locally) to copy the command for your OS. You can download the selected source from the same guide if you need a local copy. After generating the SRT, select **前往字幕选择** (go to subtitle selection).
+
 | System | Command |
 | --- | --- |
 | Windows PowerShell | `py -3.11 scripts/transcribe-local.py "C:\path\video.mp4" --docker --download-model` |

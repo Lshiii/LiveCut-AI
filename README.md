@@ -332,6 +332,8 @@ uv run --frozen --no-sync python -m livecut check-text
 
 没有配套字幕时，可用 Python 3.11+ 和工作台所用的本机 Docker Linux 容器引擎生成 SRT。`--docker` 会在容器中运行 Whisper 和 FFmpeg，`--download-model` 会在需要时获取固定版本的多语种 Whisper 模型 `ggml-base.bin`（约 142 MiB）。
 
+选中自己的视频后，也可在「新建分析」展开「没有字幕？在本机生成 SRT」，复制对应系统的命令。核对生成的 SRT 后，点击「前往字幕选择」为同一个视频选用字幕。
+
 从当前工作台 ZIP 的解压目录或最新源码根目录运行，将示例路径换成实际文件。首次准备镜像和模型需要联网。转写在本机的无网络容器中运行，无需 API 密钥。MP4 和模型按只读方式挂载。 [下载当前工作台](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip)
 
 ```powershell

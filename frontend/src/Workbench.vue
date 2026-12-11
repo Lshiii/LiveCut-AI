@@ -12,6 +12,7 @@ import TextRequestProgress from './TextRequestProgress.vue'
 import ExecutorStatus from './ExecutorStatus.vue'
 import AnalysisReadiness from './AnalysisReadiness.vue'
 import AnalysisStartReviewPanel from './AnalysisStartReview.vue'
+import LocalSubtitleGuide from './LocalSubtitleGuide.vue'
 import type { ExecutorState } from './executors'
 import VideoAliasEditor from './VideoAliasEditor.vue'
 import { createVideoAliases, videoSearchName } from './videoAliases'
@@ -259,6 +260,11 @@ function useExistingSubtitles() {
     if (canChangeAnalysisSetup.value && selectedVideoId.value === videoId && transcriptMode.value === 'srt')
       document.getElementById('analysis-srt-picker')?.focus()
   })
+}
+function focusSubtitlePicker() {
+  if (!canChangeAnalysisSetup.value) return
+  if (transcriptMode.value === 'asr') useExistingSubtitles()
+  else document.getElementById('analysis-srt-picker')?.focus()
 }
 function skipAnalysisOcr() {
   if (!canChangeAnalysisSetup.value || visualProvider.value !== 'ocr') return
@@ -1276,9 +1282,13 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelSampleRe
                   <input id="analysis-srt-file" ref="srtFileInput" :key="selectedVideoId" type="file" accept=".srt,.vtt,application/x-subrip,text/vtt"
                     :disabled="!!pending" hidden @change="selectSrtFile">
                   <p id="analysis-srt-help" class="help">选择与原片时间对应的 UTF-8 字幕，最大 1 MiB。WebVTT 会在本机转为 SRT，分析用的字幕需按时间顺序排列且互不重叠。有音轨和无音轨的 MP4 都可以使用，ASR 调用为 0 次。</p>
-                  <p v-if="!selectedSrt && !srtReceipt" class="help">还没有字幕？<a href="https://github.com/Lshiii/LiveCut-AI#local-subtitles" target="_blank" rel="noopener noreferrer">用 Whisper 在本机生成 SRT</a></p>
                   <p v-if="srtError" class="help" role="alert">{{ srtError }}</p>
                 </div>
+                <LocalSubtitleGuide v-if="canChangeAnalysisSetup && !selectedSrt && !srtReading
+                  && (!importedSubtitle || importedSubtitleFailed) && !canUseSampleSubtitle"
+                  :key="selectedVideoId + ':' + selectedSourceVideo?.content_hash"
+                  :original-url="`/api/videos/${encodeURIComponent(selectedVideoId)}/content?download=original`"
+                  @choose-subtitles="focusSubtitlePicker" />
                 <details v-if="!srtReceipt" class="analysis-options"><summary id="analysis-options-toggle">分析选项 <span>{{ transcriptMode === 'srt' ? '已有字幕' : '语音转写' }}{{ visualProvider === 'ocr' ? ' + 画面文字' : '' }} · 文本上限 {{ maxTextCalls }} 次</span></summary>
                 <label class="field-label" for="visual-provider">画面证据</label><select id="visual-provider" v-model="visualProvider" :disabled="!!pending || !!srtReceipt"><option value="ocr">本地 OCR · 识别画面文字</option><option value="none">仅使用{{ transcriptMode === 'srt' || srtReceipt ? '已有字幕' : '语音转写' }}</option></select>
                 <template v-if="visualProvider === 'ocr'">
