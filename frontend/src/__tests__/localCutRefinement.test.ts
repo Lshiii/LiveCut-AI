@@ -5,10 +5,10 @@ import { defineComponent, h, ref, shallowRef } from 'vue'
 import * as editTimeline from '../editTimeline.ts'
 import { SequencePreview } from '../sequencePreview.ts'
 import { topicTime } from '../topics.ts'
-import * as webVtt from '../webVtt.ts'
 import * as demoOtio from '../../preview/demoOtio.ts'
 import { decodeLocalBrowserDraft, encodeLocalBrowserDraft, type LocalDraftEdit } from '../../preview/localBrowserDraft.ts'
 import * as localCut from '../../preview/localCut.ts'
+import * as localMediaPair from '../../preview/localMediaPair.ts'
 import { localVideoMime } from '../localVideo.ts'
 import { manualCutParts, type ManualCutEntry } from '../../preview/manualCut.ts'
 import { useLocalOtioImport } from '../../preview/useLocalOtioImport.ts'
@@ -77,12 +77,13 @@ async function fixture(t: TestContext, locale: keyof typeof labels = 'en', timel
   const component = compileHostComponent(new URL('../../preview/LocalCutApp.vue', import.meta.url), {
     '../src/CutScrubber.vue': { default: scrubber, __esModule: true },
     '../src/editTimeline': editTimeline, '../src/sequencePreview': { SequencePreview: ControlledPreview },
-    '../src/topics': { topicTime }, '../src/webVtt': webVtt,
+    '../src/topics': { topicTime },
     './LocalDraftPanel.vue': { default: draft, __esModule: true },
     './LocalManualRanges.vue': { default: manual, __esModule: true },
     './LocalOfflinePanel.vue': { default: empty, __esModule: true },
     './LocalOtioPanel.vue': { default: otio, __esModule: true },
-    './demoOtio': demoOtio, './localCut': localCut, './manualCut': { manualCutParts }, '../src/localVideo': { localVideoMime },
+    './demoOtio': demoOtio, './localCut': localCut, './localMediaPair': localMediaPair,
+    './manualCut': { manualCutParts }, '../src/localVideo': { localVideoMime },
     './localDemoTransfer': {
       readCs50Timeline: (href: string) => {
         assert.equal(href, globals.location.href)

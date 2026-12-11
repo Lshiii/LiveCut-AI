@@ -4,8 +4,8 @@ import { defineComponent, h, ref, shallowRef } from 'vue'
 import * as editTimeline from '../editTimeline.ts'
 import { SequencePreview } from '../sequencePreview.ts'
 import { topicTime } from '../topics.ts'
-import * as webVtt from '../webVtt.ts'
 import * as localCut from '../../preview/localCut.ts'
+import * as localMediaPair from '../../preview/localMediaPair.ts'
 import { localVideoMime } from '../localVideo.ts'
 import { manualCutParts } from '../../preview/manualCut.ts'
 import { useLocalOtioImport } from '../../preview/useLocalOtioImport.ts'
@@ -33,13 +33,13 @@ const component = compileHostComponent(new URL('../../preview/LocalCutApp.vue', 
   '../src/editTimeline': editTimeline,
   '../src/sequencePreview': { SequencePreview: ControlledPreview },
   '../src/topics': { topicTime },
-  '../src/webVtt': webVtt,
   './LocalDraftPanel.vue': { default: emptyPanel, __esModule: true },
   './LocalManualRanges.vue': { default: emptyPanel, __esModule: true },
   './LocalOfflinePanel.vue': { default: emptyPanel, __esModule: true },
   './LocalOtioPanel.vue': { default: emptyPanel, __esModule: true },
   './demoOtio': {},
   './localCut': localCut,
+  './localMediaPair': localMediaPair,
   './localDemoTransfer': { readCs50Timeline: () => null, readLocalDemoTransfer: () => null },
   '../src/localMp4': { maxLocalMp4Ms: 180_000 },
   '../src/localVideo': { localVideoMime },

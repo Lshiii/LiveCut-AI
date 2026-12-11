@@ -24,10 +24,10 @@ function fragment(filename: string) {
     ? node : node.children?.map(find).find(Boolean)
   const node = find(descriptor.template!.ast)
   assert.ok(node, `Missing post-export group in ${filename}`)
-  const component = parse(`<script setup lang="ts">defineProps<{ t: Record<string, string>; mp4Progress: number | null; mp4Feedback: {key: string; error?: boolean} | null; shareDemo?: (location: string, event: Event) => void; saveDraft?: (postExport?: boolean) => void; draftReady?: boolean; hasDraftEdits?: boolean; readingDraft?: boolean; draftProgress?: unknown; pendingVideo?: boolean; postExportDraftSaving?: boolean; postExportDraftMessage?: string; postExportDraftError?: boolean }>()</script><template>${node.loc.source}</template>`).descriptor
+  const component = parse(`<script setup lang="ts">defineProps<{ t: Record<string, string>; locale: string; mp4Progress: number | null; mp4Feedback: {key: string; error?: boolean} | null; shareDemo?: (location: string, event: Event) => void; saveDraft?: (postExport?: boolean) => void; draftReady?: boolean; hasDraftEdits?: boolean; readingDraft?: boolean; draftProgress?: unknown; pendingVideo?: boolean; postExportDraftSaving?: boolean; postExportDraftMessage?: string; postExportDraftError?: boolean }>()</script><template>${node.loc.source}</template>`).descriptor
   const source = compileScript(component, { id: 'post-export-test', inlineTemplate: true }).content
   const copy = filename === 'PreviewApp.vue' ? previewCopy : new Function(
-    transpileModule(descriptor.scriptSetup!.content.match(/const copy = (\{[\s\S]*?\n\}) as const/)![0] + '; return copy;',
+    transpileModule(descriptor.scriptSetup!.content.match(/const copy = (\{[\s\S]*?\n\})(?: as const)?/)![0] + '; return copy;',
       { compilerOptions: { target: ScriptTarget.ES2022 } }).outputText)()
   return { component: compile(source).default, copy }
 }
@@ -59,7 +59,7 @@ function mount(t: TestContext, filename: string, locale: 'zh-CN' | 'en') {
   let state: any
   hostRenderer.render(h(defineComponent({ setup() {
     state = useExport()
-    return () => h(component, { t: copy[locale], mp4Progress: state.progress.value, mp4Feedback: state.feedback.value,
+    return () => h(component, { t: copy[locale], locale, mp4Progress: state.progress.value, mp4Feedback: state.feedback.value,
       shareDemo: (location: string) => { shares.push(location) }, saveDraft: () => { saves++ },
       draftReady: true, hasDraftEdits: true, readingDraft: false, draftProgress: draft.busy ? {} : null, pendingVideo: false,
       postExportDraftSaving: draft.busy, postExportDraftMessage: draft.message, postExportDraftError: draft.error })
@@ -85,8 +85,9 @@ for (const filename of ['PreviewApp.vue', 'LocalCutApp.vue']) {
       const labels = locale === 'zh-CN' ? ['查看 GitHub', '反馈问题'] : ['View GitHub', 'Report a problem']
       const hrefs = ['https://github.com/Lshiii/LiveCut-AI', 'https://github.com/Lshiii/LiveCut-AI/issues/new/choose']
       if (filename === 'PreviewApp.vue') {
-        labels.unshift(locale === 'zh-CN' ? '用 AI 粗剪自己的视频' : 'Use AI to cut your own video')
-        hrefs.unshift(locale === 'zh-CN' ? './start.html#own-video-ai' : './start.en.html#own-video-ai')
+        labels.unshift(...(locale === 'zh-CN' ? ['手动剪自己的视频', '用 AI 粗剪自己的视频']
+          : ['Edit your own video manually', 'Use AI to cut your own video']))
+        hrefs.unshift(`./local.html?lang=${locale}`, locale === 'zh-CN' ? './start.html#own-video-ai' : './start.en.html#own-video-ai')
       }
       assert.deepEqual(ui.links().map(node => hostText(node)), labels)
       assert.deepEqual(ui.links().map(node => node.props.href), hrefs)

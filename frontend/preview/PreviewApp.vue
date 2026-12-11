@@ -481,6 +481,7 @@ onBeforeUnmount(() => {
               </p>
               <div v-if="mp4Progress === null && mp4Feedback?.key === 'mp4Downloaded' && !mp4Feedback.error"
                 class="preview-post-export" role="group" :aria-label="t.postExportLinks">
+                <a class="preview-link" :href="'./local.html?lang=' + locale">{{ t.editLocal }}</a>
                 <a class="preview-link" :href="t.overviewUrl + '#own-video-ai'">{{ t.ownVideoAgent }}</a>
                 <a class="preview-link" href="https://github.com/Lshiii/LiveCut-AI" target="_blank" rel="noopener noreferrer">{{ t.postExportGithub }}</a>
                 <a class="preview-link" href="https://github.com/Lshiii/LiveCut-AI/issues/new/choose" target="_blank" rel="noopener noreferrer">{{ t.postExportFeedback }}</a>

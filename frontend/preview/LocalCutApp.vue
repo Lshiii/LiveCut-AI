@@ -4,13 +4,13 @@ import CutScrubber from '../src/CutScrubber.vue'
 import { editSpans, editToSource } from '../src/editTimeline'
 import { SequencePreview, type SequencePreviewPart, type SequencePreviewPlayer, type SequencePreviewState } from '../src/sequencePreview'
 import { parseTopicTime, topicTime } from '../src/topics'
-import { WebVttError, webVttToSrt } from '../src/webVtt'
 import LocalDraftPanel from './LocalDraftPanel.vue'
 import LocalManualRanges from './LocalManualRanges.vue'
 import LocalOfflinePanel from './LocalOfflinePanel.vue'
 import LocalOtioPanel from './LocalOtioPanel.vue'
 import { localOtio } from './demoOtio'
-import { LocalSrtError, localCaptionTimeMs, localCutParts, localCutSrt, localSrtForParts, maxSrtBytes, maxSrtCues, parseLocalSrt, type LocalCue } from './localCut'
+import { localCaptionTimeMs, localCutParts, localCutSrt, localSrtForParts, type LocalCue } from './localCut'
+import { readLocalSubtitles, selectLocalMediaPair, type LocalSubtitleIssue, type LocalSubtitles } from './localMediaPair'
 import { loadLocalDemoTransfer, localDemoDurationMs, readCs50Timeline, readLocalDemoTransfer } from './localDemoTransfer'
 import { maxLocalMp4Ms, prepareLocalMp4 } from '../src/localMp4'
 import { localVideoMime } from '../src/localVideo'
@@ -37,6 +37,11 @@ const copy = {
     aiDownload: '下载快速启动 ZIP', aiSetup: '用 AI 粗剪自己的视频',
     aiSetupUrl: './start.html#own-video-ai',
     files: '本地素材', video: '视频（MP4、MOV、WebM）', srt: 'SRT 或 WebVTT 字幕（可选）', choose: '选择文件', replace: '更换文件',
+    pairChoose: '选择视频和字幕', pairHelp: '拖放或选择一个视频，可同时添加一份 SRT 或 WebVTT 字幕。',
+    pairReplace: '导入新视频会替换当前素材和选段。',
+    pairInvalid: '请选择一个 MP4、MOV 或 WebM 视频，最多配一份 SRT 或 WebVTT 字幕。',
+    pairFailed: '未导入这批文件。', pairBusy: '请等当前读取、草稿操作或导出完成后再导入。',
+    pairChanged: '素材或剪辑已变更，请重新选择要导入的文件。',
     noVideo: '请选择浏览器可播放的视频。', noSrt: 'UTF-8 编码，最大 1 MiB。WebVTT 在本机转为 SRT。',
     loadingVideo: '正在读取视频信息…', checkingVideo: (name: string) => `正在检查 ${name} 是否可播放…`,
     cancelVideo: '取消检查视频', loadingSrt: '正在读取字幕…',
@@ -111,6 +116,11 @@ const copy = {
     aiDownload: 'Download quick-start ZIP', aiSetup: 'Use AI to cut your own video',
     aiSetupUrl: './start.en.html#own-video-ai',
     files: 'Local media', video: 'Video (MP4, MOV, WebM)', srt: 'SRT or WebVTT subtitles (optional)', choose: 'Choose file', replace: 'Replace file',
+    pairChoose: 'Choose video and subtitles', pairHelp: 'Drop or choose one video and, optionally, one SRT or WebVTT subtitle file.',
+    pairReplace: 'Importing a new video replaces the current media and cuts.',
+    pairInvalid: 'Choose one MP4, MOV, or WebM video, with at most one SRT or WebVTT file.',
+    pairFailed: 'These files were not imported.', pairBusy: 'Wait for the current file read, draft operation, or export to finish.',
+    pairChanged: 'The media or edit changed. Choose the files again to import them.',
     noVideo: 'Choose a video your browser can play.', noSrt: 'UTF-8 encoded, up to 1 MiB. WebVTT converts to SRT in your browser.',
     loadingVideo: 'Reading video information…', checkingVideo: (name: string) => `Checking whether ${name} can play…`,
     cancelVideo: 'Cancel video check', loadingSrt: 'Reading subtitles…',
@@ -173,16 +183,8 @@ const copy = {
 }
 
 type Locale = keyof typeof copy
-type SrtIssue = { code: LocalSrtError['code'] | 'SRT_WRONG_TYPE' | 'SRT_READ_ERROR'; block?: number }
-const vttIssueCodes = {
-  VTT_TOO_LARGE: 'SRT_TOO_LARGE',
-  VTT_EMPTY: 'SRT_EMPTY',
-  VTT_TOO_MANY_CUES: 'SRT_TOO_MANY_CUES',
-  VTT_INVALID_CUE: 'SRT_INVALID_CUE',
-  VTT_OVERLAP: 'SRT_INVALID_CUE',
-} as const satisfies Record<WebVttError['code'], LocalSrtError['code']>
 type Media = { file: File; url: string }
-type Subtitles = { filename: string; text: string; cues: readonly LocalCue[] }
+type PairIssue = 'pairInvalid' | 'pairBusy' | 'pairChanged' | 'unreadableVideo' | LocalSubtitleIssue
 type MonitorMode = 'source' | 'cut'
 type EditMode = 'manual' | 'subtitles'
 const requestedLocale = new URL(location.href).searchParams.get('lang')
@@ -196,17 +198,21 @@ const cs50Handoff = ref(cs50Timeline !== null)
 const demoSelection = readLocalDemoTransfer(location.href)
 const demoStatus = ref<'demoLoading' | 'demoReady' | 'demoFailed' | null>(null)
 let demoOwner: AbortController | null = null
-let demoPending: { media: Media; subtitles: Subtitles } | null = null
+let demoPending: { media: Media; subtitles: LocalSubtitles } | null = null
 const videoInput = ref<HTMLInputElement | null>(null)
-const pendingVideo = shallowRef<{ filename: string; controller: AbortController } | null>(null)
-const subtitles = shallowRef<Subtitles | null>(null)
-const srtIssue = shallowRef<SrtIssue | null>(null)
-const srtMessage = computed(() => {
-  const issue = srtIssue.value
+const pairInput = ref<HTMLInputElement | null>(null)
+const pairDragOver = ref(false)
+const pairIssue = shallowRef<PairIssue | null>(null)
+const pendingVideo = shallowRef<{ filename: string; controller: AbortController; paired: boolean } | null>(null)
+const subtitles = shallowRef<LocalSubtitles | null>(null)
+const srtIssue = shallowRef<LocalSubtitleIssue | null>(null)
+function subtitleMessage(issue: LocalSubtitleIssue | null) {
   if (!issue) return ''
   if (issue.code !== 'SRT_INVALID_CUE') return t.value[issue.code]
   return issue.block === undefined ? t.value.invalidVtt : t.value.badCue(issue.block)
-})
+}
+const srtMessage = computed(() => subtitleMessage(srtIssue.value))
+const pairMessage = computed(() => typeof pairIssue.value === 'string' ? t.value[pairIssue.value] : subtitleMessage(pairIssue.value))
 const videoIssue = ref<'invalidVideo' | 'unreadableVideo' | null>(null)
 const readingSrt = ref(false)
 let fileRead = 0
@@ -267,7 +273,7 @@ const cancelRefineButton = ref<HTMLButtonElement | null>(null)
 const pendingTimeRefinement = shallowRef<readonly SequencePreviewPart[] | null>(null)
 const timeRefinementComplete = ref(false)
 const hasDraftEdits = computed(() => !!subtitles.value || manualRanges.value.length > 0 || kept.value.size > 0)
-const draftReady = computed(() => !!media.value && ready.value && !readingSrt.value)
+const draftReady = computed(() => !!media.value && ready.value && !readingSrt.value && !pendingVideo.value?.paired)
 const sourceHashes = new WeakMap<File, string>()
 const {
   pending: pendingDraft, reading: readingDraft, feedback: draftFeedback, progress: draftProgress,
@@ -294,6 +300,8 @@ const {
 } = useLocalOtioImport(sourceHashes)
 const otioDisabled = computed(() => readingDraft.value || draftProgress.value !== null)
 const otioReady = computed(() => draftReady.value && !pendingVideo.value)
+const pairedOperationBlocked = computed(() => readingSrt.value || readingDraft.value || readingOtio.value
+  || mp4Progress.value !== null || draftProgress.value !== null || otioProgress.value !== null)
 const subtitleParts = computed(() => localCutParts(cues.value, kept.value, durationMs.value))
 const canRefineTime = computed(() => editMode.value === 'subtitles' && ready.value
   && !pendingVideo.value && !readingSrt.value && subtitleParts.value.length > 0)
@@ -488,7 +496,7 @@ function cancelVideoRead(restoreFocus = false) {
   const pending = pendingVideo.value
   pendingVideo.value = null
   pending?.controller.abort()
-  if (restoreFocus) videoInput.value?.focus()
+  if (restoreFocus) (pending?.paired ? pairInput : videoInput).value?.focus()
 }
 function stopDemoTransfer(failed = false) {
   if (!demoOwner && demoStatus.value !== 'demoFailed') return
@@ -523,32 +531,45 @@ async function loadSelectedDemo() {
   }
 }
 function reloadSelectedDemo() { if (demoStatus.value === 'demoFailed' && !media.value) location.reload() }
-async function chooseVideo(event: Event) {
-  const file = selectedFile(event)
-  if (!file) return
-  stopDemoTransfer()
+async function openVideo(file: File, pair?: { subtitle: File | null }) {
+  if (!pair) stopDemoTransfer()
   cancelVideoRead()
+  pairIssue.value = null
   videoIssue.value = null
   const mime = localVideoMime(file.name)
   if (!file.size || !mime) {
     videoIssue.value = 'invalidVideo'
     return
   }
-  const pending = { filename: file.name, controller: new AbortController() }
+  const pending = { filename: file.name, controller: new AbortController(), paired: pair !== undefined }
   const replacing = media.value !== null
+  const previous = { media: media.value, subtitles: subtitles.value, kept: kept.value, ranges: manualRanges.value,
+    editMode: editMode.value, includeAudio: includeAudio.value, showSubtitles: showSubtitles.value }
   pendingVideo.value = pending
   let url = ''
   try {
+    const caption = pair?.subtitle ? await readLocalSubtitles(pair.subtitle) : null
+    if (pendingVideo.value !== pending) return
+    if (caption && 'issue' in caption) { pairIssue.value = caption.issue; return }
     url = URL.createObjectURL(file.type === mime ? file : file.slice(0, file.size, mime))
     const playable = await checkVideoPlayback(url, pending.controller.signal)
     if (pendingVideo.value !== pending) return
-    if (!playable) { videoIssue.value = 'unreadableVideo'; return }
+    if (!playable) {
+      if (pair) pairIssue.value = 'unreadableVideo'
+      else videoIssue.value = 'unreadableVideo'
+      return
+    }
+    if (pair && pairedOperationBlocked.value) { pairIssue.value = 'pairBusy'; return }
+    if (pair && (previous.media !== media.value || previous.subtitles !== subtitles.value
+      || previous.kept !== kept.value || previous.ranges !== manualRanges.value || previous.editMode !== editMode.value
+      || previous.includeAudio !== includeAudio.value || previous.showSubtitles !== showSubtitles.value)) { pairIssue.value = 'pairChanged'; return }
+    if (pair) stopDemoTransfer()
     if (demoStatus.value === 'demoReady') {
       demoStatus.value = null
       includeAudio.value = true
     }
     removeVideo()
-    if (replacing) {
+    if (replacing || pair) {
       fileRead++
       readingSrt.value = false
       subtitles.value = null
@@ -559,54 +580,81 @@ async function chooseVideo(event: Event) {
       editMode.value = 'manual'
     }
     media.value = { file, url }
+    if (caption) installSubtitles(caption.value, true)
     url = ''
   } catch {
-    if (pendingVideo.value === pending) videoIssue.value = 'unreadableVideo'
+    if (pendingVideo.value === pending) {
+      if (pair) pairIssue.value = 'unreadableVideo'
+      else videoIssue.value = 'unreadableVideo'
+    }
   } finally {
     if (url) URL.revokeObjectURL(url)
     if (pendingVideo.value === pending) pendingVideo.value = null
   }
 }
+function chooseVideo(event: Event) {
+  const file = selectedFile(event)
+  if (file) void openVideo(file)
+}
+function importPair(files: readonly File[]) {
+  if (pairedOperationBlocked.value) { pairIssue.value = 'pairBusy'; return }
+  const pair = selectLocalMediaPair(files)
+  if (!pair) {
+    if (pendingVideo.value?.paired) cancelVideoRead()
+    pairIssue.value = 'pairInvalid'
+    return
+  }
+  void openVideo(pair.video, pair)
+}
+function choosePair(event: Event) {
+  const input = event.currentTarget as HTMLInputElement
+  const files = Array.from(input.files ?? [])
+  input.value = ''
+  if (files.length) importPair(files)
+}
+function dragPair(event: DragEvent) {
+  if (!event.dataTransfer?.types.includes('Files')) return
+  event.preventDefault()
+  event.dataTransfer.dropEffect = pairedOperationBlocked.value ? 'none' : 'copy'
+  pairDragOver.value = !pairedOperationBlocked.value
+}
+function leavePair(event: DragEvent) {
+  if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) pairDragOver.value = false
+}
+function dropPair(event: DragEvent) {
+  pairDragOver.value = false
+  if (!event.dataTransfer?.types.includes('Files')) return
+  event.preventDefault()
+  importPair(Array.from(event.dataTransfer.files))
+}
+function installSubtitles(value: LocalSubtitles, preferSubtitles: boolean) {
+  stopPlayback()
+  subtitles.value = value
+  showSubtitles.value = true
+  monitorMode.value = 'source'
+  kept.value = new Set()
+  if (preferSubtitles && !manualRanges.value.length) editMode.value = 'subtitles'
+  query.value = ''
+  page.value = 0
+  playbackIssue.value = false
+  exportStatus.value = null
+}
 async function chooseSrt(event: Event) {
   const file = selectedFile(event)
   if (!file) return
+  if (pendingVideo.value?.paired) cancelVideoRead()
   stopDemoTransfer()
+  pairIssue.value = null
   const read = ++fileRead
   const modeAtRead = editMode.value
   srtIssue.value = null
   readingSrt.value = false
-  const extension = /\.(srt|vtt)$/i.exec(file.name)?.[1]?.toLowerCase()
-  if (!extension) {
-    srtIssue.value = { code: 'SRT_WRONG_TYPE' }
-    return
-  }
-  if (file.size > maxSrtBytes) {
-    srtIssue.value = { code: 'SRT_TOO_LARGE' }
-    return
-  }
   readingSrt.value = true
   try {
-    const buffer = await file.arrayBuffer()
+    const result = await readLocalSubtitles(file)
     if (read !== fileRead) return
-    const decoded = new TextDecoder('utf-8', { fatal: true }).decode(buffer)
-    const text = extension === 'vtt' ? webVttToSrt(decoded, { maxCues: maxSrtCues }) : decoded
-    const parsed = parseLocalSrt(text)
-    stopPlayback()
-    subtitles.value = { filename: extension === 'vtt' ? file.name.replace(/\.vtt$/i, '.srt') : file.name, text, cues: parsed }
-    showSubtitles.value = true
-    monitorMode.value = 'source'
-    kept.value = new Set()
-    if (editMode.value === modeAtRead && !manualRanges.value.length) editMode.value = 'subtitles'
-    query.value = ''
-    page.value = 0
-    playbackIssue.value = false
-    exportStatus.value = null
-  } catch (error) {
-    if (read === fileRead) {
-      if (error instanceof LocalSrtError) srtIssue.value = error
-      else if (error instanceof WebVttError) srtIssue.value = { code: vttIssueCodes[error.code], block: error.block }
-      else srtIssue.value = { code: 'SRT_READ_ERROR' }
-    }
+    if ('issue' in result) srtIssue.value = result.issue
+    else installSubtitles(result.value, editMode.value === modeAtRead)
   } finally {
     if (read === fileRead) readingSrt.value = false
   }
@@ -875,7 +923,7 @@ function downloadSrt() {
   } catch { exportStatus.value = 'failedSrtDownload' }
 }
 function downloadMp4() {
-  if (!media.value || !canRenderMp4.value) return
+  if (!media.value || !canRenderMp4.value || pendingVideo.value?.paired) return
   void startMp4({ source: media.value.file, parts: parts.value, includeAudio: includeAudio.value, filename: 'livecut-cut.mp4' })
 }
 onMounted(() => {
@@ -934,13 +982,25 @@ onBeforeUnmount(() => {
         </div>
       </aside>
 
-      <section class="preview-panel local-files" :aria-label="t.files">
+      <section class="preview-panel local-files" :class="{ 'local-files-drag-over': pairDragOver }" :aria-label="t.files"
+        @dragover="dragPair" @dragleave="leavePair" @drop="dropPair">
+        <div class="local-file local-file-pair">
+          <p id="local-paired-help" class="local-file-status">{{ t.pairHelp }} <span v-if="media">{{ t.pairReplace }}</span></p>
+          <div class="local-picker">
+            <span class="preview-button preview-primary" aria-hidden="true">{{ t.pairChoose }}</span>
+            <input id="local-media-pair" ref="pairInput" class="local-file-input" type="file" multiple
+              accept=".mp4,.mov,.webm,.srt,.vtt,video/mp4,video/quicktime,video/webm,application/x-subrip,text/vtt"
+              :aria-label="t.pairChoose" :aria-invalid="!!pairMessage || undefined"
+              :aria-describedby="pairMessage ? 'local-paired-help local-paired-error' : 'local-paired-help'" @change="choosePair">
+          </div>
+          <p v-if="pairMessage" id="local-paired-error" class="local-error" role="alert">{{ t.pairFailed }} {{ pairMessage }}</p>
+        </div>
         <div class="local-file">
           <label class="local-file-label" for="local-video">{{ t.video }}</label>
           <div class="local-picker">
             <span class="preview-button" aria-hidden="true">{{ media ? t.replace : t.choose }}</span>
             <input id="local-video" ref="videoInput" class="local-file-input" type="file" accept=".mp4,.mov,.webm,video/mp4,video/quicktime,video/webm"
-              aria-describedby="local-video-status" @change="chooseVideo" @cancel="cancelVideoRead()">
+              aria-describedby="local-video-status" @change="chooseVideo" @cancel="pendingVideo?.paired || cancelVideoRead()">
           </div>
           <p id="local-video-status" class="local-file-status" role="status">
             <template v-if="media"><strong>{{ media.file.name }}</strong><span v-if="!ready">{{ t.loadingVideo }}</span></template>
@@ -1113,7 +1173,7 @@ onBeforeUnmount(() => {
             <div class="local-export">
               <label class="local-option"><input v-model="includeAudio" type="checkbox">{{ t.audio }}</label>
               <button v-if="mp4Progress !== null" type="button" class="preview-button" :disabled="mp4Stopping" @click="cancelMp4()">{{ t.cancelMp4 }}</button>
-              <button type="button" class="preview-button preview-primary" :disabled="!canRenderMp4"
+              <button type="button" class="preview-button preview-primary" :disabled="!canRenderMp4 || !!pendingVideo?.paired"
                 :aria-disabled="mp4Progress !== null || undefined" aria-describedby="local-mp4-hint" @click="downloadMp4">{{ t.renderMp4 }}</button>
             </div>
           </div>
@@ -1141,3 +1201,15 @@ onBeforeUnmount(() => {
     </main>
   </div>
 </template>
+
+<style scoped>
+.local-files-drag-over { outline: 2px solid var(--preview-green); outline-offset: 2px; }
+.local-file-pair { grid-column: 1 / -1; border-bottom: 1px solid var(--preview-line); background: #f0f6f2; }
+.local-file-pair + .local-file { border: 0; }
+.local-file-pair .local-picker { grid-row: auto; }
+.local-file-pair .local-picker:hover .preview-button { color: #fff; }
+@media (max-width: 550px) {
+  .local-file-pair { grid-template-columns: minmax(0, 1fr); }
+  .local-file-pair .local-picker { grid-column: 1; justify-self: start; }
+}
+</style>
