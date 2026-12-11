@@ -327,13 +327,13 @@ onBeforeUnmount(() => {
           <p class="preview-kicker">{{ t.sample(demoDurationMs / 1000) }}</p>
           <h1>{{ screenMode ? t.screenHeading : replayingAgent ? agentReplay.title[locale] : t.heading }}</h1>
           <p class="preview-description">{{ introduction }}</p>
-          <p class="preview-intro-note">
-            <template v-if="!screenMode && !replayingAgent">
-              {{ t.demoBoundary }} <a class="preview-link" :href="'./?lang=' + locale + '&case=agent'">{{ agentReplay.title[locale] }}</a>
-            </template>
-            <span v-if="!screenMode && !replayingAgent" aria-hidden="true"> · </span>
-            <a class="preview-link" :href="t.overviewUrl + '#first-agent-cut'">{{ t.agentSetup }}</a>
+          <p v-if="!screenMode && !replayingAgent" class="preview-intro-note">
+            {{ t.demoBoundary }} <a class="preview-link" :href="'./?lang=' + locale + '&case=agent'">{{ agentReplay.title[locale] }}</a>
           </p>
+          <nav class="preview-intro-note preview-next-links" :aria-label="t.nextSteps">
+            <a class="preview-link" :href="'./replay.html?lang=' + locale">{{ t.courseReplay }}</a>
+            <a id="preview-own-video-ai" class="preview-link" :href="t.overviewUrl + '#own-video-ai'">{{ t.ownVideoAgent }}</a>
+          </nav>
         </div>
         <div class="preview-intro-actions">
           <a v-if="screenMode" class="preview-button preview-primary preview-link" href="#preview-screen-search" @click="focusSection($event, screenArea)">{{ t.screenLink }}</a>
@@ -483,7 +483,6 @@ onBeforeUnmount(() => {
                 class="preview-post-export" role="group" :aria-label="t.postExportLinks">
                 <a class="preview-link" href="https://github.com/Lshiii/LiveCut-AI" target="_blank" rel="noopener noreferrer">{{ t.postExportGithub }}</a>
                 <a class="preview-link" href="https://github.com/Lshiii/LiveCut-AI/issues/new/choose" target="_blank" rel="noopener noreferrer">{{ t.postExportFeedback }}</a>
-                <a id="preview-own-video-ai" class="preview-link" :href="t.overviewUrl + '#own-video-ai'" target="_blank" rel="noopener noreferrer">{{ t.postExportAgent }}</a>
                 <button id="preview-post-export-share" type="button" class="preview-link" @click="shareDemo('export', $event)">{{ t.postExportShare }}</button>
               </div>
               <PreviewShareFeedback id="preview-export-share-url" :url="shareUrl" :copy="t"

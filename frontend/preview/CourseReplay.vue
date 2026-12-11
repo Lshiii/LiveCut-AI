@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vu
 import { editSpans, sourceToEdit } from '../src/editTimeline'
 import { SequencePreview, type SequencePreviewPart, type SequencePreviewState } from '../src/sequencePreview'
 import { topicTime } from '../src/topics'
+import { transcriptTime } from '../src/transcriptSearch'
 import { parseLocalOtio } from './localOtio'
 import './replay.css'
 
@@ -10,20 +11,25 @@ declare const __CS50_ROUGH_CUT_OTIO__: string
 const sourceUrl = 'https://cdn.cs50.net/web/2020/spring/lectures/0/lecture0-360p.mp4'
 const courseUrl = 'https://cs50.harvard.edu/web/weeks/0/'
 const licenseUrl = 'https://cs50.harvard.edu/web/license/'
+const runDoc = 'https://github.com/Lshiii/LiveCut-AI/blob/main/docs/37-按需求检索与剪辑方案.md'
+const exactBrief = 'Make one beginner-friendly recap in at most 2 minutes. Keep the nested list example that explains which items ul > li and ul li match, then keep the Sass success-message example that explains how it inherits shared message styles and sets its own background color. Keep the original order. Skip the Bootstrap section, the separate warning and danger examples, and the course recap.'
 const copy = {
   'zh-CN': {
     language: '显示语言', back: '返回长视频实测', title: '试听这份 CS50 粗剪',
     intro: '按已记录的选段连续播放两段讲解，试听中间的接缝。此页不生成新方案，也不请求模型。',
     video: 'CS50 官方原片选段播放器', play: '回放整条粗剪', stop: '停止', mute: '静音',
     cut: '粗剪时间', source: '原片时间', parts: '已记录的两个区间',
-    names: ['直接子元素与后代选择器', 'Sass 公共样式与成功提示'], part: '仅回放这一段',
+    request: '本次剪辑要求', exactBrief: '查看实际提交的英文要求', runDoc: '查看实测记录',
+    requestSummary: '给初学者做一份两分钟内的回顾，按原片顺序讲清两种列表选择器和 Sass 成功提示，跳过 Bootstrap、警告和危险提示示例以及课程回顾。',
+    names: ['直接子元素与后代选择器', 'Sass 公共样式与成功提示'],
+    reasons: ['比较 ul > li 与 ul li 分别匹配哪些列表项。', '交代公共样式如何继承，以及成功提示为何是绿色。'], part: '仅回放这一段',
     original: '在 CS50 播放器回看', fallbackNote: '官方播放器链接使用向外取整的秒数，上方显示精确选段边界。', idle: '点击回放后才连接 CS50 官方原片，不需要下载整场视频。',
     loading: '正在连接或缓冲官方原片…', playing: '正在按选段顺序播放。', stopped: '已停止。可以重新播放整条或任意一段。',
     finished: '本次选段已播放完毕。', failed: '未能播放官方原片。请重试，或使用下方 CS50 播放器链接。',
     timelineFailed: '记录的时间线未通过校验。请返回实测页查看原片链接。',
     durationNote: '选段合计 113.860 秒。原验收导出的 MP4 为 113.917 秒。浏览器跳转是试听辅助，不替代成片核验。',
     attribution: '原片来自 Brian Yu 的 CS50 Web Programming with Python and JavaScript（2020）。视频直接由 CS50 官方 CDN 提供。',
-    course: '课程与来源说明', edit: '选择本机原片继续精剪', timeline: '下载已记录的 OTIO',
+    course: '课程与来源说明', edit: '选择本机原片继续精剪', timeline: '下载已记录的 OTIO', ownVideo: '用 AI 粗剪自己的视频',
     editNote: '继续精剪与导出需要在本机编辑器选择对应的官方原片。此页不会下载、上传或修改你的文件。',
     progress: '已播放的粗剪时长',
   },
@@ -32,14 +38,17 @@ const copy = {
     intro: 'Play the two recorded selections in sequence and listen to their join. This page makes no new plan or model request.',
     video: 'Official CS50 source interval player', play: 'Play the full cut', stop: 'Stop', mute: 'Mute',
     cut: 'Cut time', source: 'Source time', parts: 'The two recorded intervals',
-    names: ['Direct-child and descendant selectors', 'Shared Sass styles and the success message'], part: 'Play this interval',
+    request: 'The editing brief', exactBrief: 'Read the exact brief', runDoc: 'Read the test record',
+    requestSummary: 'Make a recap for beginners in at most two minutes. Keep the selector comparison and the Sass success message in source order. Skip Bootstrap, the separate warning and danger examples, and the course recap.',
+    names: ['Direct-child and descendant selectors', 'Shared Sass styles and the success message'],
+    reasons: ['Shows which list items ul > li and ul li match.', 'Explains how the success message inherits the shared styles and gets its green background.'], part: 'Play this interval',
     original: 'Review in the CS50 player', fallbackNote: 'Official player links use outward-rounded seconds; exact selected boundaries appear above.', idle: 'Playback connects to the official CS50 source only after your click. No full-video download is needed.',
     loading: 'Connecting to or buffering the official source…', playing: 'Playing the retained intervals in order.', stopped: 'Stopped. Replay the full cut or either interval.',
     finished: 'The selected playback has finished.', failed: 'The official video could not play. Retry or use the CS50 player links below.',
     timelineFailed: 'The recorded timeline could not be validated. Return to the test page for the source links.',
     durationNote: 'The selected intervals total 113.860 seconds. The MP4 exported in the original test ran for 113.917 seconds. Browser playback is a review aid, not export verification.',
     attribution: 'Source: Brian Yu, CS50 Web Programming with Python and JavaScript (2020). Video streams directly from the official CS50 CDN.',
-    course: 'Course and source information', edit: 'Choose the local source and refine this cut', timeline: 'Download the recorded OTIO',
+    course: 'Course and source information', edit: 'Choose the local source and refine this cut', timeline: 'Download the recorded OTIO', ownVideo: 'Use AI to cut your own video',
     editNote: 'Editing and export require choosing the matching official video in the local editor. This page does not download, upload or modify your files.',
     progress: 'Played cut duration',
   },
@@ -49,12 +58,15 @@ type Status = 'idle' | 'loading' | 'playing' | 'stopped' | 'finished' | 'failed'
 const requested = new URL(location.href).searchParams.getAll('lang')
 const locale = ref<Locale>(requested.length === 1 && requested[0] === 'zh-CN' ? 'zh-CN' : 'en')
 const t = computed(() => copy[locale.value])
-const overview = computed(() => locale.value === 'zh-CN' ? './start.html#whole-course-cut' : './start.en.html#whole-course-cut')
+const landing = computed(() => locale.value === 'zh-CN' ? './start.html' : './start.en.html')
+const overview = computed(() => `${landing.value}#whole-course-cut`)
+const runRecord = computed(() => `${runDoc}#whole-course-bridge-run${locale.value === 'en' ? '-en' : ''}`)
 const player = ref<HTMLVideoElement | null>(null), sequence = shallowRef<SequencePreviewState | null>(null)
 const status = ref<Status>('idle'), cutMs = ref(0), sourceMs = ref(0), muted = ref(false), selectedPart = ref<number | null>(null)
 const timeline = (() => { try { return parseLocalOtio(__CS50_ROUGH_CUT_OTIO__) } catch { return null } })()
 const parts = timeline?.parts ?? [], spans = editSpans(parts), total = spans.at(-1)?.editEndMs ?? 0
 const valid = !!timeline && timeline.source.filename === 'lecture0-360p.mp4' && parts.length === 2 && total > 0
+const showCover = computed(() => status.value === 'idle' || status.value === 'stopped' || status.value === 'failed')
 let attempt = 0, stopped = false, timer: ReturnType<typeof setTimeout> | undefined
 let waiting: { token: number; parts: readonly SequencePreviewPart[] } | null = null
 let rangeBase = 0, rangeEnd = 0
@@ -158,31 +170,46 @@ onBeforeUnmount(() => { stopped = true; stop(true); document.removeEventListener
       <h1>{{ t.title }}</h1><p class="replay-intro">{{ t.intro }}</p>
       <p v-if="!valid" role="alert">{{ t.timelineFailed }}</p>
       <div v-else class="replay-layout">
-        <section class="replay-monitor" :aria-label="t.video">
+        <section class="replay-monitor" :aria-label="t.video" :data-cover="showCover">
           <div class="replay-screen">
             <video id="course-replay-video" ref="player" preload="none" playsinline :aria-label="t.video"
               @loadedmetadata="onMedia" @loadeddata="onMedia" @playing="onMedia" @timeupdate="onMedia"
               @seeking="onMedia" @seeked="onMedia" @pause="onMedia" @ended="onMedia" @ratechange="onMedia" @waiting="onMedia" @error="onMedia" />
-            <span v-if="status === 'idle'" class="replay-placeholder">CS50 · 2020</span>
+            <div v-if="showCover" class="replay-placeholder" aria-hidden="true">
+              <strong>CS50 Web</strong>
+              <span>{{ transcriptTime(timeline!.source.durationMs, true) }} → {{ topicTime(total) }}</span>
+            </div>
           </div>
+          <button id="course-replay-play" type="button" class="replay-primary replay-cta" @click="play()">
+            <span v-if="showCover" aria-hidden="true">▶</span> {{ t.play }}
+          </button>
           <div class="replay-clocks">
             <span>{{ t.cut }} <b id="course-replay-cut-time">{{ topicTime(cutMs) }}</b> / {{ topicTime(total) }}</span>
-            <span>{{ t.source }} <b id="course-replay-source-time">{{ status === 'idle' ? '—' : topicTime(sourceMs) }}</b></span>
+            <span>{{ t.source }} <b id="course-replay-source-time">{{ status === 'idle' ? '—' : transcriptTime(sourceMs, true) }}</b></span>
           </div>
           <progress :max="total" :value="cutMs" :aria-label="t.progress" />
           <div class="replay-controls">
-            <button id="course-replay-play" type="button" class="replay-primary" @click="play()">{{ t.play }}</button>
             <button id="course-replay-stop" type="button" :disabled="status !== 'playing' && status !== 'loading'" @click="stop(true)">{{ t.stop }}</button>
             <button type="button" :aria-pressed="muted" @click="toggleMute">{{ t.mute }}</button>
           </div>
           <p id="course-replay-status" role="status" aria-live="polite" :data-status="status">{{ t[status] }}</p>
         </section>
         <section class="replay-intervals" aria-labelledby="replay-intervals-heading">
+          <div class="replay-brief">
+            <h2>{{ t.request }}</h2>
+            <p>{{ t.requestSummary }}</p>
+            <details>
+              <summary>{{ t.exactBrief }}</summary>
+              <p lang="en">{{ exactBrief }}</p>
+            </details>
+            <a :href="runRecord">{{ t.runDoc }}</a>
+          </div>
           <h2 id="replay-intervals-heading">{{ t.parts }}</h2>
           <ol>
             <li v-for="(part, index) in parts" :key="part.start_ms" :class="{ 'replay-selected': sequence && (selectedPart === index || selectedPart === null && sequence.part_index === index) }">
               <h3>{{ t.names[index] }}</h3>
-              <p class="replay-timecode">{{ topicTime(part.start_ms) }}–{{ topicTime(part.end_ms) }}</p>
+              <p class="replay-timecode">{{ transcriptTime(part.start_ms, true) }}–{{ transcriptTime(part.end_ms, true) }}</p>
+              <p class="replay-reason">{{ t.reasons[index] }}</p>
               <button type="button" :data-replay-part="index" :aria-pressed="selectedPart === index && !!sequence" @click="play(index)">{{ t.part }}</button>
               <a :href="fallback(part)" target="_blank" rel="noopener noreferrer">{{ t.original }}</a>
             </li>
@@ -196,6 +223,7 @@ onBeforeUnmount(() => { stopped = true; stop(true); document.removeEventListener
         <a :href="overview">{{ t.back }}</a>
         <a :href="`./local.html?lang=${locale}&timeline=cs50`">{{ t.edit }}</a>
         <a href="./sample/cs50-rough-cut.otio" download="cs50-rough-cut.otio">{{ t.timeline }}</a>
+        <a :href="`${landing}#own-video-ai`">{{ t.ownVideo }}</a>
       </nav>
       <p class="replay-note">{{ t.editNote }}</p>
     </main>

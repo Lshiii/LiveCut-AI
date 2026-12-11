@@ -5,8 +5,9 @@ import { h } from 'vue'
 import * as editTimeline from '../editTimeline.ts'
 import { SequencePreview } from '../sequencePreview.ts'
 import { topicTime } from '../topics.ts'
+import { transcriptTime } from '../transcriptSearch.ts'
 import { parseLocalOtio } from '../../preview/localOtio.ts'
-import { allHostNodes, compileHostComponent, flushHost, hostNode, hostRenderer } from './support/vueHost.ts'
+import { allHostNodes, compileHostComponent, flushHost, hostNode, hostRenderer, hostText } from './support/vueHost.ts'
 
 const officialVideo = 'https://cdn.cs50.net/web/2020/spring/lectures/0/lecture0-360p.mp4'
 const bundledTimeline = readFileSync(new URL('../../preview/public/sample/cs50-rough-cut.otio', import.meta.url), 'utf8')
@@ -28,6 +29,7 @@ test('the recorded cut only loads the fixed source on request and cannot restart
   })
   const component = compileHostComponent(new URL('../../preview/CourseReplay.vue', import.meta.url), {
     '../src/editTimeline': editTimeline, '../src/sequencePreview': { SequencePreview }, '../src/topics': { topicTime },
+    '../src/transcriptSearch': { transcriptTime },
     './localOtio': { parseLocalOtio }, './replay.css': {},
   })
   hostRenderer.render(h(component), root)
@@ -44,6 +46,9 @@ test('the recorded cut only loads the fixed source on request and cannot restart
   assert.equal(document.documentElement.lang, 'zh-CN')
   assert.equal(video.src, undefined)
   assert.equal(video.playCalls, 0)
+  assert.match(hostText(root), /02:03:31\.625 → 01:53\.860/)
+  assert.match(hostText(root), /01:19:41\.000–01:20:31\.890/)
+  assert.match(hostText(root), /02:00:17\.360–02:01:20\.330/)
 
   findById('course-replay-play').props.onClick()
   assert.equal(video.src, officialVideo)

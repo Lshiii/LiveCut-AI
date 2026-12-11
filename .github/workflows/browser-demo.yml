@@ -227,6 +227,7 @@ jobs:
                   self.commerce_summaries, self.commerce_lists = 0, 0
                   self.commerce_step = self.commerce_metric = False
                   self.hero_level = None
+                  self.hero_replay_links = []
                   self.first_cut_links, self.first_cut_count, self.first_cut_level = [], 0, None
                   self.attribution = {course: [], license_url: []}
                   self.attribution_link = None
@@ -328,6 +329,9 @@ jobs:
                   if tag == "a":
                       href = attrs.get("href", "")
                       self.links.append(href)
+                      if attrs.get("id") == "hero-course-replay":
+                          assert self.hero_level is not None and "button-primary" in attrs.get("class", "").split()
+                          self.hero_replay_links.append(href)
                       if section == "whole-course-cut":
                           self.whole_course_links.append((href, attrs.get("download")))
                       if href == "#commerce-replay" and self.hero_level is not None and "hero-proof-link" in attrs.get("class", "").split():
@@ -426,6 +430,7 @@ jobs:
               assert stamps_in("visual-comparison", "figcaption") == ("01:29:45.333", "01:29:56.625"), (name, "Missing poster timestamps")
               assert "#focused-vision" in page.links, (name, "Missing focused review navigation")
               lang = "en" if name == "start.en.html" else "zh-CN"
+              assert page.hero_replay_links == [f"./replay.html?lang={lang}"], (name, "Link directly to the localized course replay from the primary action")
               assert page.commerce_ids == page.commerce_hero_jumps == page.links.count("#commerce-replay") == 1, (name, "Expected one commerce proof and one hero jump")
               assert page.commerce_steps == [("commerce-replay-sources", True)] and page.commerce_summaries == page.commerce_lists == 1, (name, "Open the single commerce source list by default")
               assert page.references["commerce-replay"] == commerce_sources, (name, "Preserve both exact original Bilibili start positions")
