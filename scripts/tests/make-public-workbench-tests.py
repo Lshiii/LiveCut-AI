@@ -97,9 +97,11 @@ class PublicWorkbenchPackageTests(unittest.TestCase):
             self.assertEqual(set(source.namelist()), {
                 COMPOSE_PATH, DEMO_PATH, "Start-Workbench.cmd", "scripts/start-workbench.py",
                 "scripts/transcribe-local.py", "infra/.env.workbench.example",
+                "infra/docker-local-asr.Dockerfile", "infra/docker-local-asr.Dockerfile.dockerignore",
             })
-            helper = "scripts/transcribe-local.py"
-            self.assertEqual(source.read(helper), (ROOT / helper).read_bytes())
+            for member in ("scripts/transcribe-local.py", "infra/docker-local-asr.Dockerfile",
+                           "infra/docker-local-asr.Dockerfile.dockerignore"):
+                self.assertEqual(source.read(member), (ROOT / member).read_bytes())
             self.assertEqual(packaged.read(JAR_PATH), self.jar.read_bytes())
             self.assertEqual(packaged.getinfo(JAR_PATH).compress_type, ZIP_STORED)
             for name in source.namelist():

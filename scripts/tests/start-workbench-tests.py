@@ -1029,7 +1029,8 @@ class WindowsEntryTests(unittest.TestCase):
         self.root = self.parent / "工作台 & (测试!)"
         self.root.mkdir()
         members = {"Start-Workbench.cmd", "scripts/start-workbench.py", "scripts/transcribe-local.py",
-                   "infra/compose.workbench.yml", "infra/.env.workbench.example"}
+                   "infra/compose.workbench.yml", "infra/.env.workbench.example",
+                   "infra/docker-local-asr.Dockerfile", "infra/docker-local-asr.Dockerfile.dockerignore"}
         archive = os.environ.get("LIVECUT_TEST_WORKBENCH_ARCHIVE")
         if archive:
             members.add("docker-demo.compose.json")

@@ -322,7 +322,7 @@
             <h3 id="own-video-ai-title">用 AI 粗剪自己的视频</h3>
             <ol id="own-video-ai-steps" aria-label="从自己的视频到粗剪">
               <li><a href="./livecut-workbench-fast.zip" download="livecut-workbench-fast.zip">下载当前工作台 ZIP</a>，选择<a href="#local-text-model">本地 GGUF 模型</a>或<a href="#hosted-text-setup">云端文本模型</a>启动。本地模型无需文本 API 密钥，云端模式需要对应服务的密钥。</li>
-              <li>导入 MP4 和同一原片的 SRT 或 WebVTT。没有字幕时，可先<a href="https://github.com/Lshiii/LiveCut-AI#local-subtitles">用 Whisper 在本机生成 SRT</a>，工具和模型需另行准备。工作台内的自动转写需要单独配置 ASR 服务。</li>
+              <li>导入 MP4 和同一原片的 SRT 或 WebVTT。没有字幕时，可准备 Whisper 模型，并<a href="https://github.com/Lshiii/LiveCut-AI#local-subtitles">用现有 Docker 环境在本机生成 SRT</a>。工作台内的自动转写需要单独配置 ASR 服务。</li>
               <li>使用字幕时选择「已有字幕」，再点「创建分析任务」。分析完成后，点「生成一条粗剪」，写明要保留、排除的内容和时长，再点「生成粗剪方案」。</li>
               <li>回看原片，调整并选中候选，保存和确认后生成独立 MP4。按需画面核验需要另配视觉服务，普通文本粗剪不需要开启。</li>
             </ol>

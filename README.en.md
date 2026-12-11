@@ -162,7 +162,7 @@ For long videos without matching subtitles, select **按 15 分钟分段转写**
 
 Once the first chunk is saved, the ASR row in Task Details shows the saved and total chunk counts. When every chunk is saved, the worker publishes a merged transcript with source timestamps before topic analysis begins. A manual stage retry keeps the saved progress, skips those chunks, and checks the provider's original task when its ID is known. An unknown submission outcome stops further submission. If the provider confirmed failure and the remaining budget covers every first submission, the retry can submit that chunk one more time. Each analysis allows at most 10 submissions. A fixed chunk boundary can split a sentence.
 
-If your video has no subtitle file, generate an SRT on your computer with Whisper and import it alongside the video. The Docker Workbench can use a separate GGUF model on your CPU for topic analysis and transcript-based rough cuts. [Generate subtitles locally](docs/quickstart.en.md#local-subtitles) · [Run a local GGUF model in Docker](docs/quickstart.en.md#use-a-local-gguf-model-with-docker)
+If your video has no subtitle file, generate an SRT on your computer with Whisper and import it alongside the video. Add `--docker` to the transcription command to use the local Docker engine from Workbench setup. Supply a multilingual `ggml-base.bin` model and review the resulting SRT before import. The Workbench can use a separate GGUF model on your CPU for topic analysis and transcript-based rough cuts. [Generate subtitles locally](docs/quickstart.en.md#local-subtitles) · [Run a local GGUF model in Docker](docs/quickstart.en.md#use-a-local-gguf-model-with-docker)
 
 ## Implementation and verification
 

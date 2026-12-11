@@ -2,10 +2,13 @@
 
 import argparse
 import contextlib
+import csv
 import importlib.util
 import io
+import os
 import shutil
 import struct
+import subprocess
 import tempfile
 import unittest
 import wave
@@ -16,6 +19,78 @@ SCRIPT = Path(__file__).resolve().parent.parent / "transcribe-local.py"
 SPEC = importlib.util.spec_from_file_location("transcribe_local", SCRIPT)
 TRANSCRIBE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(TRANSCRIBE)
+
+
+class DockerTranscriptionTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="livecut-docker-asr-")
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        source = root / "中文, source.mp4"
+        model = root / "model weights.bin"
+        source.touch()
+        model.touch()
+        self.output = root / "中文 subtitles.srt"
+        self.args = argparse.Namespace(video=source, model=model, output=self.output, language="zh", resume=True)
+        self.image_id = "sha256:" + "a" * 64
+
+    def test_builds_once_and_uses_only_the_explicit_mounts_offline(self):
+        engine = "npipe:////./pipe/dockerDesktopLinuxEngine" if os.name == "nt" else "unix:///var/run/docker.sock"
+        calls = []
+        cached = False
+
+        def docker(command, **options):
+            nonlocal cached
+            self.assertEqual(command[:3], ["docker", "--host", engine])
+            self.assertNotIn("BUILDX_BUILDER", options["env"])
+            self.assertNotIn("DOCKER_HOST", options["env"])
+            args = command[3:]
+            calls.append(args)
+            if args[0] == "info":
+                return subprocess.CompletedProcess(command, 0, 'linux ["name=seccomp"]\n')
+            if args[:2] == ["image", "inspect"]:
+                return subprocess.CompletedProcess(command, 0 if cached else 1, self.image_id if cached else "")
+            if args[0] == "build":
+                self.assertEqual(options["env"]["DOCKER_BUILDKIT"], "1")
+                self.assertEqual(args[:4], ["build", "-f", TRANSCRIBE.DOCKERFILE, "-t"])
+                self.assertRegex(args[4], r"^livecut-local-asr:[a-f0-9]{24}$")
+                self.assertEqual(args[5:], ["."])
+                self.assertEqual(options["cwd"], SCRIPT.parents[1])
+                cached = True
+                return subprocess.CompletedProcess(command, 0)
+            self.assertEqual(args[0], "run")
+            self.assertEqual(args[args.index("--network") + 1], "none")
+            self.assertTrue({"--rm", "--init", "--read-only", "--pull=never"} <= set(args))
+            mounts = [next(csv.reader([args[index + 1]]))
+                      for index, value in enumerate(args) if value == "--mount"]
+            self.assertEqual(mounts, [
+                ["type=bind", f"source={self.args.video.resolve()}", "target=/input/source.mp4", "readonly"],
+                ["type=bind", f"source={self.args.model.resolve()}", "target=/input/model.bin", "readonly"],
+                ["type=bind", f"source={self.output.parent.resolve()}", "target=/output"],
+            ])
+            self.assertEqual(args[args.index(self.image_id) + 1:], [
+                "/input/source.mp4", "--model", "/input/model.bin", "--output",
+                "/output/中文 subtitles.srt", "--language", "zh", "--resume",
+            ])
+            return subprocess.CompletedProcess(command, 0)
+
+        with patch.dict(os.environ, {"DOCKER_HOST": engine, "BUILDX_BUILDER": "other"}, clear=True), \
+                patch.object(TRANSCRIBE.subprocess, "run", side_effect=docker), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(TRANSCRIBE.transcribe_with_docker(self.args), 0)
+            self.assertEqual(TRANSCRIBE.transcribe_with_docker(self.args), 0)
+        self.assertEqual(sum(command[0] == "build" for command in calls), 1)
+        self.assertEqual(sum(command[0] == "run" for command in calls), 2)
+
+    def test_does_not_open_a_remote_engine_or_replace_an_output(self):
+        with patch.dict(os.environ, {"DOCKER_HOST": "ssh://example.invalid"}, clear=True), \
+                patch.object(TRANSCRIBE.subprocess, "run") as docker:
+            with self.assertRaisesRegex(TRANSCRIBE.TranscriptionError, "Select a local Docker context"):
+                TRANSCRIBE.transcribe_with_docker(self.args)
+            self.output.write_bytes(b"existing SRT")
+            with self.assertRaisesRegex(TRANSCRIBE.TranscriptionError, "already exists"):
+                TRANSCRIBE.transcribe_with_docker(self.args)
+            docker.assert_not_called()
+        self.assertEqual(self.output.read_bytes(), b"existing SRT")
 
 
 class SubtitleValidationTests(unittest.TestCase):

@@ -9,7 +9,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 18
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -33,14 +33,14 @@ jobs:
             60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe "$assets/ggml-base.bin" \
             59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e "$assets/jfk.wav" | sha256sum --check
           tar -xzf "$assets/whisper.tar.gz" -C "$assets/whisper"
-      - name: Generate and import a local SRT with the packaged Workbench
+      - name: Verify native recovery and Docker transcription with the packaged Workbench
         run: |
           assets="$RUNNER_TEMP/local-subtitles-assets"
           cli="$(find "$assets/whisper" -name whisper-cli -type f -print -quit)"
           test -x "$cli"
           python scripts/tests/local-subtitles-smoke.py \
             --whisper "$cli" --model "$assets/ggml-base.bin" --audio "$assets/jfk.wav" \
-            --output-dir "$RUNNER_TEMP/local-subtitles-proof"
+            --output-dir "$RUNNER_TEMP/local-subtitles-proof" --docker
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: local-subtitles-proof

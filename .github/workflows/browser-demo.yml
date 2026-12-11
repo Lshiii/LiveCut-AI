@@ -20,6 +20,7 @@ on:
       - 'scripts/make-public-workbench.py'
       - 'scripts/start-workbench.py'
       - 'scripts/transcribe-local.py'
+      - 'infra/docker-local-asr.Dockerfile*'
       - 'Start-Workbench.cmd'
       - '.gitattributes'
       - '.gitignore'
@@ -40,6 +41,7 @@ on:
       - 'scripts/make-public-workbench.py'
       - 'scripts/start-workbench.py'
       - 'scripts/transcribe-local.py'
+      - 'infra/docker-local-asr.Dockerfile*'
       - 'Start-Workbench.cmd'
       - '.gitattributes'
       - '.gitignore'
@@ -534,7 +536,9 @@ jobs:
                   digest = hashlib.file_digest(stream, "sha256").hexdigest()
               assert archive.with_suffix(".sha256").read_text() == f"{digest}  {name}\n"
               with ZipFile(archive) as bundle:
-                  project_files = ("Start-Workbench.cmd", "scripts/start-workbench.py", "scripts/transcribe-local.py", "infra/.env.workbench.example")
+                  project_files = ("Start-Workbench.cmd", "scripts/start-workbench.py", "scripts/transcribe-local.py",
+                                   "infra/.env.workbench.example", "infra/docker-local-asr.Dockerfile",
+                                   "infra/docker-local-asr.Dockerfile.dockerignore")
                   members = {*project_files, "infra/compose.workbench.yml", demo_entry}
                   assert sorted(bundle.namelist()) == sorted(members | ({jar_entry} if fast else set()))
                   for member in project_files:

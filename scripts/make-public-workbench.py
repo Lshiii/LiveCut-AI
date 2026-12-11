@@ -16,7 +16,10 @@ ROOT = Path(__file__).resolve().parents[1]
 ORIGIN = "https://github.com/Lshiii/LiveCut-AI.git"
 COMPOSE_PATH = "infra/compose.workbench.yml"
 DEMO_COMPOSE_PATH = "docker-demo.compose.json"
-COPIED_PATHS = ("Start-Workbench.cmd", "scripts/start-workbench.py", "scripts/transcribe-local.py", "infra/.env.workbench.example")
+COPIED_PATHS = (
+    "Start-Workbench.cmd", "scripts/start-workbench.py", "scripts/transcribe-local.py", "infra/.env.workbench.example",
+    "infra/docker-local-asr.Dockerfile", "infra/docker-local-asr.Dockerfile.dockerignore",
+)
 APP_SERVICES = ("workbench", "worker", "source-import")
 JAR_PATH = "infra/prebuilt/livecut-workbench.jar"
 MAX_JAR_BYTES = 96 * 1024 * 1024

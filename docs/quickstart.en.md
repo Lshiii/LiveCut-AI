@@ -35,7 +35,7 @@ The Windows entry selects an installed Python 3.11+ runtime. You can also use `p
 
 `--setup` checks that the local Linux container engine is running, then opens the hosted provider wizard in your terminal. Choose **DashScope qwen-plus**, **DeepSeek deepseek-flash**, or a custom **HTTPS OpenAI-compatible service**. API-key input is hidden. The wizard creates a missing `.env.workbench` with separate database and worker credentials, validates the provider settings with Docker Compose, and saves them before starting the workbench in hosted mode. Setup sends no model requests. To save the hosted settings and apply them later, run `--configure-text`, then `--use-hosted` when ready to start. Use `--check-text` separately to test the running worker's connection. [Start with a local GGUF instead](#use-a-local-gguf-model-with-docker)
 
-Text generation and speech transcription are configured separately. Matching SRT or WebVTT subtitles let you choose **已有字幕** (existing subtitles). You can generate an SRT locally with Whisper, or set `DASHSCOPE_API_KEY` in `.env.workbench` for automatic cloud transcription. [Generate subtitles locally](#local-subtitles) · [Test your text model](#test-text-model)
+Text generation and speech transcription are configured separately. Matching SRT or WebVTT subtitles let you choose **已有字幕** (existing subtitles). You can use your local Docker engine to generate an SRT with Whisper, or set `DASHSCOPE_API_KEY` in `.env.workbench` for automatic cloud transcription. [Generate subtitles locally](#local-subtitles) · [Test your text model](#test-text-model)
 
 The workbench opens at `http://127.0.0.1:18181/` once it is ready. If the browser cannot open, use the address printed in the terminal. You can start with saved settings or open the workbench before configuring a model. Rerun the launcher after changing settings so the worker loads them. Set `LIVECUT_WORKBENCH_PORT` in `.env.workbench` if that port is busy.
 
@@ -131,16 +131,18 @@ Select or drop one MP4 and its matching subtitle file together. The analysis for
 
 ### Generate subtitles locally with Whisper
 
-Install Python 3.11+, FFmpeg with ffprobe, and the official whisper.cpp `whisper-cli`. Download the multilingual `ggml-base.bin` model. Put the programs on `PATH`, or pass their executable paths with `--whisper`, `--ffmpeg`, or `--ffprobe`. If your Windows device enforces application control, use a Whisper executable approved by your administrator. [Whisper setup and releases](https://github.com/ggml-org/whisper.cpp#quick-start) · [Multilingual model](https://huggingface.co/ggerganov/whisper.cpp/blob/0b364b566045a405be7225ee1e415a073e04da77/ggml-base.bin) · [FFmpeg downloads](https://ffmpeg.org/download.html)
+Prepare Python 3.11+ and a multilingual `ggml-base.bin` model file. If the local Docker Linux engine from the Workbench setup is running, use `--docker` to run Whisper and FFmpeg in a container. The first build needs internet access for the base image and dependencies. The transcription container runs on your computer with networking disabled and mounts the video and model read-only. It needs no API key. [Download the multilingual model](https://huggingface.co/ggerganov/whisper.cpp/blob/0b364b566045a405be7225ee1e415a073e04da77/ggml-base.bin)
 
 Open a terminal in the extracted current Workbench ZIP or the source checkout. Replace both example paths with your files. [Download the current Workbench](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip)
 
 | System | Command |
 | --- | --- |
-| Windows PowerShell | `py -3.11 scripts/transcribe-local.py "C:\path\video.mp4" --model "C:\path\ggml-base.bin"` |
-| macOS or Linux | `python3 scripts/transcribe-local.py "/path/video.mp4" --model "/path/ggml-base.bin"` |
+| Windows PowerShell | `py -3.11 scripts/transcribe-local.py "C:\path\video.mp4" --model "C:\path\ggml-base.bin" --docker` |
+| macOS or Linux | `python3 scripts/transcribe-local.py "/path/video.mp4" --model "/path/ggml-base.bin" --docker` |
 
-The command processes an MP4 with audio up to 150 minutes. Use `--language en` or `--language zh` to specify the source language. The SRT is written next to the MP4 by default. You can give a different destination with `--output`. Existing files are protected. Transcription runs on your device without an API key. Review the text and timestamps in the SRT and then import it manually as **已有字幕**. You can also run text analysis and rough cuts with a local GGUF. [Use a local GGUF model](#use-a-local-gguf-model-with-docker)
+For the native path, omit `--docker` and install the official whisper.cpp `whisper-cli`, FFmpeg, and ffprobe. Put them on `PATH` or pass their paths with `--whisper`, `--ffmpeg`, or `--ffprobe`. If your Windows device enforces application control, use a Whisper executable approved by your administrator. [Whisper setup and releases](https://github.com/ggml-org/whisper.cpp#quick-start) · [FFmpeg downloads](https://ffmpeg.org/download.html)
+
+The command processes an MP4 with audio up to 150 minutes. Use `--language en` or `--language zh` to specify the source language. The SRT is written next to the MP4 by default. Use `--output` for a different file. For Docker, use an existing, writable local destination folder that supports hard links. Existing files are protected. The command exits after it writes the SRT. Review the text and timestamps, then import the video and SRT together or attach the SRT as **已有字幕**. You can run text analysis and rough cuts with a separate local GGUF model. [Use a local GGUF model](#use-a-local-gguf-model-with-docker)
 
 For a long recording, add `--resume` to either command to transcribe in 15-minute chunks. The script keeps validated chunks in `<output>.livecut-chunks` beside the target SRT. If interrupted or a chunk fails, rerun the same command. The script extracts the first audio track again, reuses completed chunks, and continues with the unfinished work. If you change the video, model, or language, choose a new destination with `--output`.
 

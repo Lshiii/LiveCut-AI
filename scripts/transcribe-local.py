@@ -1,7 +1,9 @@
-"""Create a UTF-8 Workbench SRT from a local MP4 using an installed whisper.cpp CLI."""
+"""Create a UTF-8 Workbench SRT from a local MP4 with whisper.cpp or Docker."""
 
 import argparse
+import csv
 import hashlib
+import io
 import json
 import os
 import re
@@ -26,6 +28,8 @@ END_TOLERANCE_MS = 20
 TIMESTAMP = r"([0-9]{2,4}):([0-5][0-9]):([0-5][0-9])[,\.]([0-9]{3})"
 TIMING_LINE = re.compile(rf"{TIMESTAMP} *--> *{TIMESTAMP}")
 UNSUPPORTED_CHARACTERS = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f\ufeff]")
+DOCKERFILE = "infra/docker-local-asr.Dockerfile"
+LOCAL_DOCKER = re.compile(r"unix:///[^\r\n\x00]+|npipe:(?://|////)\./pipe/[^/\\\r\n\x00]+", re.I)
 
 
 class TranscriptionError(Exception):
@@ -291,7 +295,7 @@ def clear_checkpoint(checkpoint: Path) -> None:
         print("Saved the final SRT. The checkpoint directory could not be removed.", file=sys.stderr)
 
 
-def transcribe(args: argparse.Namespace) -> None:
+def transcription_paths(args: argparse.Namespace) -> tuple[Path, Path, Path]:
     source = args.video.expanduser().resolve(strict=True)
     model = args.model.expanduser().resolve(strict=True)
     if not source.is_file() or source.suffix.lower() != ".mp4":
@@ -303,7 +307,11 @@ def transcribe(args: argparse.Namespace) -> None:
         raise TranscriptionError("Choose an .srt output path in an existing local folder.")
     if os.path.lexists(output):
         raise TranscriptionError("The output SRT already exists. Choose a new --output path.")
+    return source, model, output
 
+
+def transcribe(args: argparse.Namespace) -> None:
+    source, model, output = transcription_paths(args)
     ffprobe, ffmpeg, whisper = (executable(tool) for tool in (args.ffprobe, args.ffmpeg, args.whisper))
     identity = source_identity(source)
     model_identity = source_identity(model)
@@ -347,23 +355,106 @@ def transcribe(args: argparse.Namespace) -> None:
     print("Select the original MP4 and this SRT under 已有字幕 (Existing subtitles) in LiveCut AI.")
 
 
+def docker_mount(source: Path, target: str, *, readonly: bool = False) -> str:
+    if any(character in str(source) for character in "\r\n\x00"):
+        raise TranscriptionError("Choose a Docker bind path without newline characters.")
+    fields = ["type=bind", f"source={source}", f"target={target}"]
+    if readonly:
+        fields.append("readonly")
+    line = io.StringIO()
+    csv.writer(line).writerow(fields)
+    return line.getvalue().removesuffix("\r\n")
+
+
+def transcribe_with_docker(args: argparse.Namespace) -> int:
+    source, model, output = transcription_paths(args)
+    mounts = [
+        docker_mount(source, "/input/source.mp4", readonly=True),
+        docker_mount(model, "/input/model.bin", readonly=True),
+        docker_mount(output.parent.resolve(strict=True), "/output"),
+    ]
+    root = Path(__file__).resolve().parents[1]
+    recipe = root / DOCKERFILE
+    inputs = (recipe, recipe.with_suffix(recipe.suffix + ".dockerignore"), Path(__file__).resolve())
+    if not all(path.is_file() for path in inputs):
+        raise TranscriptionError("Use the current Workbench ZIP or a full checkout for Docker transcription.")
+    endpoint = os.environ.get("DOCKER_HOST")
+    if not endpoint or os.environ.get("DOCKER_CONTEXT"):
+        endpoint = run_tool(["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
+                            step="Docker context inspection", seconds=12, capture=True).decode().strip()
+    if not LOCAL_DOCKER.fullmatch(endpoint):
+        raise TranscriptionError("Select a local Docker context using a Unix socket or Windows named pipe.")
+    env = {key: value for key, value in os.environ.items()
+           if key.upper() not in {"DOCKER_HOST", "DOCKER_CONTEXT", "BUILDX_BUILDER"}}
+    docker = ["docker", "--host", endpoint]
+
+    def inspect(*arguments: str) -> subprocess.CompletedProcess:
+        return subprocess.run([*docker, *arguments], capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", env=env, timeout=12)
+
+    info = inspect("info", "--format", "{{.OSType}} {{json .SecurityOptions}}")
+    if info.returncode or not info.stdout.startswith("linux "):
+        raise TranscriptionError("Start your local Docker engine in Linux container mode and try again.")
+    security = json.loads(info.stdout.removeprefix("linux "))
+    fingerprint = hashlib.sha256()
+    for path in inputs:
+        fingerprint.update(bytes.fromhex(digest(path)))
+    tag = "livecut-local-asr:" + fingerprint.hexdigest()[:24]
+    image = inspect("image", "inspect", "--format", "{{.Id}}", tag)
+    if image.returncode:
+        print("Building the local Whisper image. The first build needs internet access.", flush=True)
+        built = subprocess.run([*docker, "build", "-f", DOCKERFILE, "-t", tag, "."],
+                               cwd=root, env={**env, "DOCKER_BUILDKIT": "1"})
+        if built.returncode:
+            raise TranscriptionError("Docker could not build the local Whisper image.")
+        image = inspect("image", "inspect", "--format", "{{.Id}}", tag)
+    image_id = image.stdout.strip()
+    if image.returncode or not re.fullmatch(r"sha256:[a-f0-9]{64}", image_id):
+        raise TranscriptionError("Could not identify the local Whisper image.")
+
+    command = [*docker, "run", "--rm", "--init", "--pull=never", "--network", "none",
+               "--read-only", "--tmpfs", "/tmp:rw,size=384m",
+               "--cap-drop", "ALL", "--security-opt", "no-new-privileges"]
+    if os.name == "posix" and not any("name=rootless" in option for option in security or []):
+        command += ["--user", f"{os.getuid()}:{os.getgid()}"]
+    for mount in mounts:
+        command += ["--mount", mount]
+    command += [image_id, "/input/source.mp4", "--model", "/input/model.bin",
+                "--output", f"/output/{output.name}", "--language", args.language]
+    if args.resume:
+        command.append("--resume")
+    print(f"Writing subtitles to {output}.", flush=True)
+    return subprocess.run(command, env=env).returncode
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("video", type=Path, metavar="INPUT.mp4", help="Original local MP4 with a speech track")
     parser.add_argument("--model", type=Path, required=True, help="Local whisper.cpp model file (GGML .bin)")
-    parser.add_argument("--whisper", default="whisper-cli", help="Path to whisper-cli if it is not on PATH")
-    parser.add_argument("--ffmpeg", default="ffmpeg", help="Path to ffmpeg if it is not on PATH")
-    parser.add_argument("--ffprobe", default="ffprobe", help="Path to ffprobe if it is not on PATH")
+    parser.add_argument("--docker", action="store_true", help="Use Docker for Whisper, FFmpeg and ffprobe")
+    parser.add_argument("--whisper", help="Native whisper-cli path if it is not on PATH")
+    parser.add_argument("--ffmpeg", help="Native ffmpeg path if it is not on PATH")
+    parser.add_argument("--ffprobe", help="Native ffprobe path if it is not on PATH")
     parser.add_argument("--language", default="auto", help="Whisper language code, for example auto, zh or en")
     parser.add_argument("--resume", action="store_true", help="Save completed 15-minute chunks and reuse them on retry")
     parser.add_argument("--output", type=Path, help="New .srt path (defaults beside the original MP4)")
     args = parser.parse_args()
     if re.fullmatch(r"[a-z]{2,3}|auto", args.language) is None:
         parser.error("--language must be auto or a lowercase Whisper language code such as zh or en")
+    if args.docker and any(value is not None for value in (args.whisper, args.ffmpeg, args.ffprobe)):
+        parser.error("--docker supplies its own tools; omit --whisper, --ffmpeg and --ffprobe")
+    args.whisper = args.whisper if args.whisper is not None else "whisper-cli"
+    args.ffmpeg = args.ffmpeg if args.ffmpeg is not None else "ffmpeg"
+    args.ffprobe = args.ffprobe if args.ffprobe is not None else "ffprobe"
     try:
+        if args.docker:
+            return transcribe_with_docker(args)
         transcribe(args)
     except TranscriptionError as error:
         print(f"Transcription stopped. {error}", file=sys.stderr)
+        return 1
+    except subprocess.TimeoutExpired:
+        print("Transcription stopped. The local Docker engine did not respond.", file=sys.stderr)
         return 1
     except (OSError, ValueError, RuntimeError):
         print("Transcription stopped. Check that the video, model and output folder are accessible.", file=sys.stderr)
