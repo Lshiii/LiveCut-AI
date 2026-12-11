@@ -10,6 +10,7 @@ import { searchDemoScreenText } from './demoScreenText'
 import { localDemoTransferUrl } from './localDemoTransfer'
 import { previewCopy } from './previewCopy'
 import { downloadBlob, useMp4Export } from '../src/useMp4Export'
+import PreviewShareFeedback from './PreviewShareFeedback.vue'
 import { usePreviewLocation } from './previewLocation'
 import './preview.css'
 
@@ -25,7 +26,7 @@ const sourceMs = ref(0), aspect = ref(0), ready = ref(false)
 const mediaError = ref<'unavailable' | 'failedSource' | 'failedCut' | null>(null)
 const sourcePlaying = ref(false)
 const sequence = shallowRef<SequencePreviewState | null>(null)
-type Feedback = { type: 'finished' | 'resetDone' | 'copied' } | { type: 'opened'; candidate: DemoCandidate }
+type Feedback = { type: 'finished' | 'resetDone' } | { type: 'opened'; candidate: DemoCandidate }
   | { type: 'lineChanged'; number: number; enabled: boolean } | { type: 'screenKept'; text: string }
 const feedback = shallowRef<Feedback | null>(null)
 const feedbackMessage = computed(() => {
@@ -36,9 +37,9 @@ const feedbackMessage = computed(() => {
   if (event.type === 'screenKept') return t.value.screenKept(event.text)
   return t.value[event.type]
 })
-const manualShare = ref(false)
-const shareField = ref<HTMLInputElement | null>(null)
-const shareButton = ref<HTMLButtonElement | null>(null)
+type ShareLocation = 'intro' | 'export'
+const shareResult = shallowRef<({ state: 'copied' } | { state: 'manual'; focusLink: boolean }) & { location: ShareLocation } | null>(null)
+let shareOpener: HTMLButtonElement | null = null
 const evidenceArea = ref<HTMLElement | null>(null)
 const evidenceExportLink = ref<HTMLAnchorElement | null>(null)
 const screenArea = ref<HTMLElement | null>(null)
@@ -227,30 +228,35 @@ function resetDemo() {
   screenHits.value = null
   feedback.value = { type: 'resetDone' }
 }
-async function shareDemo() {
+async function shareDemo(location: ShareLocation, event: MouseEvent) {
   const attempt = ++shareAttempt
   const url = shareUrl.value
+  const focusAtClick = document.activeElement
+  shareOpener = event.currentTarget instanceof HTMLButtonElement ? event.currentTarget : null
+  shareResult.value = null
   try {
     await navigator.clipboard.writeText(url)
     if (attempt !== shareAttempt) return
-    manualShare.value = false
-    feedback.value = { type: 'copied' }
+    shareResult.value = { location, state: 'copied' }
   } catch {
     if (attempt !== shareAttempt) return
-    manualShare.value = true
-    feedback.value = null
-    await nextTick()
-    if (attempt === shareAttempt) selectShareField()
+    const focusLink = document.activeElement === shareOpener || document.activeElement === focusAtClick
+    shareResult.value = { location, state: 'manual', focusLink }
   }
 }
-function selectShareField() {
-  shareField.value?.focus()
-  shareField.value?.select()
+function clearShare() {
+  shareAttempt++
+  shareResult.value = null
+  shareOpener = null
+}
+function preserveOpenIntroShare() {
+  if (shareResult.value?.location === 'intro' && shareResult.value.state === 'manual') return
+  clearShare()
 }
 function closeShare() {
-  shareAttempt++
-  manualShare.value = false
-  shareButton.value?.focus()
+  const opener = shareOpener
+  clearShare()
+  if (opener?.isConnected) opener.focus({ preventScroll: true })
 }
 function focusSection(event: MouseEvent, section: HTMLElement | null) {
   if (!section || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
@@ -258,10 +264,7 @@ function focusSection(event: MouseEvent, section: HTMLElement | null) {
   section.focus({ preventScroll: true })
   section.scrollIntoView({ block: 'start' })
 }
-watch(shareUrl, () => {
-  shareAttempt++
-  if (feedback.value?.type === 'copied') feedback.value = null
-}, { flush: 'sync' })
+watch(shareUrl, preserveOpenIntroShare, { flush: 'sync' })
 watch([locale, screenMode, replayingAgent], ([value, withScreen, recorded]) => {
   document.documentElement.lang = value
   document.title = 'LiveCut AI · ' + (withScreen ? previewCopy[value].screenLink : recorded ? agentReplay.title[value] : previewCopy[value].demo)
@@ -286,6 +289,7 @@ async function downloadTimeline() {
   }
 }
 function renderMp4() {
+  preserveOpenIntroShare()
   return startMp4({
     source: async signal => new Blob([await loadVerifiedDemoVideo(signal)], { type: 'video/mp4' }),
     parts: parts.value,
@@ -297,7 +301,7 @@ function timeLabel(ms: number) {
   return topicTime(ms).replace('.000', '')
 }
 onBeforeUnmount(() => {
-  shareAttempt++
+  clearShare()
   handoffJob?.abort()
   handoffJob = null
   stopPlayback()
@@ -336,18 +340,14 @@ onBeforeUnmount(() => {
           <a v-else class="preview-button preview-primary preview-link" href="#preview-evidence" @click="focusSection($event, evidenceArea)">{{ t.reviewLink }}</a>
           <a class="preview-button preview-link" :href="otherModeUrl">{{ screenMode ? t.transcriptLink : t.screenLink }}</a>
           <a class="preview-button preview-link" href="#preview-export" @click="focusSection($event, exportArea)">{{ t.exportLink }}</a>
-          <button ref="shareButton" type="button" class="preview-button" @click="shareDemo">{{ t.share }}</button>
+          <button type="button" class="preview-button" @click="shareDemo('intro', $event)">{{ t.share }}</button>
           <button type="button" class="preview-button" @click="resetDemo">{{ t.reset }}</button>
           <a class="preview-button preview-link" :href="'./local.html?lang=' + locale">{{ t.editLocal }}</a>
         </div>
       </header>
-      <div v-if="manualShare" class="preview-share-panel" @keydown.esc.prevent.stop="closeShare">
-        <label for="preview-share-url">{{ t.shareLabel }}</label>
-        <input id="preview-share-url" ref="shareField" type="url" :value="shareUrl" readonly aria-describedby="preview-share-hint" @click="selectShareField">
-        <p id="preview-share-hint">{{ t.shareManual }}</p>
-        <button type="button" class="preview-button" @click="closeShare">{{ t.closeShare }}</button>
-      </div>
-      <p class="preview-share-notice" role="status" aria-live="polite" :class="{ 'preview-screen-reader': feedback?.type !== 'copied' }">{{ feedbackMessage }}</p>
+      <PreviewShareFeedback id="preview-share-url" :url="shareUrl" :copy="t"
+        :result="shareResult?.location === 'intro' ? shareResult : null" @close="closeShare" />
+      <p class="preview-screen-reader" role="status">{{ feedbackMessage }}</p>
 
       <div class="preview-workbench" :class="{ 'preview-screen-mode': screenMode }">
         <section v-if="screenMode" id="preview-screen-search" ref="screenArea" class="preview-panel preview-review preview-screen-search"
@@ -484,8 +484,10 @@ onBeforeUnmount(() => {
                 <a class="preview-link" href="https://github.com/Lshiii/LiveCut-AI" target="_blank" rel="noopener noreferrer">{{ t.postExportGithub }}</a>
                 <a class="preview-link" href="https://github.com/Lshiii/LiveCut-AI/issues/new/choose" target="_blank" rel="noopener noreferrer">{{ t.postExportFeedback }}</a>
                 <a class="preview-link" :href="t.overviewUrl + '#first-agent-cut'" target="_blank" rel="noopener noreferrer">{{ t.postExportAgent }}</a>
-                <button type="button" class="preview-link" @click="shareDemo">{{ t.postExportShare }}</button>
+                <button id="preview-post-export-share" type="button" class="preview-link" @click="shareDemo('export', $event)">{{ t.postExportShare }}</button>
               </div>
+              <PreviewShareFeedback id="preview-export-share-url" :url="shareUrl" :copy="t"
+                :result="shareResult?.location === 'export' ? shareResult : null" @close="closeShare" />
             </div>
             <div class="preview-handoff-actions">
               <a v-if="localRefineUrl" id="preview-refine-sample" class="preview-button preview-link"

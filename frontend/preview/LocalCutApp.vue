@@ -79,6 +79,10 @@ const copy = {
     mp4Rendering: '正在生成 MP4…', mp4Stopping: '正在取消 MP4 导出…',
     mp4Downloaded: '已发起 MP4 下载。', mp4Canceled: '已取消 MP4 导出。',
     postExportLinks: '导出后的项目链接', postExportGithub: '查看 GitHub', postExportFeedback: '反馈问题',
+    postExportDraft: '保存剪辑草稿',
+    postExportDraftSaving: '正在生成草稿…', postExportDraftSaved: '已发起草稿下载，请同时保留原片。',
+    postExportDraftFailed: '未能生成草稿，请重试。', postExportDraftHashFailed: '无法读取原片，请重新选择同一个文件后重试。',
+    postExportDraftCanceled: '已取消草稿保存。',
     mp4DraftChanged: '素材或剪辑已更改，已停止之前的导出。',
     mp4VideoError: '当前浏览器无法解码原片或编码 H.264。可以下载 OTIO，在支持该格式的剪辑器中生成 MP4。',
     mp4AudioError: '当前浏览器无法处理此音频或编码 AAC。取消勾选「保留音频」可生成无声 MP4。',
@@ -149,6 +153,10 @@ const copy = {
     mp4Rendering: 'Rendering MP4…', mp4Stopping: 'Canceling the MP4 export…',
     mp4Downloaded: 'MP4 download requested.', mp4Canceled: 'MP4 export canceled.',
     postExportLinks: 'Project links after export', postExportGithub: 'View GitHub', postExportFeedback: 'Report a problem',
+    postExportDraft: 'Save an editable draft',
+    postExportDraftSaving: 'Preparing the draft…', postExportDraftSaved: 'Draft download requested. Keep the original video with it.',
+    postExportDraftFailed: 'The draft could not be created. Try again.', postExportDraftHashFailed: 'The original video could not be read. Choose the same file and try again.',
+    postExportDraftCanceled: 'Draft save canceled.',
     mp4DraftChanged: 'The media or edit changed, so the previous export was stopped.',
     mp4VideoError: 'This browser cannot decode the source video or encode H.264. Download OTIO to render in a compatible editor.',
     mp4AudioError: 'This browser cannot process the audio or encode AAC. Uncheck Keep audio to render a silent MP4.',
@@ -265,6 +273,21 @@ const {
   pending: pendingDraft, reading: readingDraft, feedback: draftFeedback, progress: draftProgress,
   open: openDraft, dismiss: dismissDraft, save: saveBrowserDraft, restore: restoreBrowserDraft, cancel: cancelDraft,
 } = useLocalBrowserDraft(sourceHashes)
+const postExportDraftActive = ref(false)
+const postExportDraftSaving = computed(() => postExportDraftActive.value && draftProgress.value?.action === 'save')
+const postExportDraftMessage = computed(() => {
+  if (!postExportDraftActive.value) return ''
+  if (postExportDraftSaving.value) return t.value.postExportDraftSaving
+  switch (draftFeedback.value) {
+    case 'saved': return t.value.postExportDraftSaved
+    case 'saveFailed': return t.value.postExportDraftFailed
+    case 'hashFailed': return t.value.postExportDraftHashFailed
+    case 'canceled': return t.value.postExportDraftCanceled
+    default: return ''
+  }
+})
+const postExportDraftError = computed(() => postExportDraftActive.value
+  && (draftFeedback.value === 'saveFailed' || draftFeedback.value === 'hashFailed'))
 const {
   pending: pendingOtio, reading: readingOtio, feedback: otioFeedback, progress: otioProgress,
   open: openOtio, dismiss: dismissOtio, apply: applyOtio, cancel: cancelOtio,
@@ -324,7 +347,8 @@ watch(includeAudio, value => {
 })
 watch([media, parts, includeAudio], () => cancelMp4('mp4DraftChanged'), { flush: 'sync' })
 watch([media, durationMs, subtitles, readingSrt, kept, manualRanges, editMode, includeAudio, showSubtitles],
-  () => cancelDraft('changed'), { flush: 'sync' })
+  () => { postExportDraftActive.value = false; cancelDraft('changed') }, { flush: 'sync' })
+watch([mp4Feedback, pendingVideo], () => { postExportDraftActive.value = false }, { flush: 'sync' })
 watch([media, pendingVideo, durationMs, subtitles, readingSrt, kept, manualRanges, editMode, includeAudio, otioDisabled],
   () => cancelOtio('changed'), { flush: 'sync' })
 watch([media, pendingVideo, durationMs], () => closeSourceTime(), { flush: 'sync' })
@@ -781,9 +805,11 @@ function toggleCue(cue: LocalCue, event: Event) {
   kept.value = next
   exportStatus.value = null
 }
-function saveDraft() {
+function saveDraft(postExport = false) {
   const file = media.value?.file
-  if (!file || !draftReady.value || !hasDraftEdits.value) return
+  if (!file || !draftReady.value || !hasDraftEdits.value || readingDraft.value || draftProgress.value !== null
+    || postExport && (pendingVideo.value || mp4Feedback.value?.key !== 'mp4Downloaded' || mp4Progress.value !== null)) return
+  postExportDraftActive.value = postExport
   const captions = subtitles.value
   return saveBrowserDraft(file, durationMs.value, {
     mode: editMode.value, ranges: manualRanges.value.map(({ start_ms, end_ms }) => ({ start_ms, end_ms })),
@@ -792,6 +818,7 @@ function saveDraft() {
   })
 }
 function restoreDraft() {
+  postExportDraftActive.value = false
   const file = media.value?.file
   if (!file || !draftReady.value) return
   return restoreBrowserDraft(file, durationMs.value, ({ draft: { edit }, cues }) => {
@@ -821,6 +848,7 @@ function applyImportedOtio() {
   })
 }
 function chooseSavedDraft(file: File) {
+  postExportDraftActive.value = false
   stopDemoTransfer()
   return openDraft(file)
 }
@@ -1072,6 +1100,14 @@ onBeforeUnmount(() => {
                 class="preview-post-export" role="group" :aria-label="t.postExportLinks">
                 <a class="preview-link" href="https://github.com/Lshiii/LiveCut-AI" target="_blank" rel="noopener noreferrer">{{ t.postExportGithub }}</a>
                 <a class="preview-link" href="https://github.com/Lshiii/LiveCut-AI/issues/new/choose" target="_blank" rel="noopener noreferrer">{{ t.postExportFeedback }}</a>
+                <button id="local-post-export-draft" type="button" class="preview-link"
+                  :disabled="!draftReady || !hasDraftEdits || readingDraft || draftProgress !== null || !!pendingVideo"
+                  :aria-busy="postExportDraftSaving || undefined"
+                  :aria-describedby="postExportDraftMessage ? 'local-post-export-draft-status' : undefined"
+                  @click="saveDraft(true)">{{ t.postExportDraft }}</button>
+                <!-- LocalDraftPanel remains the sole live announcement for this shared operation. -->
+                <p v-if="postExportDraftMessage" id="local-post-export-draft-status" class="preview-handoff-status"
+                  :data-error="postExportDraftError">{{ postExportDraftMessage }}</p>
               </div>
             </div>
             <div class="local-export">

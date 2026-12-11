@@ -42,8 +42,10 @@ function mountPreview(t: TestContext, locale: 'en' | 'zh-CN') {
     h('div', { 'data-parts': JSON.stringify(props.parts) }) })
   const startEncoding = t.mock.fn()
   const downloadTimeline = t.mock.fn()
+  const shareFeedback = compileHostComponent(new URL('../../preview/PreviewShareFeedback.vue', import.meta.url), {})
   const component = compileHostComponent(new URL('../../preview/PreviewApp.vue', import.meta.url), {
     '../src/CutScrubber.vue': { default: scrubber, __esModule: true },
+    './PreviewShareFeedback.vue': { default: shareFeedback, __esModule: true },
     '../src/editTimeline': editTimeline, '../src/sequencePreview': { SequencePreview }, '../src/topics': { topicTime },
     './demoFixture': demoFixture, './demoScreenText': { searchDemoScreenText }, './previewCopy': { previewCopy },
     './previewLocation': { usePreviewLocation }, './preview.css': {},

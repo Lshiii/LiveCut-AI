@@ -107,7 +107,7 @@ flowchart LR
 
 ### 在线试剪
 
-**生成 MP4** 需要浏览器支持 H.264 编码。点 **分享链接** 可以复制包含保留原句、候选和语言的链接，别人打开后可以继续修改同一份剪辑。[开始在线试剪](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short) · [直接打开 14 秒版本](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short&keep=stale-while-refresh%2Cbackground%2Csame-schema)
+**生成 MP4** 需要浏览器支持 H.264 编码。可在页首点 **分享链接**，也可在发起下载后点 **分享这个试剪**。链接包含保留原句、候选和语言，别人打开后能继续修改同一份剪辑。浏览器不允许复制时，可从按钮旁的输入框手动复制。[开始在线试剪](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short) · [直接打开 14 秒版本](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short&keep=stale-while-refresh%2Cbackground%2Csame-schema)
 
 想继续精剪，可以点 **下载时间线 ZIP**。把包内的 `livecut-demo.otio` 和原片 `lesson.mp4` 解压到同一文件夹，在支持 OpenTimelineIO 的剪辑器中打开时间线。如需重新链接素材，选择同一目录里的 `lesson.mp4`。
 
@@ -121,7 +121,7 @@ flowchart LR
 
 读取替换文件失败时，当前原片和剪辑保留。成功换原片后，重新选择与新视频对应的字幕。
 
-要下次继续，点击 **下载草稿**，把 JSON 和原片一起保留。下次打开编辑器，选择原片和草稿，再点 **恢复草稿**。草稿包含两种模式的选段、已导入的字幕文本、播放位置与音频选项。浏览器会核对原片的完整 SHA-256，同一份原片改名后也能恢复。
+要下次继续，点击 **下载草稿**，也可在 MP4 下载提示下点击 **保存剪辑草稿**。把 JSON 和原片一起保留。下次打开编辑器，选择原片和草稿，再点 **恢复草稿**。草稿包含两种模式的选段、已导入的字幕文本、播放位置与音频选项。浏览器会核对原片的完整 SHA-256，同一份原片改名后也能恢复。
 
 需要断网使用时，先联网打开本机剪辑，在页面底部点击 **准备离线使用**。看到就绪提示后，可以关闭页面，断网时在同一浏览器重新打开这个地址，再选择原片和草稿。
 

@@ -38,7 +38,7 @@ In a **2-hour, 3-minute** CS50 lecture, transcript retrieval found no eligible c
 
 ### Try in your browser
 
-**Render MP4** requires a browser with H.264 encoding support. **Share link** copies a link with your kept sentences, candidate, and language, so someone else can pick up the same edit. [Open the browser demo](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [Open the 14-second edit](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short&keep=stale-while-refresh%2Cbackground%2Csame-schema)
+**Render MP4** requires a browser with H.264 encoding support. Select **Share link** at the top or **Share this demo** after starting a download. The link preserves your kept sentences, candidate, and language, so someone else can pick up the same edit. If the browser blocks clipboard access, you can copy the link from the field next to the button. [Open the browser demo](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [Open the 14-second edit](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short&keep=stale-while-refresh%2Cbackground%2Csame-schema)
 
 For further editing, click **Download timeline ZIP**. Extract `livecut-demo.otio` and the source `lesson.mp4` into the same folder, then open the timeline in an editor that supports OpenTimelineIO. If the editor asks you to relink the source, select `lesson.mp4` in that folder.
 
@@ -52,7 +52,7 @@ Add a UTF-8 SRT or WebVTT file up to 1 MiB to search and keep cues in **By subti
 
 If a replacement file fails to load, the current source and edits remain available. Once a replacement loads, choose the subtitles for the new video.
 
-To resume later, click **Download draft** and keep the JSON alongside the source video. When you return, choose the source and open the draft, then click **Apply draft**. The JSON includes both selections, any imported subtitle text, the playhead, and audio options. The browser checks the full SHA-256 of the chosen video, so you can restore from a renamed copy of the same file.
+To resume later, click **Download draft** or select **Save an editable draft** below the MP4 download message. Keep the JSON alongside the source video. When you return, choose the source and open the draft, then click **Apply draft**. The JSON includes both selections, any imported subtitle text, the playhead, and audio options. The browser checks the full SHA-256 of the chosen video, so you can restore from a renamed copy of the same file.
 
 For offline use, open the local editor while online and click **Prepare offline use** at the bottom of the page. When the editor is ready, you can close it and reopen the same address offline in the same browser. Choose your source video and draft again to resume.
 
