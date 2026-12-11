@@ -6,8 +6,10 @@ import json
 import logging
 import os
 import re
+import sys
 import tempfile
 import wave
+from array import array
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
@@ -24,6 +26,8 @@ MAX_TEXT_BYTES = 1024 * 1024
 MAX_ROWS = 10_000
 SAMPLE_RATE = 16_000
 CHUNK_FRAMES = CHUNK_SECONDS * SAMPLE_RATE
+_QUIET_PEAK = 8  # Below -72 dBFS, including low-level codec residue.
+_QUIET_TAIL_FRAMES = 5 * SAMPLE_RATE
 _HASH = re.compile(r"[a-f0-9]{64}")
 _CLOCK = r"([0-9]{2,4}):([0-5][0-9]):([0-5][0-9]),([0-9]{3})"
 _TIMING = re.compile(rf"{_CLOCK} *--> *{_CLOCK}")
@@ -231,6 +235,27 @@ def _write_once(path: Path, value, guard, limit: int) -> None:
     guard()
 
 
+def _speech_input_end(source, begin: int, stop: int, guard) -> int:
+    """Leave one second of context after audio and skip only a long quiet tail."""
+    if stop - begin < _QUIET_TAIL_FRAMES:
+        return stop
+    cursor = stop
+    while cursor > begin:
+        guard()
+        block = max(begin, cursor - SAMPLE_RATE)
+        source.setpos(block)
+        raw = source.readframes(cursor - block)
+        if len(raw) != (cursor - block) * 2:
+            raise ASRError("INVALID_AUDIO", "Source PCM was truncated")
+        samples = array("h", raw)
+        if sys.byteorder != "little":
+            samples.byteswap()
+        if min(samples) < -_QUIET_PEAK or max(samples) > _QUIET_PEAK:
+            return min(stop, cursor + SAMPLE_RATE) if stop - cursor >= _QUIET_TAIL_FRAMES else stop
+        cursor = block
+    return begin
+
+
 def transcribe_local(context) -> tuple[Path, Path]:
     guard = context.guard.check
     guard()
@@ -290,32 +315,11 @@ def transcribe_local(context) -> tuple[Path, Path]:
                     raise ASRError("INVALID_CHECKPOINT", "Local Whisper checkpoint is missing or changed")
                 part = _cached_rows(_read_json(result), chunk=index + 1, start=left, end=right, first=len(rows) + 1)
             else:
-                with tempfile.TemporaryDirectory(prefix=".chunk-", dir=directory) as temporary:
-                    wav, prefix = Path(temporary) / "audio.wav", Path(temporary) / "result"
-                    source.setpos(begin)
-                    remaining = stop - begin
-                    with wave.open(str(wav), "wb") as target:
-                        target.setparams((1, 2, SAMPLE_RATE, 0, "NONE", "not compressed"))
-                        while remaining:
-                            guard()
-                            count = min(remaining, 64 * 1024)
-                            samples = source.readframes(count)
-                            if len(samples) != count * 2:
-                                raise ASRError("INVALID_AUDIO", "Source PCM was truncated")
-                            target.writeframesraw(samples)
-                            remaining -= count
-                    _execute([str(runtime.binary), "--model", str(runtime.model), "--file", str(wav),
-                              "--language", runtime.language, "--no-gpu", "--no-prints", "--threads", "2",
-                              "--output-srt", "--output-file", str(prefix)],
-                             guard=guard, seconds=min(1800, context.guard.remaining_seconds()))
-                    subtitle = prefix.with_suffix(".srt")
-                    if subtitle.is_symlink() or not subtitle.is_file():
-                        _LOGGER.warning("Local Whisper did not create a regular subtitle file (chunk=%d)", index + 1)
-                        raise ASRError("INVALID_LOCAL_ASR_TRANSCRIPT", "Local Whisper did not publish bounded subtitles")
-                    if subtitle.stat().st_size > MAX_TEXT_BYTES:
-                        _LOGGER.warning("Local Whisper exceeded the subtitle file size limit (chunk=%d)", index + 1)
-                        raise ASRError("INVALID_LOCAL_ASR_TRANSCRIPT", "Local Whisper did not publish bounded subtitles")
-                    part = subtitle_rows(subtitle.read_bytes(), right - left, left, index + 1, len(rows) + 1)
+                speech_end = _speech_input_end(source, begin, stop, guard)
+                part = []
+                if speech_end > begin:
+                    part = _transcribe_chunk(source, begin, speech_end, index, len(rows) + 1, runtime,
+                                             directory, guard, context.guard.remaining_seconds)
                 guard()
                 if durable:
                     if (len(rows) + len(part) > MAX_ROWS
@@ -354,3 +358,34 @@ def transcribe_local(context) -> tuple[Path, Path]:
                      "chunk_seconds": CHUNK_SECONDS, "transcript_sha256": _hash(transcript, guard)})
         guard()
         return transcript, provenance
+
+
+def _transcribe_chunk(source, begin, stop, index, first, runtime, directory, guard, remaining_seconds):
+    with tempfile.TemporaryDirectory(prefix=".chunk-", dir=directory) as temporary:
+        wav, prefix = Path(temporary) / "audio.wav", Path(temporary) / "result"
+        source.setpos(begin)
+        remaining = stop - begin
+        with wave.open(str(wav), "wb") as target:
+            target.setparams((1, 2, SAMPLE_RATE, 0, "NONE", "not compressed"))
+            while remaining:
+                guard()
+                count = min(remaining, 64 * 1024)
+                samples = source.readframes(count)
+                if len(samples) != count * 2:
+                    raise ASRError("INVALID_AUDIO", "Source PCM was truncated")
+                target.writeframesraw(samples)
+                remaining -= count
+        chunk = index + 1
+        _execute([str(runtime.binary), "--model", str(runtime.model), "--file", str(wav),
+                  "--language", runtime.language, "--no-gpu", "--no-prints", "--threads", "2",
+                  "--output-srt", "--output-file", str(prefix)],
+                 guard=guard, seconds=min(1800, remaining_seconds()))
+        subtitle = prefix.with_suffix(".srt")
+        if subtitle.is_symlink() or not subtitle.is_file():
+            _LOGGER.warning("Local Whisper did not create a regular subtitle file (chunk=%d)", chunk)
+            raise ASRError("INVALID_LOCAL_ASR_TRANSCRIPT", "Local Whisper did not publish bounded subtitles")
+        if subtitle.stat().st_size > MAX_TEXT_BYTES:
+            _LOGGER.warning("Local Whisper exceeded the subtitle file size limit (chunk=%d)", chunk)
+            raise ASRError("INVALID_LOCAL_ASR_TRANSCRIPT", "Local Whisper did not publish bounded subtitles")
+        left = begin // 16
+        return subtitle_rows(subtitle.read_bytes(), (stop + 15) // 16 - left, left, chunk, first)

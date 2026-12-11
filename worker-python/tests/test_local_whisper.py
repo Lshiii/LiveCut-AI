@@ -107,6 +107,35 @@ def test_empty_speech_and_over_limit_media_never_publish_a_transcript(tmp_path, 
     assert failure.value.code == "LOCAL_ASR_DURATION_LIMIT"
 
 
+def test_speech_input_trims_only_long_quiet_tails_and_keeps_global_chunk_positions(tmp_path, monkeypatch):
+    runtime(tmp_path, monkeypatch)
+    ctx = context(tmp_path)
+    rate = local.SAMPLE_RATE
+    monkeypatch.setattr(local, "CHUNK_FRAMES", 8 * rate)
+    spoken = b"\x00\x04" * rate
+    quiet = b"\x00\x00" * rate
+    codec_residue = b"\x04\x00" + quiet[2:]
+    with wave.open(str(tmp_path / "audio.wav"), "wb") as source:
+        source.setparams((1, 2, rate, 0, "NONE", "not compressed"))
+        source.writeframes(spoken + quiet * 6 + codec_residue + quiet * 8 + quiet + spoken + quiet * 2)
+    (tmp_path / "media.json").write_text('{"duration_ms":20000}')
+    chunks = []
+
+    def execute(command, **_kwargs):
+        if "--output-file" in command:
+            with wave.open(command[command.index("--file") + 1], "rb") as source:
+                chunks.append(source.readframes(source.getnframes()))
+            Path(command[-1]).with_suffix(".srt").write_text("1\n00:00:00,100 --> 00:00:00,450\nEvidence.\n")
+
+    monkeypatch.setattr(local, "_execute", execute)
+    transcript, _ = local.transcribe_local(ctx)
+    assert chunks == [spoken + quiet, quiet + spoken + quiet * 2]
+    rows = json.loads(transcript.read_bytes())
+    assert [(row["start_ms"], row["source_chunk_id"]) for row in rows] == [
+        (100, "local_whisper_c001"), (16100, "local_whisper_c003")]
+    assert json.loads((ctx.directory / "asr-local/completed-c002.json").read_bytes()) == []
+
+
 def test_local_pipeline_replays_only_validated_chunks_and_never_constructs_provider_transport(tmp_path, monkeypatch):
     runtime(tmp_path, monkeypatch)
     monkeypatch.setattr(local, "CHUNK_FRAMES", 160)
