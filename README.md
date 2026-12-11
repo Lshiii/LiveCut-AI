@@ -272,6 +272,8 @@ docker compose --env-file .env.workbench -f infra/compose.workbench.yml up --bui
 
 工作台的本地 MP4 分片上传默认支持 **2 GiB**，可把单文件上限配置到 **8 GiB**。可以暂停，关闭页面后重新选择同一个文件，继续上传缺失的分片。也可以从公开链接导入，再创建分析、核对候选和导出。本地 OCR 和视觉核验可按需启用。烧录中文字幕可使用后面的原生开发环境。想用内置素材直接体验剪辑流程，可以打开免密钥 Docker 演示。 [打开工作台](http://127.0.0.1:18181/) · [分片上传与容量](docs/19-持久分片上传.md) · [内置素材演示](#用-docker-启动)
 
+工作台需要一路 H.264 视频，可带一路 AAC 音轨。选文件时会先检查可识别的编码，发现 HEVC（H.265）等不兼容编码时会给出转码命令。
+
 默认使用本地存储；可选用[阿里云 OSS 私有桶](docs/88-阿里云OSS视频存储.md)保存工作台上传的原片和导出 MP4。使用 OSS 时，上传仍由 Java 接收，FFmpeg 仍从本地文件剪辑。
 
 用 `docker compose --env-file .env.workbench -f infra/compose.workbench.yml logs -f` 查看日志。用下方命令停止服务时，Docker 卷会保留素材、任务和成片。更新启动包时，在原目录替换包内文件并保留 `.env.workbench`。如果已选择本地模型，也保留旁边的启动设置文件。从源码启动切换到启动包时，把原有的 `.env.workbench` 复制到解压目录，继续使用原数据库密码和卷。

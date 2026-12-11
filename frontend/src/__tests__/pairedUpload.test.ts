@@ -5,6 +5,7 @@ import test, { type TestContext } from 'node:test'
 import { parse } from '@vue/compiler-sfc'
 import * as ts from 'typescript'
 import { defineComponent, h, nextTick, ref, watch } from 'vue'
+import * as compatibility from '../mediaCompatibility.ts'
 import * as paired from '../pairedUpload.ts'
 import * as upload from '../upload.ts'
 import type { AnalysisSrt } from '../srtAnalysis.ts'
@@ -51,6 +52,7 @@ for (const [name, body] of [
 /** Exercise the real component around a controlled resumable uploader; upload.ts owns its wire tests. */
 function mountUpload(t: TestContext) {
   let instance: any, exposed: any, allowed = true, hashCalls = 0
+  let inspect = async (_file: File): Promise<'supported' | 'unknown' | 'unsupported'> => 'unknown'
   const completed: any[][] = [], busyEvents: boolean[] = []
   const original = Object.getOwnPropertyDescriptor(globalThis, 'window')
   Object.defineProperty(globalThis, 'window', { configurable: true, value: { localStorage: null } })
@@ -94,6 +96,8 @@ function mountUpload(t: TestContext) {
   }
   const component = compileHostComponent(new URL('../UploadPanel.vue', import.meta.url), {
     './upload': { ...upload, ResumableUploader: ControlledUploader }, './pairedUpload': paired,
+    './localMp4Compatibility': { checkWorkbenchMp4: (file: File) => inspect(file) },
+    './mediaCompatibility': compatibility,
     './fileHash': { hashFileInWorker: async (file: File) => { hashCalls++; return hash(file) } },
   })
   const root = hostNode('root')
@@ -104,7 +108,7 @@ function mountUpload(t: TestContext) {
   const stop = () => hostRenderer.render(null, root)
   t.after(stop)
   return { root, completed, busyEvents, uploader: () => instance, run: (files?: File[]) => exposed.uploadFiles(files),
-    stop, disallow: () => { allowed = false }, hashCalls: () => hashCalls,
+    stop, disallow: () => { allowed = false }, hashCalls: () => hashCalls, inspectWith: (next: typeof inspect) => { inspect = next },
     input: () => allHostNodes(root).find(n => n.type === 'input')!, text: () => hostText(root) }
 }
 
@@ -123,6 +127,40 @@ test('one accessible chooser accepts the pair, validates early and emits only re
   assert.equal(ui.completed[0]![1].text, srt)
   assert.equal(ui.completed[0]![0].content_hash, await hash(videoFile()))
   assert.equal(ui.busyEvents.at(-1), false)
+})
+
+test('known incompatible MP4 files are rejected before starting a single or paired upload', async t => {
+  const ui = mountUpload(t)
+  const rejected = videoFile()
+  const tested: File[] = []
+  ui.inspectWith(async file => { tested.push(file); return file === rejected ? 'unsupported' : 'unknown' })
+  await ui.run([rejected])
+  await ui.run([rejected, subtitleFile()])
+  await flushHost()
+  assert.deepEqual(tested, [rejected, rejected])
+  assert.equal(ui.uploader().calls, 0)
+  assert.equal(ui.hashCalls(), 0)
+  assert.equal(ui.completed.length, 0)
+  assert.match(ui.text(), /未开始上传/)
+  assert.equal(ui.input().props.disabled, false)
+
+  await ui.run([videoFile(), subtitleFile()])
+  await flushHost()
+  assert.equal(ui.completed[0]![1].text, srt)
+  assert.doesNotMatch(ui.text(), /未开始上传/)
+})
+
+test('a rejected replacement leaves the paused upload and matching subtitle resumable', async t => {
+  const ui = mountUpload(t)
+  ui.uploader().pauseNext = true
+  await ui.run([videoFile(), subtitleFile()])
+  ui.inspectWith(async () => 'unsupported')
+  await ui.run([new File(['different encoding'], 'other.mp4')])
+  assert.equal(ui.uploader().calls, 1)
+  assert.equal(ui.uploader().canResume, true)
+  await ui.run()
+  assert.equal(ui.completed[0]![0].original_filename, 'lesson.mp4')
+  assert.equal(ui.completed[0]![1].text, srt)
 })
 
 for (const kind of ['pauseNext', 'failNext'] as const) {

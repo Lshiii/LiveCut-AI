@@ -158,6 +158,8 @@ Analysis uses a configured text model and can start from cloud transcription or 
 
 If cloud transcription fails, choose **使用已有字幕新建分析** in the task details to start a separate analysis from matching SRT or WebVTT on the same video. It uses zero ASR requests and preserves the original task and call history.
 
+Upload an MP4 with one H.264 video track and, if present, one AAC audio track. The file picker checks recognizable codecs locally and shows a conversion command for formats such as HEVC (H.265).
+
 While analysis runs, open Task details, enter a rough-cut brief and a text model call limit, then choose **分析完成后自动粗剪**. Once the reservation is saved, you can close the browser while Workbench continues running. When the same analysis finishes, Workbench queues the candidate plan for you to review before exporting. [Reservation behavior](docs/37-按需求检索与剪辑方案.md#deferred-rough-cut)
 
 For long videos without matching subtitles, select **按 15 分钟分段转写** (transcribe in 15-minute chunks) when creating an analysis. Whole-file transcription is the default. When the browser reads a duration over 15 minutes and up to 150 minutes, the option shows the estimated maximum chunk count and how many submissions would remain if the first pass used that many. For **2:03:31.625**, that means up to **9 chunks** and **1 remaining submission** if all 9 are sent. Whether a replacement can be submitted depends on the run. For videos over 150 minutes, the option points you to matching subtitles or your provider’s whole-file duration limit. You can still choose the transcription method when the browser cannot read the duration.

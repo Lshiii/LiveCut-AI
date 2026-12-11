@@ -3,10 +3,11 @@ import test from 'node:test'
 import { h } from 'vue'
 import * as textProgress from '../textProgress.ts'
 import * as diagnostics from '../diagnostics.ts'
+import * as mediaCompatibility from '../mediaCompatibility.ts'
 import { allHostNodes, compileHostComponent, hostNode, hostRenderer, hostText } from './support/vueHost.ts'
 
 const recovery = compileHostComponent(new URL('../TextRequestProgress.vue', import.meta.url), { './textProgress': textProgress })
-const failure = compileHostComponent(new URL('../FailureDiagnostic.vue', import.meta.url), { './textProgress': textProgress, './diagnostics': diagnostics })
+const failure = compileHostComponent(new URL('../FailureDiagnostic.vue', import.meta.url), { './textProgress': textProgress, './diagnostics': diagnostics, './mediaCompatibility': mediaCompatibility })
 
 for (const code of ['PROVIDER_UNAUTHORIZED', 'PROVIDER_REQUEST_INVALID', 'PROVIDER_RATE_LIMITED']) {
   test(`terminal ${code} has bounded visible feedback and safe next steps`, t => {

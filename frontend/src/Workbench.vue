@@ -1199,7 +1199,8 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelSampleRe
                       </template>
                       <TextRequestProgress v-if="stage.stage_type === 'SEGMENT'" :progress="stage.text_progress" :terminal="['SUCCEEDED', 'FAILED', 'CANCELLED', 'SKIPPED'].includes(stage.status)" text-configuration />
                       <p v-if="stage.error_code === 'INVALID_SRT_TRANSCRIPT'" class="help">请检查这份字幕是否对应当前 MP4，且所有时间码都在原片时长内。修正后新建分析再提交。</p>
-                      <FailureDiagnostic :diagnostic="stage.diagnostic" :error-code="stage.error_code" :attempt="stage.attempt" :text-configuration="stage.stage_type === 'SEGMENT'" />
+                      <FailureDiagnostic :diagnostic="stage.diagnostic" :error-code="stage.error_code" :attempt="stage.attempt"
+                        :stage-type="stage.stage_type" :text-configuration="stage.stage_type === 'SEGMENT'" />
                     </div>
                   </li>
                 </ol>
