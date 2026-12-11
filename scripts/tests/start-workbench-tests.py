@@ -775,6 +775,9 @@ class LauncherTests(unittest.TestCase):
             self.assertNotIn(SECRET_MARKER, output)
             opener.return_value.open.assert_called_once()
             opener.side_effect = AssertionError("Unexpected model download")
+            if os.name == "posix":
+                self.assertEqual(target.stat().st_mode & 0o777, 0o644)
+                target.chmod(0o600)  # A valid cache from the previous launcher remains reusable.
             for args in (("--setup-local-model", "--gguf-cache", str(cache), "--no-browser"), ("--no-browser",)):
                 with self.subTest(args=args):
                     repeat = DockerCommands()
@@ -783,6 +786,8 @@ class LauncherTests(unittest.TestCase):
                     self.assertFalse(opened)
                     docker.commands.extend(repeat.commands)
                     docker.options.extend(repeat.options)
+            if os.name == "posix":
+                self.assertEqual(target.stat().st_mode & 0o777, 0o644)
             opener.return_value.open.assert_called_once()
         local_starts = [options["env"] for command, options in zip(docker.commands, docker.options, strict=True)
                         if "up" in command]
@@ -798,6 +803,8 @@ class LauncherTests(unittest.TestCase):
         contents = b"GGUF correctly pinned test data"
         target = cache / launcher.DEFAULT_GGUF_MODEL_FILENAME
         target.write_bytes(b"GGUF pre-existing bytes")
+        if os.name == "posix":
+            target.chmod(0o600)
         preference = self.env_file.with_name(self.env_file.name + ".local-model.json")
         previous = json.dumps(str(self.env_file.with_name("prior.gguf"))).encode()
         preference.write_bytes(previous)
@@ -810,6 +817,8 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(status, 1, output)
             opener.assert_not_called()
             self.assertEqual(target.read_bytes(), b"GGUF pre-existing bytes")
+            if os.name == "posix":
+                self.assertEqual(target.stat().st_mode & 0o777, 0o600)
             self.assertFalse(any("up" in command for command in docker.commands))
             self.assertEqual(preference.read_bytes(), previous)
             self.assertFalse(self.env_file.exists())

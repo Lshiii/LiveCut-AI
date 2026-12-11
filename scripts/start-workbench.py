@@ -298,7 +298,7 @@ def remember_local_model(preference: Path, model: Path) -> None:
             temporary.unlink(missing_ok=True)
 
 
-def local_model_settings(model: Path) -> tuple[Path, str]:
+def local_model_settings(model: Path, *, pinned_download: bool = False) -> tuple[Path, str]:
     invalid = "Choose a readable, single-file .gguf chat model with JSON response support."
     try:
         source = model.expanduser().resolve(strict=True)
@@ -312,9 +312,13 @@ def local_model_settings(model: Path) -> tuple[Path, str]:
             stream.seek(0)
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
             after = source.stat()
-        if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) != (
-                after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns):
-            raise LaunchError("The GGUF file changed while reading it. Try again after it has finished downloading.")
+            if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) != (
+                    after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns):
+                raise LaunchError("The GGUF file changed while reading it. Try again after it has finished downloading.")
+            if pinned_download and before.st_size == DEFAULT_GGUF_MODEL_BYTES and digest == DEFAULT_GGUF_MODEL_SHA256:
+                # Repair an earlier private cache entry only after verifying the public model's bytes.
+                if os.name == "posix" and before.st_mode & 0o444 != 0o444:
+                    os.fchmod(stream.fileno(), (before.st_mode & 0o777) | 0o444)
     except (OSError, RuntimeError, ValueError) as error:
         raise LaunchError(invalid) from error
     return source, "livecut-local-" + digest
@@ -340,7 +344,7 @@ def checked_default_gguf(target: Path) -> tuple[Path, str]:
     try:
         if target.is_symlink() or not target.is_file() or target.stat().st_size != DEFAULT_GGUF_MODEL_BYTES:
             raise LaunchError(message)
-        source, alias = local_model_settings(target)
+        source, alias = local_model_settings(target, pinned_download=True)
         if alias != "livecut-local-" + DEFAULT_GGUF_MODEL_SHA256:
             raise LaunchError(message)
     except (OSError, LaunchError):
@@ -402,6 +406,9 @@ def prepare_default_local_model(cache: Path) -> tuple[Path, str]:
             stream.seek(0)
             if stream.read(4) != b"GGUF":
                 raise LaunchError("The downloaded Qwen model is not a readable GGUF file.")
+            if os.name == "posix":
+                # The llama.cpp service runs under its own UID and mounts this public model read-only.
+                os.fchmod(stream.fileno(), 0o644)
             os.fsync(stream.fileno())
         try:
             publish_default_gguf(temporary, target)
