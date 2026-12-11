@@ -42,8 +42,8 @@
           <h1 id="headline">Rough-cut long videos from a brief</h1>
           <p class="lead">Describe what to keep. LiveCut AI searches the recording for a candidate, links to its source lines, and can check frames on demand. Review the source and adjust the cut before export.</p>
           <div class="hero-actions">
-            <a class="button button-primary" id="hero-course-replay" href="./replay.html?lang=en">Watch the cut from a two-hour lecture</a>
-            <a class="button button-secondary" href="./?lang=en&amp;case=short">Try the sample edit</a>
+            <a class="button button-primary" href="./?lang=en&amp;case=short">Edit a 25-second sample</a>
+            <a class="button button-secondary" id="hero-course-replay" href="./replay.html?lang=en">Watch the cut from a two-hour lecture</a>
             <a class="button button-secondary" href="#own-video-ai">Use AI on your own video</a>
           </div>
           <p class="hero-note">The replay and sample edit need no API key. You can also <a href="./local.html?lang=en">edit a local video by hand</a>, <a href="#docker-demo">try the local workbench</a>, or <a href="./?lang=en&amp;case=agent">replay the Agent result for the sample</a>.</p>
@@ -343,16 +343,16 @@
               <a class="button button-primary" href="./livecut-workbench-fast.zip" download="livecut-workbench-fast.zip">Download quick-start ZIP</a>
             </div>
             <ol id="own-video-ai-steps" aria-label="From your video to a rough cut">
-              <li>Install <a href="https://docs.docker.com/compose/install/">Docker with Compose 2.17+</a> and <a href="https://www.python.org/downloads/">Python 3.11+</a>. Extract the ZIP, then <a href="#hosted-text-setup">configure a hosted text model</a> or <a href="#local-text-model">set up a local model</a>.</li>
-              <li>Import an H.264 MP4. Include a matching SRT or WebVTT if you have one. For a video without subtitles, <a href="#local-whisper-setup">enable local Whisper</a> or use a configured cloud transcription provider.</li>
-              <li>Choose the transcript source and click <strong>创建分析任务</strong> (create analysis). When it finishes, choose <strong>生成一条粗剪</strong> (generate a rough cut), describe what to keep and exclude, then click <strong>生成粗剪方案</strong> (generate a rough-cut plan).</li>
+              <li>Install <a href="https://docs.docker.com/compose/install/">Docker with Compose 2.17+</a> and <a href="https://www.python.org/downloads/">Python 3.11+</a>. Extract the ZIP. <a href="#local-whisper-setup">Set up local Whisper and Qwen</a> for a video without subtitles, or <a href="#local-text-model">set up Qwen alone</a> if you have subtitles. You can also <a href="#hosted-text-setup">use a hosted model</a>.</li>
+              <li>Import an H.264 MP4. If you have matching SRT or WebVTT subtitles, import them with the video and choose <strong>已有字幕</strong> (existing subtitles). Otherwise choose <strong>本地 Whisper 转写</strong> (local Whisper) or a configured cloud transcription provider.</li>
+              <li>Click <strong>创建分析任务</strong> (create analysis). When it finishes, choose <strong>生成一条粗剪</strong> (generate a rough cut), describe what to keep and exclude, then click <strong>生成粗剪方案</strong> (generate a rough-cut plan).</li>
               <li>Review the source, adjust and select candidates, then save and confirm before generating an MP4. Optional frame verification needs a vision service. You can leave it off for a text rough cut.</li>
             </ol>
             <p><a class="text-link" href="#first-agent-cut">Or try the full workflow with the 25-second sample and matching subtitles</a></p>
             <div id="local-speech-run" class="first-agent-cut">
               <h4>A real spoken-video run without cloud API keys</h4>
-              <p>Local Whisper generated 22 subtitle cues from a 73.470-second CS50 clip before import into the Workbench. Qwen3-4B on CPU used one chapter-analysis request and two rough-cut requests to keep the field name-to-value explanation and full-name example, skipping the placeholder and Submit button explanations. The confirmed <strong>26.750-second MP4 with audio</strong> passed full video and audio decode.</p>
-              <p>The selection maps to <span class="timecode">00:31:21.970–00:31:48.690</span> in the original lecture, a planned 26.720 seconds. <a class="text-link" href="https://cdn.cs50.net/web/2020/spring/lectures/0/lecture0-360p.mp4#t=1881.970,1908.690">Review this range in the official source</a> · <a class="text-link" href="https://github.com/Lshiii/LiveCut-AI/actions/runs/48706833913">See this CI verification</a></p>
+              <p>The Workbench transcribed a 73.470-second CS50 clip without subtitles, producing 22 cues with local Whisper and zero cloud ASR requests. Qwen3-4B on CPU used two chapter-analysis requests and two rough-cut requests to keep the field name-to-value explanation and the full-name example. The exported <strong>26.750-second MP4 with audio</strong> passed full video and audio decode.</p>
+              <p>The selection maps to <span class="timecode">00:31:21.970–00:31:48.690</span> in the original lecture. <a class="text-link" href="https://cdn.cs50.net/web/2020/spring/lectures/0/lecture0-360p.mp4#t=1881.970,1908.690">Review this range in the official source</a> · <a class="text-link" href="https://github.com/Lshiii/LiveCut-AI/actions/runs/48748326409">See the test run</a></p>
             </div>
           </article>
           <section id="first-agent-cut" class="first-agent-cut-guide" aria-labelledby="first-agent-cut-title" tabindex="-1">
@@ -401,7 +401,7 @@
                 <p>Run the following command from the current quick-start ZIP. It downloads and verifies Qwen3-4B (about 2.5 GB) and multilingual Whisper base (142 MiB). If your text model is set up, use <code>--setup-local-asr</code> to add local transcription.</p>
                 <pre aria-label="Windows PowerShell"><code>.\Start-Workbench.cmd --setup-local</code></pre>
                 <pre aria-label="macOS or Linux"><code>python3 scripts/start-workbench.py --setup-local-model --setup-local-asr</code></pre>
-                <p>Initial setup requires internet access. Import an MP4 with speech, then choose <strong>本地 Whisper 转写</strong> (local Whisper) as the transcript source. The limit is 150 minutes. The current Worker saves each completed 15-minute chunk and can resume after an interruption. Transcription, chapter analysis and text rough-cut planning can all run without cloud credentials.</p>
+                <p>Initial setup requires internet access. Import an MP4 with speech and choose <strong>本地 Whisper 转写</strong> (local Whisper) as the transcript source. The limit is 150 minutes. The Worker checkpoints each 15-minute chunk. In a 16-minute, 13-second test, the restarted Worker reused the first chunk and transcribed only the second. <a class="text-link" href="https://github.com/Lshiii/LiveCut-AI/actions/runs/48763470285">See the restart test</a></p>
               </div>
             </section>
             <p>Once the workbench opens, click <strong>导入样片与字幕</strong> (import sample and subtitles) on the start screen or in the media library to upload the 25-second silent lesson and select its matching SRT. If it is already in the library, click <strong>选用内置样片</strong> (use built-in sample) to open it and continue any existing analysis. For a new analysis, check <strong>已有字幕</strong> (existing subtitles) and click <strong>创建分析任务</strong> (create analysis). The speech transcription budget is zero.</p>

@@ -30,6 +30,7 @@ const copy = {
     durationNote: '选段合计 113.860 秒。原验收导出的 MP4 为 113.917 秒。浏览器跳转是试听辅助，不替代成片核验。',
     attribution: '原片来自 Brian Yu 的 CS50 Web Programming with Python and JavaScript（2020）。视频直接由 CS50 官方 CDN 提供。',
     course: '课程与来源说明', edit: '选择本机原片继续精剪', timeline: '下载已记录的 OTIO', ownVideo: '用 AI 粗剪自己的视频',
+    sample: '试剪 25 秒样片',
     editNote: '继续精剪与导出需要在本机编辑器选择对应的官方原片。此页不会下载、上传或修改你的文件。',
     progress: '已播放的粗剪时长',
   },
@@ -49,6 +50,7 @@ const copy = {
     durationNote: 'The selected intervals total 113.860 seconds. The MP4 exported in the original test ran for 113.917 seconds. Browser playback is a review aid, not export verification.',
     attribution: 'Source: Brian Yu, CS50 Web Programming with Python and JavaScript (2020). Video streams directly from the official CS50 CDN.',
     course: 'Course and source information', edit: 'Choose the local source and refine this cut', timeline: 'Download the recorded OTIO', ownVideo: 'Use AI to cut your own video',
+    sample: 'Try editing the 25-second sample',
     editNote: 'Editing and export require choosing the matching official video in the local editor. This page does not download, upload or modify your files.',
     progress: 'Played cut duration',
   },
@@ -60,6 +62,7 @@ const locale = ref<Locale>(requested.length === 1 && requested[0] === 'zh-CN' ? 
 const t = computed(() => copy[locale.value])
 const landing = computed(() => locale.value === 'zh-CN' ? './start.html' : './start.en.html')
 const overview = computed(() => `${landing.value}#whole-course-cut`)
+const sample = computed(() => `./?lang=${locale.value}&case=short`)
 const runRecord = computed(() => `${runDoc}#whole-course-bridge-run${locale.value === 'en' ? '-en' : ''}`)
 const player = ref<HTMLVideoElement | null>(null), sequence = shallowRef<SequencePreviewState | null>(null)
 const status = ref<Status>('idle'), cutMs = ref(0), sourceMs = ref(0), muted = ref(false), selectedPart = ref<number | null>(null)
@@ -193,6 +196,7 @@ onBeforeUnmount(() => { stopped = true; stop(true); document.removeEventListener
             <button type="button" :aria-pressed="muted" @click="toggleMute">{{ t.mute }}</button>
           </div>
           <p id="course-replay-status" role="status" aria-live="polite" :data-status="status">{{ t[status] }}</p>
+          <a v-if="status === 'failed'" class="replay-sample-link" :href="sample">{{ t.sample }}</a>
         </section>
         <section class="replay-intervals" aria-labelledby="replay-intervals-heading">
           <div class="replay-brief">
@@ -223,6 +227,7 @@ onBeforeUnmount(() => { stopped = true; stop(true); document.removeEventListener
         <a :href="overview">{{ t.back }}</a>
         <a :href="`./local.html?lang=${locale}&timeline=cs50`">{{ t.edit }}</a>
         <a href="./sample/cs50-rough-cut.otio" download="cs50-rough-cut.otio">{{ t.timeline }}</a>
+        <a :href="sample">{{ t.sample }}</a>
         <a :href="`${landing}#own-video-ai`">{{ t.ownVideo }}</a>
       </nav>
       <p class="replay-note">{{ t.editNote }}</p>

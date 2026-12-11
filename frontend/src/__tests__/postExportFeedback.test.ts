@@ -84,11 +84,16 @@ for (const filename of ['PreviewApp.vue', 'LocalCutApp.vue']) {
       assert.deepEqual(ui.downloads, ['cut.mp4'])
       const labels = locale === 'zh-CN' ? ['查看 GitHub', '反馈问题'] : ['View GitHub', 'Report a problem']
       const hrefs = ['https://github.com/Lshiii/LiveCut-AI', 'https://github.com/Lshiii/LiveCut-AI/issues/new/choose']
+      if (filename === 'PreviewApp.vue') {
+        labels.unshift(locale === 'zh-CN' ? '用 AI 粗剪自己的视频' : 'Use AI to cut your own video')
+        hrefs.unshift(locale === 'zh-CN' ? './start.html#own-video-ai' : './start.en.html#own-video-ai')
+      }
       assert.deepEqual(ui.links().map(node => hostText(node)), labels)
       assert.deepEqual(ui.links().map(node => node.props.href), hrefs)
       for (const link of ui.links()) {
-        assert.equal(link.props.target, '_blank')
-        assert.equal(link.props.rel, 'noopener noreferrer')
+        const external = link.props.href.startsWith('https://')
+        assert.equal(link.props.target, external ? '_blank' : undefined)
+        assert.equal(link.props.rel, external ? 'noopener noreferrer' : undefined)
         assert.equal(link.props.onClick, undefined, 'Ordinary user-operated links do not track or navigate automatically')
       }
       if (filename === 'PreviewApp.vue') {

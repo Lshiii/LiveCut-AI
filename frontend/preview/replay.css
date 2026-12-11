@@ -32,6 +32,7 @@ h1 { font-size: clamp(25px, 3.2vw, 36px); line-height: 1.25; margin: 30px 0 12px
 .replay-monitor[data-cover="true"] .replay-controls { grid-column: 1 / -1; }
 #course-replay-status { grid-row: 5; grid-column: 1 / -1; min-height: 2em; margin: 0; color: #675f56; font-size: 13px; }
 #course-replay-status[data-status="failed"] { color: #962e21; }
+.replay-sample-link { grid-row: 6; grid-column: 1 / -1; justify-self: start; }
 .replay-intervals h2 { font-size: 16px; margin: 0 0 10px; }
 .replay-brief { margin: 0 0 20px; padding-bottom: 14px; border-bottom: 1px solid #e4e0d8; }
 .replay-brief p, .replay-reason { font-size: 13px; line-height: 1.5; color: #675f56; margin: 0 0 11px; }
