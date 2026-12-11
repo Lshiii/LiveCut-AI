@@ -11,6 +11,9 @@ import secrets
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.error
+import urllib.request
 import warnings
 import webbrowser
 from pathlib import Path
@@ -27,6 +30,12 @@ LOCAL_SECRETS = ("LIVECUT_DB_PASSWORD", "LIVECUT_DB_ROOT_PASSWORD", "LIVECUT_WOR
 LOOPBACK = "127.0.0.1"
 LOCAL_MODEL_SERVICE = "local-model"
 LOCAL_MODEL_URL = f"http://{LOOPBACK}:11434/v1"
+DEFAULT_GGUF_MODEL_URL = ("https://huggingface.co/bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF/resolve/"
+                          "ae44f08e1392f39c0e474af10c3ff8355c8b6688/Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf")
+DEFAULT_GGUF_MODEL_BYTES = 2_497_280_736
+DEFAULT_GGUF_MODEL_SHA256 = "2fde00ce69dd4899c70d020845e2638353015bba0fdf161b3eb965f2bca4464e"
+DEFAULT_GGUF_MODEL_FILENAME = f"Qwen_Qwen3-4B-Instruct-2507-Q4_K_M-{DEFAULT_GGUF_MODEL_SHA256[:12]}.gguf"
+DEFAULT_GGUF_CACHE = Path("~/.cache/livecut-ai/gguf")
 READINESS_STATES = {"CONFIGURED", "MISSING", "INVALID", "UNKNOWN"}
 MAX_RESPONSE_BYTES = 1024 * 1024
 MIN_COMPOSE_VERSION = (2, 17, 0)
@@ -311,6 +320,107 @@ def local_model_settings(model: Path) -> tuple[Path, str]:
     return source, "livecut-local-" + digest
 
 
+class GgufDownloadRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        try:
+            endpoint = urlsplit(newurl)
+            host = endpoint.hostname or ""
+            if (endpoint.scheme != "https" or endpoint.username is not None or endpoint.password is not None
+                    or endpoint.port not in (None, 443)
+                    or not (host in {"huggingface.co", "hf.co"} or host.endswith(".hf.co"))):
+                raise ValueError
+        except ValueError:
+            raise LaunchError("The model download redirected outside Hugging Face HTTPS.") from None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def checked_default_gguf(target: Path) -> tuple[Path, str]:
+    message = ("The cached Qwen model failed size or SHA-256 verification. "
+               "Choose another --gguf-cache or use --select-local-model for your own GGUF.")
+    try:
+        if target.is_symlink() or not target.is_file() or target.stat().st_size != DEFAULT_GGUF_MODEL_BYTES:
+            raise LaunchError(message)
+        source, alias = local_model_settings(target)
+        if alias != "livecut-local-" + DEFAULT_GGUF_MODEL_SHA256:
+            raise LaunchError(message)
+    except (OSError, LaunchError):
+        raise LaunchError(message) from None
+    return source, alias
+
+
+def publish_default_gguf(temporary: Path, target: Path) -> None:
+    # Both operations fail if another process claimed the final cache path first.
+    if os.name == "nt":
+        temporary.rename(target)
+    else:
+        os.link(temporary, target)
+
+
+def prepare_default_local_model(cache: Path) -> tuple[Path, str]:
+    """Download one pinned model to its cache, or verify the existing cache entry."""
+    temporary = None
+    try:
+        directory = cache.expanduser().resolve()
+        directory.mkdir(parents=True, exist_ok=True)
+        target = directory / DEFAULT_GGUF_MODEL_FILENAME
+        if os.path.lexists(target):
+            result = checked_default_gguf(target)
+            print("Using the verified cached Qwen3-4B model.", flush=True)
+            return result
+
+        print("Downloading the pinned Qwen3-4B GGUF (about 2.5 GB)…", flush=True)
+        opener = urllib.request.build_opener(GgufDownloadRedirects())
+        request = urllib.request.Request(DEFAULT_GGUF_MODEL_URL, headers={"User-Agent": "LiveCut-AI/workbench"})
+        deadline = time.monotonic() + 35 * 60
+        with tempfile.NamedTemporaryFile(prefix=".qwen-model-", suffix=".part", dir=directory, delete=False) as stream:
+            temporary = Path(stream.name)
+            received, hashed = 0, hashlib.sha256()
+            progress_interval = 128 * 1024 * 1024
+            next_progress = progress_interval
+            with opener.open(request, timeout=25) as response:
+                if response.status != 200:
+                    raise LaunchError("The Qwen model download did not return a complete file. Try again.")
+                while received <= DEFAULT_GGUF_MODEL_BYTES:
+                    if time.monotonic() >= deadline:
+                        raise LaunchError("The Qwen model download timed out. Try again or supply your own GGUF.")
+                    chunk = response.read1(min(1024 * 1024, DEFAULT_GGUF_MODEL_BYTES - received + 1))
+                    if not chunk:
+                        break
+                    received += len(chunk)
+                    hashed.update(chunk)
+                    stream.write(chunk)
+                    if received >= next_progress:
+                        print(f"Downloaded {received // (1024 * 1024)} of {DEFAULT_GGUF_MODEL_BYTES // (1024 * 1024)} MiB.",
+                              flush=True)
+                        next_progress += progress_interval
+            if received != DEFAULT_GGUF_MODEL_BYTES or hashed.hexdigest() != DEFAULT_GGUF_MODEL_SHA256:
+                raise LaunchError("The downloaded Qwen model did not match its expected size and SHA-256.")
+            stream.flush()
+            stream.seek(0)
+            if stream.read(4) != b"GGUF":
+                raise LaunchError("The downloaded Qwen model is not a readable GGUF file.")
+            os.fsync(stream.fileno())
+        try:
+            publish_default_gguf(temporary, target)
+        except FileExistsError:
+            # Another invocation can finish in parallel. Check its bytes before reuse.
+            return checked_default_gguf(target)
+        print("The Qwen3-4B model passed SHA-256 verification.", flush=True)
+        return target, "livecut-local-" + DEFAULT_GGUF_MODEL_SHA256
+    except (urllib.error.URLError, http.client.HTTPException, TimeoutError):
+        raise LaunchError("Could not download the Qwen model. Check your network and try again, "
+                          "or supply a downloaded file with --select-local-model.") from None
+    except (OSError, RuntimeError):
+        raise LaunchError("Could not write the Qwen model cache. Check free space and directory permissions "
+                          "or choose another --gguf-cache.") from None
+    finally:
+        if temporary is not None:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
 def start_with_local_model(compose: list[str], env: dict[str, str], source: Path, model: str) -> int:
     env = {**env, "LIVECUT_LOCAL_MODEL_FILE": str(source), "LIVECUT_LOCAL_MODEL_ALIAS": model,
            "LIVECUT_TEXT_API_STYLE": "local-openai", "LIVECUT_TEXT_BASE_URL": LOCAL_MODEL_URL,
@@ -559,12 +669,16 @@ def main(argv: list[str] | None = None) -> int:
                             help="Configure a hosted text provider and start the Workbench without a model test request.")
     operations.add_argument("--select-local-model", action="store_true",
                             help="Choose a GGUF file interactively, start the Workbench, and remember the model.")
+    operations.add_argument("--setup-local-model", action="store_true",
+                            help="Download and verify the pinned Qwen3-4B GGUF (about 2.5 GB), then start and remember it.")
     operations.add_argument("--use-hosted", action="store_true",
                             help="Start with the saved hosted configuration and use it for future launches.")
     operations.add_argument("--demo", action="store_true", help="Start the isolated demo with preset clip candidates.")
     operations.add_argument("--stop-demo", action="store_true", help="Stop the isolated demo and discard its temporary state.")
     parser.add_argument("--local-model", type=Path, metavar="MODEL.GGUF",
                         help="Start with a local text model, or use with --check-text to check the running model.")
+    parser.add_argument("--gguf-cache", type=Path, metavar="DIRECTORY",
+                        help="Use this directory for --setup-local-model (default: ~/.cache/livecut-ai/gguf).")
     parser.add_argument("--env-file", type=Path, default=DEFAULT_ENV_FILE,
                         help="Settings file (defaults to .env.workbench in the repository root).")
     browser = parser.add_mutually_exclusive_group()
@@ -574,9 +688,11 @@ def main(argv: list[str] | None = None) -> int:
     hosted = args.setup or args.use_hosted
     if args.local_model is not None and (
         args.init or args.check or args.diagnose or args.configure_text or hosted or args.select_local_model
-        or args.demo or args.stop_demo
+        or args.setup_local_model or args.demo or args.stop_demo
     ):
         parser.error("--local-model can be used by itself or with --check-text")
+    if args.gguf_cache is not None and not args.setup_local_model:
+        parser.error("--gguf-cache requires --setup-local-model")
     try:
         if args.demo or args.stop_demo:
             return run_demo(args)
@@ -592,17 +708,21 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         model = args.local_model
         saved = None
-        if args.select_local_model:
-            model = prompt_local_model()
-        elif model is None and not (hosted or args.init or args.check):
-            saved = remembered_local_model(preference)
-            model = saved
-        try:
-            local = local_model_settings(model) if model is not None else None
-        except LaunchError as error:
-            if saved is not None:
-                raise LaunchError("The remembered GGUF could not be read. Run --select-local-model or --use-hosted.") from error
-            raise
+        if args.setup_local_model:
+            preflight_engine()
+            local = prepare_default_local_model(args.gguf_cache or DEFAULT_GGUF_CACHE)
+        else:
+            if args.select_local_model:
+                model = prompt_local_model()
+            elif model is None and not (hosted or args.init or args.check):
+                saved = remembered_local_model(preference)
+                model = saved
+            try:
+                local = local_model_settings(model) if model is not None else None
+            except LaunchError as error:
+                if saved is not None:
+                    raise LaunchError("The remembered GGUF could not be read. Run --select-local-model or --use-hosted.") from error
+                raise
         if args.setup:
             preflight_engine()
             configure_text(settings)
@@ -615,7 +735,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.init:
                 return 0
 
-        if not args.setup:
+        if not (args.setup or args.setup_local_model):
             preflight_engine()
         if args.check:
             preflight_config(compose, env)
@@ -640,7 +760,7 @@ def main(argv: list[str] | None = None) -> int:
                   "Could not stop the previous local model container. Check the Docker Compose project.", env=env)
             port = start(compose, env)
         states = readiness(port)
-        if args.select_local_model:
+        if args.select_local_model or args.setup_local_model:
             if status(states, "text") != "CONFIGURED":
                 raise LaunchError("The local text model is not ready. The saved selection was kept.")
             remember_local_model(preference, local[0])
@@ -653,7 +773,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Automatic transcription: {status(states, 'asr')}")
         print(f"Screen-text analysis (OCR + text): {status(states, 'ocr')}")
         if status(states, "text") in {"MISSING", "INVALID"}:
-            print("Run --setup for hosted text analysis or --select-local-model to use a local GGUF.")
+            print("Run --setup for hosted text analysis, or --setup-local-model to download and use the local Qwen GGUF.")
         print("These states describe local configuration. Providers are contacted during analysis.", flush=True)
         return open_browser(url, args, "Workbench")
     except LaunchError as error:

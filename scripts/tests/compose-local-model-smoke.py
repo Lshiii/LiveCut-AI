@@ -31,6 +31,8 @@ SPEECH_WINDOWS = {"field_value_mapping": (25650, 42320), "full_name_example": (4
                   "placeholder": (0, 18060), "submit_button": (55850, 73470)}
 SPEECH_REQUIRED_MS = {"field_value_mapping": 15003, "full_name_example": 7560}
 SPEECH_MODEL_SHA256 = "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"
+DEFAULT_QWEN_BYTES = 2_497_280_736
+DEFAULT_QWEN_SHA256 = "2fde00ce69dd4899c70d020845e2638353015bba0fdf161b3eb965f2bca4464e"
 
 
 def sha256_file(path: Path) -> str:
@@ -138,7 +140,7 @@ def speech_candidate(cut: dict, cues: list[tuple[int, int, str]], provenance: di
     return result
 
 
-def run(model: Path, output: Path, directory: Path, *, speech_source: Path | None = None):
+def run(model: Path | None, output: Path, directory: Path, *, speech_source: Path | None = None):
     api_client = runpy.run_path(str(ROOT / "scripts/tests/compose-workbench-smoke.py"))["api_client"]
     wait_for = runpy.run_path(str(ROOT / "scripts/tests/compose-workbench-smoke.py"))["wait_for"]
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
@@ -151,8 +153,6 @@ def run(model: Path, output: Path, directory: Path, *, speech_source: Path | Non
     file = bundle / ".env.workbench"
     launch = [sys.executable, str(bundle / "scripts/start-workbench.py"), "--env-file", str(file)]
     compose = ["docker", "compose", "--env-file", str(file), "-f", str(bundle / "infra/compose.workbench.yml")]
-    model_hash = sha256_file(model)
-    alias = "livecut-local-" + model_hash
     environment = {key: value for key, value in os.environ.items()
                    if not key.upper().startswith(("LIVECUT_", "DASHSCOPE_", "COMPOSE_", "OSS_"))}
     with socket.socket() as listener:
@@ -198,9 +198,24 @@ def run(model: Path, output: Path, directory: Path, *, speech_source: Path | Non
     command([*launch, "--init"])
     initial_settings = file.read_bytes()
     preference = file.with_name(file.name + ".local-model.json")
-    model_flags = ["--local-model", str(model)]
+    model_acquisition = "explicit_gguf"
     try:
-        command([*launch, "--select-local-model", "--no-browser"], timeout=660, stdin=f'"{model}"\n')
+        if model is None:
+            cache = directory / "downloaded-qwen-model"
+            assert not cache.exists()
+            assert (bundle / "scripts/start-workbench.py").read_bytes() == (ROOT / "scripts/start-workbench.py").read_bytes()
+            command([*launch, "--setup-local-model", "--gguf-cache", str(cache), "--no-browser"], timeout=2700)
+            model, = cache.glob("*.gguf")
+            assert not model.is_symlink() and model.resolve(strict=True).parent == cache.resolve(strict=True)
+            assert model.stat().st_size == DEFAULT_QWEN_BYTES
+            model_acquisition = "packaged_setup_local_model_fresh_cache"
+        else:
+            command([*launch, "--select-local-model", "--no-browser"], timeout=660, stdin=f'"{model}"\n')
+        model_hash = sha256_file(model)
+        if model_acquisition == "packaged_setup_local_model_fresh_cache":
+            assert model_hash == DEFAULT_QWEN_SHA256
+        alias = "livecut-local-" + model_hash
+        model_flags = ["--local-model", str(model)]
         assert file.read_bytes() == initial_settings, "Local launch changed saved settings"
         assert json.loads(preference.read_bytes()) == str(model)
         checked = command([*launch, "--check-text"], capture=True)
@@ -290,7 +305,7 @@ def run(model: Path, output: Path, directory: Path, *, speech_source: Path | Non
         previous = subprocess.run([*launch, *model_flags, "--check-text"], cwd=bundle, env=environment,
                                   capture_output=True, text=True, timeout=90)
         assert previous.returncode == 1 and "Start with --local-model first" in previous.stderr
-        report = {"revision": revision, "model_sha256": model_hash, "check_requests": 2,
+        report = {"revision": revision, "model_sha256": model_hash, "model_acquisition": model_acquisition, "check_requests": 2,
                   "analysis_budget": analysis["budget"], "rough_cut_budget": cut["budget"], "parts": parts,
                   "export_ms": duration, "decoded_mp4": True, "settings_unchanged": True,
                   "remembered_model_restarted": True, "model_stopped_after_switching_to_hosted": True}
@@ -321,11 +336,13 @@ def run(model: Path, output: Path, directory: Path, *, speech_source: Path | Non
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", required=True, type=Path)
+    models = parser.add_mutually_exclusive_group(required=True)
+    models.add_argument("--model", type=Path)
+    models.add_argument("--download-default-model", action="store_true", help="Run the packaged setup from an empty model cache")
     parser.add_argument("--output-dir", required=True, type=Path)
     parser.add_argument("--speech-source", type=Path, help="CS50 HTML form excerpt with audio and no subtitle track")
     args = parser.parse_args()
     speech_source = args.speech_source.resolve(strict=True) if args.speech_source else None
     args.output_dir.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory(prefix="livecut-local-compose-qa-") as work:
-        run(args.model.resolve(strict=True), args.output_dir.resolve(), Path(work), speech_source=speech_source)
+        run(args.model.resolve(strict=True) if args.model else None, args.output_dir.resolve(), Path(work), speech_source=speech_source)

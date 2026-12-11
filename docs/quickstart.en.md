@@ -102,14 +102,16 @@ uv run --frozen --no-sync python -m livecut check-text
 
 ### Use a local GGUF model with Docker
 
-Use a current Pages download or the latest source checkout. Prepare a single-file, instruction-tuned GGUF model that supports JSON output. The tested Qwen3-4B-Instruct-2507 Q4_K_M is about 2.5 GB and downloads separately. The first run pulls the inference container image. The text model runs on your CPU and needs no API key. [Download the tested GGUF](https://huggingface.co/bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF/resolve/ae44f08e1392f39c0e474af10c3ff8355c8b6688/Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf)
+Run the command below from an extracted current Pages ZIP or the latest source checkout. The launcher checks Docker, downloads the tested **Qwen3-4B-Instruct-2507 Q4_K_M** (about 2.5 GB), checks its size and SHA-256, and starts the workbench. Preparing the model and container images for the first time requires internet access. Chapter analysis and rough-cut planning use your CPU and need no text API key.
 
-| System | Choose a local model and start | Check the running local model |
+| System | Download the default model and start | Check the running local model |
 | --- | --- | --- |
-| Windows PowerShell | `.\Start-Workbench.cmd --select-local-model` | `.\Start-Workbench.cmd --check-text` |
-| macOS or Linux | `python3 scripts/start-workbench.py --select-local-model` | `python3 scripts/start-workbench.py --check-text` |
+| Windows PowerShell | `.\Start-Workbench.cmd --setup-local-model` | `.\Start-Workbench.cmd --check-text` |
+| macOS or Linux | `python3 scripts/start-workbench.py --setup-local-model` | `python3 scripts/start-workbench.py --check-text` |
 
-Type or paste the path to your GGUF when prompted. The launcher validates the file and saves its absolute path in `.env.workbench.local-model.json`, alongside `.env.workbench`, once the local text service is ready. Next time, double-click `Start-Workbench.cmd` or run the Python launcher without options to reuse it. After startup, `--check-text` sends at most one fixed request to the running model.
+The launcher reuses a verified model in `~/.cache/livecut-ai/gguf`. When running the Python script directly, add `--gguf-cache PATH` to `--setup-local-model` to choose the cache directory. Once the local text service is ready, the launcher saves the model path in `.env.workbench.local-model.json` alongside `.env.workbench`. Double-click `Start-Workbench.cmd` or run the Python launcher without options next time to reuse the model. Startup sends no inference requests. Run `--check-text` separately to send at most one fixed test request.
+
+To use an existing single-file, instruction-tuned GGUF that supports JSON output, run `--select-local-model` and enter its path. [Pinned model file](https://huggingface.co/bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF/resolve/ae44f08e1392f39c0e474af10c3ff8355c8b6688/Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf)
 
 Run the same launcher with `--use-hosted` to switch to saved hosted settings for this and subsequent launches. Run `--setup` to configure and launch a hosted model. To try a different GGUF for one launch, run the Python script directly with `--local-model PATH` and optionally add `--check-text`. Wait for active jobs to finish before switching models or replacing the GGUF file.
 

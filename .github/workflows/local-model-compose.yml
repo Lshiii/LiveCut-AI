@@ -18,7 +18,7 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -27,21 +27,12 @@ jobs:
         with:
           python-version: '3.11'
       - run: bash .github/scripts/install-ffmpeg.sh
-      - name: Verify the pinned Qwen GGUF
-        shell: bash
-        run: |
-          assets="$RUNNER_TEMP/local-model-assets"
-          mkdir -p "$assets"
-          curl --fail --silent --show-error --location --retry 3 --retry-max-time 480 \
-            https://huggingface.co/bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF/resolve/ae44f08e1392f39c0e474af10c3ff8355c8b6688/Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf \
-            --output "$assets/model.gguf"
-          printf '%s  %s\n' \
-            2fde00ce69dd4899c70d020845e2638353015bba0fdf161b3eb965f2bca4464e "$assets/model.gguf" | sha256sum --check
       - name: Prepare the uncaptioned CS50 excerpt
         if: inputs.speech_source
         shell: bash
         run: |
           assets="$RUNNER_TEMP/local-model-assets"
+          mkdir -p "$assets"
           curl --fail --silent --show-error --location --retry 3 --max-time 240 --retry-max-time 300 \
             https://cdn.cs50.net/web/2020/spring/lectures/0/lecture0-360p.mp4 -o "$assets/cs50-original.mp4"
           printf '%s  %s\n' \
@@ -58,13 +49,12 @@ jobs:
         env:
           VERIFY_SPEECH: ${{ inputs.speech_source }}
         run: |
-          assets="$RUNNER_TEMP/local-model-assets"
           speech_args=()
           if [[ "$VERIFY_SPEECH" == true ]]; then
-            speech_args=(--speech-source "$assets/cs50-speech.mp4")
+            speech_args=(--speech-source "$RUNNER_TEMP/local-model-assets/cs50-speech.mp4")
           fi
           python scripts/tests/compose-local-model-smoke.py \
-            --model "$assets/model.gguf" --output-dir "$RUNNER_TEMP/local-model-proof" "${speech_args[@]}"
+            --download-default-model --output-dir "$RUNNER_TEMP/local-model-proof" "${speech_args[@]}"
       - uses: actions/upload-artifact@v7.0.2
         if: ${{ !cancelled() && inputs.speech_source }}
         with:

@@ -14,6 +14,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import urllib.error
 import warnings
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -734,6 +735,192 @@ class LauncherTests(unittest.TestCase):
                 self.assertFalse(self.env_file.exists())
                 self.assertFalse(opened)
 
+    def test_explicit_local_setup_downloads_verifies_and_remembers_then_reuses_without_network(self):
+        launcher.initialize(self.env_file)
+        original = self.env_file.read_bytes()
+        cache = self.env_file.with_name("新 model cache")
+        contents = b"GGUF pinned chat model fixture"
+        digest = hashlib.sha256(contents).hexdigest()
+        target = cache / launcher.DEFAULT_GGUF_MODEL_FILENAME
+        preference = self.env_file.with_name(self.env_file.name + ".local-model.json")
+        docker = DockerCommands()
+        response = io.BytesIO(contents)
+        response.status = 200
+        response.geturl = lambda: launcher.DEFAULT_GGUF_MODEL_URL
+
+        def open_download(request, **kwargs):
+            self.assertTrue(any(command[1:2] == ["info"] or command[1:2] == ["version"] for command in docker.commands))
+            self.assertFalse(any("up" in command for command in docker.commands))
+            self.assertFalse(preference.exists())
+            self.assertEqual(request.full_url, launcher.DEFAULT_GGUF_MODEL_URL)
+            self.assertIsNone(request.get_header("Authorization"))
+            return response
+
+        with (patch.multiple(launcher, DEFAULT_GGUF_MODEL_BYTES=len(contents), DEFAULT_GGUF_MODEL_SHA256=digest),
+              patch.object(launcher.urllib.request, "build_opener") as opener,
+              patch("builtins.input", side_effect=AssertionError("Unexpected path prompt")),
+              patch("getpass.getpass", side_effect=AssertionError("Unexpected key prompt")),
+              patch.object(launcher, "readiness", return_value={"text": "CONFIGURED"})):
+            opener.return_value.open.side_effect = open_download
+            code, output, opened = self.invoke("--setup-local-model", "--gguf-cache", str(cache), docker=docker,
+                                               env={"LIVECUT_TEXT_API_KEY": SECRET_MARKER})
+            self.assertEqual(code, 0, output)
+            self.assertEqual([call.args for call in opened], [("http://127.0.0.1:18181/",)])
+            self.assertEqual(json.loads(preference.read_bytes()), str(target.resolve()))
+            self.assertEqual(target.read_bytes(), contents)
+            self.assertEqual(list(cache.iterdir()), [target])
+            self.assertEqual(self.env_file.read_bytes(), original)
+            self.assertNotIn(SECRET_MARKER, output)
+            opener.return_value.open.assert_called_once()
+            opener.side_effect = AssertionError("Unexpected model download")
+            for args in (("--setup-local-model", "--gguf-cache", str(cache), "--no-browser"), ("--no-browser",)):
+                with self.subTest(args=args):
+                    repeat = DockerCommands()
+                    code, output, opened = self.invoke(*args, docker=repeat)
+                    self.assertEqual(code, 0, output)
+                    self.assertFalse(opened)
+                    docker.commands.extend(repeat.commands)
+                    docker.options.extend(repeat.options)
+            opener.return_value.open.assert_called_once()
+        local_starts = [options["env"] for command, options in zip(docker.commands, docker.options, strict=True)
+                        if "up" in command]
+        self.assertEqual(len(local_starts), 3)
+        self.assertTrue(all(env["LIVECUT_TEXT_MODEL"] == "livecut-local-" + digest
+                            and env["LIVECUT_LOCAL_MODEL_FILE"] == str(target.resolve())
+                            and env["LIVECUT_TEXT_API_KEY"] == "" for env in local_starts))
+        self.assertFalse(any("exec" in command or "stop" in command for command in docker.commands))
+
+    def test_explicit_local_setup_blocks_bad_artifacts_and_never_clobbers_existing_cache(self):
+        cache = self.env_file.with_name("cache")
+        cache.mkdir()
+        contents = b"GGUF correctly pinned test data"
+        target = cache / launcher.DEFAULT_GGUF_MODEL_FILENAME
+        target.write_bytes(b"GGUF pre-existing bytes")
+        preference = self.env_file.with_name(self.env_file.name + ".local-model.json")
+        previous = json.dumps(str(self.env_file.with_name("prior.gguf"))).encode()
+        preference.write_bytes(previous)
+        with (patch.multiple(launcher, DEFAULT_GGUF_MODEL_BYTES=len(contents),
+                            DEFAULT_GGUF_MODEL_SHA256=hashlib.sha256(contents).hexdigest()),
+              patch.object(launcher.urllib.request, "build_opener") as opener,
+              patch.object(launcher, "readiness", side_effect=AssertionError("Unexpected startup readiness check"))):
+            docker = DockerCommands()
+            status, output, opened = self.invoke("--setup-local-model", "--gguf-cache", str(cache), docker=docker)
+            self.assertEqual(status, 1, output)
+            opener.assert_not_called()
+            self.assertEqual(target.read_bytes(), b"GGUF pre-existing bytes")
+            self.assertFalse(any("up" in command for command in docker.commands))
+            self.assertEqual(preference.read_bytes(), previous)
+            self.assertFalse(self.env_file.exists())
+            self.assertFalse(opened)
+            target.unlink()
+            downloads = {"short": (200, contents[:-1]), "long": (200, contents + b"x"),
+                         "hash mismatch": (200, b"GGUF" + bytes(len(contents) - 4)),
+                         "partial response": (206, contents),
+                         "interrupted": (200, urllib.error.URLError(SECRET_MARKER))}
+            for name, (http_status, payload) in downloads.items():
+                with self.subTest(name=name):
+                    docker = DockerCommands()
+                    if isinstance(payload, Exception):
+                        opener.return_value.open.side_effect = payload
+                    else:
+                        response = io.BytesIO(payload)
+                        response.status = http_status
+                        response.geturl = lambda: launcher.DEFAULT_GGUF_MODEL_URL
+                        opener.return_value.open.return_value = response
+                    code, output, opened = self.invoke("--setup-local-model", "--gguf-cache", str(cache), docker=docker)
+                    self.assertEqual(code, 1, output)
+                    self.assertNotIn(SECRET_MARKER, output)
+                    self.assertFalse(any("up" in command for command in docker.commands))
+                    self.assertEqual(list(cache.iterdir()), [])
+                    self.assertEqual(preference.read_bytes(), previous)
+                    self.assertFalse(self.env_file.exists())
+                    self.assertFalse(opened)
+
+    def test_explicit_local_setup_checks_engine_first_and_keeps_preferences_if_model_not_ready(self):
+        cache = self.env_file.with_name("cache")
+        contents = b"GGUF cache fixture"
+        digest = hashlib.sha256(contents).hexdigest()
+        launcher.initialize(self.env_file)
+        original = self.env_file.read_bytes()
+        preference = self.env_file.with_name(self.env_file.name + ".local-model.json")
+        previous = json.dumps(str(self.env_file.with_name("prior.gguf"))).encode()
+        preference.write_bytes(previous)
+        with (patch.multiple(launcher, DEFAULT_GGUF_MODEL_BYTES=len(contents), DEFAULT_GGUF_MODEL_SHA256=digest),
+              patch.object(launcher.urllib.request, "build_opener", side_effect=AssertionError("Unexpected download")),
+              patch.object(launcher, "readiness", return_value={"text": "INVALID"})):
+            code, output, opened = self.invoke("--setup-local-model", "--gguf-cache", str(cache),
+                                               docker=DockerCommands(engine="windows"))
+            self.assertEqual(code, 1, output)
+            self.assertFalse(cache.exists())
+            self.assertFalse(opened)
+            self.assertEqual(preference.read_bytes(), previous)
+            cache.mkdir()
+            (cache / launcher.DEFAULT_GGUF_MODEL_FILENAME).write_bytes(contents)
+            docker = DockerCommands()
+            code, output, opened = self.invoke("--setup-local-model", "--gguf-cache", str(cache), docker=docker)
+            self.assertEqual(code, 1, output)
+            self.assertIn("saved selection was kept", output)
+            self.assertFalse(opened)
+        self.assertEqual(self.env_file.read_bytes(), original)
+        self.assertEqual(preference.read_bytes(), previous)
+        self.assertTrue(any("up" in command and "local-model" in command for command in docker.commands))
+        self.assertFalse(any("stop" in command or "exec" in command for command in docker.commands))
+
+    def test_gguf_cache_and_setup_options_require_an_explicit_compatible_operation(self):
+        cache = self.env_file.with_name("cache")
+        for args in (("--gguf-cache", str(cache)), ("--init", "--gguf-cache", str(cache)),
+                     ("--setup-local-model", "--setup"), ("--setup-local-model", "--check-text"),
+                     ("--setup-local-model", "--select-local-model"),
+                     ("--setup-local-model", "--local-model", "other.gguf")):
+            with self.subTest(args=args), self.assertRaises(SystemExit) as raised:
+                self.invoke(*args)
+            self.assertEqual(raised.exception.code, 2)
+            self.assertFalse(cache.exists())
+            self.assertFalse(self.env_file.exists())
+
+    def test_default_gguf_publication_respects_a_competing_writer(self):
+        cache = self.env_file.with_name("cache")
+        contents = b"GGUF valid pinned fixture"
+        digest = hashlib.sha256(contents).hexdigest()
+        target = cache / launcher.DEFAULT_GGUF_MODEL_FILENAME
+        for competing_bytes in (contents, b"GGUF invalid sibling"):
+            with (self.subTest(competing_bytes=competing_bytes),
+                  patch.multiple(launcher, DEFAULT_GGUF_MODEL_BYTES=len(contents), DEFAULT_GGUF_MODEL_SHA256=digest,
+                                 DEFAULT_GGUF_CACHE=cache),
+                  patch.object(launcher.urllib.request, "build_opener") as opener,
+                  patch.object(launcher, "readiness", return_value={"text": "CONFIGURED"}),
+                  patch.object(launcher, "publish_default_gguf") as publish):
+                response = io.BytesIO(contents)
+                response.status = 200
+                opener.return_value.open.return_value = response
+
+                def competing_writer(temporary, destination):
+                    self.assertEqual(temporary.read_bytes(), contents)
+                    self.assertEqual(destination, target)
+                    destination.write_bytes(competing_bytes)
+                    raise FileExistsError
+
+                publish.side_effect = competing_writer
+                docker = DockerCommands()
+                status, output, opened = self.invoke("--setup-local-model", "--no-browser", docker=docker)
+                self.assertEqual(status, 0 if competing_bytes == contents else 1, output)
+                self.assertFalse(opened)
+                self.assertEqual(list(cache.iterdir()), [target])
+                self.assertEqual(target.read_bytes(), competing_bytes)
+                self.assertEqual(any("up" in command for command in docker.commands), competing_bytes == contents)
+            target.unlink()
+
+    def test_pinned_gguf_download_redirects_require_https_on_hugging_face_hosts(self):
+        request = launcher.urllib.request.Request(launcher.DEFAULT_GGUF_MODEL_URL)
+        handler = launcher.GgufDownloadRedirects()
+        destination = "https://cas-bridge.xethub.hf.co/model?signature=fixture"
+        redirected = handler.redirect_request(request, None, 302, "Found", {}, destination)
+        self.assertEqual(redirected.full_url, destination)
+        for destination in ("http://cas-bridge.xethub.hf.co/model", "https://hf.co.bad.test/model",
+                            "https://hf.co@bad.test/model", "https://user@hf.co/model", "https://hf.co:444/model"):
+            with self.subTest(destination=destination), self.assertRaises(launcher.LaunchError):
+                handler.redirect_request(request, None, 302, "Found", {}, destination)
+
     def test_remembered_model_reopens_without_prompt_and_checks_only_the_same_model(self):
         launcher.initialize(self.env_file)
         original = self.env_file.read_bytes()
@@ -803,7 +990,8 @@ class LauncherTests(unittest.TestCase):
                 self.assertFalse(opened)
 
     def test_default_start_stops_existing_local_model_and_ignores_ambient_profile(self):
-        with patch.object(launcher, "readiness", return_value={"text": "MISSING"}):
+        with (patch.object(launcher, "readiness", return_value={"text": "MISSING"}),
+              patch.object(launcher, "prepare_default_local_model", side_effect=AssertionError("Unexpected model download"))):
             docker = DockerCommands()
             status, output, opened = self.invoke("--no-browser", docker=docker, env={
                 "COMPOSE_PROFILES": "local-model", "LIVECUT_LOCAL_MODEL_FILE": "ignored.gguf",
@@ -1079,6 +1267,7 @@ class WindowsEntryTests(unittest.TestCase):
                                   ("--configure-text", ["--configure-text"]),
                                   ("--setup", ["--setup", "--require-browser"]),
                                   ("--select-local-model", ["--select-local-model", "--require-browser"]),
+                                  ("--setup-local-model", ["--setup-local-model", "--require-browser"]),
                                   ("--use-hosted", ["--use-hosted", "--require-browser"]),
                                   ("--demo", ["--demo", "--require-browser"]), ("--stop-demo", ["--stop-demo"])):
             for argument in (f" {option}", f' "{option}"'):
@@ -1166,6 +1355,8 @@ class WindowsEntryTests(unittest.TestCase):
                          ' --setup "extra & echo CLI_MUST_NOT_RUN"', " --CHECK", " --check extra", ' --check ""',
                          " --DIAGNOSE", " --diagnose extra", " --diagnose --setup", " --check --diagnose",
                          ' --diagnose ""', ' --diagnose "extra & echo CLI_MUST_NOT_RUN"',
+                         " --setup-local-model --gguf-cache arbitrary", " --setup-local-model --check-text",
+                         ' --setup-local-model "extra & echo CLI_MUST_NOT_RUN"',
                          " --demo extra", " --demo --stop-demo", " --stop-demo --setup"):
             with self.subTest(argument=argument):
                 process = self.launch(arg=argument)

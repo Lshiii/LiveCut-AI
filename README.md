@@ -224,11 +224,11 @@ uv run --frozen --no-sync python scripts/demo-workbench.py --jar $jar
 - **快速启动包**适合第一次试用，内含该版本已打包的网页和 Java 服务，省去本机编译这两部分的步骤。首次启动仍需联网获取运行镜像、同版本的 Worker 源码及依赖。 [下载快速启动 ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip) · [快速包 SHA-256](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.sha256)
 - **源码构建包**体积较小，首次启动会从固定的源码版本构建工作台。已克隆仓库也可从仓库根目录运行相同命令。 [下载源码构建 ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench.zip) · [源码包 SHA-256](https://lshiii.github.io/LiveCut-AI/livecut-workbench.sha256) · [验证记录](https://github.com/Lshiii/LiveCut-AI/actions/workflows/browser-demo.yml)
 
-本页的 `--demo`、`--stop-demo` 和 `--select-local-model` 使用上方的当前 Pages 下载包或最新源码。GitHub Releases 上的同名 ZIP 固定在 `v0.1.0-preview.1`，如需复现该版本，请按其发行说明启动。 [固定预览版与 SHA-256](https://github.com/Lshiii/LiveCut-AI/releases/tag/v0.1.0-preview.1)
+以下命令适用于上方的当前 Pages 下载包或最新源码。GitHub Releases 上的同名 ZIP 固定在 `v0.1.0-preview.1`，如需复现该版本，请按其发行说明启动。 [固定预览版与 SHA-256](https://github.com/Lshiii/LiveCut-AI/releases/tag/v0.1.0-preview.1)
 
 两个包的启动和模型配置步骤相同。解压后，在包含 `scripts/` 和 `infra/` 的目录打开终端。要在解压前校验下载，可在 PowerShell 运行 `Get-FileHash .\livecut-workbench-fast.zip -Algorithm SHA256`，将结果与对应的校验文件比较。使用源码包时，换成它的文件名和校验文件。
 
-要使用云端文本模型，在终端运行 `--setup`。启动器先检查本机运行中的 Docker Linux 引擎，再用向导配置云端文本模型。保存配置后启动工作台，服务就绪即打开浏览器。此流程不请求模型服务。 [首次选择本地 GGUF](#在-docker-中使用本地-gguf-模型)
+要使用云端文本模型，在终端运行 `--setup`。启动器先检查本机运行中的 Docker Linux 引擎，再用向导配置云端文本模型。保存配置后启动工作台，服务就绪即打开浏览器。此流程不请求模型服务。 [免文本 API 密钥启动](#在-docker-中使用本地-gguf-模型)
 
 | 系统 | 配置并启动 | 直接启动 |
 | --- | --- | --- |
@@ -243,14 +243,16 @@ Windows 入口会选择已安装的 Python 3.11+；也可用 `py -3.11 scripts/s
 
 #### 在 Docker 中使用本地 GGUF 模型
 
-用当前下载包或最新源码，准备一个支持 JSON 输出的单文件 GGUF 指令模型。样片实测使用 Qwen3-4B-Instruct-2507 Q4_K_M，文件约 2.5 GB，需要单独下载。首次启动需要联网拉取容器镜像。GGUF 文本模型用本机 CPU 做章节分析和整片粗剪，无需文本 API 密钥。视频需要配套字幕，或先单独转写。 [下载实测 GGUF](https://huggingface.co/bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF/resolve/ae44f08e1392f39c0e474af10c3ff8355c8b6688/Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf) · [本地生成字幕](#local-subtitles) · [试跑 Agent 样片](#first-agent-cut)
+用当前下载包或最新源码，在解压目录或仓库根目录运行下方命令。启动器先检查 Docker，再下载样片实测所用的 **Qwen3-4B-Instruct-2507 Q4_K_M**（约 2.5 GB），核对文件大小和 SHA-256 后启动工作台。首次准备模型和镜像需要联网。文本模型用本机 CPU 做章节分析和粗剪，无需文本 API 密钥。
 
-| 系统 | 首次选择本地模型 | 启动后检查模型连接 |
+| 系统 | 下载默认模型并启动 | 启动后检查模型连接 |
 | --- | --- | --- |
-| Windows PowerShell | `.\Start-Workbench.cmd --select-local-model` | `.\Start-Workbench.cmd --check-text` |
-| macOS 或 Linux | `python3 scripts/start-workbench.py --select-local-model` | `python3 scripts/start-workbench.py --check-text` |
+| Windows PowerShell | `.\Start-Workbench.cmd --setup-local-model` | `.\Start-Workbench.cmd --check-text` |
+| macOS 或 Linux | `python3 scripts/start-workbench.py --setup-local-model` | `python3 scripts/start-workbench.py --check-text` |
 
-在提示中输入或粘贴已有 GGUF 的文件路径。启动器会验证文件，等本地文本服务就绪后，将模型的绝对路径保存在配置文件旁的 `.env.workbench.local-model.json` 中。下次双击 `Start-Workbench.cmd`，或运行不带参数的 Python 启动命令，同一工作台会复用该模型。单独运行 `--check-text` 可检查正在运行的模型，最多发送一次固定请求。
+启动器复用 `~/.cache/livecut-ai/gguf` 中校验通过的模型。直接运行 Python 脚本时，可给 `--setup-local-model` 加上 `--gguf-cache PATH` 来选择缓存目录。本地文本服务就绪后，模型路径会保存在 `.env.workbench.local-model.json` 中。下次双击 `Start-Workbench.cmd`，或运行不带参数的 Python 启动命令，即可复用。启动时不执行文本推理，单独运行 `--check-text` 可发送最多一次固定检查请求。
+
+已有支持 JSON 输出的单文件 GGUF 指令模型时，运行 `--select-local-model` 并粘贴文件路径。用自己的视频时，导入匹配原片的 SRT 或 WebVTT，或者先生成字幕。 [固定版本模型](https://huggingface.co/bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF/resolve/ae44f08e1392f39c0e474af10c3ff8355c8b6688/Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf) · [本地生成字幕](#local-subtitles) · [试跑 Agent 样片](#first-agent-cut)
 
 要切回已保存的云端配置，在同一入口运行 `--use-hosted`。运行 `--setup` 可配置并启动云端模式。切换后普通启动也会使用云端配置。若只想当前启动临时用另一份 GGUF，直接运行 Python 脚本并传入 `--local-model PATH`，可加 `--check-text` 一起检查。若已有任务还在运行，等它结束后再切换模型或替换 GGUF 文件。
 
