@@ -483,18 +483,31 @@ a.hero-proof-link {
 .comparison-footnote a:hover { color: #ecffed; }
 
 .get-started { padding-block: clamp(2.75rem, 5vw, 4.5rem); }
+.trial-options { display: grid; gap: .75rem; margin-top: 1.35rem; }
+.trial-option {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .85rem 1.5rem;
+  padding: clamp(1rem, 2.4vw, 1.5rem);
+  border: 1px solid #668d75;
+  border-radius: .65rem;
+  background: var(--surface);
+}
+.trial-option p { margin-top: .35rem; color: var(--muted); }
 .run-options {
   display: grid;
   grid-template-columns: minmax(0, .83fr) minmax(0, 1.17fr);
   gap: 1.5rem clamp(2rem, 7vw, 6.5rem);
   margin-top: 1.6rem;
 }
-.run-options article { padding-top: 1rem; border-top: 1px solid var(--line); }
-.run-options article:focus-visible { outline: 2px solid var(--focus); outline-offset: 5px; }
+.run-options > * { min-width: 0; padding-top: 1rem; border-top: 1px solid var(--line); }
+.get-started:focus-visible, .first-agent-cut-guide:focus-visible { outline: 2px solid var(--focus); outline-offset: 5px; }
 .run-options p { margin-top: .6rem; color: var(--muted); }
 .run-option-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin-top: 1rem; }
 .run-option-actions .text-link { display: inline-flex; align-items: center; min-height: 2.75rem; margin: 0; }
-.run-options pre {
+.run-options pre, .trial-docker pre {
   margin: .8rem 0 0;
   padding: .75rem;
   border: 1px solid var(--line);
@@ -504,7 +517,13 @@ a.hero-proof-link {
   white-space: pre-wrap;
   overflow-wrap: break-word;
 }
-.run-options code { font: .875rem/1.5 var(--mono); }
+.run-options code, .trial-docker code { font: .875rem/1.5 var(--mono); }
+.trial-docker pre { margin: 0; }
+.trial-docker .focused-step-body, .alternative-downloads .focused-step-body { max-width: 70ch; }
+#own-video-ai-steps, #hosted-text-setup { padding-inline-start: 1.5rem; }
+#own-video-ai-steps li + li, #hosted-text-setup li + li { margin-block-start: .5rem; }
+.alternative-downloads { margin-block: .75rem; }
+.alternative-downloads p { margin: 0; }
 .first-agent-cut { min-width: 0; margin-top: 1.25rem; padding-top: 1.25rem; border-top: 1px solid var(--line); }
 .first-agent-cut h4 { margin: 0; font-size: 1.05rem; line-height: 1.4; }
 .first-agent-cut > .text-link { display: inline-flex; align-items: center; min-height: 2.75rem; margin-top: .5rem; }
