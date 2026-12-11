@@ -1,9 +1,11 @@
-"""Exercise a published-shape Workbench ZIP with a real local GGUF and an isolated Docker project."""
+"""Exercise a packaged Workbench with local GGUF and optionally Whisper on a spoken CS50 excerpt."""
 
 import argparse
+import array
 import hashlib
 import json
 import os
+import re
 import runpy
 import socket
 import subprocess
@@ -17,9 +19,115 @@ ROOT = Path(__file__).resolve().parents[2]
 SAMPLE = ROOT / "frontend/preview/public/sample"
 BRIEF = ("Make one clip under 20 seconds explaining when a stale cache value is safe to reuse "
          "and what to do if its schema version changed. Keep the complete explanation.")
+SPEECH_BRIEF = ("Make one beginner-friendly clip, no longer than 38 seconds. Keep the explanation of the HTML input "
+                "name attribute: when a form is submitted, the web application uses the name to tell which input "
+                "field corresponds to each value. Keep the example of naming the full-name field. Leave out the "
+                "placeholder explanation and the separate explanation of the Submit button.")
+SPEECH_SOURCE = {"course": "https://cs50.harvard.edu/web/weeks/0/", "license": "https://cs50.harvard.edu/web/license/",
+                 "speaker": "Brian Yu", "original_sha256": "d3b800666a68563c4918373671642acbf6cd213c8bf0afcba672df4bfbb0e542",
+                 "original_range_ms": [1855850, 1929320]}
+SPEECH_WINDOWS = {"field_value_mapping": (25650, 42320), "full_name_example": (42320, 52400),
+                  "placeholder": (0, 18060), "submit_button": (55850, 73470)}
+SPEECH_REQUIRED_MS = {"field_value_mapping": 15003, "full_name_example": 7560}
 
 
-def run(model: Path, output: Path, directory: Path):
+def sha256_file(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def media_info(command, source: Path) -> dict:
+    return json.loads(command(["ffprobe", "-v", "error", "-show_entries",
+                               "format=duration:stream=codec_type,codec_name,start_time,duration",
+                               "-of", "json", str(source)], capture=True))
+
+
+def decoded_audio_peak(command, film: Path, output: Path) -> float:
+    pcm = output / "speech-export.pcm"
+    command(["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", str(film),
+             "-map", "0:a:0", "-ac", "1", "-ar", "16000", "-f", "s16le", str(pcm)], timeout=60)
+    samples = array.array("h")
+    samples.frombytes(pcm.read_bytes())
+    if sys.byteorder == "big":
+        samples.byteswap()
+    peak = max((abs(value) for value in samples), default=0) / 32768
+    assert peak >= 0.01, "The exported audio track must contain audible samples"
+    return peak
+
+
+def speech_input(command, bundle: Path, output: Path, source: Path, whisper: Path, model: Path
+                 ) -> tuple[str, list[tuple[int, int, str]], dict]:
+    probe = media_info(command, source)
+    assert 0 < source.stat().st_size <= 12 * 1024 * 1024, "Use the short CS50 acceptance excerpt"
+    assert sorted((row["codec_type"], row["codec_name"]) for row in probe["streams"]) == [
+        ("audio", "aac"), ("video", "h264")], "The speech fixture must contain just video and audio, with no subtitles"
+    assert all(abs(float(row["start_time"])) <= 0.000001 for row in probe["streams"]), probe
+    audio, = [row for row in probe["streams"] if row["codec_type"] == "audio"]
+    assert abs(float(audio["duration"]) - 73.470) <= 0.100, probe
+    duration_ms = round(float(probe["format"]["duration"]) * 1000)
+    assert abs(duration_ms - 73470) <= 100, probe
+
+    helper = bundle / "scripts/transcribe-local.py"
+    assert helper.read_bytes() == (ROOT / "scripts/transcribe-local.py").read_bytes()
+    subtitles = output / "speech-generated.srt"
+    command([sys.executable, str(helper), str(source), "--model", str(model), "--whisper", str(whisper),
+             "--language", "en", "--output", str(subtitles)], timeout=300)
+    srt = subtitles.read_bytes()
+    implementation = runpy.run_path(str(helper))
+    cues = implementation["subtitle_cues"](srt, duration_ms)
+    assert implementation["render_srt"](cues) == srt, "Use the exact SRT published by the packaged helper"
+    assert len(cues) >= 3, "Expected separate speech cues over the three passages"
+    provenance = {**SPEECH_SOURCE, "input_sha256": sha256_file(source), "input_duration_ms": duration_ms,
+                  "input_streams": probe["streams"], "speech_model_sha256": sha256_file(model),
+                  "whisper_executable_sha256": sha256_file(whisper), "language": "en", "local_asr_runs": 1,
+                  "subtitle_sha256": hashlib.sha256(srt).hexdigest(), "subtitle_count": len(cues)}
+    (output / "speech-input.json").write_text(json.dumps(provenance, indent=2) + "\n", encoding="utf-8")
+    return srt.decode("utf-8"), cues, provenance
+
+
+def speech_candidate(cut: dict, cues: list[tuple[int, int, str]], provenance: dict, output: Path) -> dict:
+    observed = [(row["start_ms"], row["end_ms"], row["text"]) for row in cut["utterances"]]
+    assert observed == cues, "Workbench rough cut must see the exact subtitles generated by Whisper"
+    assert provenance["input_sha256"] == cut["source"]["video_sha256"]
+    selected, = cut["plan"]["outputs"]
+    parts = selected["parts"]
+    by_id = {row["utterance_id"]: index for index, row in enumerate(cut["utterances"])}
+    assert list(by_id) == [f"srt_u{index:06}" for index in range(1, len(cues) + 1)]
+    kept_rows = []
+    previous = -1
+    for part in parts:
+        left, right = by_id[part["start_utterance_id"]], by_id[part["end_utterance_id"]]
+        assert previous < left <= right and part["start_ms"] == cues[left][0] and part["end_ms"] == cues[right][1], part
+        kept_rows.extend(cut["utterances"][left:right + 1])
+        previous = right
+
+    def overlap(window):
+        start, end = window
+        return sum(max(0, min(end, p["end_ms"]) - max(start, p["start_ms"])) for p in parts)
+
+    coverage = {label: overlap(window) for label, window in SPEECH_WINDOWS.items()}
+    # Small subtitle boundary drift is tolerable, provided the core of neither omitted explanation is present.
+    omitted_core = {"placeholder": overlap((0, 16060)), "submit_button": overlap((57850, 73470))}
+    retained = " ".join(row["text"] for row in kept_rows)
+    words = " ".join(re.findall(r"[a-z]+", retained.lower()))
+    content = {"field_value_mapping": ("input field" in words and "value" in words and "correspond" in words),
+               "full_name_example": "full name" in words,
+               "no_exclusion_terms": "placeholder" not in words and "submit button" not in words}
+    result = {"source": provenance, "brief": SPEECH_BRIEF, "candidate_status": selected["status"],
+              "candidate_reason": selected["reason"], "parts": parts, "retained_cues": kept_rows,
+              "transcript_sha256": cut["source"]["transcript_hash"],
+              "reference_windows_ms": SPEECH_WINDOWS, "reference_overlap_ms": coverage,
+              "excluded_core_overlap_ms": omitted_core, "transcript_text_checks": content}
+    (output / "speech-candidate.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    assert selected["status"] == "FOUND" and parts, "Speech candidate is not ready for confirmation"
+    assert all(coverage[term] >= minimum for term, minimum in SPEECH_REQUIRED_MS.items()), coverage
+    assert not any(omitted_core.values()), omitted_core
+    assert all(content.values()), content
+    return result
+
+
+def run(model: Path, output: Path, directory: Path, *, speech_source: Path | None = None,
+        whisper: Path | None = None, speech_model: Path | None = None):
     api_client = runpy.run_path(str(ROOT / "scripts/tests/compose-workbench-smoke.py"))["api_client"]
     wait_for = runpy.run_path(str(ROOT / "scripts/tests/compose-workbench-smoke.py"))["wait_for"]
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
@@ -32,8 +140,7 @@ def run(model: Path, output: Path, directory: Path):
     file = bundle / ".env.workbench"
     launch = [sys.executable, str(bundle / "scripts/start-workbench.py"), "--env-file", str(file)]
     compose = ["docker", "compose", "--env-file", str(file), "-f", str(bundle / "infra/compose.workbench.yml")]
-    with model.open("rb") as stream:
-        model_hash = hashlib.file_digest(stream, "sha256").hexdigest()
+    model_hash = sha256_file(model)
     alias = "livecut-local-" + model_hash
     environment = {key: value for key, value in os.environ.items()
                    if not key.upper().startswith(("LIVECUT_", "DASHSCOPE_", "COMPOSE_", "OSS_"))}
@@ -70,6 +177,14 @@ def run(model: Path, output: Path, directory: Path):
                           headers={"Content-Type": "application/json", "Idempotency-Key": str(uuid4())})
         return json.loads(body)
 
+    speech = speech_source is not None
+    if speech:
+        assert whisper is not None and speech_model is not None
+        source = speech_source
+        subtitles, generated_cues, speech_provenance = speech_input(command, bundle, output, source, whisper, speech_model)
+    else:
+        source = SAMPLE / "lesson.mp4"
+        subtitles = (SAMPLE / "lesson.srt").read_text(encoding="utf-8")
     command([*launch, "--init"])
     initial_settings = file.read_bytes()
     preference = file.with_name(file.name + ".local-model.json")
@@ -82,9 +197,17 @@ def run(model: Path, output: Path, directory: Path):
         assert "Text check: READY (1 request(s); HTTP 200)." in checked, checked
         print(checked.splitlines()[0], flush=True)
 
-        source = SAMPLE / "lesson.mp4"
+        if speech:
+            local_only = ("import os; "
+                          "assert os.getenv('LIVECUT_TEXT_API_STYLE') == 'local-openai'; "
+                          "assert os.getenv('LIVECUT_TEXT_BASE_URL') == 'http://127.0.0.1:11434/v1'; "
+                          "assert os.getenv('LIVECUT_TEXT_FALLBACKS_JSON') == '[]'; "
+                          "assert not any(os.getenv(key) for key in ('LIVECUT_TEXT_API_KEY', 'DASHSCOPE_API_KEY', "
+                          "'LIVECUT_TEXT_FALLBACK_API_KEY', 'LIVECUT_AGENT_VISUAL_API_KEY', 'LIVECUT_CLIP_REVIEW_API_KEY'))")
+            command([*compose, "exec", "-T", "worker", "/app/.venv/bin/python", "-c", local_only], timeout=20)
         boundary = uuid4().hex
-        header = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"lesson.mp4\"\r\n"
+        upload_name = "cs50-form-name.mp4" if speech else "lesson.mp4"
+        header = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{upload_name}\"\r\n"
                   "Content-Type: video/mp4\r\n\r\n").encode()
         media = source.read_bytes()
         uploaded, _ = request("/api/videos", method="POST", data=header + media + f"\r\n--{boundary}--\r\n".encode(),
@@ -93,36 +216,53 @@ def run(model: Path, output: Path, directory: Path):
         assert video["content_hash"] == hashlib.sha256(media).hexdigest()
         job = api("/api/jobs", body={"video_id": video["id"], "config": {"analysis_mode": "topics", "visual_provider": "none",
                                                                        "max_text_calls": 2},
-                                    "subtitle_srt": (SAMPLE / "lesson.srt").read_text(encoding="utf-8")}, key=str(uuid4()))
+                                    "subtitle_srt": subtitles}, key=str(uuid4()))
         job_url = "/api/jobs/" + job["id"]
         analysis = expect(job_url, "REVIEW_READY", {"FAILED", "CANCELLED"}, seconds=320)
         assert analysis["config"]["text_model"] == alias and analysis["budget"]["asr_calls_reserved"] == 0
         assert 0 < analysis["budget"]["text_calls_reserved"] <= 2
-        submitted = write(job_url + "/clip-requests", {"instruction": BRIEF, "output_policy": "whole_video_rough_cut_v1",
+        if speech:
+            assert analysis["config"]["transcript_source"] == "uploaded_srt_v1"
+            assert analysis["config"]["subtitle_sha256"] == speech_provenance["subtitle_sha256"]
+            assert analysis["budget"]["max_asr_submissions"] == 0
+            assert all(row["status"] == "SUCCEEDED" for row in analysis["stages"])
+        submitted = write(job_url + "/clip-requests", {"instruction": SPEECH_BRIEF if speech else BRIEF,
+                                                        "output_policy": "whole_video_rough_cut_v1",
                                                         "max_text_calls": 4})
         cut_url = "/api/clip-requests/" + submitted["id"]
         cut = expect(cut_url, "PLAN_READY", {"FAILED", "CANCELLED"}, seconds=420)
         selected, = cut["plan"]["outputs"]
         parts = selected["parts"]
-        assert selected["status"] == "FOUND", selected
-        assert any(part["start_ms"] <= 13500 < 18500 <= part["end_ms"] for part in parts), parts
-        assert any(part["start_ms"] <= 18500 < 25000 <= part["end_ms"] for part in parts), parts
+        if speech:
+            assert cut["plan"]["provenance"]["text_model_id"] == alias
+            speech_proof = speech_candidate(cut, generated_cues, speech_provenance, output)
+        else:
+            assert selected["status"] == "FOUND", selected
+            assert any(part["start_ms"] <= 13500 < 18500 <= part["end_ms"] for part in parts), parts
+            assert any(part["start_ms"] <= 18500 < 25000 <= part["end_ms"] for part in parts), parts
         duration = sum(part["end_ms"] - part["start_ms"] for part in parts)
-        assert 0 < duration <= 20000 and 0 < cut["budget"]["text_calls_reserved"] <= 4
+        assert 0 < duration <= (38000 if speech else 20000) and 0 < cut["budget"]["text_calls_reserved"] <= 4
 
         saved = write(cut_url + "/plan", {"base_revision": cut["revision"], "outputs": [{**selected, "enabled": True}]}, method="PUT")
         identity = {"revision": saved["revision"], "plan_hash": saved["plan_hash"]}
-        write(cut_url + "/confirm", identity)
+        confirmed = write(cut_url + "/confirm", identity)
+        assert identity["revision"] in confirmed["confirmed_revisions"]
         batch = write(cut_url + "/exports", {**identity, "profile": "h264-aac-v1"})
         exported = expect("/api/exports/" + batch["id"], "SUCCEEDED", {"FAILED", "CANCELLED", "PARTIAL_FAILED"}, seconds=100)
         clip, = exported["clips"]
-        film = output / "sample-local-model.mp4"
+        film = output / ("speech-local-model.mp4" if speech else "sample-local-model.mp4")
         film.write_bytes(request(clip["download_url"])[0])
         command(["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", str(film), "-f", "null", "-"], timeout=60)
-        probe = json.loads(command(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,codec_name",
-                                    "-of", "json", str(film)], capture=True))
-        assert {stream["codec_name"] for stream in probe["streams"]} == {"h264"}
-        assert abs(float(probe["format"]["duration"]) * 1000 - duration) <= 80
+        probe = media_info(command, film)
+        expected_streams = [("audio", "aac"), ("video", "h264")] if speech else [("video", "h264")]
+        assert sorted((stream["codec_type"], stream["codec_name"]) for stream in probe["streams"]) == expected_streams
+        actual_ms = round(float(probe["format"]["duration"]) * 1000)
+        tolerance_ms = 80 * len(parts) if speech else 80
+        assert abs(actual_ms - duration) <= tolerance_ms, (actual_ms, duration, tolerance_ms)
+        if speech:
+            assert clip["parts"] == [{"start_ms": p["start_ms"], "end_ms": p["end_ms"]} for p in parts]
+            assert exported["approved_revision"] == identity["revision"] and exported["clip_request_id"] == cut["id"]
+            audio_peak = decoded_audio_peak(command, film, output)
 
         command([*compose, "--profile", "local-model", "stop", "worker", "local-model"])
         command([*launch, "--no-browser"], timeout=360)
@@ -144,6 +284,10 @@ def run(model: Path, output: Path, directory: Path):
                   "analysis_budget": analysis["budget"], "rough_cut_budget": cut["budget"], "parts": parts,
                   "export_ms": duration, "decoded_mp4": True, "settings_unchanged": True,
                   "remembered_model_restarted": True, "model_stopped_after_switching_to_hosted": True}
+        if speech:
+            report.update(speech=speech_proof, actual_export_ms=actual_ms, export_streams=probe["streams"],
+                          export_sha256=sha256_file(film), export_audio_peak=audio_peak,
+                          cloud_asr_calls=0, hosted_text_configured=False)
         (output / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(report, ensure_ascii=False), flush=True)
     finally:
@@ -169,7 +313,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", required=True, type=Path)
     parser.add_argument("--output-dir", required=True, type=Path)
+    parser.add_argument("--speech-source", type=Path, help="CS50 HTML form excerpt with audio and no subtitle track")
+    parser.add_argument("--whisper", type=Path, help="Local whisper-cli executable for the speech excerpt")
+    parser.add_argument("--speech-model", type=Path, help="Local Whisper model for the speech excerpt")
     args = parser.parse_args()
+    speech_paths = (args.speech_source, args.whisper, args.speech_model)
+    if any(speech_paths) and not all(speech_paths):
+        parser.error("--speech-source, --whisper and --speech-model must be supplied together")
+    speech_source, whisper, speech_model = (value.resolve(strict=True) if value else None for value in speech_paths)
     args.output_dir.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory(prefix="livecut-local-compose-qa-") as work:
-        run(args.model.resolve(strict=True), args.output_dir.resolve(), Path(work))
+        run(args.model.resolve(strict=True), args.output_dir.resolve(), Path(work),
+            speech_source=speech_source, whisper=whisper, speech_model=speech_model)

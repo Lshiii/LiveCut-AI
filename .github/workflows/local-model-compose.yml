@@ -2,6 +2,11 @@ name: Local model Compose smoke
 
 on:
   workflow_dispatch:
+    inputs:
+      speech_source:
+        description: 'Generate subtitles with local Whisper before cutting a CS50 excerpt'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -32,13 +37,53 @@ jobs:
             --output "$assets/model.gguf"
           printf '%s  %s\n' \
             2fde00ce69dd4899c70d020845e2638353015bba0fdf161b3eb965f2bca4464e "$assets/model.gguf" | sha256sum --check
-      - name: Run the packaged Workbench with the real local model
+      - name: Prepare the uncaptioned CS50 excerpt and pinned Whisper assets
+        if: inputs.speech_source
         shell: bash
         run: |
           assets="$RUNNER_TEMP/local-model-assets"
+          mkdir -p "$assets/whisper"
+          curl --fail --silent --show-error --location --retry 3 --max-time 240 --retry-max-time 300 \
+            https://cdn.cs50.net/web/2020/spring/lectures/0/lecture0-360p.mp4 -o "$assets/cs50-original.mp4"
+          curl --fail --silent --show-error --location --retry 3 --max-time 90 --retry-max-time 180 \
+            https://github.com/ggml-org/whisper.cpp/releases/download/v1.8.7/whisper-bin-ubuntu-x64.tar.gz -o "$assets/whisper.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 --max-time 180 --retry-max-time 240 \
+            https://huggingface.co/ggerganov/whisper.cpp/resolve/0b364b566045a405be7225ee1e415a073e04da77/ggml-base.bin -o "$assets/ggml-base.bin"
+          printf '%s  %s\n' \
+            d3b800666a68563c4918373671642acbf6cd213c8bf0afcba672df4bfbb0e542 "$assets/cs50-original.mp4" \
+            c7d73f9fd2f007d8a5dca7f63c57e88d394b0c5e08eee761d5c07b3c003f6ea8 "$assets/whisper.tar.gz" \
+            60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe "$assets/ggml-base.bin" | sha256sum --check
+          tar -xzf "$assets/whisper.tar.gz" -C "$assets/whisper"
+          # Brian Yu, Harvard CS50 Web Lecture 0. Trim and re-encode under CC BY-NC-SA 4.0.
+          # https://cs50.harvard.edu/web/weeks/0/ · https://cs50.harvard.edu/web/license/
+          # Pad the first video frame at the audio origin to keep both stream clocks at zero.
+          ffmpeg -hide_banner -loglevel error -nostdin -n -ss 1855.850 -i "$assets/cs50-original.mp4" -t 73.470 \
+            -map 0:v:0 -map 0:a:0 -map_metadata -1 -map_chapters -1 -sn -dn \
+            -vf fps=24:start_time=0 -c:v libx264 -preset fast -crf 22 -threads 4 \
+            -c:a aac -b:a 128k -movflags +faststart "$assets/cs50-speech.mp4"
+      - name: Run the packaged Workbench with the real local model
+        shell: bash
+        env:
+          VERIFY_SPEECH: ${{ inputs.speech_source }}
+        run: |
+          assets="$RUNNER_TEMP/local-model-assets"
+          speech_args=()
+          if [[ "$VERIFY_SPEECH" == true ]]; then
+            cli="$(find "$assets/whisper" -name whisper-cli -type f -print -quit)"
+            test -x "$cli"
+            speech_args=(--speech-source "$assets/cs50-speech.mp4" --whisper "$cli" --speech-model "$assets/ggml-base.bin")
+          fi
           python scripts/tests/compose-local-model-smoke.py \
-            --model "$assets/model.gguf" --output-dir "$RUNNER_TEMP/local-model-proof"
+            --model "$assets/model.gguf" --output-dir "$RUNNER_TEMP/local-model-proof" "${speech_args[@]}"
       - uses: actions/upload-artifact@v7.0.2
+        if: ${{ !cancelled() && inputs.speech_source }}
+        with:
+          name: local-speech-cut-proof
+          path: ${{ runner.temp }}/local-model-proof/*.json
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@v7.0.2
+        if: ${{ !inputs.speech_source }}
         with:
           name: local-model-compose-proof
           path: |
