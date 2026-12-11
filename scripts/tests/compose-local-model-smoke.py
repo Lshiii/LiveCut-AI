@@ -191,7 +191,8 @@ def run(model: Path | None, output: Path, directory: Path, *, speech_source: Pat
             snapshot = api(path)
             stage = snapshot.get("stage") or next((item for item in snapshot.get("stages", [])
                                                     if item["status"] in {"RUNNING", "FAILED", "RETRY_WAIT"}), {})
-            summary = {"status": snapshot["status"], "stage_error": stage.get("error_code"), "budget": snapshot.get("budget")}
+            summary = {"status": snapshot["status"], "stage": stage.get("stage_type"), "stage_error": stage.get("error_code"),
+                       "budget": snapshot.get("budget")}
             if summary != previous:
                 print(path, json.dumps(summary), flush=True)
                 previous = summary
@@ -269,7 +270,20 @@ def run(model: Path | None, output: Path, directory: Path, *, speech_source: Pat
             source_config["subtitle_srt"] = subtitles
         job = api("/api/jobs", body=source_config, key=str(uuid4()))
         job_url = "/api/jobs/" + job["id"]
-        analysis = expect(job_url, "REVIEW_READY", {"FAILED", "CANCELLED"}, seconds=320)
+
+        # Inclusive speech runs cover Whisper plus two permitted chapter calls on
+        # a CPU runner. The Worker still enforces its independent call/deadline limits.
+        if speech:
+            def transcribed():
+                current = api(job_url)
+                stage, = [row for row in current["stages"] if row["stage_type"] == "ASR"]
+                assert current["status"] not in {"FAILED", "CANCELLED"}, stage
+                return current if stage["status"] == "SUCCEEDED" else None
+            transcribed_job = wait_for(transcribed, "local Whisper transcript", seconds=420)
+            generated_cues, runtime = published_whisper(command, compose, transcribed_job, output)
+            speech_provenance.update(generated_subtitles=len(generated_cues), asr_runtime=runtime)
+            print(f"Published {len(generated_cues)} timestamped local Whisper cues.", flush=True)
+        analysis = expect(job_url, "REVIEW_READY", {"FAILED", "CANCELLED"}, seconds=660 if speech else 320)
         assert analysis["config"]["text_model"] == alias and analysis["budget"]["asr_calls_reserved"] == 0
         assert 0 < analysis["budget"]["text_calls_reserved"] <= 2
         if speech:
@@ -277,7 +291,6 @@ def run(model: Path | None, output: Path, directory: Path, *, speech_source: Pat
             assert "subtitle_sha256" not in analysis["config"]
             assert analysis["budget"]["max_asr_submissions"] == 0
             assert all(row["status"] == "SUCCEEDED" for row in analysis["stages"])
-            generated_cues, runtime = published_whisper(command, compose, analysis, output)
             asr_stage, = [stage for stage in analysis["stages"] if stage["stage_type"] == "ASR"]
             sql = (f"SELECT required_worker_protocol FROM job_stage WHERE id='{asr_stage['id']}';"
                    f"SELECT COUNT(*) FROM model_call WHERE job_id='{analysis['id']}' AND kind='ASR';")
@@ -287,12 +300,11 @@ def run(model: Path | None, output: Path, directory: Path, *, speech_source: Pat
                               'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u "$MYSQL_USER" --batch --skip-column-names "$MYSQL_DATABASE"',
                              ], stdin=sql, timeout=30, capture=True)
             assert ledger.split() == ["32", "0"], ledger
-            speech_provenance.update(generated_subtitles=len(generated_cues), asr_runtime=runtime)
         submitted = write(job_url + "/clip-requests", {"instruction": SPEECH_BRIEF if speech else BRIEF,
                                                         "output_policy": "whole_video_rough_cut_v1",
                                                         "max_text_calls": 4})
         cut_url = "/api/clip-requests/" + submitted["id"]
-        cut = expect(cut_url, "PLAN_READY", {"FAILED", "CANCELLED"}, seconds=420)
+        cut = expect(cut_url, "PLAN_READY", {"FAILED", "CANCELLED"}, seconds=900 if speech else 420)
         selected, = cut["plan"]["outputs"]
         parts = selected["parts"]
         if speech:
