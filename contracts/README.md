@@ -54,6 +54,8 @@
 
 `POST /api/jobs` 可显式提供顶层 `subtitle_srt`。Java 冻结 `transcript_source=uploaded_srt_v1`、原始 UTF-8 文件的 `subtitle_sha256` 和零 ASR 额度，并将规范化原句与当前视频摘要绑定。只有协议 12 的直接 ASR 领取返回 `imported_subtitle_cues`。协议 13 处理新 SRT 任务的 MEDIA，以及无音轨 SRT 源的 MEDIA/ASR 复用。无音轨时已核验的 `media_info.audio_codec` 为 JSON null，清单省略 `audio` 文件。字幕正文随标准转写产物发布，创建回执与 Kafka 唤醒只传任务身份或元数据。 [已有字幕剪辑](../docs/37-按需求检索与剪辑方案.md#从已有字幕开始)
 
+本地转写由 `POST /api/jobs` 的 `config.asr_strategy=local_whisper_v1` 启用，分析模式为 topics。服务端固定 `asr_model=whisper.cpp`、`max_asr_submissions=0`，使用仅限 ASR 的 Worker 协议 32。`GET /api/job-capabilities/local-whisper` 用 `local_whisper_supported` 和 `worker_protocol` 声明协议，用 `worker_available` 表示是否有在线兼容 Worker。旧 Worker 仍可处理该任务的其他常规阶段。ASR 完成须一并提交标准转写和运行证明，Java 核对原音频、转写、模型摘要及每句时间边界。话题分析和粗剪仍使用独立配置的文本模型。
+
 ## 按需求剪辑 v1.0
 
 人工核对批次使用 [clip-manual-review.schema.json](./clip-manual-review.schema.json)。自动 clip-plan 1.0 不变，NEEDS_REVIEW 始终 enabled=false；独立人工集合绑定实际方案、来源、r0 及新修订，确认与导出额外绑定 review_hash。普通保存不继承核对，摘要不授人工权限，Worker 私有 claim 不增加字段。输入幂等、丢回执核对及消费端失效约束见 [人工选用协议](../docs/61-待核对候选人工选用.md)。Schema 检查结构，Java/前端另查整批顺序、UTF-16、摘要和来源。

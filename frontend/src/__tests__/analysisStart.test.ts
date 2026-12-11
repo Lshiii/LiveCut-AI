@@ -9,8 +9,9 @@ import { analysisCanResume, analysisResumeInput, analysisResumeReceipt, matching
 import { EXECUTOR_STAGES, parseExecutorSnapshot, type ExecutorSnapshot, type ExecutorState } from '../executors.ts'
 import { newAnalysisConfig } from '../sampling.ts'
 import { CHUNKED_ASR_CAPABILITY, CHUNKED_ASR_STRATEGY, chunkedAsrReceiptKey, cloudAnalysisResponseMatches, cloudAnalysisSettings, estimateChunkedAsr, supportsChunkedAsr } from '../chunkedAsr.ts'
-import { parseAnalysisSnapshot } from '../snapshotStream.ts'
+import { parseAnalysisSnapshot, SnapshotError } from '../snapshotStream.ts'
 import { parseSrtAnalysisReceipt, srtAnalysisStorageKey, supportsSrtAnalysis } from '../srtAnalysis.ts'
+import * as localWhisper from '../localWhisper.ts'
 
 type Readiness = NonNullable<ExecutorSnapshot['analysis_readiness']>
 const configured: Readiness = { asr: 'CONFIGURED', text: 'CONFIGURED', ocr: 'CONFIGURED' }
@@ -110,14 +111,16 @@ function coordinator(t: TestContext, capability?: (path: string) => Promise<unkn
   const script = parse(readFileSync(new URL('../Workbench.vue', import.meta.url), 'utf8')).descriptor.scriptSetup!.content
   const ast = ts.createSourceFile('Workbench.ts', script, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TS)
   const declarations = ['selectedSourceVideo', 'currentVideo', 'setupExecutorState', 'analysisStartReview',
-    'resumeUsesOcr', 'analysisIssues', 'analysisSetupVersion', 'canResumeFromAsr', 'canReplaySrt'].map(name => {
+    'resumeUsesOcr', 'analysisIssues', 'analysisSetupVersion', 'canResumeFromAsr', 'canReplaySrt', 'localWhisperReady'].map(name => {
     const found = ast.statements.find(node => ts.isVariableStatement(node)
       && node.declarationList.declarations.some(value => value.name.getText(ast) === name))
     assert.ok(found, name)
     return found.getText(ast)
   })
   const methods = ['allowAnalysisStart', 'createJob', 'submitSrtJob', 'resumeFromAsr', 'srtScopeCurrent',
-    'getSrtReceipt', 'syncSrtReceipt', 'sameSrtReceipt', 'withSrtReceiptLock'].map(name => {
+    'getSrtReceipt', 'syncSrtReceipt', 'sameSrtReceipt', 'withSrtReceiptLock',
+    'getLocalWhisperReceipt', 'syncLocalWhisperReceipt', 'sameLocalWhisperReceipt', 'clearLocalWhisperReceipt',
+    'localWhisperScopeCurrent', 'acceptLocalWhisperJob', 'submitLocalWhisperJob', 'reconcileLocalWhisperJob'].map(name => {
     const found = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name)
     assert.ok(found, name)
     return found.getText(ast)
@@ -129,14 +132,16 @@ function coordinator(t: TestContext, capability?: (path: string) => Promise<unkn
   let uuidCalls = 0
   const context: Record<string, any> = {
     computed, ref, shallowRef, watch, nextTick, analysisStartIssues, analysisCanResume, analysisResumeInput,
-    analysisResumeReceipt, matchingAnalysisReceipt, newAnalysisConfig, ApiError, parseSrtAnalysisReceipt,
+    analysisResumeReceipt, matchingAnalysisReceipt, newAnalysisConfig, ApiError, SnapshotError, parseSrtAnalysisReceipt, ...localWhisper,
     CHUNKED_ASR_CAPABILITY, chunkedAsrReceiptKey, cloudAnalysisSettings, supportsChunkedAsr, cloudAnalysisResponseMatches, parseAnalysisSnapshot,
     srtAnalysisStorageKey, supportsSrtAnalysis, navigator: {}, stopped: false, selectionVersion: 0,
     fullWorkbench: ref(true), online: ref(true), activeTab: ref('task'), selectedVideoId: ref(videoId),
     videos: ref([{ ...source }]), selectedJob: ref(null), executorScope: ref({ jobId: null, state: state(missing) }),
+    jobs: ref([]), latestSnapshot: (job: unknown) => job, adoptHttpSnapshot: (job: unknown) => { context.selectedJob.value = job },
     transcriptMode: ref('asr'), splitAsr: ref(false), visualProvider: ref('none'), maxTextCalls: ref(24), maxOcrFrames: ref(120),
     recoveryBudget: ref(12), selectedSrt: shallowRef(null), srtReading: ref(false), srtReceipt: shallowRef(null),
     absentSrtKey: ref(''), editorsDirty: ref(false), editorsPending: ref(false), pending: ref(''),
+    localWhisperCapability: ref(null), localWhisperReceipt: ref(null), absentLocalWhisperKey: ref(''),
     errorMessage: ref(''), detailConnectionError: ref(''), notice: ref(''), pendingResumes: new Map(),
     detailRecovery: { cancel: () => {} }, cancelImportedSubtitleRead: () => {},
     crypto: { randomUUID: () => { uuidCalls++; return '44444444-4444-4444-8444-444444444444' } },
@@ -148,10 +153,11 @@ function coordinator(t: TestContext, capability?: (path: string) => Promise<unkn
     post: async (...args: unknown[]) => { posts.push(args); if (response) return response(...args); throw new Error('Simulated unknown POST result') },
     api: async (path: string) => { gets.push(path); return capability ? capability(path) : { srt_transcript_supported: true, worker_protocol: 12 } },
     loadDetail: async () => {}, refresh: async () => {},
+    document: { hidden: false }, location: { href: 'http://test/' }, history: { replaceState: () => {} },
     showError: (error: Error) => { context.errorMessage.value = error.message },
   }
   const code = ts.transpileModule([...declarations, invalidation.getText(ast), ...methods,
-    'return { createJob, submitSrtJob, resumeFromAsr, syncSrtReceipt, review: analysisStartReview };'].join('\n'),
+    'return { createJob, submitSrtJob, resumeFromAsr, syncSrtReceipt, submitLocalWhisperJob, syncLocalWhisperReceipt, reconcileLocalWhisperJob, review: analysisStartReview };'].join('\n'),
   { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
   const scope = effectScope()
   const actions = scope.run(() => new Function(...Object.keys(context), code)(...Object.values(context)))!
@@ -371,4 +377,115 @@ test('readiness or source changes during subtitle capability lookup stop before 
     assert.equal(ui.context.srtReceipt.value, null, change)
     assert.equal(ui.context.pending.value, '', change)
   }
+})
+
+const localCapability = { local_whisper_supported: true, worker_protocol: 32, worker_available: true }
+const localSettings = localWhisper.localWhisperSettings(newAnalysisConfig('none', 24))
+const localStorageKey = localWhisper.localWhisperStorageKey(videoId)
+const localReceipt = { key: originalKey, video_id: videoId, video_sha256: source.content_hash,
+  after_generation: 3, config: localSettings }
+const localSnapshot = {
+  id: jobId, video_id: videoId, generation: 4, status: 'QUEUED', state_version: 1, created_at: '2026-12-10T00:00:00Z',
+  config: { ...localSettings, asr_model: 'whisper.cpp' },
+  stages: ['MEDIA', 'ASR', 'SEGMENT', 'TIMELINE'].map((stage_type, i) => ({
+    id: '44444444-4444-4444-8444-00000000000' + i, stage_type, status: i === 0 ? 'READY' : 'BLOCKED', attempt: 0, error_code: null,
+  })),
+  budget: { max_text_calls: 24, text_calls_reserved: 0, max_asr_submissions: 0, asr_calls_reserved: 0 },
+  actions: { can_cancel: true, can_retry: false, retry_block_reason: 'JOB_NOT_RETRYABLE', max_attempts: 3 },
+}
+
+test('local Whisper capability accepts only the protocol and explicit current worker readiness', () => {
+  assert.deepEqual(localWhisper.parseLocalWhisperCapability(localCapability), { workerAvailable: true })
+  assert.deepEqual(localWhisper.parseLocalWhisperCapability({ ...localCapability, worker_available: false }), { workerAvailable: false })
+  for (const malformed of [null, {}, { ...localCapability, worker_protocol: 31 }, { ...localCapability, local_whisper_supported: false },
+    { ...localCapability, worker_available: 'true' }, { ...localCapability, extra: true }]) {
+    assert.equal(localWhisper.parseLocalWhisperCapability(malformed), null)
+  }
+})
+
+test('local Whisper explicitly submits zero provider calls and rechecks readiness after preflight', async t => {
+  const ui = coordinator(t, async () => localCapability)
+  ui.context.transcriptMode.value = 'local'
+  ui.context.splitAsr.value = true
+  ui.context.localWhisperCapability.value = { workerAvailable: true }
+  await ui.actions.createJob()
+  const review = ui.actions.review.value
+  assert.ok(review)
+  assert.deepEqual(review.issues.map((issue: any) => issue.key), ['text'])
+  assert.equal(review.usesAsr, false)
+  assert.deepEqual(ui.posts, [])
+  assert.deepEqual(ui.gets, [])
+  await ui.actions.createJob(review)
+  assert.deepEqual(ui.gets, [localWhisper.LOCAL_WHISPER_CAPABILITY])
+  assert.equal(ui.posts.length, 1, ui.context.errorMessage.value)
+  assert.deepEqual(ui.posts[0][1], { video_id: videoId, config: localSettings })
+  assert.equal(ui.storage.size, 1)
+  const saved = JSON.parse(ui.storage.get(localStorageKey)!)
+  assert.equal(saved.config.max_asr_submissions, 0)
+  assert.equal(saved.video_sha256, source.content_hash)
+})
+
+test('local Whisper refuses incompatible or lost worker support before storing a receipt', async t => {
+  for (const update of [{ worker_available: false }, { worker_protocol: 31 }]) {
+    const ui = coordinator(t, async () => ({ ...localCapability, ...update }))
+    ui.context.transcriptMode.value = 'local'
+    ui.context.localWhisperCapability.value = { workerAvailable: true }
+    ui.context.executorScope.value = { jobId: null, state: state(configured) }
+    await ui.actions.createJob()
+    assert.equal(ui.context.errorMessage.value, 'LOCAL_WHISPER_UNAVAILABLE')
+    assert.deepEqual(ui.posts, [])
+    assert.deepEqual(ui.writes, [])
+  }
+  for (const change of ['source', 'hidden'] as const) {
+    let complete!: (value: unknown) => void
+    const ui = coordinator(t, () => new Promise(resolve => { complete = resolve }))
+    ui.context.transcriptMode.value = 'local'
+    ui.context.localWhisperCapability.value = { workerAvailable: true }
+    ui.context.executorScope.value = { jobId: null, state: state(configured) }
+    const start = ui.actions.createJob()
+    if (change === 'source') ui.context.videos.value = [{ ...source, content_hash: 'c'.repeat(64) }]
+    else ui.context.document.hidden = true
+    complete(localCapability)
+    await start
+    assert.deepEqual(ui.posts, [], change)
+    assert.deepEqual(ui.writes, [], change)
+  }
+})
+
+test('local Whisper reconciling an original persisted receipt uses its exact key and settings', async t => {
+  const lookup = '/api/jobs/submissions/' + originalKey
+  const ui = coordinator(t, async path => {
+    if (path === lookup) throw new ApiError('JOB_SUBMISSION_NOT_FOUND', undefined, 404)
+    assert.equal(path, localWhisper.LOCAL_WHISPER_CAPABILITY)
+    return localCapability
+  }, () => localSnapshot)
+  ui.storage.set(localStorageKey, JSON.stringify(localReceipt))
+  await ui.actions.createJob()
+  assert.deepEqual(ui.posts, [])
+  assert.equal(ui.context.errorMessage.value, 'LOCAL_WHISPER_RECEIPT_PENDING')
+  ui.context.maxTextCalls.value = 80
+  ui.context.visualProvider.value = 'ocr'
+  await ui.actions.reconcileLocalWhisperJob()
+  assert.equal(ui.context.absentLocalWhisperKey.value, originalKey)
+  await ui.actions.submitLocalWhisperJob(undefined, true)
+  assert.deepEqual(ui.posts, [['/api/jobs', { video_id: videoId, config: localSettings }, { 'Idempotency-Key': originalKey }]])
+  assert.deepEqual(ui.gets, [lookup, localWhisper.LOCAL_WHISPER_CAPABILITY])
+  assert.equal(ui.context.selectedJob.value.id, jobId)
+  assert.equal(ui.storage.has(localStorageKey), false)
+  assert.equal(ui.uuidCalls(), 0)
+})
+
+test('local Whisper never adopts a receipt from another source or the incorrect generation', async t => {
+  assert.equal(localWhisper.parseLocalWhisperReceipt(localReceipt, { ...source, content_hash: 'd'.repeat(64) }), null)
+  assert.equal(localWhisper.parseLocalWhisperReceipt({ ...localReceipt, config: { ...localSettings, asr_model: 'dashscope' } }, source), null)
+  assert.throws(() => parseAnalysisSnapshot({ ...localSnapshot, budget: { ...localSnapshot.budget, max_asr_submissions: 1 } }, jobId))
+  const wrongGeneration = { ...localSnapshot, generation: localReceipt.after_generation }
+  const ui = coordinator(t, async () => wrongGeneration)
+  ui.storage.set(localStorageKey, JSON.stringify(localReceipt))
+  ui.actions.syncLocalWhisperReceipt()
+  await ui.actions.reconcileLocalWhisperJob()
+  assert.equal(ui.context.errorMessage.value, 'INVALID_SERVER_RESPONSE')
+  assert.equal(ui.context.selectedJob.value, null)
+  assert.equal(ui.storage.has(localStorageKey), true)
+  assert.deepEqual(ui.posts, [])
 })

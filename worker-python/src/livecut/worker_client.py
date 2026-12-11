@@ -41,6 +41,7 @@ from .clip_vision_provider import (
     VISUAL_ROUGH_CUT_SCREEN_PROTOCOL,
     configured_clip_vision,
 )
+from .local_whisper_protocol import LOCAL_WHISPER_PROTOCOL
 from .srt_transcript import SILENT_SRT_PROTOCOL, UPLOADED_SRT_PROTOCOL
 from .text_resilience import DeadlineHTTPTransport, TextRecoveryError
 
@@ -352,6 +353,22 @@ class WorkerClient:
 
     def chunked_asr_supported(self) -> bool:
         return self._context_capability("/api/job-capabilities/chunked-asr", "chunked_asr_supported", CHUNKED_ASR_PROTOCOL)
+
+    def local_whisper_supported(self) -> bool:
+        try:
+            capability = self._request("GET", "/api/job-capabilities/local-whisper")
+        except WorkerClientError as error:
+            if error.status_code == 404:
+                return False
+            raise
+        if (set(capability) != {"local_whisper_supported", "worker_protocol", "worker_available"}
+                or type(capability["local_whisper_supported"]) is not bool
+                or type(capability["worker_available"]) is not bool
+                or type(capability["worker_protocol"]) is not int
+                or capability["worker_protocol"] != LOCAL_WHISPER_PROTOCOL):
+            raise WorkerClientError("INVALID_WORKER_PROTOCOL_CAPABILITY")
+        # Registration establishes availability; an initially empty registry must not prevent it.
+        return capability["local_whisper_supported"]
 
     def independent_clip_review_supported(self) -> bool:
         try:

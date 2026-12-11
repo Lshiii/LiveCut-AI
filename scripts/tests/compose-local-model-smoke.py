@@ -59,7 +59,7 @@ def decoded_audio_peak(command, film: Path, output: Path) -> float:
     return peak
 
 
-def speech_input(command, bundle: Path, output: Path, source: Path) -> tuple[str, list[tuple[int, int, str]], dict]:
+def speech_input(command, source: Path) -> dict:
     probe = media_info(command, source)
     assert 0 < source.stat().st_size <= 12 * 1024 * 1024, "Use the short CS50 acceptance excerpt"
     assert sorted((row["codec_type"], row["codec_name"]) for row in probe["streams"]) == [
@@ -70,43 +70,60 @@ def speech_input(command, bundle: Path, output: Path, source: Path) -> tuple[str
     duration_ms = round(float(probe["format"]["duration"]) * 1000)
     assert abs(duration_ms - 73470) <= 100, probe
 
-    helper = bundle / "scripts/transcribe-local.py"
-    assert helper.read_bytes() == (ROOT / "scripts/transcribe-local.py").read_bytes()
-    host_whisper_available = shutil.which("whisper-cli") is not None
-    implementation = runpy.run_path(str(helper))
-    assert implementation["DEFAULT_MODEL_SHA256"] == SPEECH_MODEL_SHA256
-    cache = bundle.parent / "downloaded-whisper-model"
-    cache.mkdir()  # Every smoke starts with a new empty model cache.
-    subtitles = output / "speech-generated.srt"
-    command([sys.executable, str(helper), str(source), "--docker", "--download-model", "--model-cache", str(cache),
-             "--language", "en", "--output", str(subtitles)], timeout=900)
-    model, = cache.glob("*.bin")
-    assert not model.is_symlink() and model.resolve(strict=True).parent == cache.resolve(strict=True)
-    assert model.stat().st_size == implementation["DEFAULT_MODEL_BYTES"]
-    assert sha256_file(model) == SPEECH_MODEL_SHA256
-    srt = subtitles.read_bytes()
-    cues = implementation["subtitle_cues"](srt, duration_ms)
-    assert implementation["render_srt"](cues) == srt, "Use the exact SRT published by the packaged helper"
-    assert len(cues) >= 3, "Expected separate speech cues over the three passages"
-    provenance = {**SPEECH_SOURCE, "input_sha256": sha256_file(source), "input_duration_ms": duration_ms,
-                  "input_streams": probe["streams"], "speech_model_sha256": sha256_file(model),
-                  "asr_backend": "docker_whisper_cpp", "model_acquisition": "packaged_download_model_fresh_cache",
-                  "speech_model_bytes": model.stat().st_size, "native_whisper_used": False,
-                  "host_whisper_available": host_whisper_available,
-                  "language": "en", "local_asr_runs": 1,
-                  "subtitle_sha256": hashlib.sha256(srt).hexdigest(), "subtitle_count": len(cues)}
-    (output / "speech-input.json").write_text(json.dumps(provenance, indent=2) + "\n", encoding="utf-8")
-    return srt.decode("utf-8"), cues, provenance
+    return {**SPEECH_SOURCE, "input_sha256": sha256_file(source), "input_duration_ms": duration_ms,
+            "input_streams": probe["streams"], "host_whisper_available": shutil.which("whisper-cli") is not None}
 
 
-def speech_candidate(cut: dict, cues: list[tuple[int, int, str]], provenance: dict, output: Path) -> dict:
+def published_whisper(command, compose, analysis: dict, output: Path) -> tuple[list, dict]:
+    stage, = [stage for stage in analysis["stages"] if stage["stage_type"] == "ASR"]
+    assert stage["status"] == "SUCCEEDED" and re.fullmatch(r"[a-f0-9]{64}", stage["manifest_hash"])
+    encoded = command([*compose, "exec", "-T", "worker", "/app/.venv/bin/python", "-c", """
+import hashlib, json, os, pathlib, sys
+root = pathlib.Path('/app/data/storage')
+job, stage, expected = sys.argv[1:]
+assert len(job) == len(stage) == 36
+manifests = (root / "jobs" / job / "stages" / stage / "attempts").rglob("manifest.json")
+for path in manifests:
+    if hashlib.sha256(path.read_bytes()).hexdigest() == expected:
+        manifest = json.loads(path.read_bytes())
+        break
+else:
+    raise AssertionError("No Worker ASR result with the committed manifest hash")
+items = {}
+for item in manifest["artifacts"]:
+    target = (root / item["key"]).resolve(strict=True)
+    assert target.is_relative_to(root / "jobs" / job)
+    raw = target.read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == item["sha256"]
+    items[item["kind"]] = (item["sha256"], json.loads(raw))
+runtime = items["asr_runtime"][1]
+model = pathlib.Path(os.environ["LIVECUT_LOCAL_WHISPER_MODEL"])
+with model.open("rb") as model_stream:
+    assert hashlib.file_digest(model_stream, "sha256").hexdigest() == runtime["model_sha256"]
+binary = pathlib.Path(os.environ["LIVECUT_LOCAL_WHISPER_BIN"])
+with binary.open("rb") as binary_stream:
+    assert hashlib.file_digest(binary_stream, "sha256").hexdigest() == runtime["binary_sha256"]
+assert runtime["transcript_sha256"] == items["transcript"][0]
+print(json.dumps({"runtime": runtime, "transcript": items["transcript"][1]}))
+""", analysis["id"], stage["id"], stage["manifest_hash"]], timeout=60, capture=True)
+    evidence = json.loads(encoded)
+    runtime, rows = evidence["runtime"], evidence["transcript"]
+    assert runtime["backend"] == "whisper.cpp" and runtime["model_sha256"] == SPEECH_MODEL_SHA256
+    assert len(rows) >= 3
+    (output / "speech-runtime.json").write_text(json.dumps(runtime, indent=2) + "\n", encoding="utf-8")
+    return rows, runtime
+
+
+def speech_candidate(cut: dict, rows: list[dict], provenance: dict, output: Path) -> dict:
+    cues = [(row["start_ms"], row["end_ms"], row["text"]) for row in rows]
     observed = [(row["start_ms"], row["end_ms"], row["text"]) for row in cut["utterances"]]
-    assert observed == cues, "Workbench rough cut must see the exact subtitles generated by Whisper"
+    assert observed == cues, "Workbench rough cut must see the committed transcript generated by the Worker"
     assert provenance["input_sha256"] == cut["source"]["video_sha256"]
     selected, = cut["plan"]["outputs"]
     parts = selected["parts"]
     by_id = {row["utterance_id"]: index for index, row in enumerate(cut["utterances"])}
-    assert list(by_id) == [f"srt_u{index:06}" for index in range(1, len(cues) + 1)]
+    assert list(by_id) == [row["utterance_id"] for row in rows]
+    assert list(by_id) == [f"whisper_u{index:06}" for index in range(1, len(cues) + 1)]
     kept_rows = []
     previous = -1
     for part in parts:
@@ -191,10 +208,12 @@ def run(model: Path | None, output: Path, directory: Path, *, speech_source: Pat
     speech = speech_source is not None
     if speech:
         source = speech_source
-        subtitles, generated_cues, speech_provenance = speech_input(command, bundle, output, source)
+        speech_provenance = speech_input(command, source)
+        speech_flags = ["--setup-local-asr", "--whisper-cache", str(directory / "downloaded-whisper-model")]
     else:
         source = SAMPLE / "lesson.mp4"
         subtitles = (SAMPLE / "lesson.srt").read_text(encoding="utf-8")
+        speech_flags = []
     command([*launch, "--init"])
     initial_settings = file.read_bytes()
     preference = file.with_name(file.name + ".local-model.json")
@@ -204,13 +223,13 @@ def run(model: Path | None, output: Path, directory: Path, *, speech_source: Pat
             cache = directory / "downloaded-qwen-model"
             assert not cache.exists()
             assert (bundle / "scripts/start-workbench.py").read_bytes() == (ROOT / "scripts/start-workbench.py").read_bytes()
-            command([*launch, "--setup-local-model", "--gguf-cache", str(cache), "--no-browser"], timeout=2700)
+            command([*launch, "--setup-local-model", "--gguf-cache", str(cache), *speech_flags, "--no-browser"], timeout=2700)
             model, = cache.glob("*.gguf")
             assert not model.is_symlink() and model.resolve(strict=True).parent == cache.resolve(strict=True)
             assert model.stat().st_size == DEFAULT_QWEN_BYTES
             model_acquisition = "packaged_setup_local_model_fresh_cache"
         else:
-            command([*launch, "--select-local-model", "--no-browser"], timeout=660, stdin=f'"{model}"\n')
+            command([*launch, "--select-local-model", *speech_flags, "--no-browser"], timeout=1000, stdin=f'"{model}"\n')
         model_hash = sha256_file(model)
         if model_acquisition == "packaged_setup_local_model_fresh_cache":
             assert model_hash == DEFAULT_QWEN_SHA256
@@ -223,6 +242,9 @@ def run(model: Path | None, output: Path, directory: Path, *, speech_source: Pat
         print(checked.splitlines()[0], flush=True)
 
         if speech:
+            assert api("/api/job-capabilities/local-whisper") == {
+                "local_whisper_supported": True, "worker_protocol": 32, "worker_available": True,
+            }
             local_only = ("import os; "
                           "assert os.getenv('LIVECUT_TEXT_API_STYLE') == 'local-openai'; "
                           "assert os.getenv('LIVECUT_TEXT_BASE_URL') == 'http://127.0.0.1:11434/v1'; "
@@ -239,18 +261,33 @@ def run(model: Path | None, output: Path, directory: Path, *, speech_source: Pat
                               headers={"Content-Type": f"multipart/form-data; boundary={boundary}"}, status=201)
         video = json.loads(uploaded)
         assert video["content_hash"] == hashlib.sha256(media).hexdigest()
-        job = api("/api/jobs", body={"video_id": video["id"], "config": {"analysis_mode": "topics", "visual_provider": "none",
-                                                                       "max_text_calls": 2},
-                                    "subtitle_srt": subtitles}, key=str(uuid4()))
+        source_config = {"video_id": video["id"], "config": {"analysis_mode": "topics", "visual_provider": "none",
+                                                              "max_text_calls": 2}}
+        if speech:
+            source_config["config"].update(asr_strategy="local_whisper_v1", max_asr_submissions=0)
+        else:
+            source_config["subtitle_srt"] = subtitles
+        job = api("/api/jobs", body=source_config, key=str(uuid4()))
         job_url = "/api/jobs/" + job["id"]
         analysis = expect(job_url, "REVIEW_READY", {"FAILED", "CANCELLED"}, seconds=320)
         assert analysis["config"]["text_model"] == alias and analysis["budget"]["asr_calls_reserved"] == 0
         assert 0 < analysis["budget"]["text_calls_reserved"] <= 2
         if speech:
-            assert analysis["config"]["transcript_source"] == "uploaded_srt_v1"
-            assert analysis["config"]["subtitle_sha256"] == speech_provenance["subtitle_sha256"]
+            assert analysis["config"]["asr_strategy"] == "local_whisper_v1" and analysis["config"]["asr_model"] == "whisper.cpp"
+            assert "subtitle_sha256" not in analysis["config"]
             assert analysis["budget"]["max_asr_submissions"] == 0
             assert all(row["status"] == "SUCCEEDED" for row in analysis["stages"])
+            generated_cues, runtime = published_whisper(command, compose, analysis, output)
+            asr_stage, = [stage for stage in analysis["stages"] if stage["stage_type"] == "ASR"]
+            sql = (f"SELECT required_worker_protocol FROM job_stage WHERE id='{asr_stage['id']}';"
+                   f"SELECT COUNT(*) FROM model_call WHERE job_id='{analysis['id']}' AND kind='ASR';")
+            for identifier in (asr_stage["id"], analysis["id"]):
+                assert re.fullmatch(r"[a-f0-9-]{36}", identifier)
+            ledger = command([*compose, "exec", "-T", "mysql", "sh", "-ec",
+                              'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u "$MYSQL_USER" --batch --skip-column-names "$MYSQL_DATABASE"',
+                             ], stdin=sql, timeout=30, capture=True)
+            assert ledger.split() == ["32", "0"], ledger
+            speech_provenance.update(generated_subtitles=len(generated_cues), asr_runtime=runtime)
         submitted = write(job_url + "/clip-requests", {"instruction": SPEECH_BRIEF if speech else BRIEF,
                                                         "output_policy": "whole_video_rough_cut_v1",
                                                         "max_text_calls": 4})
@@ -297,11 +334,13 @@ def run(model: Path | None, output: Path, directory: Path, *, speech_source: Pat
         checked = command([*launch, "--check-text"], capture=True)
         assert "Text check: READY (1 request(s); HTTP 200)." in checked, checked
 
-        command([*launch, "--use-hosted", "--no-browser"], timeout=360)
+        command([*launch, "--use-hosted", *(["--disable-local-asr"] if speech else []), "--no-browser"], timeout=360)
         active = command([*compose, "--profile", "local-model", "ps", "--status", "running", "--services"], capture=True)
         assert "local-model" not in active.splitlines()
         assert not preference.exists()
         assert api(job_url)["status"] == "REVIEW_READY" and file.read_bytes() == initial_settings
+        if speech:
+            assert api("/api/job-capabilities/local-whisper")["worker_available"] is False
         previous = subprocess.run([*launch, *model_flags, "--check-text"], cwd=bundle, env=environment,
                                   capture_output=True, text=True, timeout=90)
         assert previous.returncode == 1 and "Start with --local-model first" in previous.stderr

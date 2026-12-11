@@ -66,6 +66,7 @@ public class JobService {
     private final AgentService agents;
     private final int leaseSeconds;
     private final int hardDeadlineSeconds;
+    private final int localWhisperHardDeadlineSeconds;
     private final int maxAttempts;
     private final int retryDelaySeconds;
     private final boolean scanEnabled;
@@ -77,11 +78,13 @@ public class JobService {
     public JobService(JdbcTemplate jdbc, PlatformTransactionManager manager,
                       @Value("${livecut.jobs.lease-seconds:30}") int leaseSeconds,
                       @Value("${livecut.jobs.hard-deadline-seconds:1800}") int hardDeadlineSeconds,
+                      @Value("${livecut.jobs.local-whisper-hard-deadline-seconds:7200}") int localWhisperHardDeadlineSeconds,
                       @Value("${livecut.jobs.max-attempts:3}") int maxAttempts,
                       @Value("${livecut.jobs.retry-delay-seconds:2}") int retryDelaySeconds,
                       @Value("${livecut.jobs.scan-enabled:true}") boolean scanEnabled,
                       ArtifactVerifier artifactVerifier, ExportService exports, WorkerCapacityService workers, ClipRequestService clips, AgentService agents, StageWakeups wakeups) {
         if (leaseSeconds < 1 || leaseSeconds > 3600 || hardDeadlineSeconds < 1 || hardDeadlineSeconds > 86400
+                || localWhisperHardDeadlineSeconds < 1 || localWhisperHardDeadlineSeconds > 86400
                 || maxAttempts < 1 || maxAttempts > 10 || retryDelaySeconds < 0 || retryDelaySeconds > 3600) {
             throw new IllegalArgumentException("Invalid scheduler lease, deadline, attempt or retry settings");
         }
@@ -96,6 +99,7 @@ public class JobService {
         this.transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         this.leaseSeconds = leaseSeconds;
         this.hardDeadlineSeconds = hardDeadlineSeconds;
+        this.localWhisperHardDeadlineSeconds = localWhisperHardDeadlineSeconds;
         this.maxAttempts = maxAttempts;
         this.retryDelaySeconds = retryDelaySeconds;
         this.scanEnabled = scanEnabled;
@@ -107,9 +111,13 @@ public class JobService {
         String key = identifier(idempotencyKey, "idempotency key");
         Map<String, Object> config = config(request.config());
         UploadedSubtitles subtitles = request.subtitleSrt() == null ? null : UploadedSubtitles.parse(request.subtitleSrt());
-        boolean chunkedAsr = config.containsKey(ChunkedAsr.CONFIG_KEY);
+        boolean chunkedAsr = ChunkedAsr.STRATEGY.equals(config.get(ChunkedAsr.CONFIG_KEY));
+        boolean localWhisper = LocalWhisperAsr.enabled(config);
+        if (!localWhisper && LocalWhisperAsr.MODEL.equals(config.get("asr_model"))) {
+            throw bad("INVALID_ARGUMENT", "Local Whisper requires its explicit transcription strategy");
+        }
         if (subtitles != null) {
-            if (chunkedAsr) throw bad("INVALID_ARGUMENT", "Chunked ASR cannot be combined with uploaded subtitles");
+            if (chunkedAsr || localWhisper) throw bad("INVALID_ARGUMENT", "A speech transcription strategy cannot be combined with uploaded subtitles");
             config.put("asr_model", UploadedSubtitles.MODEL);
             config.put("max_asr_submissions", 0);
             config.put("transcript_source", UploadedSubtitles.SOURCE);
@@ -125,6 +133,9 @@ public class JobService {
                 if (videos.isEmpty()) { throw missing("VIDEO_NOT_FOUND", "Video was not found"); }
                 List<String> existing = jdbc.queryForList("SELECT id FROM analysis_job WHERE idempotency_key=?", String.class, key);
                 if (!existing.isEmpty()) { return existingCreate(existing.getFirst(), videoId, config, suppliedFields, requestHash); }
+                if (localWhisper && !workers.localWhisperAvailable()) {
+                    throw conflict("LOCAL_WHISPER_UNAVAILABLE", "No unscoped local Whisper worker is online");
+                }
                 int generation = jdbc.queryForObject("SELECT COALESCE(MAX(generation),0)+1 FROM analysis_job WHERE video_id=?", Integer.class, videoId);
                 String id = UUID.randomUUID().toString();
                 jdbc.update("INSERT INTO analysis_job (id,video_id,generation,idempotency_key,request_hash,config_hash,config_json,status,max_text_calls,max_asr_submissions) VALUES (?,?,?,?,?,?,?,'QUEUED',?,?)",
@@ -135,11 +146,7 @@ public class JobService {
                             id, sourceHash, subtitles.sha256(), JSON.writeValueAsString(subtitles.cues()));
                 }
                 for (String type : FLOW) {
-                    int protocol = subtitles == null ? (chunkedAsr && "ASR".equals(type) ? ChunkedAsr.PROTOCOL : 1) : switch (type) {
-                        case "MEDIA" -> UploadedSubtitles.SILENT_MEDIA_PROTOCOL;
-                        case "ASR" -> UploadedSubtitles.PROTOCOL;
-                        default -> 1;
-                    };
+                    int protocol = analysisProtocol(type, subtitles != null, chunkedAsr, localWhisper);
                     jdbc.update("INSERT INTO job_stage (id,job_id,owner_id,stage_type,shard_key,status,input_hash,required_worker_protocol) VALUES (?,?,?,?,'0',?,?,?)",
                             UUID.randomUUID().toString(), id, id, type, type.equals("MEDIA") ? "READY" : "BLOCKED",
                             sha256(sourceHash + "\n" + configHash + "\n" + type + "\n0"), protocol);
@@ -156,6 +163,15 @@ public class JobService {
                 return existingCreate(existing.getFirst(), videoId, config, suppliedFields, requestHash);
             });
         }
+    }
+
+    private static int analysisProtocol(String type, boolean subtitles, boolean chunkedAsr, boolean localWhisper) {
+        if ("ASR".equals(type)) {
+            if (subtitles) return UploadedSubtitles.PROTOCOL;
+            if (localWhisper) return LocalWhisperAsr.PROTOCOL;
+            if (chunkedAsr) return ChunkedAsr.PROTOCOL;
+        }
+        return subtitles && "MEDIA".equals(type) ? UploadedSubtitles.SILENT_MEDIA_PROTOCOL : 1;
     }
 
     /** A new text budget and generation, backed by immutable completed preparation. */
@@ -391,7 +407,9 @@ public class JobService {
                 return noClaim("NO_CAPACITY", stageId);
             }
             String token = UUID.randomUUID().toString();
-            Instant deadline = now.plusSeconds(hardDeadlineSeconds);
+            int seconds = stage.requiredWorkerProtocol() == LocalWhisperAsr.PROTOCOL
+                    ? localWhisperHardDeadlineSeconds : hardDeadlineSeconds;
+            Instant deadline = now.plusSeconds(seconds);
             Instant lease = minimum(now.plusSeconds(leaseSeconds), deadline);
             jdbc.update("UPDATE job_stage SET status='RUNNING',attempt=attempt+1,run_token=?,worker_id=?,worker_session_id=?,lease_until=?,hard_deadline_at=?,error_code=NULL,diagnostic_json=NULL,text_progress_json=NULL,render_progress_json=NULL,topic_completed_windows=NULL,topic_total_windows=NULL,oss_prepared_manifest_hash=NULL,oss_prepared_clip_hash=NULL,oss_prepared_clip_bytes=NULL,updated_at=CURRENT_TIMESTAMP(6) WHERE id=? AND status='READY'",
                     token, worker, session, timestamp(lease), timestamp(deadline), stageId);
@@ -418,6 +436,9 @@ public class JobService {
         return transaction.execute(status -> {
             LockedStage locked = lockActiveStage(stageId, request.credential());
             StageRow stage = locked.stage();
+            if (stage.requiredWorkerProtocol() == LocalWhisperAsr.PROTOCOL) {
+                throw conflict("CHECKPOINT_NOT_SUPPORTED", "Local Whisper retries use a new execution attempt");
+            }
             boolean chunkedAsr = stage.requiredWorkerProtocol() == ChunkedAsr.PROTOCOL;
             if (chunkedAsr && !stage.leaseUntil().isAfter(locked.dbNow())) throw stale();
             artifactKey(stage, request.checkpointKey(), false);
@@ -605,7 +626,7 @@ public class JobService {
                 return new StageActionResult("ALREADY_APPLIED", stageSnapshot(stage, false));
             }
             requireActive(parent, request.credential());
-            if (!stage.hardDeadlineAt().isAfter(dbNow())) { throw stale(); }
+            requireLiveDeadline(stage, dbNow());
             artifactKey(stage, request.manifestKey(), true);
             hash(request.manifestHash(), "INVALID_MANIFEST_HASH");
             ArtifactVerifier.VerifiedManifest manifest;
@@ -663,8 +684,15 @@ public class JobService {
         StageRow row = parent.stage();
         requireActive(parent, execution);
         Instant now = dbNow();
-        if (!row.hardDeadlineAt().isAfter(now)) { throw stale(); }
+        requireLiveDeadline(row, now);
         return new LockedStage(row.jobId(), row, now);
+    }
+
+    private static void requireLiveDeadline(StageRow stage, Instant now) {
+        if (!stage.hardDeadlineAt().isAfter(now)
+                || stage.requiredWorkerProtocol() == LocalWhisperAsr.PROTOCOL && !stage.leaseUntil().isAfter(now)) {
+            throw stale();
+        }
     }
 
     @Scheduled(fixedDelayString = "${livecut.jobs.scan-delay-ms:1000}")
@@ -857,11 +885,27 @@ public class JobService {
         Map<String, Object> config = new TreeMap<>(readConfig(job));
         Object preparation = job.get("preparation_source_json");
         requireSilentMediaContext(stage, config, preparation);
+        if (stage.requiredWorkerProtocol() == LocalWhisperAsr.PROTOCOL) {
+            requireLocalWhisperContext(stage, config, preparation);
+        } else if (LocalWhisperAsr.enabled(config)) {
+            if ("ASR".equals(stage.stageType())) throw LocalWhisperAsr.invalidSource();
+            // Protocol-1 workers can still do the shared MEDIA, SEGMENT and TIMELINE stages.
+            config.remove(ChunkedAsr.CONFIG_KEY);
+        }
         if (preparation != null) config.put("preparation_reuse", JSON.readValue(String.valueOf(preparation), new TypeReference<Map<String, Object>>() {}));
         if (stage.requiredWorkerProtocol() == UploadedSubtitles.PROTOCOL) {
             config.put("imported_subtitle_cues", JSON.readTree(importedCues(stage.jobId(), sourceHash, config)));
         }
         return config;
+    }
+
+    private static void requireLocalWhisperContext(StageRow stage, Map<String, Object> config, Object preparation) {
+        if (!"ASR".equals(stage.stageType()) || !"ANALYSIS".equals(stage.ownerType()) || preparation != null
+                || !LocalWhisperAsr.enabled(config) || !LocalWhisperAsr.MODEL.equals(config.get("asr_model"))
+                || !"topics".equals(config.get("analysis_mode")) || !Integer.valueOf(0).equals(config.get("max_asr_submissions"))
+                || config.containsKey("transcript_source") || config.containsKey("subtitle_sha256")) {
+            throw LocalWhisperAsr.invalidSource();
+        }
     }
 
     private static void requireSilentMediaContext(StageRow stage, Map<String, Object> config, Object preparation) {
@@ -923,6 +967,15 @@ public class JobService {
         if (isAgentTurn(stage)) return agents.verifyResult(stage, job, request.manifestKey(), request.manifestHash());
         var identity = artifactIdentity(stage, job);
         var manifest = verifyAnalysisManifest(stage, identity, request.manifestKey(), request.manifestHash());
+        if (stage.requiredWorkerProtocol() == LocalWhisperAsr.PROTOCOL) {
+            requireLocalWhisperContext(stage, readConfig(job), job.get("preparation_source_json"));
+            StageRow media = stages(stage.jobId(), true).stream()
+                    .filter(row -> "MEDIA".equals(row.stageType()) && "SUCCEEDED".equals(row.status())).findFirst()
+                    .orElseThrow(LocalWhisperAsr::invalidSource);
+            var mediaIdentity = artifactIdentity(media, job);
+            var mediaManifest = verifyAnalysisManifest(media, mediaIdentity, media.manifestKey(), media.manifestHash());
+            LocalWhisperAsr.verify(artifactVerifier, identity, manifest, mediaIdentity, mediaManifest);
+        }
         if (stage.requiredWorkerProtocol() == UploadedSubtitles.SILENT_MEDIA_PROTOCOL) {
             Object preparation = job.get("preparation_source_json");
             requireSilentMediaContext(stage, readConfig(job), preparation);
@@ -981,6 +1034,15 @@ public class JobService {
             if (supplied.keySet().stream().anyMatch(key -> key == null || !CONFIG_FIELDS.contains(key))) { throw bad("INVALID_ARGUMENT", "Unknown analysis configuration field"); }
             result.putAll(supplied);
         }
+        boolean localWhisper = LocalWhisperAsr.enabled(result);
+        if (localWhisper) {
+            if (supplied.containsKey("asr_model")
+                    || supplied.containsKey("max_asr_submissions") && quota(supplied.get("max_asr_submissions"), 10) != 0) {
+                throw bad("INVALID_ARGUMENT", "Local Whisper uses its fixed model and zero provider submissions");
+            }
+            result.put("asr_model", LocalWhisperAsr.MODEL);
+            result.put("max_asr_submissions", 0);
+        }
         for (String field : List.of("asr_model", "text_model")) {
             if (!(result.get(field) instanceof String model) || !model.matches("[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")) { throw bad("INVALID_ARGUMENT", "Invalid model identifier"); }
         }
@@ -993,10 +1055,14 @@ public class JobService {
         result.put("ocr_max_frames", ((Number) frames).intValue());
         result.put("max_text_calls", quota(result.get("max_text_calls"), 100));
         result.put("max_asr_submissions", quota(result.get("max_asr_submissions"), 10));
-        if (result.containsKey(ChunkedAsr.CONFIG_KEY)
-                && (!ChunkedAsr.STRATEGY.equals(result.get(ChunkedAsr.CONFIG_KEY)) || !"topics".equals(mode)
+        if (result.containsKey(ChunkedAsr.CONFIG_KEY)) {
+            if (localWhisper && !"topics".equals(mode)) {
+                throw bad("INVALID_ARGUMENT", "Local Whisper requires topics mode");
+            }
+            if (!localWhisper && (!ChunkedAsr.STRATEGY.equals(result.get(ChunkedAsr.CONFIG_KEY)) || !"topics".equals(mode)
                     || !Integer.valueOf(ChunkedAsr.MAX_SUBMISSIONS).equals(result.get("max_asr_submissions")))) {
-            throw bad("INVALID_ARGUMENT", "Chunked ASR requires the fixed 15-minute strategy, topics mode, and an ASR submission limit of 10");
+                throw bad("INVALID_ARGUMENT", "Chunked ASR requires the fixed 15-minute strategy, topics mode, and an ASR submission limit of 10");
+            }
         }
         return Map.copyOf(result).entrySet().stream().collect(java.util.stream.Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue, (a, b) -> a, TreeMap::new));
     }

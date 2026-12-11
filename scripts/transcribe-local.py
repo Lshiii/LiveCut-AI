@@ -449,7 +449,7 @@ def transcribe_with_docker(args: argparse.Namespace) -> int:
     model = local_model_path(args.model) if args.model is not None else None
     root = Path(__file__).resolve().parents[1]
     recipe = root / DOCKERFILE
-    inputs = (recipe, recipe.with_suffix(recipe.suffix + ".dockerignore"), Path(__file__).resolve())
+    inputs = (recipe, recipe.with_suffix(recipe.suffix + ".dockerignore"), root / "infra/build-whisper.sh", Path(__file__).resolve())
     if not all(path.is_file() for path in inputs):
         raise TranscriptionError("Use the current Workbench ZIP or a full checkout for Docker transcription.")
     endpoint = os.environ.get("DOCKER_HOST")

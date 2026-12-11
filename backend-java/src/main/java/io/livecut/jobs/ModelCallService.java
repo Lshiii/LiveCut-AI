@@ -25,6 +25,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import io.livecut.clips.ClipVisualReview;
 import io.livecut.jobs.JobModels.StageRow;
 import io.livecut.video.VideoApiException;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /** Durable request-count reservations, not a currency estimate or provider bill. */
@@ -92,6 +93,7 @@ public class ModelCallService {
             var config = json.readTree(jdbc.queryForObject("SELECT config_json FROM analysis_job WHERE id = ?", String.class, active.jobId()));
             boolean chunkedAsr = active.stage().requiredWorkerProtocol() == ChunkedAsr.PROTOCOL;
             if (chunkedAsr) requireLiveAsrLease(active);
+            if ("ASR".equals(request.kind())) forbidLocalWhisperProvider(active.stage(), config);
             if ("ASR".equals(request.kind()) && (UploadedSubtitles.SOURCE.equals(config.path("transcript_source").asText())
                     || chunkedAsr && Boolean.TRUE.equals(jdbc.queryForObject("SELECT preparation_source_json IS NOT NULL FROM analysis_job WHERE id=?", Boolean.class, active.jobId())))) {
                 throw error(HttpStatus.CONFLICT, "MODEL_CALL_FORBIDDEN", "This analysis uses existing transcript evidence");
@@ -202,6 +204,7 @@ public class ModelCallService {
             }
             var job = jdbc.queryForMap("SELECT config_json, preparation_source_json FROM analysis_job WHERE id = ?", active.jobId());
             var config = json.readTree((String) job.get("config_json"));
+            forbidLocalWhisperProvider(active.stage(), config);
             if (UploadedSubtitles.SOURCE.equals(config.path("transcript_source").asText()) || job.get("preparation_source_json") != null) {
                 throw error(HttpStatus.CONFLICT, "MODEL_CALL_FORBIDDEN", "This analysis uses existing transcript evidence");
             }
@@ -259,6 +262,14 @@ public class ModelCallService {
 
     private static VideoApiException replacementNotAllowed() {
         return error(HttpStatus.CONFLICT, "ASR_REPLACEMENT_NOT_ALLOWED", "A replacement requires an explicit retry and its exact failed task from an earlier ASR attempt");
+    }
+
+    private static void forbidLocalWhisperProvider(StageRow stage, JsonNode config) {
+        if (stage.requiredWorkerProtocol() == LocalWhisperAsr.PROTOCOL
+                || LocalWhisperAsr.STRATEGY.equals(config.path(ChunkedAsr.CONFIG_KEY).asText())
+                || LocalWhisperAsr.MODEL.equals(config.path("asr_model").asText())) {
+            throw error(HttpStatus.CONFLICT, "MODEL_CALL_FORBIDDEN", "Local Whisper cannot use a provider ASR request");
+        }
     }
 
     private static void requireLiveAsrLease(JobModels.LockedStage active) {

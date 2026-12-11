@@ -17,6 +17,8 @@ JAR_PATH = "infra/prebuilt/livecut-workbench.jar"
 COMPOSE_PATH = "infra/compose.workbench.yml"
 DEMO_PATH = "docker-demo.compose.json"
 SERVICES = ("workbench", "worker", "source-import")
+SUFFIX = "${LIVECUT_WORKBENCH_IMAGE_SUFFIX:-}"
+TARGET = "${LIVECUT_WORKBENCH_BUILD_TARGET:-workbench}"
 LOCAL_MODEL = {
     "profiles": ["local-model"],
     "image": "ghcr.io/ggml-org/llama.cpp:server-b13151@sha256:a43fd2e2f8bb0caf7cf5ba80cbd017e4ba350ee72cfa91dcde8777b6950b444b",
@@ -28,9 +30,9 @@ LOCAL_MODEL = {
 
 
 def canonical_compose():
-    services = {name: {"image": "livecut-ai-workbench:local", "pull_policy": "never"} for name in SERVICES}
+    services = {name: {"image": f"livecut-ai-workbench:local{SUFFIX}", "pull_policy": "never"} for name in SERVICES}
     services["workbench"]["build"] = {
-        "context": "..", "dockerfile": "infra/docker-demo.Dockerfile", "target": "workbench",
+        "context": "..", "dockerfile": "infra/docker-demo.Dockerfile", "target": TARGET,
         "args": {"LIVECUT_WORKBENCH_OCR": "${LIVECUT_WORKBENCH_OCR:-0}"},
     }
     services["mysql"] = {"image": "mysql:example"}
@@ -97,10 +99,10 @@ class PublicWorkbenchPackageTests(unittest.TestCase):
             self.assertEqual(set(source.namelist()), {
                 COMPOSE_PATH, DEMO_PATH, "Start-Workbench.cmd", "scripts/start-workbench.py",
                 "scripts/transcribe-local.py", "infra/.env.workbench.example",
-                "infra/docker-local-asr.Dockerfile", "infra/docker-local-asr.Dockerfile.dockerignore",
+                "infra/docker-local-asr.Dockerfile", "infra/docker-local-asr.Dockerfile.dockerignore", "infra/build-whisper.sh",
             })
             for member in ("scripts/transcribe-local.py", "infra/docker-local-asr.Dockerfile",
-                           "infra/docker-local-asr.Dockerfile.dockerignore"):
+                           "infra/docker-local-asr.Dockerfile.dockerignore", "infra/build-whisper.sh"):
                 self.assertEqual(source.read(member), (ROOT / member).read_bytes())
             self.assertEqual(packaged.read(JAR_PATH), self.jar.read_bytes())
             self.assertEqual(packaged.getinfo(JAR_PATH).compress_type, ZIP_STORED)
@@ -123,13 +125,14 @@ class PublicWorkbenchPackageTests(unittest.TestCase):
                 self.assertEqual(config["services"]["workbench"]["depends_on"]["mysql"],
                                  {"condition": "service_healthy", "restart": True})
             for name in SERVICES:
-                self.assertEqual(source_config["services"][name]["image"], f"livecut-ai-workbench:source-{REVISION}")
-                self.assertEqual(fast_config["services"][name]["image"], f"livecut-ai-workbench:packaged-{REVISION}")
+                self.assertEqual(source_config["services"][name]["image"], f"livecut-ai-workbench:source-{REVISION}{SUFFIX}")
+                self.assertEqual(fast_config["services"][name]["image"], f"livecut-ai-workbench:packaged-{REVISION}{SUFFIX}")
                 self.assertEqual(fast_config["services"][name]["pull_policy"], "never")
             fast_build = fast_config["services"]["workbench"]["build"]
             source_build = source_config["services"]["workbench"]["build"]
             self.assertEqual(fast_build["context"], f"https://github.com/Lshiii/LiveCut-AI.git#{REVISION}")
             self.assertEqual(fast_build["context"], source_build["context"])
+            self.assertEqual(fast_build["target"], TARGET)
             self.assertNotIn("additional_contexts", source_build)
             self.assertEqual(fast_build["additional_contexts"], {"workbench-prebuilt": "./prebuilt"})
             self.assertEqual(fast_build["args"], {**source_build["args"], "LIVECUT_WORKBENCH_ARTIFACT_SHA256": digest})

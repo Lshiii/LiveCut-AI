@@ -1033,6 +1033,72 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(env["LIVECUT_LOCAL_MODEL_ALIAS"], "")
         self.assertEqual(env["LIVECUT_TEXT_API_STYLE"], "openai")
 
+    def test_local_whisper_is_remembered_after_worker_registration_and_can_be_disabled(self):
+        launcher.initialize(self.env_file)
+        original = self.env_file.read_bytes()
+        text = self.env_file.with_name("verified text.gguf")
+        audio = self.env_file.with_name("verified speech.bin")
+        speech_preference = self.env_file.with_name(self.env_file.name + ".local-asr.json")
+        text_preference = self.env_file.with_name(self.env_file.name + ".local-model.json")
+        audio.write_bytes(b"model fixture")
+        text.write_bytes(b"GGUF fixture")
+        self.addCleanup(lambda: audio.unlink(missing_ok=True))
+        docker = DockerCommands()
+        overlays = []
+
+        def handle(args, **kwargs):
+            if args.count("-f") == 2:
+                worker = json.loads(Path(args[args.index("-f", args.index("-f") + 1) + 1]).read_text())["services"]["worker"]
+                overlays.append(worker)
+                self.assertEqual(kwargs["env"]["LIVECUT_WORKBENCH_BUILD_TARGET"], "workbench-local-asr")
+                self.assertEqual(kwargs["env"]["LIVECUT_WORKBENCH_IMAGE_SUFFIX"], "-whisper")
+                self.assertEqual(kwargs["env"]["LIVECUT_LOCAL_WHISPER_BIND"], str(audio))
+                self.assertEqual(worker["volumes"][0]["read_only"], True)
+                self.assertEqual(worker["volumes"][0]["bind"], {"create_host_path": False})
+                self.assertEqual(set(worker["environment"]), {"LIVECUT_LOCAL_WHISPER_BIN", "LIVECUT_LOCAL_WHISPER_BIN_SHA256_FILE",
+                                                               "LIVECUT_LOCAL_WHISPER_MODEL"})
+            return docker(args, **kwargs)
+
+        def asr_helper(_path):
+            return {"download_whisper_model": lambda _cache: audio, "verified_cached_model": lambda path: path == audio,
+                    "TranscriptionError": ValueError}
+
+        with (patch.object(launcher.runpy, "run_path", side_effect=asr_helper),
+              patch.object(launcher, "prepare_default_local_model", return_value=launcher.local_model_settings(text)),
+              patch.object(launcher, "readiness", return_value={"text": "CONFIGURED"}),
+              patch.object(launcher, "get_snapshot", return_value={"local_whisper_supported": True,
+                                                                  "worker_protocol": 32, "worker_available": True})):
+            setup, output, _ = self.invoke("--setup-local-model", "--setup-local-asr", "--no-browser", docker=handle)
+            self.assertEqual(setup, 0, output)
+            self.assertIn("Local Whisper transcription: READY", output)
+            self.assertEqual(json.loads(text_preference.read_text()), str(text))
+            self.assertEqual(json.loads(speech_preference.read_text()), str(audio))
+            self.assertEqual(self.invoke("--no-browser", docker=handle)[0], 0)
+            self.assertEqual(len(overlays), 6)
+            self.assertEqual(set(overlays[0]), {"depends_on", "environment", "volumes"})
+            disabled, output, _ = self.invoke("--disable-local-asr", "--no-browser", docker=docker)
+            self.assertEqual(disabled, 0, output)
+        self.assertFalse(speech_preference.exists())
+        self.assertTrue(text_preference.exists())
+        self.assertEqual(self.env_file.read_bytes(), original)
+        self.assertTrue(audio.is_file())
+
+    def test_whisper_setup_without_a_compatible_worker_keeps_the_prior_selection(self):
+        launcher.initialize(self.env_file)
+        prior = self.env_file.with_name(self.env_file.name + ".local-asr.json")
+        prior.write_text(json.dumps(str(self.env_file.with_name("prior.bin"))))
+        unchanged = prior.read_bytes()
+        with (patch.object(launcher, "readiness", return_value={"text": "MISSING"}),
+              patch.object(launcher, "prepare_local_asr", return_value=self.env_file.with_name("new.bin")),
+              patch.object(launcher, "get_snapshot", return_value={"local_whisper_supported": True,
+                                                                  "worker_protocol": 32, "worker_available": False}),
+              patch.object(launcher.time, "sleep")):
+            code, output, opened = self.invoke("--setup-local-asr", docker=DockerCommands())
+        self.assertEqual(code, 1)
+        self.assertEqual(prior.read_bytes(), unchanged)
+        self.assertIn("did not announce local Whisper", output)
+        self.assertEqual(opened, [])
+
     def test_text_check_runs_once_in_the_existing_worker_with_a_bounded_timeout(self):
         self.assertEqual(self.invoke("--init")[0], 0)
         docker = DockerCommands(text_result=json.dumps({
@@ -1293,6 +1359,9 @@ class WindowsEntryTests(unittest.TestCase):
                                   ("--setup", ["--setup", "--require-browser"]),
                                   ("--select-local-model", ["--select-local-model", "--require-browser"]),
                                   ("--setup-local-model", ["--setup-local-model", "--require-browser"]),
+                                  ("--setup-local-asr", ["--setup-local-asr", "--require-browser"]),
+                                  ("--setup-local", ["--setup-local-model", "--setup-local-asr", "--require-browser"]),
+                                  ("--disable-local-asr", ["--disable-local-asr", "--require-browser"]),
                                   ("--use-hosted", ["--use-hosted", "--require-browser"]),
                                   ("--demo", ["--demo", "--require-browser"]), ("--stop-demo", ["--stop-demo"])):
             for argument in (f" {option}", f' "{option}"'):

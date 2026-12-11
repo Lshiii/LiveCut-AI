@@ -25,7 +25,7 @@ from uuid import uuid4
 
 import httpx
 
-from .asr import transcribe_file
+from .asr import ASRError, transcribe_file
 from .asr_chunk_protocol import CHUNKED_ASR_PROTOCOL, chunked_asr_claim_matches
 from .clip_rough_cut_protocol import (
     MAX_WORKER_PROTOCOL,
@@ -67,6 +67,7 @@ from .clip_vision_provider import (
 )
 from .contracts import validate_analysis_result
 from .kafka_wakeup import KafkaWakeup
+from .local_whisper_protocol import LOCAL_WHISPER_PROTOCOL, local_whisper_claim_matches
 from .media import _require_aligned_timeline, extract_audio, probe_media
 from .ocr import ocr_model_id
 from .ocr_cache import cached_observe_video_ocr
@@ -247,6 +248,8 @@ class Lease:
         if (type(protocol) is not int or not 1 <= protocol <= MAX_WORKER_PROTOCOL
                 or "required_worker_protocol" in value and protocol == 1
                 or not chunked_asr_claim_matches(value["config"], value["stage_type"], protocol)
+                or not local_whisper_claim_matches(value["config"], value["stage_type"], protocol)
+                or protocol == LOCAL_WHISPER_PROTOCOL and (value.get("checkpoint_key") is not None or value.get("checkpoint_hash") is not None)
                 or not srt_claim_matches(value["config"], value["stage_type"], protocol)
                 or has_output_policy and output_policy not in ("single_montage_v1", "whole_video_rough_cut_v1", VISUAL_ROUGH_CUT_POLICY)
                 or protocol == 7 and output_policy != "single_montage_v1"
@@ -902,6 +905,9 @@ class StageWorker:
             if "ASR" in capabilities:
                 job_probes.append((UPLOADED_SRT_PROTOCOL, "srt_transcript_supported"))
                 job_probes.append((CHUNKED_ASR_PROTOCOL, "chunked_asr_supported"))
+                local_ready = getattr(self.executor, "local_whisper_supported", None)
+                if callable(local_ready) and local_ready(guard=self._registration_guard):
+                    job_probes.append((LOCAL_WHISPER_PROTOCOL, "local_whisper_supported"))
             if {"MEDIA", "ASR"}.intersection(capabilities):
                 job_probes.append((SILENT_SRT_PROTOCOL, "silent_srt_transcript_supported"))
         for protocol, probe_name in job_probes:
@@ -1144,7 +1150,7 @@ class StageWorker:
                         if (type(protocol) is not int or protocol not in (self._protocol_versions or (1,))
                                 or "required_worker_protocol" in row and not 2 <= protocol <= MAX_WORKER_PROTOCOL
                                 or (protocol in VISUAL_ROUGH_CUT_PROTOCOLS) != (row.get("stage_type") == VISUAL_ROUGH_CUT_STAGE)
-                                or protocol in {UPLOADED_SRT_PROTOCOL, CHUNKED_ASR_PROTOCOL} and row.get("stage_type") != "ASR"
+                                or protocol in {UPLOADED_SRT_PROTOCOL, CHUNKED_ASR_PROTOCOL, LOCAL_WHISPER_PROTOCOL} and row.get("stage_type") != "ASR"
                                 or protocol == SILENT_SRT_PROTOCOL and row.get("stage_type") not in {"MEDIA", "ASR"}
                                 or protocol in ROUGH_CUT_CHAPTER_PROTOCOLS and row.get("stage_type") != "SEGMENT"):
                             raise WorkerError("INVALID_WORKER_PROTOCOL")
@@ -1537,6 +1543,15 @@ class AnalysisStageExecutor:
         self.transport_factory = transport_factory
         self.ffmpeg_path, self.ffprobe_path = ffmpeg_path, ffprobe_path
         self.asr_reuse_source = deepcopy(asr_reuse_source)
+
+    def local_whisper_supported(self, *, guard=lambda: None) -> bool:
+        from .local_whisper import validated_runtime
+
+        try:
+            validated_runtime(guard=guard)
+            return self.asr_reuse_source is None
+        except ASRError:
+            return False
 
     def _execute_agent(self, context: StageContext) -> dict:
         if context.lease.required_worker_protocol == 8:
@@ -1983,7 +1998,9 @@ class AnalysisStageExecutor:
         lease, directory = context.lease, context.directory
         config = lease.config
         protocol = 1 if lease.required_worker_protocol is None else lease.required_worker_protocol
-        if not srt_claim_matches(config, lease.stage_type, protocol) or not chunked_asr_claim_matches(config, lease.stage_type, protocol):
+        if (not srt_claim_matches(config, lease.stage_type, protocol)
+                or not chunked_asr_claim_matches(config, lease.stage_type, protocol)
+                or not local_whisper_claim_matches(config, lease.stage_type, protocol)):
             raise WorkerError("INVALID_WORKER_PROTOCOL")
         if "preparation_reuse" in config and self.asr_reuse_source is not None:
             raise WorkerError("PREPARATION_REUSE_CONFLICT")
@@ -2045,6 +2062,13 @@ class AnalysisStageExecutor:
             output = directory / "asr" / "transcript.json"
             _write(output, rows, guard=context.guard.check)
             artifacts = [context.artifact("transcript", output)]
+        elif lease.stage_type == "ASR" and protocol == LOCAL_WHISPER_PROTOCOL:
+            from .local_whisper import transcribe_local
+
+            if self.asr_reuse_source is not None:
+                raise WorkerError("PREPARATION_REUSE_CONFLICT")
+            transcript, runtime = transcribe_local(context)
+            artifacts = [context.artifact("transcript", transcript), context.artifact("asr_runtime", runtime)]
         elif lease.stage_type == "ASR" and protocol == CHUNKED_ASR_PROTOCOL:
             from .asr_chunks import transcribe_chunks
 

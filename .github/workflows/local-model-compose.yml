@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       speech_source:
-        description: 'Use packaged Docker Whisper and its downloaded model before cutting a CS50 excerpt'
+        description: 'Upload an uncaptioned CS50 excerpt and transcribe it inside the packaged Workbench'
         type: boolean
         default: false
 

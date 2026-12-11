@@ -84,8 +84,9 @@ def test_uploaded_srt_asr_protocol_wakeup():
     assert validate_wakeup(encoded(value), key=value["job_id"].encode()) == value
 
 
-def test_chunked_protocol_can_only_wake_the_asr_stage():
-    value = event(stage_type="ASR", required_worker_protocol=31)
+@pytest.mark.parametrize("protocol", [31, 32])
+def test_dedicated_asr_protocol_can_only_wake_the_asr_stage(protocol):
+    value = event(stage_type="ASR", required_worker_protocol=protocol)
     assert validate_wakeup(encoded(value)) == value
     with pytest.raises(KafkaWakeupError, match="INVALID_KAFKA_WAKEUP"):
         validate_wakeup(encoded({**value, "stage_type": "MEDIA"}))

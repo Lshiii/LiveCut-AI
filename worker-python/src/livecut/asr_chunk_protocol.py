@@ -5,6 +5,8 @@ ASR_CHUNK_CAP = 10
 
 
 def chunked_asr_claim_matches(config: dict, stage: str, protocol: int) -> bool:
+    if config.get("asr_strategy") == "local_whisper_v1":
+        return protocol != CHUNKED_ASR_PROTOCOL
     if "asr_strategy" not in config:
         return protocol != CHUNKED_ASR_PROTOCOL
     return (config["asr_strategy"] == CHUNKED_ASR_STRATEGY and config.get("analysis_mode") == "topics"

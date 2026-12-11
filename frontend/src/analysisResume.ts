@@ -2,6 +2,7 @@ import type { AnalysisJob } from './api'
 import { newestSnapshot, parseAnalysisSnapshot, SnapshotError } from './snapshotStream.ts'
 import { SRT_TRANSCRIPT_SOURCE } from './srtAnalysis.ts'
 import { CHUNKED_ASR_STRATEGY } from './chunkedAsr.ts'
+import { LOCAL_WHISPER_STRATEGY } from './localWhisper.ts'
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 function validBudget(value: number) { return Number.isSafeInteger(value) && value >= 1 && value <= 100 }
@@ -74,6 +75,16 @@ export function analysisSubtitleRecovery(job: AnalysisJob | null) {
   if (!failedAsr) return null
 
   const code = failedAsr.error_code ?? ''
+  if (job.config?.asr_strategy === LOCAL_WHISPER_STRATEGY) {
+    const localMessages: Record<string, string> = {
+      LOCAL_ASR_RUNTIME_UNAVAILABLE: 'Worker 无法验明本地 Whisper 或模型文件。请检查本地模型配置后重试。',
+      LOCAL_ASR_DURATION_LIMIT: '此音轨超过本地 Whisper 的 150 分钟处理上限。',
+      INVALID_LOCAL_ASR_TRANSCRIPT: '本地 Whisper 未产生通过校验的转写。',
+      INVALID_LOCAL_WHISPER_RESULT: '本地 Whisper 转写未通过来源校验。',
+    }
+    const detail = localMessages[code] ?? '本地 Whisper 转写未完成。'
+    return { kind: 'automatic-asr', message: `${detail} 也可为同一原片选用匹配的 SRT 或 WebVTT 重新分析。` }
+  }
   const chunked = job.config?.asr_strategy === CHUNKED_ASR_STRATEGY
   let message = '本次未能生成转写。'
   if (unverifiedAsrCodes.has(code)) {

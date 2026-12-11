@@ -108,7 +108,7 @@ function coordinator(t: TestContext, loader?: (url: URL, text: string, signal: A
     selectionVersion: 1, uploadSelectionVersion: 0, fullWorkbench: ref(true), online: ref(true), loading: ref(false),
     pending: ref(''), videos: ref([]), jobs: ref([]), selectedVideoId: ref(''), selectedJob: ref(null), activeTab: ref('task'),
     newRunSettings: ref(false), editorsDirty: ref(false), editorsPending: ref(false),
-    selectedSrt: ref(null), srtReceipt: ref(null), absentSrtKey: ref(''), srtReading: ref(false), srtReadVersion: 0, srtError: ref(''),
+    selectedSrt: ref(null), srtReceipt: ref(null), localWhisperReceipt: ref(null), absentSrtKey: ref(''), srtReading: ref(false), srtReadVersion: 0, srtError: ref(''),
     importedSubtitleFailed: ref(false), transcriptMode: ref('asr'), errorMessage: ref(''), notice: ref(''),
     sampleVideoUrl: url, sampleSubtitleText: subtitle, isWorkbenchSampleVideo, workbenchSampleSubtitle, workbenchSampleSubtitleIdentity,
     readAnalysisSrt, continuationForVideo, cancelImportedSubtitleRead: () => {}, closeTasks: () => {}, canStartUpload: () => true,

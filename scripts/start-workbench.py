@@ -7,6 +7,7 @@ import http.client
 import json
 import os
 import re
+import runpy
 import secrets
 import subprocess
 import sys
@@ -36,6 +37,8 @@ DEFAULT_GGUF_MODEL_BYTES = 2_497_280_736
 DEFAULT_GGUF_MODEL_SHA256 = "2fde00ce69dd4899c70d020845e2638353015bba0fdf161b3eb965f2bca4464e"
 DEFAULT_GGUF_MODEL_FILENAME = f"Qwen_Qwen3-4B-Instruct-2507-Q4_K_M-{DEFAULT_GGUF_MODEL_SHA256[:12]}.gguf"
 DEFAULT_GGUF_CACHE = Path("~/.cache/livecut-ai/gguf")
+DEFAULT_WHISPER_CACHE = Path("~/.cache/livecut-ai/whisper")
+LOCAL_WHISPER_CAPABILITY = "/api/job-capabilities/local-whisper"
 READINESS_STATES = {"CONFIGURED", "MISSING", "INVALID", "UNKNOWN"}
 MAX_RESPONSE_BYTES = 1024 * 1024
 MIN_COMPOSE_VERSION = (2, 17, 0)
@@ -252,7 +255,8 @@ def preflight_config(compose: list[str], env: dict[str, str] | None = None) -> N
 
 def compose_environment() -> dict[str, str]:
     # Keep the inference service opt-in even if a shell or dotenv file enables profiles.
-    return {**os.environ, "COMPOSE_PROFILES": "", "LIVECUT_LOCAL_MODEL_FILE": "", "LIVECUT_LOCAL_MODEL_ALIAS": ""}
+    return {**os.environ, "COMPOSE_PROFILES": "", "LIVECUT_LOCAL_MODEL_FILE": "", "LIVECUT_LOCAL_MODEL_ALIAS": "",
+            "LIVECUT_WORKBENCH_BUILD_TARGET": "workbench", "LIVECUT_WORKBENCH_IMAGE_SUFFIX": ""}
 
 
 def prompt_local_model() -> Path:
@@ -267,8 +271,7 @@ def prompt_local_model() -> Path:
     return Path(value)
 
 
-def remembered_local_model(preference: Path) -> Path | None:
-    invalid = "The saved local model setting is invalid. Run --select-local-model or --use-hosted."
+def remembered_model(preference: Path, invalid: str) -> Path | None:
     try:
         with preference.open("rb") as stream:
             raw = stream.read(32769)
@@ -284,7 +287,7 @@ def remembered_local_model(preference: Path) -> Path | None:
         raise LaunchError(invalid) from error
 
 
-def remember_local_model(preference: Path, model: Path) -> None:
+def remember_model(preference: Path, model: Path) -> None:
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(dir=preference.parent, prefix=".env.workbench-local-", delete=False) as stream:
@@ -296,6 +299,37 @@ def remember_local_model(preference: Path, model: Path) -> None:
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
+
+
+def remembered_local_model(preference: Path) -> Path | None:
+    return remembered_model(preference, "The saved local text model setting is invalid. Run --select-local-model or --use-hosted.")
+
+
+def prepare_local_asr(preference: Path, *, setup: bool, cache: Path) -> Path | None:
+    model = None if setup else remembered_model(preference, "The saved Whisper model setting is invalid. "
+                                               "Run --setup-local-asr or --disable-local-asr.")
+    if not setup and model is None:
+        return None
+    helper = ROOT / "scripts" / "transcribe-local.py"
+    if not helper.is_file():
+        raise LaunchError("The Whisper setup helper is missing. Extract the current Workbench ZIP.")
+    tools = runpy.run_path(str(helper))
+    try:
+        if setup:
+            model = tools["download_whisper_model"](cache)
+        if not tools["verified_cached_model"](model):
+            raise LaunchError("The saved Whisper model is missing. Run --setup-local-asr or --disable-local-asr.")
+        if os.name == "posix":
+            # The file was verified above. The model bytes are public and mounted read-only.
+            with model.open("rb") as stream:
+                permissions = os.fstat(stream.fileno()).st_mode & 0o777
+                if permissions & 0o444 != 0o444:
+                    os.fchmod(stream.fileno(), permissions | 0o444)
+        return model
+    except (OSError, RuntimeError, tools["TranscriptionError"]) as error:
+        if isinstance(error, tools["TranscriptionError"]):
+            raise LaunchError(str(error)) from None
+        raise LaunchError("Could not read the verified Whisper cache. Check its permissions or run --setup-local-asr.") from None
 
 
 def local_model_settings(model: Path, *, pinned_download: bool = False) -> tuple[Path, str]:
@@ -431,20 +465,58 @@ def prepare_default_local_model(cache: Path) -> tuple[Path, str]:
                 pass
 
 
-def start_with_local_model(compose: list[str], env: dict[str, str], source: Path, model: str) -> int:
-    env = {**env, "LIVECUT_LOCAL_MODEL_FILE": str(source), "LIVECUT_LOCAL_MODEL_ALIAS": model,
-           "LIVECUT_TEXT_API_STYLE": "local-openai", "LIVECUT_TEXT_BASE_URL": LOCAL_MODEL_URL,
-           "LIVECUT_TEXT_MODEL": model, "LIVECUT_TEXT_API_KEY": "", "LIVECUT_TEXT_FALLBACK_MODELS": "",
-           "LIVECUT_TEXT_FALLBACKS_JSON": "[]", "LIVECUT_TEXT_FALLBACK_API_KEY": ""}
-    # Only the optional mode adds this dependency. The Worker starts after llama.cpp has loaded the model.
+def start_with_local_models(compose: list[str], env: dict[str, str],
+                            text_model: tuple[Path, str] | None, speech_model: Path | None) -> int:
+    worker = {}
+    profiles = []
+    if text_model is not None:
+        source, model = text_model
+        env = {**env, "LIVECUT_LOCAL_MODEL_FILE": str(source), "LIVECUT_LOCAL_MODEL_ALIAS": model,
+               "LIVECUT_TEXT_API_STYLE": "local-openai", "LIVECUT_TEXT_BASE_URL": LOCAL_MODEL_URL,
+               "LIVECUT_TEXT_MODEL": model, "LIVECUT_TEXT_API_KEY": "", "LIVECUT_TEXT_FALLBACK_MODELS": "",
+               "LIVECUT_TEXT_FALLBACKS_JSON": "[]", "LIVECUT_TEXT_FALLBACK_API_KEY": ""}
+        worker["depends_on"] = {LOCAL_MODEL_SERVICE: {"condition": "service_healthy", "restart": True}}
+        profiles = ["--profile", LOCAL_MODEL_SERVICE]
+    if speech_model is not None:
+        env = {**env, "LIVECUT_WORKBENCH_BUILD_TARGET": "workbench-local-asr",
+               "LIVECUT_WORKBENCH_IMAGE_SUFFIX": "-whisper", "LIVECUT_LOCAL_WHISPER_BIND": str(speech_model)}
+        worker["environment"] = {
+            "LIVECUT_LOCAL_WHISPER_BIN": "/usr/local/bin/whisper-cli",
+            "LIVECUT_LOCAL_WHISPER_BIN_SHA256_FILE": "/usr/local/share/livecut/whisper-cli.sha256",
+            "LIVECUT_LOCAL_WHISPER_MODEL": "/models/whisper-base.bin",
+        }
+        worker["volumes"] = [{"type": "bind", "source": "${LIVECUT_LOCAL_WHISPER_BIND:?Choose a verified Whisper model}",
+                              "target": "/models/whisper-base.bin", "read_only": True,
+                              "bind": {"create_host_path": False}}]
     with tempfile.TemporaryDirectory(prefix="livecut-model-") as directory:
         overlay = Path(directory) / "compose.json"
-        overlay.write_text(json.dumps({"services": {"worker": {"depends_on": {
-            LOCAL_MODEL_SERVICE: {"condition": "service_healthy", "restart": True},
-        }}}}), encoding="utf-8")
-        command = [*compose, "-f", str(overlay), "--profile", LOCAL_MODEL_SERVICE]
+        overlay.write_text(json.dumps({"services": {"worker": worker}}), encoding="utf-8")
+        command = [*compose, "-f", str(overlay), *profiles]
         preflight_config(command, env)
+        if text_model is None:
+            stop_local_text(compose, env)
         return start(command, env)
+
+
+def stop_local_text(compose: list[str], env: dict[str, str]) -> None:
+    probe([*compose, "--profile", LOCAL_MODEL_SERVICE, "stop", "--timeout", "5", LOCAL_MODEL_SERVICE],
+          "Could not stop the previous local model container. Check the Docker Compose project.", env=env)
+
+
+def check_local_asr(port: int) -> None:
+    for poll in range(12):
+        try:
+            available = get_snapshot(port, LOCAL_WHISPER_CAPABILITY)
+        except LaunchError:
+            break
+        if available.get("local_whisper_supported") is not True or available.get("worker_protocol") != 32:
+            break
+        if available.get("worker_available") is True:
+            return
+        if poll < 11:
+            time.sleep(1)
+    raise LaunchError("The Workbench Worker did not announce local Whisper. Check Docker logs for the worker, "
+                      "use the current Workbench ZIP, or run --disable-local-asr.")
 
 
 def packaged_revision() -> str | None:
@@ -689,6 +761,13 @@ def main(argv: list[str] | None = None) -> int:
                         help="Start with a local text model, or use with --check-text to check the running model.")
     parser.add_argument("--gguf-cache", type=Path, metavar="DIRECTORY",
                         help="Use this directory for --setup-local-model (default: ~/.cache/livecut-ai/gguf).")
+    speech = parser.add_mutually_exclusive_group()
+    speech.add_argument("--setup-local-asr", action="store_true",
+                        help="Download and verify local multilingual Whisper, start the Workbench and remember it.")
+    speech.add_argument("--disable-local-asr", action="store_true",
+                        help="Start the Workbench without local Whisper and forget the saved speech model selection.")
+    parser.add_argument("--whisper-cache", type=Path, metavar="DIRECTORY",
+                        help="Use this directory for --setup-local-asr (default: ~/.cache/livecut-ai/whisper).")
     parser.add_argument("--env-file", type=Path, default=DEFAULT_ENV_FILE,
                         help="Settings file (defaults to .env.workbench in the repository root).")
     browser = parser.add_mutually_exclusive_group()
@@ -703,11 +782,18 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--local-model can be used by itself or with --check-text")
     if args.gguf_cache is not None and not args.setup_local_model:
         parser.error("--gguf-cache requires --setup-local-model")
+    if (args.setup_local_asr or args.disable_local_asr) and (
+        args.init or args.check or args.diagnose or args.check_text or args.configure_text or args.demo or args.stop_demo
+    ):
+        parser.error("Local Whisper options require a Workbench startup")
+    if args.whisper_cache is not None and not args.setup_local_asr:
+        parser.error("--whisper-cache requires --setup-local-asr")
     try:
         if args.demo or args.stop_demo:
             return run_demo(args)
         settings = args.env_file.absolute()
         preference = settings.with_name(settings.name + ".local-model.json")
+        speech_preference = settings.with_name(settings.name + ".local-asr.json")
         compose = ["docker", "compose", "--env-file", str(settings), "-f", str(COMPOSE_FILE)]
         env = compose_environment()
         if args.diagnose:
@@ -761,19 +847,31 @@ def main(argv: list[str] | None = None) -> int:
                   "rerun the launcher to apply them before another explicit check.")
             return 0 if result["status"] == "ok" else 1
 
+        speech_model = None if args.disable_local_asr else prepare_local_asr(
+            speech_preference, setup=args.setup_local_asr, cache=args.whisper_cache or DEFAULT_WHISPER_CACHE,
+        )
         if local:
             print("Starting the Workbench with the selected local text model.", flush=True)
-            port = start_with_local_model(compose, env, *local)
+        if speech_model:
+            print("Starting the Workbench with local Whisper transcription.", flush=True)
+        if local or speech_model:
+            port = start_with_local_models(compose, env, local, speech_model)
         else:
             preflight_config(compose, env)
-            probe([*compose, "--profile", LOCAL_MODEL_SERVICE, "stop", "--timeout", "5", LOCAL_MODEL_SERVICE],
-                  "Could not stop the previous local model container. Check the Docker Compose project.", env=env)
+            stop_local_text(compose, env)
             port = start(compose, env)
         states = readiness(port)
+        if speech_model:
+            check_local_asr(port)
+            if args.setup_local_asr:
+                remember_model(speech_preference, speech_model)
+                print("Local Whisper selected for future launches.")
+        elif args.disable_local_asr:
+            speech_preference.unlink(missing_ok=True)
         if args.select_local_model or args.setup_local_model:
             if status(states, "text") != "CONFIGURED":
                 raise LaunchError("The local text model is not ready. The saved selection was kept.")
-            remember_local_model(preference, local[0])
+            remember_model(preference, local[0])
             print("Local model selected for future launches.")
         elif hosted:
             preference.unlink(missing_ok=True)
@@ -781,6 +879,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Workbench: {url}")
         print(f"Text analysis: {status(states, 'text')}")
         print(f"Automatic transcription: {status(states, 'asr')}")
+        if speech_model:
+            print("Local Whisper transcription: READY")
         print(f"Screen-text analysis (OCR + text): {status(states, 'ocr')}")
         if status(states, "text") in {"MISSING", "INVALID"}:
             print("Run --setup for hosted text analysis, or --setup-local-model to download and use the local Qwen GGUF.")

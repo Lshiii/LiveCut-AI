@@ -1,11 +1,26 @@
 package io.livecut.jobs;
 
 import java.util.Map;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 class JobCapabilityController {
+    private final WorkerCapacityService workers;
+
+    JobCapabilityController(WorkerCapacityService workers) {
+        this.workers = workers;
+    }
+
+    @GetMapping("/api/job-capabilities/local-whisper")
+    ResponseEntity<Map<String, Object>> localWhisper() {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(Map.of("local_whisper_supported", true, "worker_protocol", LocalWhisperAsr.PROTOCOL,
+                        "worker_available", workers.localWhisperAvailable()));
+    }
+
     @GetMapping("/api/job-capabilities/chunked-asr")
     Map<String, Object> chunkedAsr() {
         return Map.of("chunked_asr_supported", true, "worker_protocol", ChunkedAsr.PROTOCOL);

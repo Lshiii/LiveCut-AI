@@ -19,7 +19,7 @@ import static io.livecut.jobs.WorkerModels.*;
 /** Instance liveness and conservative stage capacity; not a provider-side concurrency guarantee. */
 @Service
 public class WorkerCapacityService {
-    static final int MAX_WORKER_PROTOCOL = ChunkedAsr.PROTOCOL;
+    static final int MAX_WORKER_PROTOCOL = LocalWhisperAsr.PROTOCOL;
     static final List<String> TYPES = List.of("MEDIA", "ASR", "SEGMENT", "TIMELINE", "EXPORT_CLIP", "CAPTION_PROOFREAD","ANCHOR_CLIP","AGENT_VISUAL","AGENT_VISUAL_FOCUS","AGENT_EVIDENCE","VISUAL_ROUGH_CUT");
     private static final ObjectMapper JSON = new ObjectMapper();
     private final JdbcTemplate jdbc;
@@ -182,6 +182,18 @@ public class WorkerCapacityService {
     }
 
     private boolean online(Instance worker, Instant now) { return worker.accepting() && worker.seen().plusSeconds(timeout).isAfter(now); }
+
+    boolean localWhisperAvailable() {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM worker_instance
+                    WHERE accepting=TRUE AND target_job_id IS NULL
+                        AND last_seen_at > TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP(6))
+                        AND JSON_CONTAINS(stage_types, JSON_QUOTE('ASR'))
+                        AND JSON_CONTAINS(supported_protocol_versions, CAST(? AS JSON))
+                )
+                """, Boolean.class, -timeout, LocalWhisperAsr.PROTOCOL));
+    }
     /** Advisory capacity for the frozen stage in the caller's read-only snapshot. */
     public String queuedStageReason(String jobId, String type, int protocol, Instant observedAt) {
         requiredProtocol(protocol);

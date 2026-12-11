@@ -21,6 +21,7 @@ on:
       - 'scripts/start-workbench.py'
       - 'scripts/transcribe-local.py'
       - 'infra/docker-local-asr.Dockerfile*'
+      - 'infra/build-whisper.sh'
       - 'Start-Workbench.cmd'
       - '.gitattributes'
       - '.gitignore'
@@ -42,6 +43,7 @@ on:
       - 'scripts/start-workbench.py'
       - 'scripts/transcribe-local.py'
       - 'infra/docker-local-asr.Dockerfile*'
+      - 'infra/build-whisper.sh'
       - 'Start-Workbench.cmd'
       - '.gitattributes'
       - '.gitignore'
@@ -543,7 +545,7 @@ jobs:
               with ZipFile(archive) as bundle:
                   project_files = ("Start-Workbench.cmd", "scripts/start-workbench.py", "scripts/transcribe-local.py",
                                    "infra/.env.workbench.example", "infra/docker-local-asr.Dockerfile",
-                                   "infra/docker-local-asr.Dockerfile.dockerignore")
+                                   "infra/docker-local-asr.Dockerfile.dockerignore", "infra/build-whisper.sh")
                   members = {*project_files, "infra/compose.workbench.yml", demo_entry}
                   assert sorted(bundle.namelist()) == sorted(members | ({jar_entry} if fast else set()))
                   for member in project_files:
@@ -554,9 +556,10 @@ jobs:
                   build = services["workbench"]["build"]
                   assert build["context"] == f"https://github.com/Lshiii/LiveCut-AI.git#{revision}"
                   assert build["labels"]["org.opencontainers.image.revision"] == revision
+                  assert build["target"] == "${LIVECUT_WORKBENCH_BUILD_TARGET:-workbench}"
                   variant = "packaged" if fast else "source"
                   for service in ("workbench", "worker", "source-import"):
-                      assert services[service]["image"] == f"livecut-ai-workbench:{variant}-{revision}"
+                      assert services[service]["image"] == f"livecut-ai-workbench:{variant}-{revision}" + "${LIVECUT_WORKBENCH_IMAGE_SUFFIX:-}"
                   if fast:
                       with (Path(os.environ["RUNNER_TEMP"]) / "portable-workbench/livecut-backend-0.0.1-SNAPSHOT.jar").open("rb") as stream:
                           jar_digest = hashlib.file_digest(stream, "sha256").hexdigest()

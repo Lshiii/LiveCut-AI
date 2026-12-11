@@ -20,6 +20,8 @@ import { DEFAULT_OCR_MAX_FRAMES, newAnalysisConfig, samplingLabel } from './samp
 import { CHUNKED_ASR_CAPABILITY, CHUNKED_ASR_MAX_MINUTES, CHUNKED_ASR_MAX_SUBMISSIONS, CHUNKED_ASR_STRATEGY,
   chunkedAsrReceiptKey, cloudAnalysisResponseMatches, cloudAnalysisSettings, estimateChunkedAsr, supportsChunkedAsr,
   type CloudAnalysisSettings } from './chunkedAsr'
+import { LOCAL_WHISPER_CAPABILITY, LOCAL_WHISPER_STRATEGY, localWhisperResponseMatches, localWhisperSettings,
+  localWhisperStorageKey, parseLocalWhisperCapability, parseLocalWhisperReceipt, type LocalWhisperReceipt } from './localWhisper'
 import { SnapshotError, SnapshotStream, isAnalysisTerminal, parseAnalysisSnapshot, streamLabels, type StreamMode } from './snapshotStream'
 import { analysisCanResume, analysisResumeInput, analysisResumeReceipt, analysisRetryExplanation, analysisSubtitleRecovery,
   matchingAnalysisReceipt, newestAnalysisSnapshot, parseResumedAnalysisSnapshot, type AnalysisResumeReceipt } from './analysisResume'
@@ -42,6 +44,7 @@ watch(() => videos.value.map(video => video.id), ids => videoAliases.load(ids), 
 function videoStorageChanged(event: StorageEvent) {
   videoAliases.storageChanged(event.key)
   if (event.key === null || event.key === srtAnalysisStorageKey(selectedVideoId.value)) syncSrtReceipt()
+  if (event.key === null || event.key === localWhisperStorageKey(selectedVideoId.value)) syncLocalWhisperReceipt()
 }
 const selectedVideoId = ref(''), selectedJob = ref<AnalysisJob | null>(null)
 const executorScope = ref<{ jobId: string | null; state: ExecutorState }>()
@@ -60,12 +63,15 @@ const demoMode = ref<boolean | null>(null)
 const fullWorkbench = computed(() => demoMode.value === false)
 const workbenchModeRequest = new AbortController()
 const visualProvider = ref<'ocr' | 'none'>('none'), maxTextCalls = ref(24), maxOcrFrames = ref(DEFAULT_OCR_MAX_FRAMES)
-const transcriptMode = ref<'asr' | 'srt'>('asr')
+const transcriptMode = ref<'asr' | 'srt' | 'local'>('asr')
 const splitAsr = ref(false)
 const selectedSourceVideo = computed(() => videos.value.find(video => video.id === selectedVideoId.value))
 const srtFileInput = ref<HTMLInputElement | null>(null)
 const selectedSrt = shallowRef<AnalysisSrt | null>(null), srtReceipt = shallowRef<SrtAnalysisReceipt | null>(null)
 const srtReading = ref(false), srtError = ref(''), absentSrtKey = ref('')
+const localWhisperCapability = shallowRef<ReturnType<typeof parseLocalWhisperCapability>>(null)
+let localWhisperProbe: AbortController | null = null
+const localWhisperReceipt = shallowRef<LocalWhisperReceipt | null>(null), absentLocalWhisperKey = ref('')
 const importedSubtitle = shallowRef<ImportedSubtitle | null>(null)
 const importedSubtitleRead = shallowRef<AbortController | null>(null), importedSubtitleFailed = ref(false)
 let srtReadVersion = 0
@@ -78,6 +84,7 @@ watch([selectedVideoId, () => selectedSourceVideo.value?.content_hash], (_curren
   srtReadVersion++; selectedSrt.value = null; srtError.value = ''; srtReading.value = false; transcriptMode.value = 'asr'
   splitAsr.value = false
   syncSrtReceipt()
+  syncLocalWhisperReceipt()
   cancelImportedSubtitleRead()
   importedSubtitle.value = null; importedSubtitleFailed.value = false
   const video = selectedSourceVideo.value
@@ -163,13 +170,14 @@ function pickAsset(video: VideoAsset) {
 const editorsDirty = computed(() => !!reviewEditor.value?.dirty || !!intentEditor.value?.dirty || !!agentEditor.value?.dirty || !!transcriptEditor.value?.dirty)
 const editorsPending = computed(() => !!reviewEditor.value?.pending || !!intentEditor.value?.pending || !!agentEditor.value?.pending || !!transcriptEditor.value?.pending)
 const canStageImportedSubtitle = computed(() => online.value && !pending.value && !selectedJob.value && activeTab.value === 'task'
-  && (!continuation.value || newRunSettings.value) && !editorsDirty.value && !editorsPending.value && !selectedSrt.value && !srtReceipt.value)
+  && (!continuation.value || newRunSettings.value) && !editorsDirty.value && !editorsPending.value
+  && !selectedSrt.value && !srtReceipt.value && !localWhisperReceipt.value)
 const canUseSampleSubtitle = computed(() => fullWorkbench.value && canStageImportedSubtitle.value
   && !srtReading.value && !sampleLoading.value && isWorkbenchSampleVideo(selectedSourceVideo.value))
 const existingSample = computed(() => videos.value.find(isWorkbenchSampleVideo))
 const canImportSample = computed(() => fullWorkbench.value && online.value && !loading.value && !pending.value
   && !editorsDirty.value && !editorsPending.value
-  && !selectedSrt.value && !srtReceipt.value && !srtReading.value)
+  && !selectedSrt.value && !srtReceipt.value && !localWhisperReceipt.value && !srtReading.value)
 const canResumeFromAsr = computed(() => analysisCanResume(selectedJob.value, editorsDirty.value, !!pending.value || editorsPending.value))
 const streamMode = ref<StreamMode>('idle')
 let timer: number | undefined, refreshing = false, stopped = false, selectionVersion = 0
@@ -206,15 +214,17 @@ const asrEstimate = computed(() => {
   return video ? estimateChunkedAsr(taskStudio.value?.sourceDuration(video.id, video.content_url) ?? 0) : null
 })
 const analysisStartReview = shallowRef<AnalysisStartReview | null>(null)
+const localWhisperReady = computed(() => localWhisperCapability.value?.workerAvailable === true)
 const resumeUsesOcr = computed(() => (selectedJob.value?.config?.visual_provider ?? 'ocr') === 'ocr')
 const analysisIssues = computed(() => analysisStartIssues(setupExecutorState.value,
   selectedJob.value ? resumeUsesOcr.value : visualProvider.value === 'ocr',
-  !!selectedJob.value || transcriptMode.value === 'srt'))
+  !!selectedJob.value || transcriptMode.value !== 'asr'))
 let analysisSetupVersion = 0
 // Getters keep ordinary refreshes with the same input and issues from clearing the review.
 watch([selectedVideoId, () => currentVideo.value?.content_hash, () => selectedJob.value?.id,
   () => selectedJob.value?.state_version, activeTab, fullWorkbench, online, transcriptMode, splitAsr, visualProvider,
   maxOcrFrames, maxTextCalls, recoveryBudget, () => selectedSrt.value, srtReading, () => srtReceipt.value, editorsDirty, editorsPending,
+  () => transcriptMode.value === 'local' ? localWhisperReady.value : true,
   () => JSON.stringify(analysisIssues.value)], () => {
   analysisSetupVersion++
   analysisStartReview.value = null
@@ -252,9 +262,29 @@ function dismissAnalysisStart(review: AnalysisStartReview) {
 }
 
 const canChangeAnalysisSetup = computed(() => fullWorkbench.value && activeTab.value === 'task' && !!currentVideo.value && !selectedJob.value && online.value
-  && !pending.value && !srtReceipt.value && !editorsDirty.value && !editorsPending.value)
+  && !pending.value && !srtReceipt.value && !localWhisperReceipt.value && !editorsDirty.value && !editorsPending.value)
+const canProbeLocalWhisper = computed(() => fullWorkbench.value && online.value && activeTab.value === 'task'
+  && !!currentVideo.value && !selectedJob.value)
+function probeLocalWhisper() {
+  if (!canProbeLocalWhisper.value || document.hidden || localWhisperProbe) return
+  const probe = new AbortController()
+  localWhisperProbe = probe
+  void api<unknown>(LOCAL_WHISPER_CAPABILITY, { signal: probe.signal }).then(raw => {
+    if (localWhisperProbe === probe && canProbeLocalWhisper.value && !document.hidden) localWhisperCapability.value = parseLocalWhisperCapability(raw)
+  }).catch(() => {
+    // Legacy backends and transient errors must not offer a fresh local submission.
+    if (localWhisperProbe === probe) localWhisperCapability.value = null
+  }).finally(() => { if (localWhisperProbe === probe) localWhisperProbe = null })
+}
+function syncLocalWhisperProbe() {
+  if (canProbeLocalWhisper.value && !document.hidden) { probeLocalWhisper(); return }
+  localWhisperProbe?.abort()
+  localWhisperProbe = null
+  localWhisperCapability.value = null
+}
+watch(canProbeLocalWhisper, syncLocalWhisperProbe, { flush: 'sync' })
 function useExistingSubtitles() {
-  if (!canChangeAnalysisSetup.value || transcriptMode.value !== 'asr') return
+  if (!canChangeAnalysisSetup.value || transcriptMode.value === 'srt') return
   const videoId = selectedVideoId.value
   transcriptMode.value = 'srt'
   void nextTick(() => {
@@ -264,7 +294,7 @@ function useExistingSubtitles() {
 }
 function focusSubtitlePicker() {
   if (!canChangeAnalysisSetup.value) return
-  if (transcriptMode.value === 'asr') useExistingSubtitles()
+  if (transcriptMode.value !== 'srt') useExistingSubtitles()
   else document.getElementById('analysis-srt-picker')?.focus()
 }
 function skipAnalysisOcr() {
@@ -279,6 +309,7 @@ function skipAnalysisOcr() {
 const topicMode = computed(() => selectedJob.value?.config?.analysis_mode === 'topics')
 const srtAnalysisJob = computed(() => selectedJob.value?.config?.transcript_source === SRT_TRANSCRIPT_SOURCE)
 const splitAsrJob = computed(() => selectedJob.value?.config?.asr_strategy === CHUNKED_ASR_STRATEGY)
+const localWhisperJob = computed(() => selectedJob.value?.config?.asr_strategy === LOCAL_WHISPER_STRATEGY)
 const splitAsrFailed = computed(() => splitAsrJob.value && selectedJob.value?.stages.some(stage => stage.stage_type === 'ASR' && stage.status === 'FAILED'))
 const subtitleRecovery = computed(() => analysisSubtitleRecovery(selectedJob.value))
 const completeCount = computed(() => selectedJob.value?.stages.filter(s => ['SUCCEEDED', 'SKIPPED'].includes(s.status)).length ?? 0)
@@ -478,6 +509,7 @@ function stageLabel(type: string) {
   if (selectedJob.value?.resumed_from_job_id && type === 'MEDIA') return srtAnalysisJob.value ? '复用媒体准备' : '复用音频'
   if (type === 'ASR' && srtAnalysisJob.value) return selectedJob.value?.resumed_from_job_id ? '复用已导入字幕' : '导入已有字幕'
   if (selectedJob.value?.resumed_from_job_id && type === 'ASR') return '复用语音转写'
+  if (type === 'ASR' && localWhisperJob.value) return '本地 Whisper 转写'
   return type === 'SEGMENT' && topicMode.value ? '话题解析' : stageNames[type] ?? type
 }
 function date(value: string) { return new Date(value).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) }
@@ -497,6 +529,8 @@ function formatError(error: unknown) {
     INVALID_SERVER_RESPONSE: '任务返回的数据不完整或不匹配，已保留上次有效状态。',
     JOB_SRT_UNAVAILABLE: '当前服务未提供字幕分析。可保留已选字幕，更新服务后重试。',
     JOB_CHUNKED_ASR_UNAVAILABLE: '当前服务未提供分段转写。可更新工作台后重试，也可取消勾选改用整段转写。',
+    LOCAL_WHISPER_UNAVAILABLE: '未检测到可执行本地 Whisper 转写的 Worker。启动已安装本地模型的 Worker 后再试。',
+    LOCAL_WHISPER_RECEIPT_PENDING: '这条视频的本地 Whisper 分析有一笔提交待核对，请先处理原提交。',
     JOB_SRT_RECEIPT_PENDING: '这条素材有待核对的字幕分析提交，请先核对原提交。',
     INVALID_SUBTITLE_SRT: '这份字幕未通过校验。请检查 UTF-8 编码和时间码，确保字幕按时间排列、各段互不重叠。',
   }
@@ -718,6 +752,136 @@ function syncSrtReceipt() {
   }
   if (value?.key !== absentSrtKey.value) absentSrtKey.value = ''
 }
+function getLocalWhisperReceipt(video: VideoAsset) {
+  const raw = localStorage.getItem(localWhisperStorageKey(video.id))
+  if (!raw) return null
+  try { return parseLocalWhisperReceipt(JSON.parse(raw), video) } catch { return null }
+}
+function syncLocalWhisperReceipt() {
+  const video = selectedSourceVideo.value
+  let value: LocalWhisperReceipt | null = null
+  try { if (video) value = getLocalWhisperReceipt(video) } catch { /* Required storage is checked again before writing. */ }
+  const previousKey = localWhisperReceipt.value?.key
+  localWhisperReceipt.value = value
+  if (value) transcriptMode.value = 'local'
+  else if (previousKey && transcriptMode.value === 'local') transcriptMode.value = srtReceipt.value ? 'srt' : 'asr'
+  if (value?.key !== absentLocalWhisperKey.value) absentLocalWhisperKey.value = ''
+}
+function sameLocalWhisperReceipt(left: LocalWhisperReceipt | null, right: LocalWhisperReceipt) {
+  return !!left && JSON.stringify(left) === JSON.stringify(right)
+}
+async function clearLocalWhisperReceipt(video: VideoAsset, receipt: LocalWhisperReceipt) {
+  const cleared = await withSrtReceiptLock(video, () => {
+    const current = getLocalWhisperReceipt(video)
+    if (!current) return true
+    if (!sameLocalWhisperReceipt(current, receipt)) return false
+    localStorage.removeItem(localWhisperStorageKey(video.id))
+    return true
+  })
+  syncLocalWhisperReceipt()
+  return cleared
+}
+function localWhisperScopeCurrent(video: VideoAsset, version: number) {
+  return srtScopeCurrent(video, version) && activeTab.value === 'task' && !document.hidden && !selectedJob.value
+}
+async function acceptLocalWhisperJob(raw: unknown, video: VideoAsset, receipt: LocalWhisperReceipt, version: number) {
+  if (!localWhisperScopeCurrent(video, version)) return
+  if (!raw || typeof raw !== 'object' || !('id' in raw) || typeof raw.id !== 'string') throw new SnapshotError()
+  const job = parseAnalysisSnapshot(raw, raw.id)
+  if (!localWhisperResponseMatches(job, receipt)) throw new SnapshotError()
+  const accepted = latestSnapshot(job)
+  const index = jobs.value.findIndex(value => value.id === accepted.id)
+  if (index >= 0) jobs.value[index] = accepted
+  else jobs.value.unshift(accepted)
+  const cleared = await clearLocalWhisperReceipt(video, receipt)
+  if (!localWhisperScopeCurrent(video, version)) return
+  if (cleared && !localWhisperReceipt.value && !editorsDirty.value && !editorsPending.value) {
+    adoptHttpSnapshot(accepted)
+    const url = new URL(location.href); url.searchParams.set('job', accepted.id); history.replaceState({}, '', url)
+  }
+  notice.value = '已核对本地 Whisper 分析任务。语音转写在 Worker 上运行，云端 ASR 调用为 0 次。'
+  await refresh()
+}
+async function submitLocalWhisperJob(reviewed?: AnalysisStartReview, replay = false) {
+  const video = selectedSourceVideo.value
+  if (stopped || !video || !fullWorkbench.value || !online.value || pending.value || activeTab.value !== 'task' || document.hidden || selectedJob.value) return
+  const original = localWhisperReceipt.value
+  if (replay ? !original || absentLocalWhisperKey.value !== original.key : !!original || !!srtReceipt.value) return
+  let config: LocalWhisperReceipt['config']
+  if (original) config = original.config
+  else {
+    if (!Number.isInteger(maxTextCalls.value) || maxTextCalls.value < 1 || maxTextCalls.value > 100) {
+      errorMessage.value = '文本请求上限须为 1～100 的整数。'; return
+    }
+    if (!localWhisperReady.value) { showError(new ApiError('LOCAL_WHISPER_UNAVAILABLE')); return }
+    try { config = localWhisperSettings(newAnalysisConfig(visualProvider.value, maxTextCalls.value, maxOcrFrames.value)) }
+    catch (error) { errorMessage.value = error instanceof RangeError ? error.message : '画面取样配置无效。'; return }
+    if (!allowAnalysisStart('create', JSON.stringify({ video_id: video.id, config }), reviewed)) return
+  }
+  const afterGeneration = jobs.value.reduce((latest, job) => job.video_id === video.id ? Math.max(latest, job.generation) : latest, 0)
+  const setupVersion = analysisSetupVersion
+  detailRecovery.cancel(); detailConnectionError.value = ''
+  const version = ++selectionVersion
+  pending.value = 'create'; errorMessage.value = ''; notice.value = ''
+  try {
+    const capability = parseLocalWhisperCapability(await api<unknown>(LOCAL_WHISPER_CAPABILITY))
+    if (!localWhisperScopeCurrent(video, version)) return
+    if (!capability?.workerAvailable) throw new ApiError('LOCAL_WHISPER_UNAVAILABLE')
+    const receipt = await withSrtReceiptLock(video, () => {
+      if (!localWhisperScopeCurrent(video, version)) return null
+      if (!original && setupVersion !== analysisSetupVersion) {
+        notice.value = '分析前检查或输入已变化，请核对后重新创建任务。'
+        return null
+      }
+      const stored = getLocalWhisperReceipt(video)
+      if (original ? !sameLocalWhisperReceipt(stored, original) : !!stored || !!getSrtReceipt(video)) {
+        throw new ApiError('LOCAL_WHISPER_RECEIPT_PENDING')
+      }
+      if (original) return original
+      const value = parseLocalWhisperReceipt({ key: crypto.randomUUID(), video_id: video.id, video_sha256: video.content_hash,
+        after_generation: afterGeneration, config }, video)
+      if (!value) throw new SnapshotError()
+      localStorage.setItem(localWhisperStorageKey(video.id), JSON.stringify(value))
+      if (!sameLocalWhisperReceipt(getLocalWhisperReceipt(video), value)) throw new ApiError('LOCAL_WHISPER_RECEIPT_PENDING')
+      return value
+    })
+    if (!receipt || !localWhisperScopeCurrent(video, version)) return
+    localWhisperReceipt.value = receipt; absentLocalWhisperKey.value = ''
+    const raw = await post<unknown>('/api/jobs', { video_id: video.id, config: receipt.config }, { 'Idempotency-Key': receipt.key })
+    await acceptLocalWhisperJob(raw, video, receipt, version)
+  } catch (error) {
+    if (localWhisperScopeCurrent(video, version)) {
+      syncLocalWhisperReceipt()
+      showError(error instanceof ApiError && error.status === 404 && !localWhisperReceipt.value
+        ? new ApiError('LOCAL_WHISPER_UNAVAILABLE') : error)
+    }
+  } finally { if (version === selectionVersion) pending.value = '' }
+}
+async function reconcileLocalWhisperJob(discard = false) {
+  const video = selectedSourceVideo.value, receipt = localWhisperReceipt.value
+  if (!video || !receipt || stopped || pending.value || !online.value || activeTab.value !== 'task' || document.hidden || selectedJob.value
+    || discard && absentLocalWhisperKey.value !== receipt.key) return
+  const version = ++selectionVersion
+  detailRecovery.cancel(); detailConnectionError.value = ''
+  pending.value = 'local-whisper-check'; errorMessage.value = ''; notice.value = ''; absentLocalWhisperKey.value = ''
+  try {
+    const raw = await api<unknown>(`/api/jobs/submissions/${receipt.key}`)
+    await acceptLocalWhisperJob(raw, video, receipt, version)
+  } catch (error) {
+    if (!localWhisperScopeCurrent(video, version)) return
+    if (error instanceof ApiError && error.status === 404 && error.code === 'JOB_SUBMISSION_NOT_FOUND') {
+      try {
+        if (!sameLocalWhisperReceipt(getLocalWhisperReceipt(video), receipt)) {
+          syncLocalWhisperReceipt(); throw new ApiError('LOCAL_WHISPER_RECEIPT_PENDING')
+        }
+        if (discard) {
+          const cleared = await clearLocalWhisperReceipt(video, receipt)
+          if (cleared && localWhisperScopeCurrent(video, version)) notice.value = '已放弃原本地 Whisper 分析设置。'
+        } else absentLocalWhisperKey.value = receipt.key
+      } catch (failure) { if (localWhisperScopeCurrent(video, version)) showError(failure) }
+    } else showError(error)
+  } finally { if (version === selectionVersion) pending.value = '' }
+}
 async function selectSrtFile(event: Event) {
   const input = event.currentTarget as HTMLInputElement, file = input.files?.[0]
   input.value = ''
@@ -874,6 +1038,7 @@ async function submitSrtJob(replay = false, reviewed?: AnalysisStartReview) {
       }
       const stored = getSrtReceipt(video)
       if (original ? !sameSrtReceipt(stored, original) : !!stored) throw new ApiError('JOB_SRT_RECEIPT_PENDING')
+      if (!original && getLocalWhisperReceipt(video)) throw new ApiError('LOCAL_WHISPER_RECEIPT_PENDING')
       if (original) return original
       const value = { key: crypto.randomUUID(), video_id: video.id, video_sha256: video.content_hash, subtitle_sha256: subtitle.sha256, config }
       localStorage.setItem(srtAnalysisStorageKey(video.id), JSON.stringify(value))
@@ -887,6 +1052,7 @@ async function submitSrtJob(replay = false, reviewed?: AnalysisStartReview) {
   } catch (error) {
     if (srtScopeCurrent(video, version)) {
       syncSrtReceipt()
+      syncLocalWhisperReceipt()
       showError(error instanceof ApiError && error.status === 404 && !srtReceipt.value ? new ApiError('JOB_SRT_UNAVAILABLE') : error)
     }
   } finally { if (version === selectionVersion) pending.value = '' }
@@ -920,6 +1086,9 @@ async function createJob(reviewed?: AnalysisStartReview) {
   cancelImportedSubtitleRead()
   syncSrtReceipt()
   if (srtReceipt.value) { showError(new ApiError('JOB_SRT_RECEIPT_PENDING')); return }
+  syncLocalWhisperReceipt()
+  if (localWhisperReceipt.value) { showError(new ApiError('LOCAL_WHISPER_RECEIPT_PENDING')); return }
+  if (transcriptMode.value === 'local') { await submitLocalWhisperJob(reviewed); return }
   if (transcriptMode.value === 'srt') { await submitSrtJob(false, reviewed); return }
   if (!Number.isInteger(maxTextCalls.value) || maxTextCalls.value < 1 || maxTextCalls.value > 100) { errorMessage.value = '文本请求上限须为 1～100 的整数。'; return }
   let config: CloudAnalysisSettings
@@ -1055,13 +1224,17 @@ async function checkWorkbenchMode() {
 onMounted(async () => {
   void checkWorkbenchMode()
   window.addEventListener('storage', videoStorageChanged)
+  document.addEventListener('visibilitychange', syncLocalWhisperProbe)
   compactQuery.addEventListener('change', updateCompactLayout)
   const id = new URL(location.href).searchParams.get('job'), initialVersion = selectionVersion
   await refresh()
   if (!stopped && selectionVersion === initialVersion && id && /^[0-9a-f-]{36}$/i.test(id)) await loadDetail(id)
-  if (!stopped) timer = window.setInterval(() => { if (!document.hidden) void refresh() }, 15000)
+  if (!stopped) timer = window.setInterval(() => { if (!document.hidden) { void refresh(); probeLocalWhisper() } }, 15000)
 })
-onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelSampleRead(); cancelImportedSubtitleRead(); window.removeEventListener('storage', videoStorageChanged); compactQuery.removeEventListener('change', updateCompactLayout); detailRecovery.cancel(); selectionVersion++; window.clearInterval(timer); taskStream.dispose() })
+onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); localWhisperProbe?.abort(); localWhisperProbe = null
+  cancelSampleRead(); cancelImportedSubtitleRead(); window.removeEventListener('storage', videoStorageChanged)
+  document.removeEventListener('visibilitychange', syncLocalWhisperProbe)
+  compactQuery.removeEventListener('change', updateCompactLayout); detailRecovery.cancel(); selectionVersion++; window.clearInterval(timer); taskStream.dispose() })
 </script>
 
 <template>
@@ -1174,6 +1347,7 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelSampleRe
               <template v-if="selectedJob">
                 <p class="help" aria-label="画面取证策略">{{ samplingLabel(selectedJob.config) }}</p>
                 <p v-if="splitAsrJob" class="help">分段转写 · 每段最长 15 分钟 · 共 {{ CHUNKED_ASR_MAX_SUBMISSIONS }} 次提交额度，含重试</p>
+                <p v-if="localWhisperJob" class="help">本地 Whisper 转写 · 由 Worker 处理音频 · 云端 ASR 0 次</p>
                 <p v-if="selectedJob.resumed_from_job_id" class="help">本次分析继续自任务 #{{ selectedJob.resumed_from_job_id.slice(0, 8) }}。将复用已完成的{{ srtAnalysisJob ? '媒体准备与已有字幕' : '音频与转写' }}。文本分析与预算独立，ASR 调用为 0 次。</p>
                 <div class="detail-status"><span class="status" :class="selectedJob.status.toLowerCase()">{{ names[selectedJob.status] ?? selectedJob.status }}</span><span>{{ completeCount }} / {{ selectedJob.stages.length }} 阶段完成</span></div>
                 <progress v-if="selectedJob.stages.length" class="stage-progress" :value="completeCount" :max="selectedJob.stages.length" aria-label="分析阶段完成进度"></progress>
@@ -1204,7 +1378,7 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelSampleRe
                     </div>
                   </li>
                 </ol>
-                <div class="budget"><span>已预留模型请求</span><b>文本 {{ selectedJob.budget.text_calls_reserved }}/{{ selectedJob.budget.max_text_calls }} <i>·</i> ASR {{ selectedJob.budget.asr_calls_reserved }}/{{ selectedJob.budget.max_asr_submissions }}</b><small>次数上限，不代表人民币费用</small></div>
+                <div class="budget"><span>已预留模型请求</span><b>文本 {{ selectedJob.budget.text_calls_reserved }}/{{ selectedJob.budget.max_text_calls }} <i>·</i> {{ localWhisperJob ? '云端 ASR' : 'ASR' }} {{ selectedJob.budget.asr_calls_reserved }}/{{ selectedJob.budget.max_asr_submissions }}</b><small>次数上限，不代表人民币费用</small></div>
 
                 <template v-if="fullWorkbench">
                 <p v-if="selectedJob.status === 'FAILED' && !selectedJob.actions?.can_retry" class="help" role="status">{{ retryExplanation }}</p>
@@ -1236,7 +1410,7 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelSampleRe
                   <button class="primary" :disabled="!!pending" @click="openTask(continuation.id)">{{ continuation.status === 'REVIEW_READY' ? '继续审核' : '查看进度' }} →</button>
                 </div>
                 <button v-if="fullWorkbench && continuation" class="text-button new-run-toggle" :aria-expanded="newRunSettings" aria-controls="analysis-new-settings" @click="newRunSettings = !newRunSettings">{{ newRunSettings ? '收起新分析设置' : '重新分析此视频' }}</button>
-                <div v-if="fullWorkbench && (!continuation || newRunSettings || srtReceipt)" id="analysis-new-settings">
+                <div v-if="fullWorkbench && (!continuation || newRunSettings || srtReceipt || localWhisperReceipt)" id="analysis-new-settings">
                 <p class="help">分析完成后，可从原句选片、调整剪点并导出。</p>
                 <div v-if="srtReceipt" class="analysis-srt-receipt" role="status">
                   <b>字幕分析原提交待核对</b>
@@ -1251,12 +1425,31 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelSampleRe
                     </template>
                   </div>
                 </div>
-                <fieldset class="analysis-transcript-mode" :disabled="!!pending || !!srtReceipt">
+                <div v-if="localWhisperReceipt" class="analysis-srt-receipt" role="status">
+                  <b>本地 Whisper 分析原提交待核对</b>
+                  <p class="help">原设置：文本上限 {{ localWhisperReceipt.config.max_text_calls }} 次 · {{ 'ocr_max_frames' in localWhisperReceipt.config ? `画面取样最多 ${localWhisperReceipt.config.ocr_max_frames} 帧` : '仅转写' }}</p>
+                  <p v-if="absentLocalWhisperKey === localWhisperReceipt.key" class="help">服务端暂未查到原记录。可用原设置和提交标识重试。</p>
+                  <p v-else class="help">先核对服务端是否已创建这次分析。</p>
+                  <div class="actions">
+                    <button type="button" class="secondary" :disabled="!!pending || !online" @click="reconcileLocalWhisperJob()">{{ pending === 'local-whisper-check' ? '正在核对…' : '核对原提交' }}</button>
+                    <template v-if="absentLocalWhisperKey === localWhisperReceipt.key">
+                      <button type="button" class="primary" :disabled="!!pending || !online || !localWhisperReady" @click="submitLocalWhisperJob(undefined, true)">按原设置重试</button>
+                      <button type="button" class="text-button" :disabled="!!pending || !online" @click="reconcileLocalWhisperJob(true)">放弃原提交</button>
+                    </template>
+                  </div>
+                </div>
+                <fieldset class="analysis-transcript-mode" :disabled="!!pending || !!srtReceipt || !!localWhisperReceipt">
                   <legend>转写来源</legend>
                   <label><input v-model="transcriptMode" type="radio" name="analysis-transcript-mode" value="asr">自动语音转写</label>
+                  <label v-if="localWhisperCapability || transcriptMode === 'local' || localWhisperReceipt"><input v-model="transcriptMode" type="radio" name="analysis-transcript-mode" value="local" :disabled="!localWhisperReady" aria-describedby="analysis-local-whisper-help">本地 Whisper 转写</label>
                   <label><input v-model="transcriptMode" type="radio" name="analysis-transcript-mode" value="srt">已有字幕</label>
                 </fieldset>
-                <div v-if="transcriptMode === 'asr' && !srtReceipt" class="analysis-srt-file">
+                <p v-if="localWhisperCapability || transcriptMode === 'local' || localWhisperReceipt" id="analysis-local-whisper-help" class="help">
+                  {{ localWhisperReady
+                    ? '支持最多 150 分钟的有声视频。Worker 本地转写，云端 ASR 调用为 0 次；话题分析仍使用所配置的文本模型。'
+                    : '未检测到本地 Whisper Worker。Docker 启动包可使用 --setup-local-asr 安装模型并启动。' }}
+                </p>
+                <div v-if="transcriptMode === 'asr' && !srtReceipt && !localWhisperReceipt" class="analysis-srt-file">
                   <label><input v-model="splitAsr" type="checkbox" :disabled="!!pending" aria-describedby="analysis-split-asr-help"> 按 15 分钟分段转写</label>
                   <p id="analysis-split-asr-help" class="help">已完成的段可在重试时复用。分段模式最多处理 {{ CHUNKED_ASR_MAX_MINUTES }} 分钟，首轮与补交共用 {{ CHUNKED_ASR_MAX_SUBMISSIONS }} 次提交额度。</p>
                   <div v-if="asrEstimate && (asrEstimate.overLimit || asrEstimate.chunks > 1 || splitAsr)" id="analysis-asr-preview" class="analysis-asr-preview" role="status">
@@ -1271,7 +1464,7 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelSampleRe
                   <p class="help">这是内置合成样片，可重新选用配套字幕，无需语音转写。分析仍需配置文本模型。</p>
                   <button type="button" class="secondary" @click="useSampleSubtitle">使用样片字幕</button>
                 </div>
-                <div v-if="importedSubtitle && !selectedSrt && !srtReceipt" class="analysis-srt-file">
+                <div v-if="importedSubtitle && !selectedSrt && !srtReceipt && !localWhisperReceipt" class="analysis-srt-file">
                   <button type="button" class="secondary" :disabled="!canStageImportedSubtitle || srtReading" @click="stageImportedSubtitle">使用随链接导入的字幕</button>
                   <p class="help">{{ importedSubtitle.language }} · {{ importedSubtitle.format.toUpperCase() }} · 使用后跳过语音转写。</p>
                   <p v-if="importedSubtitleRead" class="help" role="status">正在核对随链接导入的字幕…</p>
@@ -1298,19 +1491,19 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); cancelSampleRe
                   :key="selectedVideoId + ':' + selectedSourceVideo?.content_hash"
                   :original-url="`/api/videos/${encodeURIComponent(selectedVideoId)}/content?download=original`"
                   @choose-subtitles="focusSubtitlePicker" />
-                <details v-if="!srtReceipt" class="analysis-options"><summary id="analysis-options-toggle">分析选项 <span>{{ transcriptMode === 'srt' ? '已有字幕' : '语音转写' }}{{ visualProvider === 'ocr' ? ' + 画面文字' : '' }} · 文本上限 {{ maxTextCalls }} 次</span></summary>
+                <details v-if="!srtReceipt && !localWhisperReceipt" class="analysis-options"><summary id="analysis-options-toggle">分析选项 <span>{{ transcriptMode === 'srt' ? '已有字幕' : transcriptMode === 'local' ? '本地 Whisper' : '语音转写' }}{{ visualProvider === 'ocr' ? ' + 画面文字' : '' }} · 文本上限 {{ maxTextCalls }} 次</span></summary>
                 <label class="field-label" for="visual-provider">画面证据</label><select id="visual-provider" v-model="visualProvider" :disabled="!!pending || !!srtReceipt"><option value="ocr">本地 OCR · 识别画面文字</option><option value="none">仅使用{{ transcriptMode === 'srt' || srtReceipt ? '已有字幕' : '语音转写' }}</option></select>
                 <template v-if="visualProvider === 'ocr'">
                   <label class="field-label" for="ocr-frame-budget">画面取样上限</label><div class="number-field"><input id="ocr-frame-budget" v-model.number="maxOcrFrames" type="number" min="1" max="120" step="1" :disabled="!!pending || !!srtReceipt"><span>帧 / 本次分析</span></div>
                   <p class="help">按视频时长在整段取样，用画面文字辅助内容判断。提高上限会增加本地识别耗时，也可能增加模型输入。</p>
                 </template>
-                <label class="field-label" for="text-budget">文本请求上限</label><div class="number-field"><input id="text-budget" v-model.number="maxTextCalls" type="number" min="1" max="100" step="1" :disabled="!!pending || !!srtReceipt"><span>次 / 本次分析</span></div><p class="help">每 10 分钟转写窗口通常需要 1 次文本请求，自动恢复和格式修复计入上限。默认 24 次。{{ transcriptMode === 'srt' || srtReceipt ? '本次 ASR 上限为 0 次。' : splitAsr ? `分段 ASR 最多提交 ${CHUNKED_ASR_MAX_SUBMISSIONS} 次，含重试。` : '整段 ASR 最多提交 1 次。' }}</p>
+                <label class="field-label" for="text-budget">文本请求上限</label><div class="number-field"><input id="text-budget" v-model.number="maxTextCalls" type="number" min="1" max="100" step="1" :disabled="!!pending || !!srtReceipt"><span>次 / 本次分析</span></div><p class="help">每 10 分钟转写窗口通常需要 1 次文本请求，自动恢复和格式修复计入上限。默认 24 次。{{ transcriptMode !== 'asr' ? '本次云端 ASR 上限为 0 次。' : splitAsr ? `分段 ASR 最多提交 ${CHUNKED_ASR_MAX_SUBMISSIONS} 次，含重试。` : '整段 ASR 最多提交 1 次。' }}</p>
                 </details>
                 <AnalysisReadiness v-if="currentVideo && online" :state="setupExecutorState"
-                  :use-ocr="(srtReceipt?.config.visual_provider ?? visualProvider) === 'ocr'" :reuse-asr="transcriptMode === 'srt' || !!srtReceipt"
+                  :use-ocr="(srtReceipt?.config.visual_provider ?? localWhisperReceipt?.config.visual_provider ?? visualProvider) === 'ocr'" :reuse-asr="transcriptMode !== 'asr' || !!srtReceipt || !!localWhisperReceipt"
                   :can-use-subtitles="canChangeAnalysisSetup" :can-skip-ocr="canChangeAnalysisSetup"
                   @use-subtitles="useExistingSubtitles" @skip-ocr="skipAnalysisOcr" />
-                <button id="analysis-create-button" class="primary create-button" :disabled="!selectedVideoId || !!pending || !online || !!srtReceipt || !!analysisStartReview || transcriptMode === 'srt' && (!selectedSrt || srtReading)" @click="createJob()">{{ pending === 'create' ? '正在创建…' : '创建分析任务' }} <span>→</span></button>
+                <button id="analysis-create-button" class="primary create-button" :disabled="!selectedVideoId || !!pending || !online || !!srtReceipt || !!localWhisperReceipt || !!analysisStartReview || transcriptMode === 'srt' && (!selectedSrt || srtReading) || transcriptMode === 'local' && !localWhisperReady" @click="createJob()">{{ pending === 'create' ? '正在创建…' : '创建分析任务' }} <span>→</span></button>
                 <AnalysisStartReviewPanel v-if="analysisStartReview?.operation === 'create'" :review="analysisStartReview" :busy="!!pending"
                   @confirm="confirmAnalysisStart" @dismiss="dismissAnalysisStart" />
                 <p class="footnote">关闭页面后，任务仍在后台运行。</p>

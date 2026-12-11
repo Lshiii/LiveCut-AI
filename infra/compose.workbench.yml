@@ -1,7 +1,7 @@
 name: livecut-workbench
 
 x-application: &application
-  image: livecut-ai-workbench:local
+  image: livecut-ai-workbench:local${LIVECUT_WORKBENCH_IMAGE_SUFFIX:-}
   pull_policy: never
   init: true
   restart: unless-stopped
@@ -69,7 +69,7 @@ services:
     build:
       context: ..
       dockerfile: infra/docker-demo.Dockerfile
-      target: workbench
+      target: ${LIVECUT_WORKBENCH_BUILD_TARGET:-workbench}
       args:
         LIVECUT_WORKBENCH_OCR: ${LIVECUT_WORKBENCH_OCR:-0}
     command: [java, -jar, /app/livecut-workbench.jar]
@@ -81,6 +81,7 @@ services:
       LIVECUT_DB_USER: livecut
       LIVECUT_DB_PASSWORD: ${LIVECUT_DB_PASSWORD:?Set LIVECUT_DB_PASSWORD in .env.workbench}
       LIVECUT_DISPATCH_MODE: poll
+      LIVECUT_LOCAL_WHISPER_HARD_DEADLINE_SECONDS: ${LIVECUT_LOCAL_WHISPER_HARD_DEADLINE_SECONDS:-7200}
       LIVECUT_UPLOAD_MAX_VIDEO_BYTES: ${LIVECUT_UPLOAD_MAX_VIDEO_BYTES:-2147483648}
       LIVECUT_UPLOAD_MAX_RESERVED_BYTES: ${LIVECUT_UPLOAD_MAX_RESERVED_BYTES:-6442450944}
       LIVECUT_OSS_BUCKET: ${LIVECUT_OSS_BUCKET:-}

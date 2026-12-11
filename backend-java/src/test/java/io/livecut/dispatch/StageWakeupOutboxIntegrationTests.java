@@ -158,7 +158,7 @@ class StageWakeupOutboxIntegrationTests {
     }
 
     private JobService jobs() {
-        var jobs = new JobService(jdbc, manager, 30, 1800, 3, 0, false,
+        var jobs = new JobService(jdbc, manager, 30, 1800, 7200, 3, 0, false,
                 mock(ArtifactVerifier.class), mock(ExportService.class), mock(WorkerCapacityService.class),
                 mock(ClipRequestService.class), mock(AgentService.class), wakeups);
         ReflectionTestUtils.setField(jobs, "defaultTextModel", "synthetic-text");

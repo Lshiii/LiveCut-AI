@@ -269,6 +269,146 @@ class JobProtocolIntegrationTests {
     }
 
     @Test
+    void localWhisperRequiresAnOnlineUnscopedWorkerAndPreservesAReplayAfterItStops() {
+        String localKey = UUID.randomUUID().toString();
+        var config = Map.<String, Object>of("asr_strategy", "local_whisper_v1", "visual_provider", "none");
+        var body = Map.of("video_id", videoId, "config", config);
+        var initial = send("GET", "/api/job-capabilities/local-whisper", null, null, null);
+        assertEquals("no-store", initial.headers().firstValue("cache-control").orElseThrow());
+        assertEquals(JSON.valueToTree(Map.of("local_whisper_supported", true, "worker_protocol", 32, "worker_available", false)), json(initial));
+        error(send("POST", "/api/jobs", body, localKey, null), 409, "LOCAL_WHISPER_UNAVAILABLE");
+        error(send("GET", "/api/jobs/submissions/" + localKey, null, null, null), 404, "JOB_SUBMISSION_NOT_FOUND");
+
+        String ordinaryJob = create().path("id").asText();
+        workerClaim(get(ordinaryJob), "ASR", List.of(32));
+        registerLocalWorker(List.of("MEDIA"), List.of(1, 32));
+        registerLocalWorker(List.of("ASR"), List.of(1, 31));
+        assertFalse(json(send("GET", "/api/job-capabilities/local-whisper", null, null, null)).path("worker_available").asBoolean());
+
+        var localWorker = registerLocalWorker(List.of("ASR"), List.of(32));
+        assertTrue(json(send("GET", "/api/job-capabilities/local-whisper", null, null, null)).path("worker_available").asBoolean());
+        for (var invalid : List.of(
+                Map.of("asr_model", "whisper.cpp"),
+                Map.of("asr_strategy", "local_whisper_v1", "asr_model", "paraformer-v2"),
+                Map.of("asr_strategy", "local_whisper_v1", "asr_model", "whisper.cpp"),
+                Map.of("asr_strategy", "local_whisper_v1", "analysis_mode", "commerce"),
+                Map.of("asr_strategy", "local_whisper_v1", "max_asr_submissions", 1),
+                Map.of("asr_strategy", "local_whisper_v1", "max_asr_submissions", "0"),
+                Map.of("asr_strategy", "local_whisper_v1", "transcript_source", "uploaded_srt_v1"))) {
+            error(send("POST", "/api/jobs", Map.of("video_id", videoId, "config", invalid), UUID.randomUUID().toString(), null),
+                    400, "INVALID_ARGUMENT");
+        }
+        error(send("POST", "/api/jobs", Map.of("video_id", videoId, "config", config,
+                "subtitle_srt", "1\n00:00:00,000 --> 00:00:01,000\nText"), UUID.randomUUID().toString(), null),
+                400, "INVALID_ARGUMENT");
+
+        JsonNode local = create(localKey, config);
+        String id = local.path("id").asText();
+        assertEquals("whisper.cpp", local.at("/config/asr_model").asText());
+        assertEquals(0, local.at("/config/max_asr_submissions").intValue());
+        assertEquals(0, local.at("/budget/max_asr_submissions").intValue());
+        assertEquals(0, local.at("/budget/asr_calls_reserved").intValue());
+        assertFalse(local.path("config").has("transcript_source"));
+        assertEquals(200, worker("POST", "/internal/workers/unregister", localWorker).statusCode());
+        assertFalse(json(send("GET", "/api/job-capabilities/local-whisper", null, null, null)).path("worker_available").asBoolean());
+        var explicitZero = Map.of("asr_strategy", "local_whisper_v1", "visual_provider", "none", "max_asr_submissions", 0);
+        var replay = send("POST", "/api/jobs", Map.of("video_id", videoId, "config", explicitZero), localKey, null);
+        assertEquals(id, json(replay).path("id").asText());
+        assertEquals(id, json(send("GET", "/api/jobs/submissions/" + localKey, null, null, null)).path("id").asText());
+        error(send("POST", "/api/jobs", Map.of("video_id", videoId, "config", Map.of()), localKey, null), 409, "IDEMPOTENCY_CONFLICT");
+    }
+
+    @Test
+    void localWhisperFencesProviderOperationsAndVerifiesPublicationBeforeReusingIt() throws Exception {
+        registerLocalWorker(List.of("ASR"), List.of(32));
+        JsonNode source = create(UUID.randomUUID().toString(), Map.of("asr_strategy", "local_whisper_v1"));
+        String jobId = source.path("id").asText();
+        JsonNode media = claim(stage(source, "MEDIA").path("id").asText(), "legacy-local-media", UUID.randomUUID().toString());
+        assertFalse(media.has("required_worker_protocol"));
+        assertFalse(media.path("config").has("asr_strategy"));
+        assertEquals(1770, initialDeadlineGap(media));
+        assertEquals(200, worker("POST", stagePath(media, "complete"), completion(media, Map.of(
+                "media_info", Map.of("duration_ms", 2500, "audio_codec", "aac")))).statusCode());
+        JsonNode next = get(jobId);
+        assertTrue(json(worker("GET", "/internal/stages/ready?stage_type=ASR&job_id=" + jobId, null)).path("items").isEmpty());
+        error(worker("POST", "/internal/stages/claim", workerClaim(next, "ASR", List.of(1, 31))), 409, "WORKER_PROTOCOL_MISMATCH");
+        JsonNode first = claimRegistered(next, "ASR", 32);
+        assertEquals(32, first.path("required_worker_protocol").intValue());
+        assertEquals(7170, initialDeadlineGap(first));
+        assertEquals("local_whisper_v1", first.at("/config/asr_strategy").asText());
+        assertEquals("whisper.cpp", first.at("/config/asr_model").asText());
+        assertFalse(first.path("config").has("preparation_reuse"));
+        error(worker("POST", "/internal/model-calls/reserve", reservation(first, "ASR", "whisper.cpp")), 409, "MODEL_CALL_FORBIDDEN");
+        error(worker("POST", "/internal/model-calls/asr-lookup", reservation(first, "ASR", "whisper.cpp")), 409, "MODEL_CALL_FORBIDDEN");
+        error(worker("POST", stagePath(first, "checkpoint"), checkpoint(first, "asr/local.json")), 409, "CHECKPOINT_NOT_SUPPORTED");
+
+        var transcript = JSON.valueToTree(List.of(Map.of("utterance_id", "whisper_u000001", "source_chunk_id",
+                "local_whisper_c001", "start_ms", 250, "end_ms", 1500, "text", "Local test cue.")));
+        var wrong = completion(first, Map.of("transcript", transcript, "asr_runtime",
+                localRuntime(transcript, "a".repeat(64))));
+        error(worker("POST", stagePath(first, "complete"), wrong), 409, "INVALID_LOCAL_WHISPER_RESULT");
+        assertEquals("BLOCKED", stage(get(jobId), "SEGMENT").path("status").asText());
+        jdbc().update("UPDATE job_stage SET lease_until=DATE_SUB(CURRENT_TIMESTAMP(6),INTERVAL 1 SECOND) WHERE id=?",
+                first.path("stage_id").asText());
+        error(worker("POST", stagePath(first, "heartbeat"), credentials(first)), 409, "STALE_ATTEMPT");
+        error(worker("POST", stagePath(first, "complete"), wrong), 409, "STALE_ATTEMPT");
+        jdbc().update("UPDATE job_stage SET lease_until=DATE_ADD(CURRENT_TIMESTAMP(6),INTERVAL 30 SECOND) WHERE id=?",
+                first.path("stage_id").asText());
+        assertEquals(200, worker("POST", stagePath(first, "fail"), withCredential(first,
+                "error_code", "LOCAL_WHISPER_EXECUTION_FAILED", "retryable", false)).statusCode());
+        var retry = send("POST", "/api/jobs/" + jobId + "/retry", null, null, null);
+        assertEquals("local_whisper_v1", json(retry).at("/config/asr_strategy").asText());
+        JsonNode active = claimRegistered(get(jobId), "ASR", 32);
+        assertEquals(2, active.path("attempt").intValue());
+        error(worker("POST", stagePath(first, "complete"), wrong), 409, "STALE_ATTEMPT");
+
+        String audio = fileHash(storageRoot.resolve(attemptPrefix(media) + "synthetic-audio.bin"));
+        var correct = completion(active, Map.of("transcript", transcript, "asr_runtime", localRuntime(transcript, audio)));
+        assertEquals("ACCEPTED", json(worker("POST", stagePath(active, "complete"), correct)).path("outcome").asText());
+        assertEquals("ALREADY_APPLIED", json(worker("POST", stagePath(active, "complete"), correct)).path("outcome").asText());
+        var segment = claim(stage(get(jobId), "SEGMENT").path("id").asText(), "legacy-local-segment", UUID.randomUUID().toString());
+        assertFalse(segment.path("config").has("asr_strategy"));
+        assertEquals(200, send("POST", "/api/jobs/" + jobId + "/cancel", null, null, null).statusCode());
+
+        JsonNode child = resumed(jobId, Map.of("max_text_calls", 3), UUID.randomUUID().toString());
+        String childId = child.path("id").asText();
+        assertFalse(child.path("config").has("asr_strategy"));
+        assertEquals("whisper.cpp", child.at("/config/asr_model").asText());
+        assertEquals(0, child.at("/budget/max_asr_submissions").intValue());
+        var mediaCopy = claim(stage(child, "MEDIA").path("id").asText(), "legacy-local-media-copy", UUID.randomUUID().toString());
+        assertEquals(200, worker("POST", stagePath(mediaCopy, "complete"), completion(mediaCopy)).statusCode());
+        var asrCopy = claim(stage(get(childId), "ASR").path("id").asText(), "legacy-local-asr-copy", UUID.randomUUID().toString());
+        assertFalse(asrCopy.has("required_worker_protocol"));
+        assertEquals(jobId, asrCopy.at("/config/preparation_reuse/source_job_id").asText());
+        error(worker("POST", "/internal/model-calls/reserve", reservation(asrCopy, "ASR", "whisper.cpp")), 409, "MODEL_CALL_FORBIDDEN");
+        assertEquals(0, jdbc().queryForObject("SELECT COUNT(*) FROM model_call WHERE job_id IN (?,?)", Integer.class, jobId, childId));
+    }
+
+    private Map<String, Object> registerLocalWorker(List<String> stages, List<Integer> protocols) {
+        String workerId = "local-whisper-fixture-" + UUID.randomUUID();
+        registeredWorkers.add(workerId);
+        var identity = Map.<String, Object>of("worker_id", workerId, "session_id", UUID.randomUUID().toString());
+        var registration = new java.util.LinkedHashMap<>(identity);
+        registration.putAll(Map.of("stage_types", stages, "slots", 1, "supported_protocol_versions", protocols));
+        var response = worker("POST", "/internal/workers/register", registration);
+        assertEquals(200, response.statusCode(), text(response));
+        return identity;
+    }
+
+    private static Map<String, Object> localRuntime(JsonNode transcript, String audio) throws Exception {
+        String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(JSON.writeValueAsBytes(transcript)));
+        return Map.of("schema_version", "1.0", "backend", "whisper.cpp", "binary_sha256", OTHER_HASH,
+                "model_sha256", "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
+                "model_size_bytes", 147951465, "audio_sha256", audio, "language", "en", "chunk_seconds", 900,
+                "transcript_sha256", hash);
+    }
+
+    private static long initialDeadlineGap(JsonNode claim) {
+        return Duration.between(Instant.parse(claim.path("lease_until").asText()),
+                Instant.parse(claim.path("hard_deadline_at").asText())).getSeconds();
+    }
+
+    @Test
     void chunkedAsrUsesProtocol31AndCanBeReusedWithoutAnyNewAsrCalls() {
         var capability = send("GET", "/api/job-capabilities/chunked-asr", null, null, null);
         assertEquals(200, capability.statusCode());
@@ -1246,14 +1386,19 @@ class JobProtocolIntegrationTests {
                 Files.createDirectories(manifestPath.getParent());
                 List<String> kinds = switch (claim.path("stage_type").asText()) {
                     case "MEDIA" -> List.of("media_info", "audio");
-                    case "ASR" -> List.of("transcript");
+                    case "ASR" -> content.containsKey("asr_runtime") ? List.of("transcript", "asr_runtime") : List.of("transcript");
                     default -> List.of("analysis_result");
                 };
                 var artifacts = new ArrayList<Map<String, Object>>();
                 for (String kind : kinds) {
                     if (omittedKinds.contains(kind)) continue;
-                    String key = prefix + "synthetic-" + kind + ".bin";
+                    String key = prefix + switch (kind) {
+                        case "asr_runtime" -> "asr/runtime.json";
+                        case "transcript" -> content.containsKey("asr_runtime") ? "asr/transcript.json" : "synthetic-transcript.bin";
+                        default -> "synthetic-" + kind + ".bin";
+                    };
                     Path artifact = storageRoot.resolve(key);
+                    Files.createDirectories(artifact.getParent());
                     if (content.containsKey(kind)) Files.write(artifact, JSON.writeValueAsBytes(content.get(kind)));
                     else Files.writeString(artifact, "synthetic protocol fixture: " + kind, StandardCharsets.UTF_8);
                     artifacts.add(Map.of("kind", kind, "key", key, "sha256", fileHash(artifact)));

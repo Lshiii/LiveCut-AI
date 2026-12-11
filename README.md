@@ -243,6 +243,10 @@ Windows 入口会选择已安装的 Python 3.11+；也可用 `py -3.11 scripts/s
 
 #### 在 Docker 中使用本地 GGUF 模型
 
+处理没有字幕的有声视频时，可同时启用本地 Whisper 和 Qwen。解压最新快速启动包后，Windows PowerShell 运行 `.\Start-Workbench.cmd --setup-local`，macOS 或 Linux 运行 `python3 scripts/start-workbench.py --setup-local-model --setup-local-asr`。首次启动下载并核对 Qwen（约 2.5 GB）与 Whisper base（约 142 MiB）。启动后导入 MP4，在「转写来源」选「本地 Whisper 转写」。有声视频最长 150 分钟。 [启动与操作步骤](https://lshiii.github.io/LiveCut-AI/start.html#local-whisper-setup)
+
+已有文本模型时，只需运行 `--setup-local-asr`。之后按原方法打开工作台即可复用。可运行 `--disable-local-asr` 停用，已分析任务和下载缓存可继续保留。转写在 Worker 的 CPU 上执行，云端 ASR 额度为 0。程序每 15 分钟处理一段，同一次领取的已校验中间结果可复用。领取失效后，新尝试重新转写。话题分析失败后可以从已完成的转写继续分析。
+
 用当前下载包或最新源码，在解压目录或仓库根目录运行下方命令。启动器先检查 Docker，再下载样片实测所用的 **Qwen3-4B-Instruct-2507 Q4_K_M**（约 2.5 GB），核对文件大小和 SHA-256 后启动工作台。首次准备模型和镜像需要联网。文本模型用本机 CPU 做章节分析和粗剪，无需文本 API 密钥。
 
 | 系统 | 下载默认模型并启动 | 启动后检查模型连接 |

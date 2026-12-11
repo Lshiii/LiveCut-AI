@@ -19,8 +19,11 @@ DEMO_COMPOSE_PATH = "docker-demo.compose.json"
 COPIED_PATHS = (
     "Start-Workbench.cmd", "scripts/start-workbench.py", "scripts/transcribe-local.py", "infra/.env.workbench.example",
     "infra/docker-local-asr.Dockerfile", "infra/docker-local-asr.Dockerfile.dockerignore",
+    "infra/build-whisper.sh",
 )
 APP_SERVICES = ("workbench", "worker", "source-import")
+IMAGE_SUFFIX = "${LIVECUT_WORKBENCH_IMAGE_SUFFIX:-}"
+BUILD_TARGET = "${LIVECUT_WORKBENCH_BUILD_TARGET:-workbench}"
 JAR_PATH = "infra/prebuilt/livecut-workbench.jar"
 MAX_JAR_BYTES = 96 * 1024 * 1024
 STATIC_ROOT = "BOOT-INF/classes/static/"
@@ -48,8 +51,8 @@ def render(revision: str, jar_digest: str | None = None) -> str:
                 dependency.pop("required")
     build = services["workbench"]["build"]
     if (build.get("context") != ".." or build.get("dockerfile") != "infra/docker-demo.Dockerfile"
-            or build.get("target") != "workbench"
-            or any(services[name].get("image") != "livecut-ai-workbench:local"
+            or build.get("target") != BUILD_TARGET
+            or any(services[name].get("image") != f"livecut-ai-workbench:local{IMAGE_SUFFIX}"
                    or services[name].get("pull_policy") != "never"
                    for name in APP_SERVICES)):
         raise ValueError("The canonical Workbench build or image policy has changed")
@@ -63,7 +66,7 @@ def render(revision: str, jar_digest: str | None = None) -> str:
         build.setdefault("args", {})["LIVECUT_WORKBENCH_ARTIFACT_SHA256"] = jar_digest
         build["labels"]["io.livecut.workbench.artifact.sha256"] = jar_digest
     for name in APP_SERVICES:
-        services[name]["image"] = f"livecut-ai-workbench:{image_kind}-{revision}"
+        services[name]["image"] = f"livecut-ai-workbench:{image_kind}-{revision}{IMAGE_SUFFIX}"
     for kind in ("networks", "volumes"):
         for key, resource in compose[kind].items():
             # Recompute only Compose's implicit names when the caller overrides
