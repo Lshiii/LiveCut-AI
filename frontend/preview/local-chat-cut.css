@@ -57,6 +57,37 @@
 .quick-cut-context .chat-cut-actions { margin-top: 8px; }
 .quick-cut-lines { background: var(--preview-paper); max-height: 220px; overflow-y: auto; margin-top: 6px; padding: 8px 12px; border-radius: 6px; }
 .quick-cut-review .quick-cut-context p { max-height: none; padding: 2px 0; }
+.course-presets { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.course-presets select {
+  flex: 1 1 200px; min-width: 0; max-width: 22rem; min-height: 39px;
+  padding: 5px 8px; font: inherit; color: inherit;
+  border: 1px solid #bcb1a5; border-radius: 8px; background: var(--preview-paper);
+}
+.course-presets select:focus-visible { outline: 3px solid #a94424; outline-offset: 3px; }
+.course-presets button { flex-shrink: 0; }
+.course-trial button { min-height: 36px; padding: 6px 10px; font-size: 13px; }
+.course-compact .quick-cut-review { margin-top: 8px; padding: 9px 12px; }
+.course-compact .course-match-heading { gap: 2px 10px; }
+.course-compact .course-match-heading h3 { color: var(--preview-muted); font-size: 13px; font-weight: 500; }
+.course-compact .course-match-heading strong { font-size: 14px; font-variant-numeric: tabular-nums; }
+.course-compact .chat-cut-review .chat-cut-short { margin: 5px 0; max-height: none; }
+.course-compact .chat-cut-short li { position: relative; display: block; padding: 6px 0; }
+.course-compact [data-quick-cut-seek] { position: absolute; top: 8px; right: 0; color: var(--preview-green); }
+.course-compact .quick-cut-excerpt > strong { display: block; padding: 10px 70px 14px 0; font-size: 12px; }
+.course-compact .quick-cut-hit { margin: 0; }
+.course-compact .quick-cut-hit b { flex-basis: 95px; }
+.course-compact .quick-cut-hit p { font-size: 14px; line-height: 1.45; margin-block: 4px; }
+.course-compact .quick-cut-hit [data-quick-cut-next] { min-height: 32px; padding: 4px 7px; font-size: 12px; }
+.course-compact .quick-cut-context summary { padding: 5px 0; }
+.course-compact .quick-cut-context[open] { margin: 3px 0 8px; }
+.course-compact .chat-cut-ai { margin-top: 8px; padding-top: 8px; }
+@media (min-width: 820px) {
+  .course-compact .chat-cut-short {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr));
+    column-gap: 24px;
+  }
+}
 @media (max-width: 700px) {
   .chat-cut { padding: 10px 12px; }
   .chat-cut-transfer { grid-template-columns: minmax(0, 1fr); }
@@ -65,4 +96,10 @@
   .chat-cut #chat-cut-brief { field-sizing: content; min-height: 4.5em; max-height: 12em; }
   .chat-cut-review li span { margin-inline-start: 0; display: block; }
   .chat-cut .preview-button { white-space: normal; }
+  .course-presets select { font-size: 13px; }
+  .course-compact .quick-cut-review { padding-inline: 8px; }
+}
+@media (max-width: 365px) {
+  .course-presets { flex-wrap: wrap; gap: 5px; }
+  .course-compact .quick-cut-excerpt > strong { font-size: 11px; }
 }

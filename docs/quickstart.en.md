@@ -271,4 +271,4 @@ In the native Windows setup, you can install local OCR by restarting the worker 
 
 For native development, press Ctrl+C in each service terminal. Stop the development MySQL container with `docker compose --env-file .env.compose -f infra/compose.yml stop mysql`.
 
-[Illustrated guide in Chinese](../README.md#图文使用指南) · [Other text provider settings](38-文本请求自动恢复.md) · [Link import setup](81-视频链接导入.md)
+[Illustrated guide in Chinese](./workbench-guide.md) · [Other text provider settings](38-文本请求自动恢复.md) · [Link import setup](81-视频链接导入.md)

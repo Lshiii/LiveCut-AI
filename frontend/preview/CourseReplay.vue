@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { editSpans, sourceToEdit } from '../src/editTimeline'
+import { editSpans, editToSource, sourceToEdit } from '../src/editTimeline'
 import { SequencePreview, type SequencePreviewPart, type SequencePreviewState } from '../src/sequencePreview'
 import { parseTopicTime, topicTime } from '../src/topics'
 import { transcriptTime } from '../src/transcriptSearch'
@@ -21,13 +21,17 @@ const runDoc = 'https://github.com/Lshiii/LiveCut-AI/blob/main/docs/37-按需求
 const exactBrief = 'Make one beginner-friendly recap in at most 2 minutes. Keep the nested list example that explains which items ul > li and ul li match, then keep the Sass success-message example that explains how it inherits shared message styles and sets its own background color. Keep the original order. Skip the Bootstrap section, the separate warning and danger examples, and the course recap.'
 const copy = {
   'zh-CN': {
-    language: '显示语言', back: '返回长视频实测', title: '试听这份 CS50 粗剪',
-    intro: '从 CS50 官方原片连续回放两段讲解。可以改剪点、分享和导出，无需安装或配置密钥。',
+    language: '显示语言', back: '返回长视频实测', title: '试剪两小时的 CS50 课程',
+    intro: '用英文字幕找出嵌套列表和 Sass 继承的讲解，或直接播放下方 Agent 选出的两段。',
     adjustedIntro: '这是从 CS50 官方原片选出的自定义剪辑。可以直接回放、继续修改，或恢复原始实测剪点。',
     invalidLink: '链接中的剪点无效，已载入原始实测选段。',
-    chat: '按主题试剪这堂课', chatHint: '读取 CS50 官方英文字幕（约 214 KiB），在浏览器里从两小时课程找片段。无需密钥。',
+    trial: '试剪两个主题', chat: '自定义与 AI 示例', chatHint: '点击后读取 CS50 官方英文字幕（214 KiB），在本机匹配，无需密钥。',
+    reading: '正在读取并核验官方字幕…', sourceCut: '已应用的剪辑', candidateCut: '返回候选', savedCut: '工作台实测',
+    seek: '拖动到成片中想看的位置，松开后播放', pause: '暂停', resume: '继续播放', paused: '已暂停。拖动进度条可以从其他位置播放。',
+    appliedOnly: '上面的候选尚未应用。请先应用或收起候选，再分享或导出。', dirty: '有尚未应用的剪点。分享和导出使用已应用的时间线。',
+    captions: '英文字幕', playingClip: '正在预览候选。返回后可以修改或应用选段。', delivery: '回到播放器导出 MP4',
     chatCancel: '取消读取', chatError: '未能读取或核验官方字幕。可重试，也可以继续回放和手动调整。',
-    inspecting: '候选片段', srt: '导出成片字幕 SRT',
+    inspecting: '候选片段', replayCandidate: '重播候选', srt: '导出成片字幕 SRT',
     cssTitle: '为什么蓝色规则写在后面，Hello 仍是红色？',
     cssIntro: 'Codex 从关键词附近的 57 条英文字幕中选了 4 段，合计 55.120 秒。点下方按钮可核对剪辑要求、换个问题或试剪。',
     cssNames: ['类型、类和 ID 的优先级', '给 div 设置蓝色', '用 #Foo 覆盖为红色', '交换顺序后为何仍然是红色'],
@@ -60,13 +64,17 @@ const copy = {
     progress: '已播放的粗剪时长',
   },
   en: {
-    language: 'Display language', back: 'Back to the long-video test', title: 'Listen to this CS50 rough cut',
-    intro: 'Play two excerpts from the official CS50 lecture. Adjust the cut, share it or export it without installing anything or entering an API key.',
+    language: 'Display language', back: 'Back to the long-video test', title: 'Cut a two-hour CS50 lecture',
+    intro: 'Find nested lists and Sass inheritance in the English captions, or play the two clips the Agent picked below.',
     adjustedIntro: 'This cut has custom in and out points. Play it, refine it or restore the original selection.',
     invalidLink: 'The link contains invalid cut points. The original recorded selection is shown.',
-    chat: 'Try a topic cut', chatHint: 'Load the official CS50 English subtitles (214 KiB) and find clips across two hours in your browser. No API key needed.',
+    trial: 'Try two topics', chat: 'Custom & AI example', chatHint: 'Load the official CS50 captions (214 KiB) to match topics locally without a key.',
+    reading: 'Loading and checking the official captions…', sourceCut: 'Applied cut', candidateCut: 'Back to candidates', savedCut: 'Workbench result',
+    seek: 'Drag to a point in the cut and release to play', pause: 'Pause', resume: 'Resume', paused: 'Paused. Drag the playhead to start elsewhere.',
+    appliedOnly: 'The suggested clips are pending. Apply or collapse them before sharing or exporting.', dirty: 'There are pending edits. Export and sharing use the applied timeline.',
+    captions: 'Captions', playingClip: 'Previewing a candidate. Return to adjust or apply the selection.', delivery: 'Go to the player to export MP4',
     chatCancel: 'Cancel loading', chatError: 'Could not load or verify the official subtitles. Retry or keep playing and trimming manually.',
-    inspecting: 'Candidate clip', srt: 'Export cut subtitles (SRT)',
+    inspecting: 'Candidate clip', replayCandidate: 'Replay candidate', srt: 'Export cut subtitles (SRT)',
     cssTitle: 'Why is Hello still red when the blue rule comes last?',
     cssIntro: 'Codex selected four clips totaling 55.120 seconds from 57 English cues near two keywords. Review the brief or try a different question.',
     cssNames: ['Type, class and ID specificity', 'Make the div blue', 'Override it with a red #Foo rule', 'Reverse the rules and explain why red still wins'],
@@ -100,7 +108,7 @@ const copy = {
   },
 }
 type Locale = keyof typeof copy
-type Status = 'idle' | 'loading' | 'playing' | 'stopped' | 'finished' | 'failed'
+type Status = 'idle' | 'loading' | 'playing' | 'paused' | 'stopped' | 'finished' | 'failed'
 const search = new URL(location.href).searchParams
 const requested = search.getAll('lang')
 const locale = ref<Locale>(requested.length === 1 && requested[0] === 'zh-CN' ? 'zh-CN' : 'en')
@@ -149,12 +157,20 @@ const fields = ref(timeFields(parts.value))
 const cues = shallowRef<readonly LocalCue[] | null>(null)
 const subtitlesLoading = shallowRef<AbortController | null>(null)
 const subtitlesFailed = ref(false)
+const startWithTopics = ref(false)
+const pendingSelection = ref(false)
+const chatPanel = ref<HTMLElement | null>(null)
+// Even a link containing exactly the recorded ranges is an explicit user edit.
+const freshCourse = ref(!search.has('cut'))
+const pendingFields = computed(() => fields.value.length !== parts.value.length || fields.value.some((field, i) =>
+  parseTopicTime(field.start) !== parts.value[i]!.start_ms || parseTopicTime(field.end) !== parts.value[i]!.end_ms))
 const beforeChat = shallowRef<{ parts: readonly SequencePreviewPart[]; draft: ReturnType<typeof timeFields> } | null>(null)
-watch(fields, () => { beforeChat.value = null }, { deep: true, flush: 'sync' })
+watch(fields, () => { beforeChat.value = null; freshCourse.value = false }, { deep: true, flush: 'sync' })
 const srt = computed(() => cues.value ? localSrtForParts(cues.value, parts.value) : '')
 const editStatus = ref<'invalidCut' | 'appliedCut' | null>(null)
 const mp4 = useMp4Export()
 const exportBusy = computed(() => mp4.progress.value !== null)
+const deliveryReady = computed(() => !subtitlesLoading.value && !candidate.value && !pendingSelection.value && !exportBusy.value)
 const exportMessage = computed(() => {
   if (exportBusy.value && !mp4.stopping.value) return t.value.mp4Working
   const feedback = mp4.feedback.value
@@ -164,13 +180,29 @@ const exportMessage = computed(() => {
   return feedback.key === 'mp4SourceError' ? t.value.mp4SourceError : t.value.mp4Failed
 })
 const showCover = computed(() => status.value === 'idle' || status.value === 'stopped' || status.value === 'failed')
+const captionsOn = ref(true)
+const activeCaption = computed(() => {
+  if (!captionsOn.value || !cues.value || (status.value !== 'playing' && status.value !== 'paused')) return ''
+  const clock = sourceMs.value
+  return cues.value.filter(c => c.start_ms <= clock && c.end_ms > clock).map(c => c.text).join(' ')
+})
+const monitorParts = computed(() => candidate.value ? [candidate.value] : parts.value)
+const dragging = ref<number | null>(null)
+const cursor = computed(() => dragging.value ?? cutMs.value)
+const cursorSource = computed(() => dragging.value === null ? sourceMs.value
+  : editToSource(monitorParts.value, dragging.value)?.sourceMs ?? sourceMs.value)
+const cursorLabel = computed(() => topicTime(cursor.value) + ' / ' + topicTime(monitorTotal.value))
+const busyPlaying = computed(() => status.value === 'playing' || status.value === 'loading')
 let attempt = 0, stopped = false, timer: ReturnType<typeof setTimeout> | undefined
 let shareAttempt = 0
-let waiting: { token: number; parts: readonly SequencePreviewPart[] } | null = null
+let waiting: { token: number; parts: readonly SequencePreviewPart[]; offset: number } | null = null
 let rangeBase = 0, rangeEnd = 0
 const preview = new SequencePreview((value, reason) => {
   sequence.value = value
-  if (value) cutMs.value = rangeBase + value.played_ms
+  if (value) {
+    cutMs.value = rangeBase + value.played_ms
+    sourceMs.value = editToSource(monitorParts.value, cutMs.value)?.sourceMs ?? sourceMs.value
+  }
   else if (reason === 'finished') { cutMs.value = rangeEnd; status.value = 'finished'; clearTimeout(timer) }
   else if (reason === 'failed') { status.value = 'failed'; clearTimeout(timer) }
   else if (reason === 'cancelled' && status.value !== 'failed') status.value = 'stopped'
@@ -237,19 +269,29 @@ function applyCut() {
   setParts(next)
 }
 function resetCut() { if (!exportBusy.value) setParts(recordedParts) }
-async function loadSubtitles() {
+function showCandidates() {
+  chatPanel.value?.focus({ preventScroll: true })
+  chatPanel.value?.scrollIntoView({ block: 'start' })
+}
+async function loadSubtitles(trial = false) {
   if (subtitlesLoading.value) {
     subtitlesLoading.value.abort()
     subtitlesLoading.value = null
     return
   }
-  if (stopped || !valid || cues.value) return
+  if (stopped || !valid || cues.value || exportBusy.value) return
   const controller = new AbortController()
+  const focus = document.activeElement
   subtitlesFailed.value = false
   subtitlesLoading.value = controller
   try {
     const verified = await loadCs50Transcript(controller.signal)
-    if (!controller.signal.aborted) cues.value = verified
+    if (!controller.signal.aborted && !stopped) {
+      const reveal = !document.hidden && document.activeElement === focus
+      startWithTopics.value = trial
+      cues.value = verified
+      if (reveal && trial) void nextTick(showCandidates)
+    }
   } catch {
     if (!controller.signal.aborted) subtitlesFailed.value = true
   } finally {
@@ -262,6 +304,9 @@ function applyChatCut(_source: number, previous: readonly SequencePreviewPart[],
   setParts(next.map(({ start_ms, end_ms }) => ({ start_ms, end_ms })))
   beforeChat.value = { parts: previous, draft }
   editing.value = true
+  if (startWithTopics.value) void nextTick(() => {
+    if (beforeChat.value && !document.hidden) chatPanel.value?.scrollIntoView({ block: 'start' })
+  })
 }
 function undoChatCut() {
   const previous = beforeChat.value
@@ -271,16 +316,16 @@ function undoChatCut() {
   editStatus.value = null
 }
 function exportSrt() {
-  if (!srt.value || exportBusy.value) return
+  if (!srt.value || !deliveryReady.value) return
   downloadBlob(new Blob([srt.value], { type: 'application/x-subrip;charset=utf-8' }), 'cs50-cut.srt')
 }
 function exportOtio() {
-  if (!valid || !timeline) return
+  if (!valid || !timeline || !deliveryReady.value) return
   const json = courseCutOtio(timeline, parts.value)
   downloadBlob(new Blob([json], { type: 'application/json;charset=utf-8' }), 'cs50-refined-cut.otio')
 }
 function exportMp4() {
-  if (!valid || exportBusy.value) return
+  if (!valid || !mp4.supported || !deliveryReady.value) return
   void mp4.start({
     source: createCs50RangeSource(), parts: parts.value, includeAudio: true, filename: 'cs50-web-cut.mp4',
     metadata: {
@@ -295,6 +340,7 @@ function releaseSource() {
   if (video) { video.pause(); video.removeAttribute('src'); video.load() }
 }
 function stop(release = false) {
+  dragging.value = null
   attempt++; waiting = null; clearTimeout(timer); preview.cancel(); player.value?.pause()
   if (status.value !== 'failed') status.value = 'stopped'
   if (release) releaseSource()
@@ -305,34 +351,72 @@ function armTimeout() {
   const token = attempt
   timer = setTimeout(() => { if (!stopped && token === attempt && status.value === 'loading') fail() }, 40_000)
 }
-function begin(token: number, selected: readonly SequencePreviewPart[]) {
+function begin(token: number, selected: readonly SequencePreviewPart[], offset: number) {
   const video = player.value
   if (stopped || token !== attempt || document.hidden || !video) return
   waiting = null
-  void preview.start(video, { id: `cs50-${token}`, parts: selected, parkInsideEnd: true }).then(result => {
+  void preview.start(video, { id: `cs50-${token}`, parts: selected, startAtEditMs: offset, parkInsideEnd: true }).then(result => {
     if (!stopped && token === attempt && result === 'failed') fail()
   })
 }
-function play(partIndex: number | null = null, inspect: SequencePreviewPart | null = null) {
+function play(partIndex: number | null = null, inspect: SequencePreviewPart | null = null, offset = 0) {
   const video = player.value
   if (!valid || stopped || document.hidden || !video || partIndex !== null && !spans.value[partIndex]) return
+  const selected = inspect ? [inspect] : partIndex === null ? parts.value : [parts.value[partIndex]!]
+  const target = editToSource(selected, offset)
+  if (!target || offset >= editSpans(selected).at(-1)!.editEndMs) return
   stop()
   const token = ++attempt
   selectedPart.value = partIndex
   candidate.value = inspect
-  const selected = inspect ? [inspect] : partIndex === null ? parts.value : [parts.value[partIndex]!]
   rangeBase = partIndex === null ? 0 : spans.value[partIndex]!.editStartMs
   rangeEnd = partIndex === null ? monitorTotal.value : spans.value[partIndex]!.editEndMs
-  cutMs.value = rangeBase; sourceMs.value = selected[0]!.start_ms
+  cutMs.value = rangeBase + offset; sourceMs.value = target.sourceMs
   status.value = 'loading'; video.muted = muted.value; armTimeout()
-  if (video.readyState >= 1 && video.getAttribute('src') === cs50VideoUrl) begin(token, selected)
+  if (video.readyState >= 1 && video.getAttribute('src') === cs50VideoUrl) begin(token, selected, offset)
   else {
-    waiting = { token, parts: selected }
+    waiting = { token, parts: selected, offset }
     video.preload = 'metadata'; video.src = cs50VideoUrl; video.load()
     // Prime playback inside the click's user activation. Metadata arrives before decoded media;
     // its handler seeks to the retained start before playback can show the opening of the course.
     void video.play().catch(() => { if (!stopped && token === attempt && waiting) fail() })
   }
+}
+function togglePause() {
+  if (status.value === 'playing') {
+    // Pause the bounded sequence, keeping the current frame and the playback scope.
+    const position = Math.floor((player.value?.currentTime ?? 0) * 1000)
+    const at = sourceToEdit(monitorParts.value, position)
+    if (at !== null && at >= rangeBase && at < rangeEnd) {
+      cutMs.value = at
+      sourceMs.value = position
+    }
+    stop()
+    status.value = 'paused'
+  } else if (status.value === 'paused') {
+    play(selectedPart.value, candidate.value, Math.max(0, Math.min(rangeEnd - 1, cutMs.value) - rangeBase))
+  }
+}
+function drag(event: Event) {
+  const value = (event.target as HTMLInputElement).valueAsNumber
+  if (Number.isSafeInteger(value) && value >= 0 && value <= monitorTotal.value) dragging.value = value
+}
+function seek() {
+  const value = dragging.value
+  dragging.value = null
+  if (value === null) return
+  // The extent is exclusive. Seeking an applied cut follows its remaining
+  // intervals. A candidate audition must never escape the suggested range.
+  play(null, candidate.value, Math.min(value, monitorTotal.value - 1))
+}
+function returnToCandidates() {
+  dismissPreview()
+  showCandidates()
+}
+function showPlayer() {
+  if (candidate.value) dismissPreview()
+  monitor.value?.focus({ preventScroll: true })
+  monitor.value?.scrollIntoView({ block: 'start' })
 }
 function inspectClip(start_ms: number, end_ms: number) {
   playInterval(null, { start_ms, end_ms })
@@ -348,6 +432,7 @@ function playInterval(index: number | null, inspect: SequencePreviewPart | null 
   }
 }
 async function copyShareLink() {
+  if (pendingSelection.value || candidate.value) return
   const token = ++shareAttempt
   const focus = document.activeElement
   shareFeedback.value = null
@@ -373,7 +458,7 @@ function onMedia(event: Event) {
     if (video.readyState < 1) return
     if (!timeline || !Number.isFinite(video.duration) || Math.abs(video.duration * 1000 - timeline.source.durationMs) > 100) { fail(); return }
     const pending = waiting
-    if (pending) begin(pending.token, pending.parts)
+    if (pending) begin(pending.token, pending.parts, pending.offset)
   } else if (event.type === 'error') { if (video.getAttribute('src')) fail() }
   else if (event.type === 'playing') {
     if (!sequence.value) { video.pause(); return }
@@ -386,7 +471,7 @@ function onMedia(event: Event) {
   else if (event.type === 'waiting' && sequence.value) { status.value = 'loading'; armTimeout() }
   else preview.timeUpdate(video)
   const milliseconds = Math.floor(video.currentTime * 1000)
-  if (!waiting && Number.isSafeInteger(milliseconds) && sourceToEdit(candidate.value ? [candidate.value] : parts.value, milliseconds) !== null) sourceMs.value = milliseconds
+  if (!waiting && Number.isSafeInteger(milliseconds) && sourceToEdit(monitorParts.value, milliseconds) !== null) sourceMs.value = milliseconds
 }
 function toggleMute() { muted.value = !muted.value; if (player.value) player.value.muted = muted.value }
 function hidden() { if (document.hidden) stop(true) }
@@ -412,40 +497,86 @@ onBeforeUnmount(() => {
     <main>
       <h1>{{ heading }}</h1><p class="replay-intro">{{ intro }}</p>
       <p v-if="valid && invalidLink" role="alert">{{ t.invalidLink }}</p>
-      <template v-if="valid">
+      <div v-if="valid" ref="chatPanel" class="course-topic-panel" tabindex="-1">
         <div v-if="!cues" class="course-chat-intro">
-          <button id="course-chat-load" type="button" @click="loadSubtitles">{{ subtitlesLoading ? t.chatCancel : t.chat }}</button>
+          <button v-if="!cssExample" id="course-topic-start" type="button" class="replay-primary"
+            :disabled="exportBusy" :aria-disabled="!!subtitlesLoading" @click="!subtitlesLoading && loadSubtitles(true)">{{ t.trial }}</button>
+          <button id="course-chat-load" type="button" :disabled="exportBusy" @click="loadSubtitles()">{{ subtitlesLoading ? t.chatCancel : t.chat }}</button>
           <p v-if="subtitlesFailed" role="alert">{{ t.chatError }}</p>
-          <p v-else>{{ t.chatHint }}</p>
+          <p v-else role="status">{{ subtitlesLoading ? t.reading : t.chatHint }}</p>
         </div>
         <LocalChatCut v-else :source="0" sample="course" :locale="locale" :duration-ms="timeline!.source.durationMs"
           :cues="cues" :ranges="parts" :busy="exportBusy" :can-undo="!!beforeChat"
+          :start-with-topics="startWithTopics" :fresh-course="freshCourse"
+          @pending-selection="pendingSelection = $event"
           @apply="applyChatCut" @undo="undoChatCut" @seek="inspectClip" @dismiss-preview="candidate && dismissPreview()" />
-      </template>
+      </div>
       <p v-if="!valid" role="alert">{{ t.timelineFailed }}</p>
       <div v-else class="replay-layout">
         <section ref="monitor" class="replay-monitor" tabindex="-1" :aria-label="t.video" :data-cover="showCover">
+          <div class="replay-delivery">
+            <div v-if="candidate" class="replay-delivery-row">
+              <strong>{{ t.inspecting }} · {{ topicTime(monitorTotal) }}</strong>
+              <button id="course-replay-back" type="button" @click="returnToCandidates">{{ t.candidateCut }}</button>
+            </div>
+            <div v-else class="replay-delivery-row">
+              <strong>{{ adjusted ? t.sourceCut : t.savedCut }} · {{ topicTime(total) }}</strong>
+              <div v-if="!pendingSelection">
+                <button id="course-replay-share" ref="shareButton" type="button" @click="copyShareLink">{{ t.share }}</button>
+                <button v-if="mp4.supported" id="course-replay-mp4" type="button" class="replay-primary"
+                  :disabled="!deliveryReady" @click="exportMp4">{{ t.mp4 }}</button>
+                <button v-else type="button" class="replay-primary" :disabled="!deliveryReady" @click="exportOtio">{{ t.otio }}</button>
+              </div>
+            </div>
+            <p v-if="candidate">{{ t.playingClip }}</p>
+            <p v-else-if="pendingSelection" id="course-replay-pending">{{ t.appliedOnly }}</p>
+            <p v-else-if="pendingFields">{{ t.dirty }}</p>
+            <div v-if="exportBusy" class="replay-delivery-row replay-export-progress">
+              <progress max="100" :value="mp4.progress.value ?? 0" :aria-label="t.mp4Working"></progress>
+              <b>{{ mp4.progress.value }}%</b>
+              <button type="button" :disabled="mp4.stopping.value" @click="mp4.cancel()">{{ t.stopExport }}</button>
+            </div>
+            <p v-if="exportMessage" id="course-replay-export-status" :role="mp4.feedback.value?.error ? 'alert' : 'status'">{{ exportMessage }}</p>
+            <div v-if="!candidate && !pendingSelection" class="replay-share-feedback">
+              <PreviewShareFeedback id="course-replay-share-url" :url="shareUrl" :result="shareFeedback" :copy="t" @close="closeShare" />
+            </div>
+          </div>
           <div class="replay-screen">
             <video id="course-replay-video" ref="player" preload="none" playsinline :aria-label="t.video"
               @loadedmetadata="onMedia" @loadeddata="onMedia" @playing="onMedia" @timeupdate="onMedia"
               @seeking="onMedia" @seeked="onMedia" @pause="onMedia" @ended="onMedia" @ratechange="onMedia" @waiting="onMedia" @error="onMedia" />
             <div v-if="showCover" class="replay-placeholder" aria-hidden="true">
-              <strong>CS50 Web</strong>
-              <span>{{ transcriptTime(timeline!.source.durationMs, true) }} → {{ topicTime(total) }}</span>
+              <strong>CS50 Web <small>/ Week 0</small></strong>
+              <span>{{ transcriptTime(timeline!.source.durationMs, true) }} → {{ topicTime(monitorTotal) }}</span>
+            </div>
+            <div v-else-if="activeCaption" id="course-replay-caption" lang="en">{{ activeCaption }}</div>
+            <div v-if="showCover && !candidate" class="replay-cover-track" aria-hidden="true">
+              <span v-for="(part, i) in spans" :key="part.start_ms"
+                :style="{ flexGrow: part.editEndMs - part.editStartMs }">{{ String(i + 1).padStart(2, '0') }}</span>
             </div>
           </div>
-          <button id="course-replay-play" type="button" class="replay-primary replay-cta" @click="play()">
-            <span v-if="showCover" aria-hidden="true">▶</span> {{ t.play }}
+          <button id="course-replay-play" type="button" class="replay-primary replay-cta" @click="play(null, candidate)">
+            <span v-if="showCover" aria-hidden="true">▶</span> {{ candidate ? t.replayCandidate : t.play }}
           </button>
           <div class="replay-clocks">
-            <span>{{ candidate ? t.inspecting : t.cut }} <b id="course-replay-cut-time">{{ topicTime(cutMs) }}</b> / {{ topicTime(monitorTotal) }}</span>
-            <span>{{ t.source }} <b id="course-replay-source-time">{{ status === 'idle' ? '—' : transcriptTime(sourceMs, true) }}</b></span>
+            <span>{{ candidate ? t.inspecting : t.cut }} <b id="course-replay-cut-time">{{ topicTime(cursor) }}</b> / {{ topicTime(monitorTotal) }}</span>
+            <span>{{ t.source }} <b id="course-replay-source-time">{{ status === 'idle' && dragging === null ? '—' : transcriptTime(cursorSource, true) }}</b></span>
           </div>
-          <progress :max="monitorTotal" :value="cutMs" :aria-label="candidate ? t.inspecting : t.progress" />
+          <div class="replay-track">
+            <progress :max="monitorTotal" :value="cursor" :aria-label="candidate ? t.inspecting : t.progress" />
+            <div v-if="!candidate" class="replay-dividers" aria-hidden="true">
+              <i v-for="part in spans" :key="part.start_ms" :style="{ flexGrow: part.editEndMs - part.editStartMs }"></i>
+            </div>
+            <input id="course-replay-seek" type="range" min="0" :max="monitorTotal" step="1" :value="cursor"
+              :aria-label="t.seek" :aria-valuetext="cursorLabel" :title="t.seek"
+              @input="drag" @change="seek" @pointercancel="dragging = null" @blur="dragging = null">
+          </div>
           <div class="replay-controls">
-            <button id="course-replay-stop" type="button" :disabled="status !== 'playing' && status !== 'loading'" @click="stop(true)">{{ t.stop }}</button>
+            <button v-if="status === 'playing' || status === 'paused'" id="course-replay-pause" type="button"
+              @click="togglePause">{{ status === 'paused' ? t.resume : t.pause }}</button>
+            <button v-show="busyPlaying || status === 'paused'" id="course-replay-stop" type="button" @click="stop(true)">{{ t.stop }}</button>
             <button type="button" :aria-pressed="muted" @click="toggleMute">{{ t.mute }}</button>
-            <button id="course-replay-share" ref="shareButton" type="button" @click="copyShareLink">{{ t.share }}</button>
+            <button v-if="cues" id="course-caption-toggle" type="button" :aria-pressed="captionsOn" @click="captionsOn = !captionsOn">{{ t.captions }}</button>
             <button id="course-replay-edit" type="button" :aria-expanded="editing" aria-controls="course-replay-editor"
               @click="openEditing">{{ t.refine }}</button>
           </div>
@@ -453,9 +584,6 @@ onBeforeUnmount(() => {
           <div v-if="status === 'failed'" class="replay-fallback">
             <a v-if="selectedPart !== null" :href="fallback(parts[selectedPart]!)" target="_blank" rel="noopener noreferrer">{{ t.original }}</a>
             <a :href="sample">{{ t.sample }}</a>
-          </div>
-          <div class="replay-share-feedback">
-            <PreviewShareFeedback id="course-replay-share-url" :url="shareUrl" :result="shareFeedback" :copy="t" @close="closeShare" />
           </div>
         </section>
         <section class="replay-intervals" aria-labelledby="replay-intervals-heading">
@@ -501,19 +629,13 @@ onBeforeUnmount(() => {
             <button id="course-replay-add" type="button" :disabled="exportBusy || fields.length >= maxCourseParts" @click="changeFields()">{{ t.add }}</button>
             <button id="course-replay-apply" type="submit" :disabled="exportBusy">{{ t.apply }}</button>
             <button id="course-replay-reset" type="button" :disabled="exportBusy" @click="resetCut">{{ t.reset }}</button>
-            <button v-if="mp4.supported" id="course-replay-mp4" type="button" class="replay-primary"
-              :disabled="exportBusy" @click="exportMp4">{{ t.mp4 }}</button>
-            <button type="button" :disabled="exportBusy" @click="exportOtio">{{ t.otio }}</button>
-            <button v-if="cues" id="course-replay-srt" type="button" :disabled="exportBusy || !srt" @click="exportSrt">{{ t.srt }}</button>
+            <button v-if="mp4.supported && !pendingSelection" type="button" @click="showPlayer">{{ t.delivery }}</button>
+            <button type="button" :disabled="!deliveryReady" @click="exportOtio">{{ t.otio }}</button>
+            <button v-if="cues" id="course-replay-srt" type="button" :disabled="!deliveryReady || !srt" @click="exportSrt">{{ t.srt }}</button>
           </div>
           <p v-if="editStatus" :role="editStatus === 'invalidCut' ? 'alert' : 'status'">{{ t[editStatus] }}</p>
         </form>
         <p>{{ mp4.supported ? t.mp4Hint : t.compatibility }}</p>
-        <div v-if="exportBusy" class="replay-editor-actions">
-          <progress max="100" :value="mp4.progress.value ?? 0" :aria-label="t.mp4Working"></progress>
-          <button type="button" :disabled="mp4.stopping.value" @click="mp4.cancel()">{{ t.stopExport }}</button>
-        </div>
-        <p v-if="exportMessage" id="course-replay-export-status" :role="mp4.feedback.value?.error ? 'alert' : 'status'">{{ exportMessage }}</p>
       </section>
       <p v-if="!adjusted" class="replay-note">{{ t.durationNote }}</p>
       <p class="replay-note">{{ t.attribution }} <a :href="courseUrl" target="_blank" rel="noopener noreferrer">{{ t.course }}</a> · <a :href="licenseUrl" target="_blank" rel="noopener noreferrer">CC BY-NC-SA 4.0</a></p>

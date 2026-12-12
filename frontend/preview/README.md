@@ -28,9 +28,13 @@
 
 ## 按主题粗剪 / Cut by topic
 
-打开 [CS50 课程](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN)，点 **按主题试剪这堂课 → 试试两个主题**。也可以每行输入一个英文主题，再点 **生成粗剪**。本机视频可以导入字幕或使用本机转写，输入和字幕相同语言的词。设置 1–180 秒，最多 5 个主题。浏览器在全部可播放字幕上按词匹配，AI 提示词的关键词范围不参与。中文预填示例用对应的英文要求查英文字幕，自定义要求不会自动翻译。
+打开 [CS50 课程](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN)，点 **试剪两个主题**。浏览器此时才读取并核验官方英文字幕。可以切换四个例子，或点 **改主题与时长**，用英文填写 1–5 个主题，每行一个，设定 1–180 秒的上限。点 **回看** 核对原句，**返回候选** 后按句调整。点 **应用到时间线**，再在播放器上方选择 **导出有声 MP4**。第一次用完整预设替换未改过的默认回放时可以直接应用并撤销。已有的分享剪点、手动编辑和自定义要求仍需确认替换。
 
-[Try the CS50 lecture](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en) with **Try a topic cut → Try two topics**. Or enter `flex wrap` and `grid template columns` on separate lines, set 90 seconds and choose **Suggest a cut**. Inspect the quoted lines, expand **Review lines and trim**, then apply and export. A keyword match can miss a prerequisite or a synonym. This path uses no AI or backend.
+[Open the CS50 lecture](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en) and choose **Try two topics**. Only then does the browser fetch and verify the official captions. Choose one of four examples or **Edit topics & limit**. Enter up to five English topics, one per line, and a 1–180 second limit. Play a match, return to the candidates and trim by sentence. Choose **Apply to timeline** and **Export MP4 with audio**. A complete preset can replace the untouched default in one click with undo. Replacing a shared cut or manual edits still needs confirmation.
+
+在播放器中拖动进度条可以从成片任一位置播放。两个时间码分别对应成片和原片，预览候选时只在该段内跳转。英文字幕随画面显示，可单独导出 SRT。网页按词检索，无法保证同义词、前置条件或排除项完整。预设不调用模型，工作台实测回放保留独立的原始剪点。
+
+Drag the playhead to seek on the cut. The two clocks show cut and source time. Candidate playback stays within the auditioned range. Toggle English captions or export a separate SRT. Keyword search can miss synonyms, prerequisites and exclusions. Presets run without a model and are independent of the recorded Workbench cut.
 
 The search groups overlapping cues and nearby sentence fragments. It scores windows of up to 96 groups per topic by term coverage, proximity, repetition, pauses and context. A gap over five seconds ends an automatic window. Each topic gets an equal share of the limit and up to three non-overlapping alternatives. The selected ranges merge in source order. Trims protect every displayed quote and the total budget. Use time editing for finer changes.
 
@@ -61,9 +65,9 @@ After `npm ci` in `frontend`, save the [original SRT](https://cdn.cs50.net/web/2
 node --experimental-strip-types scripts/check-topic-cuts.mjs /path/to/lecture0.srt
 ```
 
-首次检查通过 2/3 组，漏掉了第三列自动缩放的说明。调整评分后 3/3 组通过。这三组是已知回归样例，只检查首选区间对 8 处必看内容的完整覆盖、对 7 处无关内容的排除，以及时长和顺序。没有评估画面质量或其他视频的准确率。
+最初三组检查首次通过 2/3 组，漏掉了第三列自动缩放的说明。调整评分后 3/3 组通过。新增「嵌套列表与 Sass 继承」后，四组已知回归样例检查首选区间对 12 处必看内容的完整覆盖、对 10 处无关内容的排除，以及时长和顺序。没有评估画面质量或其他视频的准确率。
 
-The first run passed two of three cases and missed the automatic width of the third column. All three passed after tuning. These are known regression cases. They check the first selection against eight required passages and seven exclusions, plus duration and order. They do not measure visual quality or accuracy on other videos.
+Two of the original three cases passed on the first run. After tuning to include the automatic width of the third column, all three passed. The current four cases include the default nested lists and Sass example. They check 12 required passages, 10 exclusions, duration and order. These examples are known to the developers and do not estimate quality on unseen videos.
 
 ## 用自己的 AI 对话剪辑 / Edit with your own AI chat
 
@@ -99,7 +103,7 @@ npm --prefix frontend run serve:demo -- --base /LiveCut-AI/
 
 点击 **应用剪点** 后，地址栏和 **分享当前剪辑** 会保留 1–12 个区间。链接中的 `cut` 只接受原片毫秒区间，例如 [41.560 秒手动精简版](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=4807910-4823690%2C7245950-7271730)。各段须按时间顺序排列、互不重叠，总长不超过 3 分钟。无效剪点会提示并回到实测版。接收者可以恢复实测剪点，也可以带着调整后的时间线选择本机原片继续精剪。
 
-[55.120 秒 CSS 选段](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=4518980-4524510%2C4533930-4548320%2C4553270-4561670%2C4570580-4597380)来自一次英文对话剪辑实测。切到 English，点 **Try a topic cut** 才会读取[CS50 英文字幕](https://cdn.cs50.net/web/2020/spring/lectures/0/lang/en/lecture0.srt)，核验字节数和 SHA-256 后在内存解析。保留预填要求、60 秒上限和两个关键词，点 **Build AI prompt**。实测 Codex 仅收到这份带 57 条字幕的提示词，选中第 1441–1443、1447–1450、1453–1454、1458–1465 条。选 **Use sample reply** 可复核这次的四段，或把提示词发给自己的 AI 做独立对比。导出的 SRT 按已应用的成片时间重排。分享链接只携带语言和剪点。
+[55.120 秒 CSS 选段](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=4518980-4524510%2C4533930-4548320%2C4553270-4561670%2C4570580-4597380)来自一次英文对话剪辑实测。切到 English，点 **Custom & AI example** 才会读取[CS50 英文字幕](https://cdn.cs50.net/web/2020/spring/lectures/0/lang/en/lecture0.srt)，核验字节数和 SHA-256 后在内存解析。保留预填要求、60 秒上限和两个关键词，点 **Build AI prompt**。实测 Codex 仅收到这份带 57 条字幕的提示词，选中第 1441–1443、1447–1450、1453–1454、1458–1465 条。选 **Use sample reply** 可复核这次的四段，或把提示词发给自己的 AI 做独立对比。导出的 SRT 按已应用的成片时间重排。分享链接只携带语言和剪点。
 
 项目导览中的两张预览图来自 Brian Yu 的 CS50 Web 第 0 周课程。取帧后以 640×360 JPEG 保留在 `public/visual-proof`。蓝色网页与编辑器截图分别取自原片 **01:29:45.333** 和 **01:29:56.625**，两张图均沿用课程的 CC BY-NC-SA 4.0 许可。 [原片及字幕](https://cs50.harvard.edu/web/weeks/0/) · [课程许可](https://cs50.harvard.edu/web/license/)
 

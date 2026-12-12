@@ -30,7 +30,7 @@
     <header class="site-header page-width">
       <span class="wordmark"><span class="brand-mark" aria-hidden="true">L</span>LiveCut AI</span>
       <nav class="header-links" aria-label="项目导航">
-        <a href="#visual-comparison">实测记录</a>
+        <a href="#docker-demo">Docker</a>
         <a href="https://github.com/Lshiii/LiveCut-AI">GitHub</a>
         <a class="language-link" href="./start.en.html" lang="en" hreflang="en">English</a>
       </nav>
@@ -39,25 +39,29 @@
     <main id="main" tabindex="-1">
       <section class="hero page-width" aria-labelledby="headline">
         <div class="hero-copy">
-          <h1 id="headline">一句话粗剪长视频</h1>
-          <p class="lead">描述你想保留的内容。工作台从全片找候选，标出支持选段的原句，也能按需核对画面。回到原片调整剪点后，再导出成片。</p>
+          <h1 id="headline">一句话，<br />粗剪长视频。</h1>
+          <p class="lead">告诉 Agent 想保留什么。它从整段视频找出候选，标出原句，按需核对画面。你可以回看、改剪点，再导出 MP4 或可编辑的时间线。</p>
           <div class="hero-actions">
             <a class="button button-primary" href="./?lang=zh-CN&amp;case=short">试剪 25 秒样片</a>
-            <a class="button button-secondary" id="hero-course-replay" href="./replay.html?lang=zh-CN">按主题剪两小时课程</a>
-            <a class="button button-secondary" href="#own-video-ai">AI 剪自己的视频</a>
+            <a class="button button-secondary" href="./local.html?lang=zh-CN">剪自己的视频</a>
           </div>
-          <p class="hero-note">无需密钥。<a href="./local.html?lang=zh-CN&amp;sample=lesson&amp;chat=1">从字幕生成粗剪</a>、<a href="./local.html?lang=zh-CN">转写并剪辑本机视频</a>、<a href="#docker-demo">启动本地工作台</a>，或<a href="./?lang=zh-CN&amp;case=agent">查看 Agent 实测结果</a>。</p>
-          <div class="hero-proof-links">
-            <a class="hero-proof-link text-link" href="#whole-course-cut">核对课程粗剪的原片证据</a>
-            <a class="hero-proof-link text-link" href="#commerce-replay">看直播回放如何剪出商品讲解</a>
-            <a class="hero-proof-link text-link" href="./?lang=zh-CN&amp;mode=screen">搜索样片里的画面文字</a>
-            <a class="hero-proof-link text-link" href="#focused-vision">看 Agent 怎样找到字幕漏掉的画面</a>
-          </div>
+          <p class="hero-note">浏览器试剪免安装、免密钥。<a href="#own-video-ai">配置 AI 工作台</a></p>
         </div>
-        <figure class="sample-view">
-          <img src="./social-preview.jpg" width="1200" height="630" alt="在线试剪截图。左侧指出漏掉的前置条件，中间回看原片，右侧勾选原句。" fetchpriority="high" />
-          <figcaption><span class="timecode">00:13.500</span><span>在线试剪 · 点击引用回到原片</span></figcaption>
-        </figure>
+        <a class="hero-course" id="hero-course-replay" href="./replay.html?lang=zh-CN">
+          <span class="hero-project"><b>CS50 WEB</b><span>Agent 实测回放</span></span>
+          <span class="hero-length">2:03:31 <span aria-hidden="true">→</span> <strong>1:53.860</strong></span>
+          <span class="hero-request">保留嵌套列表选择器和 Sass 成功提示的讲解，两分钟以内。</span>
+          <span class="hero-segments" aria-hidden="true"><i></i><i></i></span>
+          <span class="hero-clip"><b>01</b> 直接子元素和后代选择器<time datetime="PT1H19M41S">01:19:41</time></span>
+          <span class="hero-clip"><b>02</b> Sass 继承公共样式<time datetime="PT2H0M17.36S">02:00:17</time></span>
+          <span class="hero-try">试剪两小时课程 <b aria-hidden="true">↗</b></span>
+        </a>
+        <nav class="hero-proof-links" aria-label="实测记录">
+          <a class="hero-proof-link" href="#whole-course-cut">核对课程原片</a>
+          <a class="hero-proof-link" href="#commerce-replay">47 分钟带货直播</a>
+          <a class="hero-proof-link" href="#focused-vision">字幕漏掉的画面</a>
+          <a class="hero-proof-link" href="#visual-comparison">比较两种剪法</a>
+        </nav>
       </section>
 
       <section class="proof focused-proof" id="whole-course-cut" aria-labelledby="whole-course-cut-title">
@@ -324,6 +328,7 @@
             <div>
               <h3>先试剪 25 秒样片</h3>
               <p>回看片段依据、调整选段并导出 MP4。直接在浏览器操作，无需安装或配置密钥。</p>
+              <p><a href="./local.html?lang=zh-CN&amp;sample=lesson&amp;chat=1">从字幕生成粗剪</a> · <a href="./?lang=zh-CN&amp;mode=screen">搜索画面文字</a> · <a href="./?lang=zh-CN&amp;case=agent">回放 Agent 选段</a></p>
             </div>
             <a class="button button-primary" href="./?lang=zh-CN&amp;case=short">在线试剪样片</a>
           </div>

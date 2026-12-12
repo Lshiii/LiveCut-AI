@@ -19,6 +19,12 @@ const durationMs = 7411625
 // These developer-selected examples are known to the algorithm's authors.
 const cases = [
   {
+    topics: ['nested lists', 'Sass inheritance'], limit: 120,
+    // Nested list example and the introduction to inheritance with alert messages.
+    keep: [[1496, 1498], [1500, 1501], [2259, 2261], [2266, 2269]],
+    exclude: [[1, 1450], [1550, 2200], [2310, 2350]],
+  },
+  {
     topics: ['alternative text'], limit: 60,
     // Fallback text, the screen reader use case and the cat example.
     keep: [[363, 365], [368, 369], [371, 375]],

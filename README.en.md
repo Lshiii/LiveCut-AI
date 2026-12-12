@@ -1,40 +1,57 @@
 # LiveCut AI
 
-**Find the part of a long video you want to keep, check the quoted evidence, and export the cut.**
+**Turn a short brief into a rough cut.** Find moments in a lecture, interview or livestream. Check the source lines, trim by sentence, then export an MP4 with audio, captions or an editable OpenTimelineIO timeline.
 
-[**Try a two-hour lecture in your browser**](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en) · [Cut a video without subtitles](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) · [Use AI to cut your own video](https://lshiii.github.io/LiveCut-AI/start.en.html#own-video-ai) · [Download the current Workbench](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip) · [简体中文](README.md)
+[**Try a two-hour lecture**](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en) · [**Cut your own video**](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) · [Get the AI Workbench](#use-your-own-video) · [简体中文](README.md)
 
-**Find two topics in two hours.** Open [the CS50 lecture](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en) and choose **Try a topic cut → Try two topics**. Your browser searches 2,350 English captions for nested lists and an introduction to Sass inheritance. Play the matches, adjust the edges by sentence, then apply or export. No API key required. [Try the 25-second sample](https://lshiii.github.io/LiveCut-AI/local.html?lang=en&sample=lesson&chat=1)
+> **Sample brief** · Explain the nested list selectors and the Sass success message in two minutes. Skip Bootstrap.
 
-**[Recover an 11.5-second cut from two typos](https://lshiii.github.io/LiveCut-AI/local.html?lang=en&sample=lesson&proof=1)**. Choose **verison · 2 matches → Apply selected changes → Apply to timeline**. The silent sample has two deliberate misspellings of “version”. No model download is needed.
+The Workbench Agent picked two clips from a **2-hour, 3-minute CS50 lecture** in **two text-model calls**. Play the recorded cut, or choose **Try two topics → Apply to timeline → Export MP4 with audio** to make your own. The browser searches 2,350 English captions locally. No setup or API key needed.
 
-**Recover a missing condition.** In the [25-second sample](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short), select **00:13.500** to check the source. Choose **Keep this sentence** to grow the cut from **9 to 14 seconds**.
+[![Review a missing condition, restore the source sentence and export a 14-second cut from a synthetic lesson](docs/images/readme/browser-demo-en.gif)](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short)
 
-[![Seek to the missing prerequisite, add it to the cut, and download a 14-second MP4](docs/images/readme/browser-demo-en.gif)](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short)
+## Get started
+
+- **Follow the GIF.** Open the [25-second sample](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short). Select `00:13.500` and **Keep this sentence** to recover the missing condition.
+- **Edit on your device.** Open the [browser editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) with paired subtitles or [run Whisper locally](#browser-whisper). Your media stays on your device.
+- **Have the Agent pick clips.** [Download the fast launcher](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip) and [set up Docker](#use-your-own-video) with a local or hosted text model. Upload a video or import a single public YouTube, Bilibili or Douyin link.
+
+[Setup guide](docs/quickstart.en.md) · [Key-free Docker demo](#run-with-docker) · [First Agent cut](docs/quickstart.en.md#first-agent-cut) · [Implementation](#implementation-and-verification) · [Preview release and checksums](https://github.com/Lshiii/LiveCut-AI/releases/tag/v0.1.0-preview.1)
+
+## What you can do
+
+**Compare two cuts of the same lecture.** The [Workbench run](docs/37-按需求检索与剪辑方案.md#whole-course-bridge-run-en) reused the official subtitles and existing chapter analysis. The brief had no timestamps. The resulting timeline spans **113.860 seconds** and the exported MP4 lasts **113.917 seconds**. **Try two topics** uses keyword matching to find **95.900 seconds** introducing nested lists and Sass inheritance. Choose from four examples or enter your own English topics. Check the source for missing conditions.
+
+<details>
+<summary>More edits you can reproduce</summary>
 
 **[Watch the 55-second answer. Why is Hello still red when the blue rule comes last?](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en&cut=4518980-4524510%2C4533930-4548320%2C4553270-4561670%2C4570580-4597380)** Two phrases, `ID is Foo` and `flip these around`, narrowed the CS50 lecture from 2,350 cues to 57. Codex received only the English brief and those cues. It chose four clips totaling **55.120 seconds**. The page replays that selection. You can also [ask your own AI for a cut](#edit-with-your-own-ai-chat).
 
-**Automatic editing in the Workbench.** Given a brief with no timestamps, LiveCut found the nested-list selector comparison and Sass success-message example in a **2-hour, 3-minute** CS50 lecture. It reused the official subtitles and existing chapter analysis, made **two live text-model requests**, and exported a **113.917-second** MP4 after confirmation.
-
 **Compare two cuts.** [Watch the recorded selection (113.860 s)](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en) · [Try a shorter manual edit (41.560 s)](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en&cut=4807910-4823690%2C7245950-7271730). Adjust the in and out points, then select **Apply cut points** → **Share this cut**. Anyone with the link can play your applied cut. Export an MP4 with audio or an OTIO timeline in your browser. The player reads only the required parts of the official video. No installation or API key is required. [Edit with the local source](https://lshiii.github.io/LiveCut-AI/local.html?lang=en&timeline=cs50) · [Verification and reproduction](docs/37-按需求检索与剪辑方案.md#whole-course-bridge-run-en)
+
+**[Recover an 11.5-second cut from two typos](https://lshiii.github.io/LiveCut-AI/local.html?lang=en&sample=lesson&proof=1)**. Choose **verison · 2 matches → Apply selected changes → Apply to timeline**. The silent sample has two deliberate misspellings of “version”. No model download is needed.
 
 **Find words that never appear in the transcript.** Search for `Version gate`, jump to the source frame at **00:17.500**, and keep just that scene to render a **5-second** MP4. The demo uses precomputed OCR from the sample. Search and rendering both run in the browser. [Search on-screen text](https://lshiii.github.io/LiveCut-AI/?lang=en&mode=screen)
 
 The browser demo uses a 25-second synthetic lesson. You can review a prepared candidate or replay the **11.500-second** range saved from a DeepSeek Flash run. The replay loads the two selected source sentences. Seeking, editing, and MP4 export run in your browser without new model requests. [Replay the Agent run](https://lshiii.github.io/LiveCut-AI/?lang=en&case=agent)
 
-| What you want to do | Where to start |
-| --- | --- |
-| Cut a video without captions | [Open the browser editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en), transcribe a sample with Whisper, listen and correct the words, then cut by topic. Media stays on your device. [Steps](#browser-whisper) |
-| See the full review and export workflow | Open the workbench with a built-in sample and a ready-to-review plan. [Run the Docker demo](#run-with-docker) |
-| Use AI to find moments in your own video | Start the full workbench with Docker. Try the sample with its matching SRT, or upload your own MP4 up to 2 GiB by default, configurable up to 8 GiB. [Make your first Agent cut](docs/quickstart.en.md#first-agent-cut) · [Download quick-start ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip) · [Setup guide](#use-your-own-video) · [Video without subtitles](#hosted-text-local-whisper) |
+[Try a topic cut on the 25-second lesson](https://lshiii.github.io/LiveCut-AI/local.html?lang=en&sample=lesson&chat=1)
 
-## What you can do
+</details>
+
+<details>
+<summary>Local transcription, restart recovery and vision tests</summary>
 
 A **73.470-second CS50 video without subtitles** went through the Workbench without cloud API keys. The Worker ran Whisper locally and produced 22 timestamped cues with zero cloud ASR requests. Qwen3-4B on CPU used two chapter-analysis requests and two rough-cut requests. It kept the input name-to-value explanation and the full-name example, while skipping the placeholder and Submit button explanations. The confirmed **26.750-second MP4** passed full video and audio decode. [Local model setup](https://lshiii.github.io/LiveCut-AI/start.en.html#local-whisper-setup) · [Verification and artifact report](https://github.com/Lshiii/LiveCut-AI/actions/runs/48748326409) · [Source lecture](https://cs50.harvard.edu/web/weeks/0/)
 
 **Local transcription resumes after a Worker restart.** The test used a **16-minute, 13-second** video made from CS50 speech and silence. The test killed the Worker after the first chunk's checkpoint. On restart the Worker reused the 22 saved cues and transcribed only the second chunk. The final transcript had 42 timestamped cues, with zero cloud ASR or text model requests. [Real Whisper restart test](https://github.com/Lshiii/LiveCut-AI/actions/runs/48763470285)
 
 In a **2-hour, 3-minute** CS50 lecture, transcript retrieval found no eligible cut in the requested window. LiveCut proposed a short interval from the source timestamps. The agent used two text requests and **one vision request** with two screenshots to verify that the webpage turned blue. Human review and confirmation produced a **6.250-second** MP4. [Inspect the two source frames](https://lshiii.github.io/LiveCut-AI/start.en.html#focused-vision) · [Verify the media without an API key](docs/87-按需视觉粗剪公开复现.md#local-verification) · [Compare two candidates](https://lshiii.github.io/LiveCut-AI/start.en.html#visual-comparison)
+
+</details>
+
+<details>
+<summary>Workbench features and limits</summary>
 
 | Task | How it works |
 | --- | --- |
@@ -43,6 +60,8 @@ In a **2-hour, 3-minute** CS50 lecture, transcript retrieval found no eligible c
 | Find when something was said or shown | Search the transcript or ask the video assistant. On-demand vision can check specific frames. Whole-video rough cut can also reuse published OCR from the same analysis to locate on-screen text before checking the actual frame. [Screen-text rough cut](docs/37-按需求检索与剪辑方案.md#用画面文字定位粗剪候选) |
 | Finish the cut with a human in control | Keep or remove passages by sentence, audition joins, and adjust the cut points. In **人工精剪** (fine cut), export the current trims as an MP4 up to three minutes, or hand off an editable OpenTimelineIO timeline. |
 | Diagnose a long-running job | See how many chapter-analysis windows have passed validation, then inspect model request limits and recovery state. Saved drafts and export revisions stay tied to their source. |
+
+</details>
 
 ## Try the demo
 
@@ -227,7 +246,7 @@ If your video has no subtitle file, run the local Whisper command with `--docker
 
 - **Live-commerce replay.** Given a brief without timestamps, the agent used two text-model requests to find the fish and cooking-oil introductions in a **47-minute replay**. The **37.7-second** export preserves both product names and stated uses, ending before the price and bundle calculations. [Review the source intervals](https://lshiii.github.io/LiveCut-AI/start.en.html#commerce-replay) · [Verification notes](docs/85-剪辑候选离线对照评测.md#commerce-replay-evaluation)
 - **Reviewable evidence.** A clip retains source intervals and transcript citations. The [offline clip evaluation](docs/85-剪辑候选离线对照评测.md) checks required sentences, excluded passages, and review gaps under the same source and planning setup.
-- **Real media workflow.** On a 59-minute lecture, a human trimmed two of the seven candidate sentences. The two resulting retained intervals totaled 77.273 seconds in the plan. The rendered MP4 measured 77.281 seconds. [Original verification notes](docs/83-逐句粗剪与可编辑时间线.md) · [Editing walkthrough](README.md#paper-edit)
+- **Real media workflow.** On a 59-minute lecture, a human trimmed two of the seven candidate sentences. The two resulting retained intervals totaled 77.273 seconds in the plan. The rendered MP4 measured 77.281 seconds. [Original verification notes](docs/83-逐句粗剪与可编辑时间线.md) · [Editing walkthrough](docs/workbench-guide.md#paper-edit)
 - **Recoverable stages.** Spring Boot stores job state, leases, revisions, and model budgets in MySQL. Python workers retrieve evidence and render with FFmpeg. Kafka notifications are optional, and the database is the authoritative stage state. [Task dispatch](docs/80-Kafka阶段通知与可靠调度.md) · [Capacity-aware claims](docs/86-容量感知阶段领取.md)
 
 [Contributing and local checks](CONTRIBUTING.md) · [Report a problem](https://github.com/Lshiii/LiveCut-AI/issues/new/choose) · [Architecture and usage in Chinese](README.md#技术实现)

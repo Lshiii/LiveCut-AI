@@ -76,6 +76,123 @@ function fixture(t: TestContext, clipboard?: { writeText(url: string): Promise<v
   return { document, root, findById, video, emit, downloads, start, source, load }
 }
 
+function trialCaptions() {
+  return [
+    { id: 1, start_ms: 1200, end_ms: 4200, text: 'Nested lists.' },
+    { id: 2, start_ms: 23000, end_ms: 26000, text: 'Sass inheritance.' },
+  ]
+}
+
+test('the two-topic entry loads only on click, then exposes export only for an applied cut', async t => {
+  const { root, findById, load, video, source, start } = fixture(t)
+  const click = async (id: string) => { await findById(id).props.onClick(); await flushHost() }
+  const present = (id: string) => allHostNodes(root).some(node => node.props.id === id)
+  const exportRecorded = findById('course-replay-mp4').props.onClick
+  load.mock.mockImplementationOnce(async () => trialCaptions())
+  assert.equal(load.mock.callCount(), 0)
+  await click('course-topic-start')
+  assert.equal(load.mock.callCount(), 1)
+  assert.equal(video.src, undefined)
+  assert.equal(findById('chat-cut-brief').value, 'nested lists\nSass inheritance')
+  assert.ok(present('course-replay-pending'))
+  assert.equal(present('course-replay-share'), false)
+  assert.equal(present('course-replay-mp4'), false)
+  exportRecorded()
+  assert.equal(source.mock.callCount(), 0)
+  await click('quick-cut-apply')
+  assert.equal(new URL(location.href).searchParams.get('cut'), '1200-4200,23000-26000')
+  assert.equal(present('quick-cut-replace'), false)
+  assert.ok(present('course-replay-share'))
+  await click('course-replay-mp4')
+  assert.deepEqual((start.mock.calls[0]!.arguments as unknown as [{ parts: unknown }])[0].parts,
+    [{ start_ms: 1200, end_ms: 4200 }, { start_ms: 23000, end_ms: 26000 }])
+  await click('chat-cut-undo')
+  assert.equal(new URL(location.href).searchParams.has('cut'), false)
+  await click('quick-cut-apply')
+  assert.ok(present('quick-cut-replace'))
+  await click('chat-cut-open')
+  assert.ok(present('course-replay-mp4'))
+  assert.equal(load.mock.callCount(), 1)
+})
+
+test('a pending manual change made while loading examples always needs confirmation and survives undo', async t => {
+  const { findById, load } = fixture(t)
+  load.mock.mockImplementationOnce(async () => trialCaptions())
+  const pending = findById('course-topic-start').props.onClick()
+  findById('course-replay-in-0').props['onUpdate:modelValue']('01:19:48.750')
+  await pending
+  await flushHost()
+  const click = async (id: string) => { await findById(id).props.onClick(); await flushHost() }
+  await click('quick-cut-apply')
+  assert.equal(new URL(location.href).searchParams.has('cut'), false)
+  await click('quick-cut-replace')
+  await click('chat-cut-undo')
+  assert.equal(findById('course-replay-in-0').value, '01:19:48.750')
+})
+
+test('scrubbing at the join seeks to the second source interval and pause resumes on the cut clock', async t => {
+  const { findById, load, video, emit, document } = fixture(t, undefined, '&cut=1200-4200,23000-26000')
+  load.mock.mockImplementationOnce(async () => trialCaptions())
+  await findById('course-chat-load').props.onClick()
+  await flushHost()
+  const slider = findById('course-replay-seek')
+  const drag = (ms: number) => slider.props.onInput({ target: { valueAsNumber: ms } })
+  drag(2999)
+  await flushHost()
+  assert.equal(hostText(findById('course-replay-source-time')), '00:04.199')
+  drag(3000)
+  await flushHost()
+  assert.equal(video.src, undefined)
+  assert.equal(hostText(findById('course-replay-source-time')), '00:23.000')
+  slider.props.onChange()
+  video.readyState = 1
+  emit('onLoadedmetadata', 'loadedmetadata')
+  emit('onPlaying', 'playing')
+  await flushHost()
+  assert.equal(video.currentTime, 23)
+  assert.equal(hostText(findById('course-replay-caption')), 'Sass inheritance.')
+  video.currentTime = 24.125
+  findById('course-replay-pause').props.onClick()
+  await flushHost()
+  assert.equal(video.paused, true)
+  assert.equal(findById('course-replay-status').props['data-status'], 'paused')
+  assert.equal(hostText(findById('course-replay-cut-time')), '00:04.125')
+  findById('course-replay-pause').props.onClick()
+  emit('onPlaying', 'playing')
+  await flushHost()
+  assert.equal(video.currentTime, 24.125)
+  assert.equal(video.paused, false)
+  drag(1200)
+  document.hidden = true
+  document.dispatchEvent(new Event('visibilitychange'))
+  document.hidden = false
+  slider.props.onChange()
+  assert.equal(video.src, undefined)
+  assert.equal(video.paused, true)
+})
+
+test('scrubbing a pending clip cannot jump to the applied cut, and returning releases the source', async t => {
+  const { findById, video, emit, root, load } = fixture(t)
+  load.mock.mockImplementationOnce(async () => trialCaptions())
+  await findById('course-topic-start').props.onClick()
+  await flushHost()
+  allHostNodes(root).find(node => node.props['data-quick-cut-seek'] === 1)!.props.onClick()
+  video.readyState = 1
+  emit('onLoadedmetadata', 'loadedmetadata')
+  emit('onPlaying', 'playing')
+  await flushHost()
+  const slider = findById('course-replay-seek')
+  assert.equal(slider.props.max, 3000)
+  slider.props.onInput({ target: { valueAsNumber: 1250 } })
+  slider.props.onChange()
+  assert.equal(video.currentTime, 24.25)
+  assert.equal(new URL(location.href).searchParams.has('cut'), false)
+  findById('course-replay-back').props.onClick()
+  await flushHost()
+  assert.equal(video.src, undefined)
+  assert.equal(slider.props.max, 113860)
+})
+
 test('course captions are opt-in, cancellable and retryable without losing the current cut', async t => {
   const { root, findById, load, video } = fixture(t, undefined, '&cut=0-3000')
   assert.equal(load.mock.callCount(), 0)
