@@ -22,9 +22,12 @@ public final class ClipVisualReview {
     public static final int LONG_CUE_PROTOCOL=17;
     public static final int FOCUS_PROTOCOL=18;
     public static final int SCREEN_PROTOCOL=19;
+    public static final int DURATION_PROTOCOL=35;
+    public static final int SCREEN_DURATION_PROTOCOL=36;
     public static final String OPERATION_PREFIX="clip-vision-";
     static final String STAGE_PROTOCOL="frozen_visual_protocol";
     static final String PROMPT="rough-cut-visual-v1", FIELD="visual_review", COMPARISON_FIELD="visual_comparison";
+    static final String DURATION_PROMPT="rough-cut-visual-v2";
     static final String FRAME_KIND="clip_visual_frame";
     private static final Set<String> REVIEW_REQUIRED=Set.of("MISMATCH","INSUFFICIENT","UNAVAILABLE");
 
@@ -39,7 +42,16 @@ public final class ClipVisualReview {
     }
 
     private static boolean supportsCueInterior(int protocol) {
-        return protocol==LONG_CUE_PROTOCOL || protocol==FOCUS_PROTOCOL || protocol==SCREEN_PROTOCOL;
+        return protocol==LONG_CUE_PROTOCOL || protocol==FOCUS_PROTOCOL || protocol==DURATION_PROTOCOL || usesScreen(protocol);
+    }
+
+    static boolean usesScreen(int protocol) {
+        return protocol==SCREEN_PROTOCOL || protocol==SCREEN_DURATION_PROTOCOL;
+    }
+
+    static String prompt(Object protocol) {
+        return protocol instanceof Number value && (value.intValue()==DURATION_PROTOCOL || value.intValue()==SCREEN_DURATION_PROTOCOL)
+            ? DURATION_PROMPT : PROMPT;
     }
 
     static boolean supportsRetainedPart(JsonNode automatic,JsonNode output) {

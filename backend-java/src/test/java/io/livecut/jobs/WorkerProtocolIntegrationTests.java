@@ -254,7 +254,23 @@ class WorkerProtocolIntegrationTests {
         assertEquals(3819,assertInstanceOf(java.sql.SQLException.class,rejected.getMostSpecificCause()).getErrorCode());
     }
 
-    @ParameterizedTest @ValueSource(ints={20,21,22,23,24,25,26,27,28,29,30})
+    @ParameterizedTest @ValueSource(ints={34,35,36})
+    void newRoughCutProtocolsAreIndividuallyQueryableAndRejectWrongStages(int protocol) throws Exception {
+        var target=fixture("SEGMENT",1);
+        String type=protocol==34?"SEGMENT":"VISUAL_ROUGH_CUT";
+        var executor=worker(List.of(type),List.of(protocol),target.job());
+        var reply=send("GET","/api/executors?required_worker_protocol="+protocol+"&job_id="+target.job(),null);
+        assertEquals(200,reply.statusCode());
+        assertEquals(executor.id(),JSON.readTree(reply.body()).at("/workers/0/worker_id").asText());
+        for(String wrongType : List.of("ASR",protocol==34?"VISUAL_ROUGH_CUT":"SEGMENT")) {
+            var failure=assertThrows(org.springframework.dao.DataAccessException.class,()->jdbc.update(
+                "UPDATE job_stage SET owner_type='CLIP_REQUEST',owner_id=?,stage_type=?,required_worker_protocol=? WHERE id=?",
+                UUID.randomUUID().toString(),wrongType,protocol,target.stage()));
+            assertEquals(3819,assertInstanceOf(java.sql.SQLException.class,failure.getMostSpecificCause()).getErrorCode());
+        }
+    }
+
+    @ParameterizedTest @ValueSource(ints={20,21,22,23,24,25,26,27,28,29,30,34})
     void contextProtocolsRequireAnExplicitRegistrationAndClipSegmentOwner(int protocol){
         Fixture legacy=fixture("SEGMENT",10),context=fixture("SEGMENT",1);
         var rejected=assertThrows(org.springframework.dao.DataAccessException.class,()->jdbc.update(

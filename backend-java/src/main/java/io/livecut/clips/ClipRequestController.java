@@ -71,6 +71,10 @@ public class ClipRequestController {
     public java.util.Map<String,Object> wholeVideoRoughCutSourceTrimCapability(){
         return java.util.Map.of("whole_video_rough_cut_source_trim_supported",true,"worker_protocol",ClipOutputPolicy.ROUGH_CUT_SOURCE_TRIM_PROTOCOL);
     }
+    @GetMapping("/api/clip-capabilities/whole-video-rough-cut-coverage")
+    public java.util.Map<String,Object> wholeVideoRoughCutCoverageCapability(){
+        return java.util.Map.of("whole_video_rough_cut_coverage_supported",true,"worker_protocol",ClipOutputPolicy.ROUGH_CUT_COVERAGE_PROTOCOL);
+    }
     @GetMapping("/api/clip-capabilities/independent-review")
     public java.util.Map<String,Object> independentReviewCapability(){
         return java.util.Map.of("independent_review_supported",requests.independentReviewConfigured(),"worker_protocol",ClipIndependentReview.PROTOCOL);
@@ -102,6 +106,15 @@ public class ClipRequestController {
     @GetMapping("/api/clip-capabilities/visual-rough-cut-screen")
     public java.util.Map<String,Object> visualRoughCutScreenCapability(){
         return java.util.Map.of("visual_rough_cut_screen_supported",requests.visualRoughCutConfigured(),"worker_protocol",ClipVisualReview.SCREEN_PROTOCOL);
+    }
+
+    @GetMapping("/api/clip-capabilities/visual-rough-cut-duration")
+    public java.util.Map<String,Object> visualRoughCutDurationCapability(){
+        return java.util.Map.of("visual_rough_cut_duration_supported",requests.visualRoughCutConfigured(),"worker_protocol",ClipVisualReview.DURATION_PROTOCOL);
+    }
+    @GetMapping("/api/clip-capabilities/visual-rough-cut-screen-duration")
+    public java.util.Map<String,Object> visualRoughCutScreenDurationCapability(){
+        return java.util.Map.of("visual_rough_cut_screen_duration_supported",requests.visualRoughCutConfigured(),"worker_protocol",ClipVisualReview.SCREEN_DURATION_PROTOCOL);
     }
 
     @GetMapping("/api/clip-requests/{id}/visual-frames/{frameId}")

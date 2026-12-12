@@ -39,6 +39,13 @@ from .intent_visual_windows import (
 )
 from .model_budget import ModelBudgetError
 from .montage_candidates import component_candidates
+from .rough_cut_coverage import (
+    check_citations,
+    exclude_from_selection,
+    literal_exclusions,
+    overlaps_exclusion,
+    repair_citations,
+)
 from .rough_cut_duration_limit import rough_cut_max_duration_v2
 from .rough_cut_duration_repair import (
     DURATION_REPAIR_SYSTEM,
@@ -76,8 +83,10 @@ ROUGH_CUT_VERSION = "rough-cut-clips-v1"
 ROUGH_CUT_DURATION_VERSION = "rough-cut-clips-v2"
 ROUGH_CUT_CONTIGUOUS_VERSION = "rough-cut-clips-v3"
 ROUGH_CUT_SOURCE_TRIM_VERSION = "rough-cut-clips-v4"
+ROUGH_CUT_COVERAGE_VERSION = "rough-cut-clips-v5"
 ROUGH_CUT_POLICY = "whole_video_rough_cut_v1"
 VISUAL_ROUGH_CUT_VERSION = "rough-cut-visual-v1"
+VISUAL_ROUGH_CUT_DURATION_VERSION = "rough-cut-visual-v2"
 VISUAL_ROUGH_CUT_POLICY = "whole_video_visual_rough_cut_v1"
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
 _HASH = re.compile(r"[a-f0-9]{64}")
@@ -634,13 +643,19 @@ def _shorter_rough_rows(value, goals, rows, items, visible, *, compare_union=Fal
 
 
 def _bounded_rough_cut(rows, shorter, goals, items, instruction, maximum, soft_shares, *,
-                       allow_visual_partial=False, prefer_shorter_union=False, join_touching_parts=False):
+                       allow_visual_partial=False, prefer_shorter_union=False, join_touching_parts=False,
+                       primary_citations=None):
     """Choose complete model-proposed options under the exact union budget without cutting inside them."""
     variants, omitted = [], {}
+    order = {item["utterance_id"]: i for i, item in enumerate(items)}
     for row, goal in zip(rows, goals, strict=True):
         choices = [row]
         alternate = shorter.get(row["goal_id"])
         if alternate is not None and alternate["parts"]:
+            if primary_citations is not None:
+                # A short option may cite fewer lines while still playing them.
+                # Check actual per-goal playback, before merging shared ranges.
+                alternate = check_citations(alternate, primary_citations[row["goal_id"]], order, variant="短版")
             choices.append(alternate)
         if row["parts"]:
             omitted[row["goal_id"]] = {
@@ -650,7 +665,6 @@ def _bounded_rough_cut(rows, shorter, goals, items, instruction, maximum, soft_s
             }
             choices.append(omitted[row["goal_id"]])
         variants.append(choices)
-    order = {item["utterance_id"]: i for i, item in enumerate(items)}
     best = best_score = over_limit = first_invalid = None
     fallback = fallback_rows = None
     for combination in product(*variants):
@@ -680,7 +694,11 @@ def _bounded_rough_cut(rows, shorter, goals, items, instruction, maximum, soft_s
                 fallback = (combined, partial_score)
                 fallback_rows = selected
             continue
-        if prefer_shorter_union:
+        if primary_citations is not None:
+            # An upper bound is not a request to minimize the clip. Prefer
+            # a fitting primary unless an alternative improves goal coverage.
+            score = (*score[:2], score[3], score[2], -duration)
+        elif prefer_shorter_union:
             score = (*score[:2], -duration, *score[2:])
         if best_score is None or score > best_score:
             best, best_score = (combined, selected), score
@@ -1248,14 +1266,17 @@ def validate_clip_plan(plan: dict, utterances: list[dict], *, expected: dict | N
                 or not isinstance(provenance["text_model_id"], str) or not _ID.fullmatch(provenance["text_model_id"])
                 or provenance["prompt_version"] not in {PROMPT_VERSION, MONTAGE_VERSION, ROUGH_CUT_VERSION,
                                                        ROUGH_CUT_DURATION_VERSION, ROUGH_CUT_CONTIGUOUS_VERSION,
-                                                       ROUGH_CUT_SOURCE_TRIM_VERSION, VISUAL_ROUGH_CUT_VERSION,
+                                                       ROUGH_CUT_SOURCE_TRIM_VERSION, ROUGH_CUT_COVERAGE_VERSION,
+                                                       VISUAL_ROUGH_CUT_VERSION, VISUAL_ROUGH_CUT_DURATION_VERSION,
                                                        "anchor-clips-v1", "anchor-clips-v2"}
                 or provenance["retrieval_mode"] not in ({"anchor_context"} if provenance["prompt_version"] in {"anchor-clips-v1", "anchor-clips-v2"} else {"bm25", "bm25_dense_rrf"})
                 or not isinstance(provenance["index_hash"], str) or not _HASH.fullmatch(provenance["index_hash"])):
             raise _InvalidOutput("PROVENANCE")
-        visual = provenance["prompt_version"] == VISUAL_ROUGH_CUT_VERSION
-        join_touching_parts = provenance["prompt_version"] in {ROUGH_CUT_CONTIGUOUS_VERSION, ROUGH_CUT_SOURCE_TRIM_VERSION}
-        compound_duration = join_touching_parts or provenance["prompt_version"] == ROUGH_CUT_DURATION_VERSION
+        version = provenance["prompt_version"]
+        visual = version in {VISUAL_ROUGH_CUT_VERSION, VISUAL_ROUGH_CUT_DURATION_VERSION}
+        join_touching_parts = version in {ROUGH_CUT_CONTIGUOUS_VERSION, ROUGH_CUT_SOURCE_TRIM_VERSION,
+                                          ROUGH_CUT_COVERAGE_VERSION}
+        compound_duration = join_touching_parts or version in {ROUGH_CUT_DURATION_VERSION, VISUAL_ROUGH_CUT_DURATION_VERSION}
         rough = visual or compound_duration or provenance["prompt_version"] == ROUGH_CUT_VERSION
         if visual != ("visual_review" in provenance):
             raise _InvalidOutput("ROUGH_CUT_VISUAL_MODE")
@@ -1297,6 +1318,10 @@ def validate_clip_plan(plan: dict, utterances: list[dict], *, expected: dict | N
             if not allow_enabled:
                 _check_rough_cut_duration(normalized[0], cap)
                 parts = normalized[0]["parts"]
+                if version in {ROUGH_CUT_COVERAGE_VERSION, VISUAL_ROUGH_CUT_DURATION_VERSION}:
+                    blocked = literal_exclusions(plan["instruction"], items)
+                    if blocked and overlaps_exclusion(parts, blocked, items):
+                        raise _InvalidOutput("ROUGH_CUT_EXCLUSION_CONFLICT")
                 if join_touching_parts and any(left["end_ms"] == right["start_ms"] for left, right in zip(parts, parts[1:])):
                     raise _InvalidOutput("ROUGH_CUT_CONTIGUOUS_PARTS")
         if "component_candidates" in plan:
@@ -1371,7 +1396,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                     select_duration_option: bool = False, focus_duration_repair: bool = False,
                     offer_opening_context: bool = False, preserve_duration_exclusions: bool = False,
                     parse_compound_duration: bool = False, join_touching_parts: bool = False,
-                    trim_duration_source: bool = False) -> dict:
+                    trim_duration_source: bool = False, preserve_rough_cut_coverage: bool = False,
+                    visual_duration_phrases: bool = False) -> dict:
     items = _inputs(utterances, duration_ms)
     if (not isinstance(instruction, str) or not 1 <= len(instruction.strip()) <= 2000
             or any(not isinstance(v, str) or not _ID.fullmatch(v) for v in (request_id, job_id, video_id, model))
@@ -1406,6 +1432,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
             or type(parse_compound_duration) is not bool or parse_compound_duration and not preserve_duration_exclusions
             or type(join_touching_parts) is not bool or join_touching_parts and not parse_compound_duration
             or type(trim_duration_source) is not bool or trim_duration_source and not join_touching_parts
+            or type(preserve_rough_cut_coverage) is not bool or preserve_rough_cut_coverage and not trim_duration_source
+            or type(visual_duration_phrases) is not bool or visual_duration_phrases and not (visual and focus_candidates)
             or visual_tool is not None and (not visual or not callable(visual_tool)) or visual and max_calls < 3
             or type(visual_guidance_version) is not int or visual_guidance_version not in (2, 3, 4, 5, 6, 7, 8)
             or guided and not visual
@@ -1416,14 +1444,17 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
         raise SegmentationError("INVALID_INPUT", "Unsupported clip option for this output policy")
     topics = _rough_cut_topics(topic_hints, items) if rough else []
     topic_by_id = {topic["segment_id"]: topic for topic in topics}
-    read_limit = rough_cut_max_duration_v2 if parse_compound_duration else _rough_cut_max_duration
+    read_limit = rough_cut_max_duration_v2 if parse_compound_duration or visual_duration_phrases else _rough_cut_max_duration
     explicit_cap = read_limit(instruction) if rough else None
+    preserve_coverage = preserve_rough_cut_coverage or visual_duration_phrases
+    blocked_ids = literal_exclusions(instruction, items) if preserve_coverage else set()
     joint_duration_plan = plan_duration_together and explicit_cap is not None
     shared_duration_plan = offer_shared_duration_ranges and joint_duration_plan
     duration_option_plan = select_duration_option and shared_duration_plan
     focused_duration_repair = focus_duration_repair and duration_option_plan
     opening_context_plan = offer_opening_context and focused_duration_repair
-    preserve_exclusions_plan = preserve_duration_exclusions and opening_context_plan
+    preserve_exclusions_plan = ((preserve_duration_exclusions and opening_context_plan)
+                                or (visual_duration_phrases and explicit_cap is not None))
     if any(value is not None for value in (review_model, review_endpoint, review_key)):
         if (rough or not isinstance(review_model, str) or not _ID.fullmatch(review_model) or review_model.casefold() == model.casefold()
                 or not isinstance(review_endpoint, str) or not isinstance(review_key, str) or not review_key.strip()
@@ -1436,7 +1467,11 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
             raise SegmentationError("INVALID_CLIP_REVIEW_CONFIGURATION", "Invalid review endpoint")
         component_candidates_enabled = False
     version = VISUAL_ROUGH_CUT_VERSION if visual else ROUGH_CUT_VERSION if rough else MONTAGE_VERSION if montage else PROMPT_VERSION
-    if trim_duration_source:
+    if visual_duration_phrases:
+        version = VISUAL_ROUGH_CUT_DURATION_VERSION
+    elif preserve_rough_cut_coverage:
+        version = ROUGH_CUT_COVERAGE_VERSION
+    elif trim_duration_source:
         version = ROUGH_CUT_SOURCE_TRIM_VERSION
     elif join_touching_parts:
         version = ROUGH_CUT_CONTIGUOUS_VERSION
@@ -1744,19 +1779,31 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
             option_visible = visible
             components = []
             visual_window = _visual_source_window(instruction) if comparison_enabled else None
-            visual_candidates = (_visual_candidates(demand["goals"], retrieval, items, topic_by_id, explicit_cap,
+            visual_retrieval = retrieval
+            if visual and blocked_ids:
+                # Split before ranking. A high-scoring excluded window must not
+                # crowd out its valid neighbours during overlap suppression.
+                visual_retrieval = {
+                    gid: {**result, "utterances": [row for row in result["utterances"]
+                                                   if row["utterance_id"] not in blocked_ids]}
+                    for gid, result in retrieval.items()
+                }
+            visual_candidates = (_visual_candidates(demand["goals"], visual_retrieval, items, topic_by_id, explicit_cap,
                                                     right_refinements=guided, source_window=visual_window) if visual else {})
             if long_cue_windows:
-                visual_candidates = append_long_cue_windows(visual_candidates, demand["goals"], retrieval,
+                visual_candidates = append_long_cue_windows(visual_candidates, demand["goals"], visual_retrieval,
                                                            visual_source_window=visual_window)
             if focus_candidates:
                 visual_candidates = append_focus_candidates(visual_candidates, demand["goals"], items, visual_window,
-                                                            duration_ms, explicit_cap)
+                                                            duration_ms, explicit_cap, blocked=blocked_ids)
                 if any(candidate.get("from_user_time_range") for candidate in visual_candidates.values()):
                     plan_system += _ROUGH_VISUAL_FOCUS_SUFFIX
             if with_screen:
                 visual_candidates = append_screen_candidates(visual_candidates, demand["goals"], items, screen_index,
-                                                             visual_window, duration_ms, explicit_cap)
+                                                             visual_window, duration_ms, explicit_cap, blocked=blocked_ids)
+            if visual and blocked_ids:
+                visual_candidates = {cid: candidate for cid, candidate in visual_candidates.items()
+                                     if not any(row["utterance_id"] in blocked_ids for row in candidate["utterances"])}
             requested_check = None
             comparison_candidate = None
             visual_purpose = None
@@ -1783,10 +1830,12 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                 timing_options = {}
                 opening_context = None
                 frozen_excluded = None
+                frozen_primary = None
+                order = {row["utterance_id"]: i for i, row in enumerate(items)}
 
-                def parse_plan(raw, *, offered_options=None, source_visible=None):
+                def parse_plan(raw, *, offered_options=None, source_visible=None, source_trim=False):
                     nonlocal components, requested_check, comparison_candidate, visual_purpose, visual_rows, visual_original
-                    nonlocal frozen_excluded
+                    nonlocal frozen_excluded, frozen_primary
                     value = _object(raw)
                     capped = explicit_cap is not None and soft_shares is not None
                     allowed = set()
@@ -1822,6 +1871,22 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                     rows = _rows(proposed_rows, demand["goals"], items, timed=False,
                                  visible=visible if source_visible is None else source_visible,
                                  normalize_source_order=capped)
+                    # Freeze citations before subtracting excluded sentences. Otherwise
+                    # a shorter variant could hide a conflict by omitting the same cue.
+                    primary_citations = None
+                    unfiltered = rows
+                    if preserve_coverage and capped:
+                        prior = repair_citations(frozen_primary or [], order, blocked_ids, source_trim=source_trim)
+                        primary_citations = {row["goal_id"]: set(row["evidence_utterance_ids"]).union(
+                            prior.get(row["goal_id"], ())) for row in rows}
+                        if prior:
+                            rows = [check_citations(row, prior.get(row["goal_id"]), order, variant="限时修订")
+                                    for row in rows]
+                    if blocked_ids:
+                        # First enforce the model's own exclusions and range bounds.
+                        # Never use local subtraction to legitimize a conflicting plan.
+                        _montage_output(rows, items, instruction, order=order, join_touching_parts=join_touching_parts)
+                        rows = [exclude_from_selection(row, blocked_ids, items, order) for row in rows]
                     original = rows
                     # Validate cross-component constraints inside the existing
                     # bounded format repair, before accepting phase 1.
@@ -1830,16 +1895,26 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                             if preserve_exclusions_plan:
                                 # Only a complete, source-validated, globally non-conflicting
                                 # primary selection may contribute durable negative evidence.
-                                checked = _montage_output(rows, items, instruction, join_touching_parts=join_touching_parts)
+                                if blocked_ids:
+                                    # Subtraction can split a legal input into >12 parts. Validate
+                                    # each resulting combination, so a legal short option can win.
+                                    exclusions = [entry for row in rows for entry in row["excluded"]]
+                                else:
+                                    checked = _montage_output(rows, items, instruction, join_touching_parts=join_touching_parts)
+                                    exclusions = checked["excluded"]
                                 if frozen_excluded is None:
-                                    frozen_excluded = checked["excluded"]
+                                    frozen_excluded = exclusions
+                                    frozen_primary = unfiltered
                                 current_excluded = {entry["utterance_id"]: entry
-                                                    for entry in (*checked["excluded"], *frozen_excluded)}
+                                                    for entry in (*exclusions, *frozen_excluded)}
                                 carried = list(current_excluded.values())
                             else:
                                 carried = []
                             alternate = _shorter_rough_rows(value.get("shorter_outputs"), demand["goals"], rows, items, visible,
                                                            compare_union=joint_duration_plan)
+                            if blocked_ids:
+                                alternate = {gid: exclude_from_selection(row, blocked_ids, items, order)
+                                             for gid, row in alternate.items()}
                             if preserve_exclusions_plan:
                                 rows = retain_duration_exclusions(rows, carried, order)
                                 alternate = {gid: retain_duration_exclusions([row], carried, order)[0]
@@ -1847,6 +1922,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                             compiled, rows = _bounded_rough_cut(rows, alternate, demand["goals"], items, instruction,
                                                                explicit_cap, soft_shares, allow_visual_partial=check is not None,
                                                                prefer_shorter_union=joint_duration_plan,
+                                                               primary_citations=primary_citations,
                                                                join_touching_parts=join_touching_parts)
                         else:
                             compiled = _montage_output(rows, items, instruction, join_touching_parts=join_touching_parts)
@@ -1869,7 +1945,6 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                 if visual_window is not None:
                     payload["visual_source_window"] = {"start_ms": visual_window[0], "end_ms": visual_window[1]}
                 if explicit_cap is not None and soft_shares is not None:
-                    order = {row["utterance_id"]: i for i, row in enumerate(items)}
                     payload["duration_budget"] = {"maximum_ms": explicit_cap, "goals": []}
                     for number, (goal, share) in enumerate(zip(demand["goals"], soft_shares, strict=True), 1):
                         gid = goal["goal_id"]
@@ -1933,7 +2008,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                         payload["exclude"] = demand["constraints"]["exclude"]
 
                 def prepare_duration_repair(error):
-                    blocked = frozenset(entry["utterance_id"] for entry in frozen_excluded or [])
+                    blocked = frozenset(entry["utterance_id"] for entry in frozen_excluded or []) | blocked_ids
                     system = DURATION_REPAIR_SYSTEM
                     eligible, repair_payload = build_duration_repair_request(
                         instruction, demand["goals"], demand["constraints"], timing_options, option_visible,
@@ -1955,7 +2030,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                     repair_visible = dict.fromkeys(option_visible, sent)
 
                     def parse_repair(raw):
-                        return parse_plan(raw, offered_options=eligible, source_visible=repair_visible)
+                        return parse_plan(raw, offered_options=eligible, source_visible=repair_visible,
+                                          source_trim=system == SOURCE_TRIM_SYSTEM)
 
                     return system, repair_payload, parse_repair
 

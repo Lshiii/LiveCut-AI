@@ -16,28 +16,16 @@ import httpx
 
 from .analysis_readiness import ANALYSIS_READINESS_KEYS, ANALYSIS_READINESS_STATES
 from .asr_chunk_protocol import CHUNKED_ASR_PROTOCOL
-from .clip_rough_cut_protocol import (
-    MAX_WORKER_PROTOCOL,
-    ROUGH_CUT_BRIDGE_PROTOCOL,
-    ROUGH_CUT_CONTEXT_PROTOCOL,
-    ROUGH_CUT_CONTIGUOUS_PROTOCOL,
-    ROUGH_CUT_DURATION_PHRASES_PROTOCOL,
-    ROUGH_CUT_DURATION_PROTOCOL,
-    ROUGH_CUT_EXCLUSIONS_PROTOCOL,
-    ROUGH_CUT_OPENING_PROTOCOL,
-    ROUGH_CUT_OPTIONS_PROTOCOL,
-    ROUGH_CUT_PROTOCOL,
-    ROUGH_CUT_REPAIR_PROTOCOL,
-    ROUGH_CUT_SHARED_PROTOCOL,
-    ROUGH_CUT_SOURCE_TRIM_PROTOCOL,
-)
+from .clip_rough_cut_protocol import MAX_WORKER_PROTOCOL, ROUGH_CUT_PROTOCOL, ROUGH_CUT_UPGRADES
 from .clip_vision_provider import (
     VISUAL_ROUGH_CUT_COMPARISON_PROTOCOL,
+    VISUAL_ROUGH_CUT_DURATION_PROTOCOL,
     VISUAL_ROUGH_CUT_EVIDENCE_PROTOCOL,
     VISUAL_ROUGH_CUT_FOCUS_PROTOCOL,
     VISUAL_ROUGH_CUT_GUIDANCE_PROTOCOL,
     VISUAL_ROUGH_CUT_LONG_CUE_PROTOCOL,
     VISUAL_ROUGH_CUT_PROTOCOL,
+    VISUAL_ROUGH_CUT_SCREEN_DURATION_PROTOCOL,
     VISUAL_ROUGH_CUT_SCREEN_PROTOCOL,
     configured_clip_vision,
 )
@@ -265,42 +253,19 @@ class WorkerClient:
                 if not supported():
                     break
                 versions = (*versions, protocol)
-        if ROUGH_CUT_PROTOCOL in versions and self._context_capability(
-                "/api/clip-capabilities/whole-video-rough-cut-context",
-                "whole_video_rough_cut_context_supported", ROUGH_CUT_CONTEXT_PROTOCOL):
-            versions = (*versions, ROUGH_CUT_CONTEXT_PROTOCOL)
-            if self._context_capability("/api/clip-capabilities/whole-video-rough-cut-bridge",
-                                        "whole_video_rough_cut_bridge_supported", ROUGH_CUT_BRIDGE_PROTOCOL):
-                versions = (*versions, ROUGH_CUT_BRIDGE_PROTOCOL)
-                if self._context_capability("/api/clip-capabilities/whole-video-rough-cut-duration",
-                                            "whole_video_rough_cut_duration_supported", ROUGH_CUT_DURATION_PROTOCOL):
-                    versions = (*versions, ROUGH_CUT_DURATION_PROTOCOL)
-                    if self._context_capability("/api/clip-capabilities/whole-video-rough-cut-shared",
-                                                "whole_video_rough_cut_shared_supported", ROUGH_CUT_SHARED_PROTOCOL):
-                        versions = (*versions, ROUGH_CUT_SHARED_PROTOCOL)
-                        if self._context_capability("/api/clip-capabilities/whole-video-rough-cut-options",
-                                                    "whole_video_rough_cut_options_supported", ROUGH_CUT_OPTIONS_PROTOCOL):
-                            versions = (*versions, ROUGH_CUT_OPTIONS_PROTOCOL)
-                            if self._context_capability("/api/clip-capabilities/whole-video-rough-cut-repair",
-                                                        "whole_video_rough_cut_repair_supported", ROUGH_CUT_REPAIR_PROTOCOL):
-                                versions = (*versions, ROUGH_CUT_REPAIR_PROTOCOL)
-                                if self._context_capability("/api/clip-capabilities/whole-video-rough-cut-opening",
-                                                            "whole_video_rough_cut_opening_supported", ROUGH_CUT_OPENING_PROTOCOL):
-                                    versions = (*versions, ROUGH_CUT_OPENING_PROTOCOL)
-                                    if self._context_capability("/api/clip-capabilities/whole-video-rough-cut-exclusions",
-                                                                "whole_video_rough_cut_exclusions_supported", ROUGH_CUT_EXCLUSIONS_PROTOCOL):
-                                        versions = (*versions, ROUGH_CUT_EXCLUSIONS_PROTOCOL)
-                                        if self._context_capability("/api/clip-capabilities/whole-video-rough-cut-duration-phrases",
-                                                                    "whole_video_rough_cut_duration_phrases_supported", ROUGH_CUT_DURATION_PHRASES_PROTOCOL):
-                                            versions = (*versions, ROUGH_CUT_DURATION_PHRASES_PROTOCOL)
-        if ROUGH_CUT_DURATION_PHRASES_PROTOCOL in versions and self._context_capability(
-                "/api/clip-capabilities/whole-video-rough-cut-contiguous",
-                "whole_video_rough_cut_contiguous_supported", ROUGH_CUT_CONTIGUOUS_PROTOCOL):
-            versions = (*versions, ROUGH_CUT_CONTIGUOUS_PROTOCOL)
-        if ROUGH_CUT_CONTIGUOUS_PROTOCOL in versions and self._context_capability(
-                "/api/clip-capabilities/whole-video-rough-cut-source-trim",
-                "whole_video_rough_cut_source_trim_supported", ROUGH_CUT_SOURCE_TRIM_PROTOCOL):
-            versions = (*versions, ROUGH_CUT_SOURCE_TRIM_PROTOCOL)
+        if ROUGH_CUT_PROTOCOL in versions:
+            for protocol, suffix, _ in ROUGH_CUT_UPGRADES:
+                if not self._context_capability(
+                        f"/api/clip-capabilities/whole-video-rough-cut-{suffix}",
+                        f"whole_video_rough_cut_{suffix.replace('-', '_')}_supported", protocol):
+                    break
+                versions = (*versions, protocol)
+        # Duration parsing works without published OCR. The screen variant
+        # requires both the previous screen route and the new duration route.
+        if VISUAL_ROUGH_CUT_FOCUS_PROTOCOL in versions and self.visual_rough_cut_duration_supported():
+            versions = (*versions, VISUAL_ROUGH_CUT_DURATION_PROTOCOL)
+            if VISUAL_ROUGH_CUT_SCREEN_PROTOCOL in versions and self.visual_rough_cut_screen_duration_supported():
+                versions = (*versions, VISUAL_ROUGH_CUT_SCREEN_DURATION_PROTOCOL)
         return versions
 
     def visual_rough_cut_supported(self) -> bool:
@@ -330,6 +295,16 @@ class WorkerClient:
     def visual_rough_cut_screen_supported(self) -> bool:
         return self._visual_rough_cut_capability("/api/clip-capabilities/visual-rough-cut-screen",
                                                  "visual_rough_cut_screen_supported", VISUAL_ROUGH_CUT_SCREEN_PROTOCOL)
+
+    def visual_rough_cut_duration_supported(self) -> bool:
+        return self._visual_rough_cut_capability(
+            "/api/clip-capabilities/visual-rough-cut-duration", "visual_rough_cut_duration_supported",
+            VISUAL_ROUGH_CUT_DURATION_PROTOCOL)
+
+    def visual_rough_cut_screen_duration_supported(self) -> bool:
+        return self._visual_rough_cut_capability(
+            "/api/clip-capabilities/visual-rough-cut-screen-duration", "visual_rough_cut_screen_duration_supported",
+            VISUAL_ROUGH_CUT_SCREEN_DURATION_PROTOCOL)
 
     def _visual_rough_cut_capability(self, path: str, field: str, expected_protocol: int) -> bool:
         try:

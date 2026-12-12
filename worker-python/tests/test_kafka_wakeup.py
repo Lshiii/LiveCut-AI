@@ -3,12 +3,15 @@ import queue
 import threading
 import time
 from contextlib import contextmanager
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from jsonschema import Draft202012Validator
 from livecut.cli import main
-from livecut.kafka_wakeup import KafkaWakeup, KafkaWakeupError, validate_wakeup
+from livecut.clip_rough_cut_protocol import MAX_WORKER_PROTOCOL
+from livecut.kafka_wakeup import STAGE_TYPES, KafkaWakeup, KafkaWakeupError, validate_wakeup
 from livecut.worker import StageWorker
 
 
@@ -79,6 +82,23 @@ def test_strict_event_and_key():
         validate_wakeup(encoded(value), key=b"another-job")
 
 
+def test_stage_wakeup_contract_and_consumer_agree_on_every_protocol_and_stage():
+    schema = json.loads((Path(__file__).resolve().parents[2] / "contracts/stage-wakeup.schema.json").read_bytes())
+    Draft202012Validator.check_schema(schema)
+    validator = Draft202012Validator(schema)
+    assert set(schema["properties"]["stage_type"]["enum"]) == STAGE_TYPES
+    assert max(schema["properties"]["required_worker_protocol"]["enum"]) == MAX_WORKER_PROTOCOL
+    for version in range(1, MAX_WORKER_PROTOCOL + 2):
+        for stage in STAGE_TYPES:
+            value = event(stage_type=stage, required_worker_protocol=version)
+            try:
+                validate_wakeup(encoded(value))
+                accepted = True
+            except KafkaWakeupError:
+                accepted = False
+            assert validator.is_valid(value) == accepted, (version, stage)
+
+
 def test_uploaded_srt_asr_protocol_wakeup():
     value = event(stage_type="ASR", required_worker_protocol=12)
     assert validate_wakeup(encoded(value), key=value["job_id"].encode()) == value
@@ -98,13 +118,15 @@ def test_silent_srt_preparation_protocol_wakeup(stage):
     assert validate_wakeup(encoded(value), key=value["job_id"].encode()) == value
 
 
-@pytest.mark.parametrize("protocol", [11, 14, 15, 16, 17, 18, 19])
+@pytest.mark.parametrize("protocol", [11, 14, 15, 16, 17, 18, 19, 35, 36])
 def test_visual_rough_cut_protocol_wakeup(protocol):
     value = event(stage_type="VISUAL_ROUGH_CUT", required_worker_protocol=protocol)
     assert validate_wakeup(encoded(value), key=value["job_id"].encode()) == value
+    with pytest.raises(KafkaWakeupError, match="INVALID_KAFKA_WAKEUP"):
+        validate_wakeup(encoded({**value, "stage_type": "SEGMENT"}))
 
 
-@pytest.mark.parametrize("protocol", [20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30])
+@pytest.mark.parametrize("protocol", [20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 34])
 def test_rough_cut_context_wakeup_is_segment_only(protocol):
     value = event(stage_type="SEGMENT", required_worker_protocol=protocol)
     assert validate_wakeup(encoded(value), key=value["job_id"].encode()) == value
@@ -115,7 +137,7 @@ def test_rough_cut_context_wakeup_is_segment_only(protocol):
 @pytest.mark.parametrize("changes", [
     {"extra": 1}, {"schema_version": "2.0"}, {"event_type": "EXECUTE"},
     {"stage_id": "not-a-uuid"}, {"event_id": str(uuid4()).upper()},
-    {"required_worker_protocol": True}, {"required_worker_protocol": 12},
+    {"required_worker_protocol": True}, {"required_worker_protocol": 12}, {"required_worker_protocol": 37},
     {"required_worker_protocol": 13, "stage_type": "TIMELINE"},
     {"required_worker_protocol": 14}, {"required_worker_protocol": 15}, {"required_worker_protocol": 16},
     {"required_worker_protocol": 17},

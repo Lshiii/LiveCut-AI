@@ -74,15 +74,31 @@
 
 回答引用联动剪辑可在创建请求时携带 `source_answer:{turn_id,utterance_ids}`。Java 冻结的公开 `source_answer` 与私有 claim 的 `clip_request.answer_source` 使用 [answer-source.schema.json](./answer-source.schema.json)，旧普通请求为 null。冻结对象只接受同任务成功 VIDEO 回答的原引用，时间由原 ASR 映射；JSON Schema 之外另查 UTF-16 总长、摘要、顺序及完整原句。锚定使用专用 ANCHOR_CLIP/TEXT，`clip_plan` 仍为 v1.0：旧 answer-source 1.0 保持 anchor-clips-v1，新的 1.1 使用 anchor-clips-v2 与 Worker 协议 5；单目标候选均须完整保留全部锚句。普通请求使用 SEGMENT。对明确要求合成单条成片的新请求，Java 在创建时冻结 output_policy=single_montage_v1，要求 Worker 协议 7，校验 montage-clips-v1 方案恰有一个目标和一个输出。其余普通请求沿用 intent-clips-v1，继续请求继承原策略。恢复、人工修订及验收边界见 [回答原句联动剪辑](../docs/58-回答原句联动剪辑.md) 和 [上下文补全](../docs/82-问答覆盖与锚点上下文补全.md)。
 
-整片粗剪显式创建时携带 `output_policy: "whole_video_rough_cut_v1"`，需要至少 2 次文本预算。该模式在请求快照回显并参与幂等判定。私有 claim 携带与转写原句边界核对过的 `topic_hints`，阶段冻结执行协议。协议 10、20 至 27 发布 `rough-cut-clips-v1`，协议 28 发布 `rough-cut-clips-v2`，协议 29 发布 `rough-cut-clips-v3`，协议 30 发布 `rough-cut-clips-v4`。这些方案的唯一目标为 `montage`，输出一条。整片粗剪允许 `constraints.max_duration_ms`，初始自动区间的毫秒总和须小于等于上限。协议 29 和 30 的初始方案将相邻原句连续且首尾时间相接的保留区间合并，后续仍可人工拆分。 [整片粗剪](../docs/37-按需求检索与剪辑方案.md#整片粗剪)
+<a id="rough-cut-protocols"></a>
 
-按需视觉核对显式使用 `output_policy: "whole_video_visual_rough_cut_v1"`，最少三次模型额度。私有 claim 在同一组 `topic_hints` 之外冻结 `visual_model_id`。新请求通常使用 Worker 协议 18，已有的协议 11、14 至 18 请求和它们的继续执行沿用各自冻结的协议。该阶段同时占用文本和 FFmpeg 容量。一个请求最多预留一次 `clip-vision-<sha256>` 操作，和其他文本调用共用预算。自动方案使用 `rough-cut-visual-v1`，并填入 `provenance.visual_review`。
+**整片粗剪协议**
 
-新请求的同一分析任务已有通过验证且含文字的 OCR 时，`VISUAL_ROUGH_CUT` 使用协议 19。只有这个版本的私有 `clip_request` 包含 `screen_context`，复用 [画面文字定位契约](./agent-answer-evidence-screen.schema.json#%24defs/screenContext)的 `$defs.screenContext`。阶段输入摘要绑定完整描述和来源。领取验证冻结描述，Worker 在规划前校验源文件。协议 19 的继续执行只接受原描述。未发现文字时使用协议 18，损坏的发布产物会返回 `CLIP_SCREEN_SOURCE_INVALID` 或使 Worker 在模型调用前报告任务失败。公开方案和 Kafka 唤醒消息延用原结构。
+整片粗剪显式创建时携带 `output_policy: "whole_video_rough_cut_v1"`，需要至少 2 次文本预算。该模式在请求快照回显并参与幂等判定。私有 claim 携带与转写原句边界核对过的 `topic_hints`，阶段冻结执行协议。协议 10、20 至 27 发布 `rough-cut-clips-v1`，协议 28 发布 `rough-cut-clips-v2`，协议 29 发布 `rough-cut-clips-v3`，协议 30 发布 `rough-cut-clips-v4`。协议 29、30 和 34 的初始方案将相邻原句连续且首尾时间相接的保留区间合并，后续仍可人工拆分。
 
-协议 15 至 19 对照两个候选时还填入 `provenance.visual_comparison`。首选和备选对应同一个问题，各有独立、互不重叠并按原句对齐的源区间。两组有证据时，各有两帧，并依次使用 `f0001` 至 `f0004`。两组均不可用时没有帧。`visual_review` 必须与 `selected` 指向的观察结果相同。
+按需视觉核对显式使用 `output_policy: "whole_video_visual_rough_cut_v1"`，最少三次模型额度。私有 claim 在同一组 `topic_hints` 之外冻结 `visual_model_id`。该阶段同时占用文本和 FFmpeg 容量。一个请求最多预留一次 `clip-vision-<sha256>` 操作，和其他文本调用共用预算。协议 11、14 至 19 发布 `rough-cut-visual-v1`。所有视觉方案均须填入 `provenance.visual_review`。
 
-协议 16 起，`visual_review.candidate` 可用于核验已保留的讲解，成片沿用原先核定的保留区间。协议 17 至 19 的单组核验窗口可落在同一条超过 15 秒的冻结原句内部。有截图时，初稿必须完整保留核验窗口所在的一个片段。剪点仍按原句边界校验。Java 核对各组最长 15 秒的源区间、帧的有理数源时间及其 JPEG 文件。只有存在同阶段成功的视觉调用记录才能发布截图。截图从 `GET /api/clip-requests/{id}/visual-frames/{frameId}` 获取，后续人工修订保留自动稿的原始核对证据。
+新请求按下表冻结协议。执行器通过 `GET /api/clip-capabilities/{路径后缀}` 协商，响应仅包含整数 `worker_protocol` 和表中对应的布尔字段。视觉能力取决于服务端配置，执行器也需配置视觉模型。探测旧服务返回 404 时不登记该能力。
+
+| 场景 | 协议及前置能力 | `provenance.prompt_version` | 路径后缀 | 布尔字段 |
+| --- | --- | --- | --- | --- |
+| 仅用转写 | 34 依赖 30 | `rough-cut-clips-v5` | `whole-video-rough-cut-coverage` | `whole_video_rough_cut_coverage_supported` |
+| 视觉核对，无可用 OCR 文字 | 35 依赖 18 | `rough-cut-visual-v2` | `visual-rough-cut-duration` | `visual_rough_cut_duration_supported` |
+| 视觉核对，有同源 OCR 文字 | 36 依赖 19 和 35 | `rough-cut-visual-v2` | `visual-rough-cut-screen-duration` | `visual_rough_cut_screen_duration_supported` |
+
+数据库迁移 V68 和 [阶段通知](./stage-wakeup.schema.json) 将协议 34 限定于 `SEGMENT`，35、36 限定于 `VISUAL_ROUGH_CUT`。协议 31 至 33 仍只用于 ASR。Java 按原阶段协议校验提示版本，旧请求重试和显式继续均不自动升级。
+
+两种策略均只发布一个 `montage` 目标和一条输出。协议 34 至 36 使用同一套复合时长解析规则，初始自动区间的毫秒总和不能超过已识别的 `constraints.max_duration_ms`。Worker 根据原要求中的明确排除词检查自动选段，限时短版漏掉同一目标的主方案引用时，不能仅凭模型自报 `FOUND` 通过。原句覆盖校验不能证明讲解语义完整。 [排除词、时长与分阶段升级](../docs/37-按需求检索与剪辑方案.md#rough-cut-coverage)
+
+只有协议 19 和 36 的私有 `clip_request` 包含 `screen_context`，复用 [画面文字定位契约](./agent-answer-evidence-screen.schema.json#%24defs/screenContext)的 `$defs.screenContext`。阶段输入摘要绑定完整描述和来源。领取验证冻结描述，Worker 在规划前校验源文件。继续执行只接受原描述。损坏的发布产物会返回 `CLIP_SCREEN_SOURCE_INVALID` 或使 Worker 在模型调用前报告任务失败。公开方案和 Kafka 唤醒消息沿用原结构。
+
+协议 15 至 19、35 和 36 对照两个候选时还填入 `provenance.visual_comparison`。首选和备选对应同一个问题，各有独立、互不重叠并按原句对齐的源区间。两组有证据时，各有两帧，并依次使用 `f0001` 至 `f0004`。两组均不可用时没有帧。`visual_review` 必须与 `selected` 指向的观察结果相同。
+
+协议 16 起，`visual_review.candidate` 可用于核验已保留的讲解，成片沿用原先核定的保留区间。协议 17 至 19、35 和 36 的单组核验窗口可落在同一条超过 15 秒的冻结原句内部。有截图时，初稿必须完整保留核验窗口所在的一个片段。剪点仍按原句边界校验。Java 核对各组最长 15 秒的源区间、帧的有理数源时间及其 JPEG 文件。只有存在同阶段成功的视觉调用记录才能发布截图。截图从 `GET /api/clip-requests/{id}/visual-frames/{frameId}` 获取，后续人工修订保留自动稿的原始核对证据。
 
 新纯文本问答可显式提交 `qa_policy=coverage_v1`，绑定 Worker 协议 6 和 `video-agent-coverage-v1`。公开结果保持 1.0 正文/引用/工具轨迹形状，内部覆盖检查不加入公共矩阵；旧没有策略的提交仍使用 `video-agent-v1`。Java/Python/前端按冻结 owner 策略核对 prompt，不能只凭结果自报版本放行；新旧请求指纹和缓存隔离。
 

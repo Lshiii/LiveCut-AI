@@ -13,13 +13,13 @@
     "stage_id": {"type": "string", "format": "uuid"},
     "job_id": {"type": "string", "format": "uuid"},
     "stage_type": {"enum": ["MEDIA", "ASR", "SEGMENT", "TIMELINE", "EXPORT_CLIP", "CAPTION_PROOFREAD", "ANCHOR_CLIP", "AGENT_VISUAL", "AGENT_VISUAL_FOCUS", "AGENT_EVIDENCE", "VISUAL_ROUGH_CUT"]},
-    "required_worker_protocol": {"enum": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33]},
+    "required_worker_protocol": {"enum": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36]},
     "reason": {"enum": ["READY", "CAPACITY_RELEASED"]},
     "occurred_at": {"type": "string", "format": "date-time"}
   },
   "if": {"properties": {"stage_type": {"const": "VISUAL_ROUGH_CUT"}}},
-  "then": {"properties": {"required_worker_protocol": {"enum": [11, 14, 15, 16, 17, 18, 19]}}},
-  "else": {"properties": {"required_worker_protocol": {"not": {"enum": [11, 14, 15, 16, 17, 18, 19]}}}},
+  "then": {"properties": {"required_worker_protocol": {"enum": [11, 14, 15, 16, 17, 18, 19, 35, 36]}}},
+  "else": {"properties": {"required_worker_protocol": {"not": {"enum": [11, 14, 15, 16, 17, 18, 19, 35, 36]}}}},
   "allOf": [
     {
       "if": {"properties": {"required_worker_protocol": {"enum": [12, 31, 32, 33]}}},
@@ -30,7 +30,7 @@
       "then": {"properties": {"stage_type": {"enum": ["MEDIA", "ASR"]}}}
     },
     {
-      "if": {"properties": {"required_worker_protocol": {"enum": [20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]}}},
+      "if": {"properties": {"required_worker_protocol": {"enum": [20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 34]}}},
       "then": {"properties": {"stage_type": {"const": "SEGMENT"}}}
     }
   ]

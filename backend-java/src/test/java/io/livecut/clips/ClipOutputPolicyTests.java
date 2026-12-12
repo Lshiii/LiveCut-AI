@@ -4,8 +4,8 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ClipOutputPolicyTests {
-    @Test void newTranscriptRoughCutsUseContiguousProtocolWithoutTreatingOtherProtocolsAsLegacy() {
-        assertEquals(30, ClipOutputPolicy.requiredProtocol(ClipOutputPolicy.WHOLE_VIDEO, null));
+    @Test void newTranscriptRoughCutsUseCoverageWithoutIncludingAsrOrVisualProtocols() {
+        assertEquals(34, ClipOutputPolicy.requiredProtocol(ClipOutputPolicy.WHOLE_VIDEO, null));
         assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(10));
         assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(20));
         assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(21));
@@ -18,10 +18,11 @@ class ClipOutputPolicyTests {
         assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(28));
         assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(29));
         assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(30));
-        for (int protocol : new int[]{1,7,9,11,19,31})
+        assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(34));
+        for (int protocol : new int[]{1,7,9,11,19,31,32,33,35,36,37})
             assertFalse(ClipOutputPolicy.transcriptRoughCutProtocol(protocol));
         assertFalse(ClipOutputPolicy.transcriptContextProtocol(10));
-        for (int protocol : new int[]{20,21,22,23,24,25,26,27,28,29,30}) assertTrue(ClipOutputPolicy.transcriptContextProtocol(protocol));
+        for (int protocol : new int[]{20,21,22,23,24,25,26,27,28,29,30,34}) assertTrue(ClipOutputPolicy.transcriptContextProtocol(protocol));
         assertEquals(7, ClipOutputPolicy.requiredProtocol(ClipOutputPolicy.SINGLE_MONTAGE, null));
     }
 
@@ -32,6 +33,18 @@ class ClipOutputPolicyTests {
         assertEquals("rough-cut-clips-v2", ClipOutputPolicy.transcriptPrompt(28));
         assertEquals("rough-cut-clips-v3", ClipOutputPolicy.transcriptPrompt(29));
         assertEquals("rough-cut-clips-v4", ClipOutputPolicy.transcriptPrompt(30));
+        assertEquals("rough-cut-clips-v5", ClipOutputPolicy.transcriptPrompt(34));
+    }
+
+    @Test void visualDurationRevisionsRetainTheCorrectScreenScopeAndPrompt() {
+        assertEquals(35, ClipOutputPolicy.requiredProtocol(ClipVisualReview.POLICY, null));
+        for (int protocol : new int[]{11,14,15,16,17,18,19,35,36}) {
+            assertTrue(ClipVisualReview.supportsProtocol(protocol));
+            assertEquals(protocol==19 || protocol==36, ClipVisualReview.usesScreen(protocol));
+            assertEquals(protocol>=35 ? "rough-cut-visual-v2" : "rough-cut-visual-v1", ClipVisualReview.prompt(protocol));
+        }
+        for (int protocol : new int[]{10,12,13,20,30,31,32,33,34,37})
+            assertFalse(ClipVisualReview.supportsProtocol(protocol));
     }
 
     @Test void onlyExplicitInstructionsToCombineUseOneOutput() {

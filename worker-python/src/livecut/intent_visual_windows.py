@@ -38,7 +38,16 @@ def screen_queries(values):
     return accepted
 
 
-def _screen_window(items, requested, actual, lower, upper, width):
+def _before_exclusion(items, first, stop, blocked):
+    """Trim only the tail of a candidate, never jump across a blocked cue."""
+    if blocked:
+        for index in range(first, stop):
+            if items[index]["utterance_id"] in blocked:
+                return index
+    return stop
+
+
+def _screen_window(items, requested, actual, lower, upper, width, blocked):
     start_ms, end_ms = itemgetter("start_ms"), itemgetter("end_ms")
     nearest = bisect_right(items, min(requested, actual), key=start_ms)
     required_end = bisect_right(items, max(requested, actual), key=end_ms)
@@ -48,6 +57,7 @@ def _screen_window(items, requested, actual, lower, upper, width):
         if start < lower:
             continue
         last = bisect_right(items, min(upper, start + width), lo=first, hi=min(len(items), first + 16), key=end_ms)
+        last = _before_exclusion(items, first, last, blocked)
         if last <= required_end or items[last - 1]["end_ms"] - start < _MIN_WINDOW_MS:
             continue
         end = items[last - 1]["end_ms"]
@@ -59,7 +69,7 @@ def _screen_window(items, requested, actual, lower, upper, width):
     return None
 
 
-def append_screen_candidates(candidates, goals, items, index, source_window, duration_ms, maximum):
+def append_screen_candidates(candidates, goals, items, index, source_window, duration_ms, maximum, *, blocked=()):
     """Search the frozen OCR samples and map exact hits to original-cue intervals."""
     from .agent_screen import lookup_screen
 
@@ -82,7 +92,7 @@ def append_screen_candidates(candidates, goals, items, index, source_window, dur
                 if fid in seen or len(ranges) >= _MAX_SCREEN_CANDIDATES:
                     continue
                 seen.add(fid)
-                window = _screen_window(items, hit["requested_ms"], positions[fid], lower, upper, width)
+                window = _screen_window(items, hit["requested_ms"], positions[fid], lower, upper, width, blocked)
                 if not window:
                     continue
                 start, end = window[0]["start_ms"], window[-1]["end_ms"]
@@ -97,7 +107,7 @@ def append_screen_candidates(candidates, goals, items, index, source_window, dur
     return result
 
 
-def append_focus_candidates(candidates, goals, items, source_window, duration_ms, maximum):
+def append_focus_candidates(candidates, goals, items, source_window, duration_ms, maximum, *, blocked=()):
     """Offer short, disjoint original-cue ranges when retrieval couldn't locate the user focus."""
     if source_window is None:
         return candidates
@@ -117,6 +127,7 @@ def append_focus_candidates(candidates, goals, items, source_window, duration_ms
     for index in range(first, stop):
         cue_start = items[index]["start_ms"]
         last = bisect_right(items, cue_start + width, lo=index, hi=min(stop, index + 16), key=end_ms)
+        last = _before_exclusion(items, index, last, blocked)
         if last == index or items[last - 1]["end_ms"] - cue_start < _MIN_WINDOW_MS:
             continue
         rows = items[index:last]

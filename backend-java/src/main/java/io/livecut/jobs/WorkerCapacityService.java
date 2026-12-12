@@ -12,6 +12,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import io.livecut.clips.ClipVisualReview;
 import io.livecut.video.VideoApiException;
 import tools.jackson.databind.ObjectMapper;
 import static io.livecut.jobs.WorkerModels.*;
@@ -19,7 +20,7 @@ import static io.livecut.jobs.WorkerModels.*;
 /** Instance liveness and conservative stage capacity; not a provider-side concurrency guarantee. */
 @Service
 public class WorkerCapacityService {
-    static final int MAX_WORKER_PROTOCOL = LocalWhisperAsr.CHECKPOINT_PROTOCOL;
+    static final int MAX_WORKER_PROTOCOL = ClipVisualReview.SCREEN_DURATION_PROTOCOL;
     static final List<String> TYPES = List.of("MEDIA", "ASR", "SEGMENT", "TIMELINE", "EXPORT_CLIP", "CAPTION_PROOFREAD","ANCHOR_CLIP","AGENT_VISUAL","AGENT_VISUAL_FOCUS","AGENT_EVIDENCE","VISUAL_ROUGH_CUT");
     private static final ObjectMapper JSON = new ObjectMapper();
     private final JdbcTemplate jdbc;

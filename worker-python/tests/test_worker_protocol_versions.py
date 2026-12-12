@@ -21,7 +21,8 @@ from test_worker_presence import PresenceClient, worker
                                            (10, 20, 21, 22, 23, 24, 25, 26, 27),
                                            (10, 20, 21, 22, 23, 24, 25, 26, 27, 28),
                                            (10, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29),
-                                           (10, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30)])
+                                           (10, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30),
+                                           (10, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 34)])
 def test_context_bootstrap_advertises_only_exact_supported_versions(new_protocols):
     paths = []
     def receive(request):
@@ -42,7 +43,8 @@ def test_context_bootstrap_advertises_only_exact_supported_versions(new_protocol
                   "/api/clip-capabilities/whole-video-rough-cut-exclusions": ("whole_video_rough_cut_exclusions_supported", 27),
                   "/api/clip-capabilities/whole-video-rough-cut-duration-phrases": ("whole_video_rough_cut_duration_phrases_supported", 28),
                   "/api/clip-capabilities/whole-video-rough-cut-contiguous": ("whole_video_rough_cut_contiguous_supported", 29),
-                  "/api/clip-capabilities/whole-video-rough-cut-source-trim": ("whole_video_rough_cut_source_trim_supported", 30)}
+                  "/api/clip-capabilities/whole-video-rough-cut-source-trim": ("whole_video_rough_cut_source_trim_supported", 30),
+                  "/api/clip-capabilities/whole-video-rough-cut-coverage": ("whole_video_rough_cut_coverage_supported", 34)}
         entry = routes.get(request.url.path)
         if entry and entry[1] in (2, *new_protocols):
             return httpx.Response(200, json={entry[0]: True, "worker_protocol": entry[1]})
@@ -61,6 +63,7 @@ def test_context_bootstrap_advertises_only_exact_supported_versions(new_protocol
     assert ("/api/clip-capabilities/whole-video-rough-cut-duration-phrases" in paths) == (27 in new_protocols)
     assert ("/api/clip-capabilities/whole-video-rough-cut-contiguous" in paths) == (28 in new_protocols)
     assert ("/api/clip-capabilities/whole-video-rough-cut-source-trim" in paths) == (29 in new_protocols)
+    assert ("/api/clip-capabilities/whole-video-rough-cut-coverage" in paths) == (30 in new_protocols)
 
 
 @pytest.mark.parametrize("status,body,accepted", [
@@ -72,7 +75,7 @@ def test_context_bootstrap_advertises_only_exact_supported_versions(new_protocol
     (200, {"whole_video_rough_cut_exclusions_supported": True, "worker_protocol": True}, False),
     (200, {"whole_video_rough_cut_exclusions_supported": True, "worker_protocol": 27, "extra": True}, False),
 ])
-@pytest.mark.parametrize("protocol", [27, 28, 29, 30])
+@pytest.mark.parametrize("protocol", [27, 28, 29, 30, 34])
 def test_rough_cut_capabilities_require_exact_negotiated_support(status, body, accepted, protocol):
     fields = {"speech-lookup": ("speech_lookup_supported", 2),
               "whole-video-rough-cut": ("whole_video_rough_cut_supported", 10),
@@ -88,7 +91,7 @@ def test_rough_cut_capabilities_require_exact_negotiated_support(status, body, a
     predecessor = "whole-video-rough-cut-opening"
     expected = (1, 2, 10, 20, 21, 22, 23, 24, 25, 26)
     suffix = "exclusions"
-    for version, next_suffix in ((27, "duration-phrases"), (28, "contiguous"), (29, "source-trim")):
+    for version, next_suffix in ((27, "duration-phrases"), (28, "contiguous"), (29, "source-trim"), (30, "coverage")):
         if protocol > version:
             fields[capability] = (f"whole_video_rough_cut_{suffix.replace('-', '_')}_supported", version)
             predecessor = capability
@@ -119,10 +122,11 @@ def test_rough_cut_capabilities_require_exact_negotiated_support(status, body, a
     assert probes[-2:] == [predecessor, capability]
 
 
-@pytest.mark.parametrize("last,missing", [(27, 26), (28, 27), (29, 28), (30, 29)])
-def test_rough_cut_registration_cannot_omit_its_predecessor(tmp_path, last, missing):
+@pytest.mark.parametrize("missing", [10, *range(20, 31)])
+def test_rough_cut_registration_cannot_omit_its_predecessor(tmp_path, missing):
     client = ProtocolClient()
-    client.worker_protocol_versions = lambda: tuple(value for value in (1, 2, 10, *range(20, last + 1)) if value != missing)
+    chain = (1, 2, 10, *range(20, 31), 34)
+    client.worker_protocol_versions = lambda: tuple(value for value in chain if value != missing)
     runner = worker(tmp_path, client, [])
     with pytest.raises(WorkerClientError, match="INVALID_WORKER_PROTOCOL_CAPABILITY"):
         with runner._registered("SEGMENT"):
@@ -253,6 +257,13 @@ def test_context_only_worker_sessions_negotiate_new_versions(tmp_path, stage):
     (28, "VISUAL_ROUGH_CUT", {"clip_request": {"output_policy": "whole_video_rough_cut_v1",
                                   "topic_hints": [], "max_text_calls": 2}}, False),
     (28, "SEGMENT", {"clip_request": {"output_policy": "single_montage_v1"}}, False),
+    (34, "SEGMENT", {"clip_request": {"output_policy": "whole_video_rough_cut_v1",
+                                      "topic_hints": [], "max_text_calls": 2}}, True),
+    (34, "ASR", {"clip_request": {"output_policy": "whole_video_rough_cut_v1",
+                                  "topic_hints": [], "max_text_calls": 2}}, False),
+    (34, "VISUAL_ROUGH_CUT", {"clip_request": {"output_policy": "whole_video_rough_cut_v1",
+                                  "topic_hints": [], "max_text_calls": 2}}, False),
+    (34, "SEGMENT", {"clip_request": {"output_policy": "single_montage_v1"}}, False),
     (7, "SEGMENT", {"clip_request": {"output_policy": "whole_video_rough_cut_v1",
                                      "topic_hints": [], "max_text_calls": 2}}, False),
     (10, "SEGMENT", {"clip_request": {"output_policy": "whole_video_rough_cut_v1",
@@ -387,6 +398,38 @@ def test_versioned_claim_cannot_lose_the_ready_protocol_echo(tmp_path, monkeypat
     with pytest.raises(WorkerError, match="CLAIM_PROTOCOL_CHANGED"):
         worker(tmp_path, client, executions).run_once()
     assert executions == [] and client.callbacks == []
+
+
+@pytest.mark.parametrize("protocol,legacy", [(34, 30), (35, 18), (36, 19)])
+@pytest.mark.parametrize("mode", ["success", "unsupported", "changed", "wrong-stage"])
+def test_rough_cut_ready_and_claim_must_match_the_negotiated_protocol(tmp_path, monkeypatch, protocol, legacy, mode):
+    monkeypatch.setenv("LIVECUT_AGENT_VISUAL_MODEL", "visual-model")
+    monkeypatch.setenv("LIVECUT_AGENT_VISUAL_API_KEY", "synthetic-key")
+    monkeypatch.setenv("LIVECUT_AGENT_VISUAL_BASE_URL", "https://visual.invalid/v1")
+    client, executions = PresenceClient(), []
+    versions = (1, 2, 10, 11, 14, 15, 16, 17, 18, 19, *range(20, 31), 34, 35, 36)
+    client.worker_protocol_versions = lambda: versions[:-3] if mode == "unsupported" else versions
+    stage = "SEGMENT" if protocol == 34 else "VISUAL_ROUGH_CUT"
+    clip = {"output_policy": "whole_video_rough_cut_v1", "topic_hints": [], "max_text_calls": 3}
+    if protocol in (35, 36):
+        clip.update(output_policy="whole_video_visual_rough_cut_v1", visual_model_id="visual-model")
+    if protocol == 36:
+        clip["screen_context"] = {}
+    client.reply = claim(stage_type=stage, required_worker_protocol=legacy if mode == "changed" else protocol,
+                         config={"clip_request": clip})
+    client.ready = lambda **_: {"items": [{"id": "stage-1", "stage_type": "ASR" if mode == "wrong-stage" else stage,
+                                          "required_worker_protocol": protocol}]}
+    runner = worker(tmp_path, client, executions)
+    if mode == "success":
+        assert runner.run_once(stage_type=stage) == "completed"
+        assert client.registrations[0][3]["supported_protocol_versions"] == list(versions)
+        assert executions == ["stage-1"]
+    else:
+        code = "CLAIM_PROTOCOL_CHANGED" if mode == "changed" else "INVALID_WORKER_PROTOCOL"
+        with pytest.raises(WorkerError, match=code):
+            runner.run_once(stage_type=stage)
+        assert len(client.claims) == int(mode == "changed")
+        assert executions == [] and client.callbacks == []
 
 
 def test_bootstrap_uses_cancellation_guard_before_any_registration(tmp_path, monkeypatch):

@@ -20,6 +20,8 @@
 
 ## 真实样例与实现
 
+**[看 54 秒实剪，成功提示为什么是绿色？](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=7205610-7233950%2C7245950-7271730)** 给 Agent 90 秒上限，要求讲清 Sass 继承、跳过 Bootstrap。第一段演示怎样定义公共样式，第二段展示成功提示如何继承这些样式并加上绿色背景。[查看原始要求和剪点](docs/85-剪辑候选离线对照评测.md#sass-coverage)
+
 **同一堂课，两种选段方式。** 工作台复用官方字幕和已有章节，按自然语言要求选出两个区间，时间线合计 **113.860 秒**，确认后导出 **113.917 秒** MP4。[复跑记录](docs/37-按需求检索与剪辑方案.md#whole-course-bridge-run) 里的请求不含时间戳。浏览器的「试剪两个主题」用英文关键词找到嵌套列表和 Sass 继承的入门讲解，合计 **95.900 秒**。
 
 **试试去掉不想要的内容。** 在[课程试剪](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN)中点「试剪两个主题」，切换到「选择器与成功提示 · 含排除词」。浏览器跳过含 `Bootstrap`、`orange` 或 `red instead` 的句子，保留列表选择器的差异和绿色成功提示的实现。[回放这两个区间（117.230 秒）](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=4773860-4831890%2C7212530-7271730)

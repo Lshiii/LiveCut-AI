@@ -136,6 +136,8 @@ test('whole-video rough cuts bind one source-grounded output and preserve the or
     (bad: IntentSnapshot) => { bad.review_mode = 'independent_v1' },
     (bad: IntentSnapshot) => { bad.budget = { max_text_calls: 1, text_calls_reserved: 1 } },
     (bad: IntentSnapshot) => { bad.plan!.provenance.prompt_version = 'montage-clips-v1' },
+    (bad: IntentSnapshot) => { bad.plan!.provenance.prompt_version = 'rough-cut-clips-v6' },
+    (bad: IntentSnapshot) => { bad.plan!.provenance.prompt_version = 'rough-cut-visual-v2' },
     (bad: IntentSnapshot) => { bad.plan!.goals.push(snapshot().plan!.goals[1]!); bad.plan!.outputs.push(snapshot().plan!.outputs[1]!) },
     (bad: IntentSnapshot) => { bad.plan!.constraints.max_duration_ms = 2999 },
     (bad: IntentSnapshot) => { bad.plan!.constraints.max_duration_ms = 1800001 },
@@ -166,7 +168,7 @@ test('whole-video rough-cut provenance remains readable across versions and boun
   plan.goals.pop(); plan.outputs.pop()
   plan.provenance.prompt_version = 'rough-cut-clips-v1'
   const parsedLegacy = parseIntentSnapshot(legacy, JOB)
-  for (const version of ['rough-cut-clips-v2', 'rough-cut-clips-v3', 'rough-cut-clips-v4']) {
+  for (const version of ['rough-cut-clips-v2', 'rough-cut-clips-v3', 'rough-cut-clips-v4', 'rough-cut-clips-v5']) {
     const current = structuredClone(legacy)
     current.plan!.provenance.prompt_version = version
     const parsed = parseIntentSnapshot(current, JOB)
@@ -178,6 +180,29 @@ test('whole-video rough-cut provenance remains readable across versions and boun
     current.stage.stage_type = 'VISUAL_ROUGH_CUT'
     current.budget.max_text_calls = 3
     assert.throws(() => parseIntentSnapshot(current, JOB), IntentResponseError)
+  }
+})
+test('visual duration prompts preserve the cap, the visual report and the original prompt version', () => {
+  const value = snapshot(), plan = value.plan!
+  value.output_policy = WHOLE_VIDEO_VISUAL_ROUGH_CUT
+  value.stage.stage_type = 'VISUAL_ROUGH_CUT'
+  plan.goals.pop(); plan.outputs.pop()
+  plan.provenance.prompt_version = 'rough-cut-visual-v2'
+  plan.provenance.visual_review = { status: 'SKIPPED', question: null, summary: null, candidate: null, frames: [] }
+  plan.constraints.max_duration_ms = 3000
+  const current = parseIntentSnapshot(value, JOB)
+  assert.equal(current.plan?.provenance.prompt_version, 'rough-cut-visual-v2')
+  const legacy = structuredClone(value)
+  legacy.plan!.provenance.prompt_version = 'rough-cut-visual-v1'
+  assert.throws(() => newestIntentSnapshot(parseIntentSnapshot(legacy, JOB), current), IntentResponseError)
+  for (const alter of [
+    (bad: IntentSnapshot) => { bad.plan!.constraints.max_duration_ms = 2999 },
+    (bad: IntentSnapshot) => { delete bad.plan!.provenance.visual_review },
+    (bad: IntentSnapshot) => { bad.plan!.provenance.prompt_version = 'rough-cut-visual-v3' },
+    (bad: IntentSnapshot) => { bad.plan!.provenance.prompt_version = 'rough-cut-clips-v5' },
+  ]) {
+    const forged = structuredClone(value); alter(forged)
+    assert.throws(() => parseIntentSnapshot(forged, JOB), IntentResponseError)
   }
 })
 test('visual rough-cut evidence is tied to the original visual stage, exact source PTS and immutable report', () => {

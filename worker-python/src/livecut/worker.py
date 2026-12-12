@@ -29,31 +29,15 @@ from .asr import ASRError, transcribe_file
 from .asr_chunk_protocol import CHUNKED_ASR_PROTOCOL, chunked_asr_claim_matches
 from .clip_rough_cut_protocol import (
     MAX_WORKER_PROTOCOL,
-    ROUGH_CUT_BRIDGE_PROTOCOL,
     ROUGH_CUT_CHAPTER_PROTOCOLS,
-    ROUGH_CUT_CONTEXT_PROTOCOL,
-    ROUGH_CUT_CONTIGUOUS_PROTOCOL,
-    ROUGH_CUT_CONTIGUOUS_PROTOCOLS,
-    ROUGH_CUT_DURATION_PHRASES_PROTOCOL,
-    ROUGH_CUT_DURATION_PHRASES_PROTOCOLS,
-    ROUGH_CUT_DURATION_PROTOCOL,
-    ROUGH_CUT_DURATION_PROTOCOLS,
-    ROUGH_CUT_EXCLUSIONS_PROTOCOL,
-    ROUGH_CUT_EXCLUSIONS_PROTOCOLS,
-    ROUGH_CUT_OPENING_PROTOCOL,
-    ROUGH_CUT_OPENING_PROTOCOLS,
-    ROUGH_CUT_OPTIONS_PROTOCOL,
-    ROUGH_CUT_OPTIONS_PROTOCOLS,
-    ROUGH_CUT_PROTOCOL,
     ROUGH_CUT_PROTOCOLS,
-    ROUGH_CUT_REPAIR_PROTOCOL,
-    ROUGH_CUT_REPAIR_PROTOCOLS,
-    ROUGH_CUT_SHARED_PROTOCOL,
-    ROUGH_CUT_SHARED_PROTOCOLS,
-    ROUGH_CUT_SOURCE_TRIM_PROTOCOL,
+    rough_cut_options,
+    valid_rough_cut_chain,
 )
 from .clip_vision_provider import (
     VISUAL_ROUGH_CUT_COMPARISON_PROTOCOL,
+    VISUAL_ROUGH_CUT_DURATION_PROTOCOL,
+    VISUAL_ROUGH_CUT_DURATION_PROTOCOLS,
     VISUAL_ROUGH_CUT_EVIDENCE_PROTOCOL,
     VISUAL_ROUGH_CUT_FOCUS_PROTOCOL,
     VISUAL_ROUGH_CUT_GUIDANCE_PROTOCOL,
@@ -61,7 +45,9 @@ from .clip_vision_provider import (
     VISUAL_ROUGH_CUT_POLICY,
     VISUAL_ROUGH_CUT_PROTOCOL,
     VISUAL_ROUGH_CUT_PROTOCOLS,
+    VISUAL_ROUGH_CUT_SCREEN_DURATION_PROTOCOL,
     VISUAL_ROUGH_CUT_SCREEN_PROTOCOL,
+    VISUAL_ROUGH_CUT_SCREEN_PROTOCOLS,
     VISUAL_ROUGH_CUT_STAGE,
     configured_clip_vision,
 )
@@ -264,8 +250,8 @@ class Lease:
                 or rough_cut != (protocol in ROUGH_CUT_PROTOCOLS)
                 or visual_cut != (protocol in VISUAL_ROUGH_CUT_PROTOCOLS) or visual_cut != (value["stage_type"] == VISUAL_ROUGH_CUT_STAGE)
                 or isinstance(clip, dict) and ("visual_model_id" in clip) != visual_cut
-                or isinstance(clip, dict) and ("screen_context" in clip) != (protocol == VISUAL_ROUGH_CUT_SCREEN_PROTOCOL)
-                or protocol == VISUAL_ROUGH_CUT_SCREEN_PROTOCOL and not isinstance(clip.get("screen_context"), dict)
+                or isinstance(clip, dict) and ("screen_context" in clip) != (protocol in VISUAL_ROUGH_CUT_SCREEN_PROTOCOLS)
+                or protocol in VISUAL_ROUGH_CUT_SCREEN_PROTOCOLS and not isinstance(clip.get("screen_context"), dict)
                 or visual_cut and (not isinstance(clip.get("visual_model_id"), str)
                     or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}", clip["visual_model_id"])
                     or "answer_source" in clip or "agent_turn" in value["config"])
@@ -890,17 +876,10 @@ class StageWorker:
                             or VISUAL_ROUGH_CUT_LONG_CUE_PROTOCOL in protocols and VISUAL_ROUGH_CUT_EVIDENCE_PROTOCOL not in protocols
                             or VISUAL_ROUGH_CUT_FOCUS_PROTOCOL in protocols and VISUAL_ROUGH_CUT_LONG_CUE_PROTOCOL not in protocols
                             or VISUAL_ROUGH_CUT_SCREEN_PROTOCOL in protocols and VISUAL_ROUGH_CUT_FOCUS_PROTOCOL not in protocols
-                            or ROUGH_CUT_CONTEXT_PROTOCOL in protocols and ROUGH_CUT_PROTOCOL not in protocols
-                            or ROUGH_CUT_BRIDGE_PROTOCOL in protocols and ROUGH_CUT_CONTEXT_PROTOCOL not in protocols
-                            or ROUGH_CUT_DURATION_PROTOCOL in protocols and ROUGH_CUT_BRIDGE_PROTOCOL not in protocols
-                            or ROUGH_CUT_SHARED_PROTOCOL in protocols and ROUGH_CUT_DURATION_PROTOCOL not in protocols
-                            or ROUGH_CUT_OPTIONS_PROTOCOL in protocols and ROUGH_CUT_SHARED_PROTOCOL not in protocols
-                            or ROUGH_CUT_REPAIR_PROTOCOL in protocols and ROUGH_CUT_OPTIONS_PROTOCOL not in protocols
-                            or ROUGH_CUT_OPENING_PROTOCOL in protocols and ROUGH_CUT_REPAIR_PROTOCOL not in protocols
-                            or ROUGH_CUT_EXCLUSIONS_PROTOCOL in protocols and ROUGH_CUT_OPENING_PROTOCOL not in protocols
-                            or ROUGH_CUT_DURATION_PHRASES_PROTOCOL in protocols and ROUGH_CUT_EXCLUSIONS_PROTOCOL not in protocols
-                            or ROUGH_CUT_CONTIGUOUS_PROTOCOL in protocols and ROUGH_CUT_DURATION_PHRASES_PROTOCOL not in protocols
-                            or ROUGH_CUT_SOURCE_TRIM_PROTOCOL in protocols and ROUGH_CUT_CONTIGUOUS_PROTOCOL not in protocols)):
+                            or VISUAL_ROUGH_CUT_DURATION_PROTOCOL in protocols and VISUAL_ROUGH_CUT_FOCUS_PROTOCOL not in protocols
+                            or VISUAL_ROUGH_CUT_SCREEN_DURATION_PROTOCOL in protocols and (
+                                VISUAL_ROUGH_CUT_SCREEN_PROTOCOL not in protocols or VISUAL_ROUGH_CUT_DURATION_PROTOCOL not in protocols)
+                            or not valid_rough_cut_chain(protocols))):
                     raise WorkerClientError("INVALID_WORKER_PROTOCOL_CAPABILITY")
                 self._evidence_protocol_versions = tuple(protocols)
             self._protocol_versions = self._evidence_protocol_versions
@@ -1767,8 +1746,10 @@ class AnalysisStageExecutor:
         lease, directory = context.lease, context.directory
         anchored = lease.stage_type == "ANCHOR_CLIP"
         with_vision = lease.required_worker_protocol in VISUAL_ROUGH_CUT_PROTOCOLS
-        with_screen = lease.required_worker_protocol == VISUAL_ROUGH_CUT_SCREEN_PROTOCOL
-        with_focus = with_screen or lease.required_worker_protocol == VISUAL_ROUGH_CUT_FOCUS_PROTOCOL
+        with_screen = lease.required_worker_protocol in VISUAL_ROUGH_CUT_SCREEN_PROTOCOLS
+        with_focus = with_screen or lease.required_worker_protocol in {
+            VISUAL_ROUGH_CUT_FOCUS_PROTOCOL, VISUAL_ROUGH_CUT_DURATION_PROTOCOL,
+        }
         with_long_cue_windows = with_focus or lease.required_worker_protocol == VISUAL_ROUGH_CUT_LONG_CUE_PROTOCOL
         with_evidence = with_long_cue_windows or lease.required_worker_protocol == VISUAL_ROUGH_CUT_EVIDENCE_PROTOCOL
         with_comparison = with_evidence or lease.required_worker_protocol == VISUAL_ROUGH_CUT_COMPARISON_PROTOCOL
@@ -1914,30 +1895,12 @@ class AnalysisStageExecutor:
         rough_cut = lease.required_worker_protocol in ROUGH_CUT_PROTOCOLS
         if with_vision or rough_cut:
             options["topic_hints"] = config["topic_hints"]
-        if rough_cut and (profile := _local_prompt_profile(context, "intent")):
-            options["local_prompt_profile"] = profile
-        if lease.required_worker_protocol in ROUGH_CUT_CHAPTER_PROTOCOLS:
-            options["stitch_chapter_context"] = True
-        if lease.required_worker_protocol in {ROUGH_CUT_BRIDGE_PROTOCOL, *ROUGH_CUT_DURATION_PROTOCOLS}:
-            options["extend_chapter_context"] = True
-        if lease.required_worker_protocol in ROUGH_CUT_DURATION_PROTOCOLS:
-            options["plan_duration_together"] = True
-        if lease.required_worker_protocol in ROUGH_CUT_SHARED_PROTOCOLS:
-            options["offer_shared_duration_ranges"] = True
-        if lease.required_worker_protocol in ROUGH_CUT_OPTIONS_PROTOCOLS:
-            options["select_duration_option"] = True
-        if lease.required_worker_protocol in ROUGH_CUT_REPAIR_PROTOCOLS:
-            options["focus_duration_repair"] = True
-        if lease.required_worker_protocol in ROUGH_CUT_OPENING_PROTOCOLS:
-            options["offer_opening_context"] = True
-        if lease.required_worker_protocol in ROUGH_CUT_EXCLUSIONS_PROTOCOLS:
-            options["preserve_duration_exclusions"] = True
-        if lease.required_worker_protocol in ROUGH_CUT_DURATION_PHRASES_PROTOCOLS:
-            options["parse_compound_duration"] = True
-        if lease.required_worker_protocol in ROUGH_CUT_CONTIGUOUS_PROTOCOLS:
-            options["join_touching_parts"] = True
-        if lease.required_worker_protocol == ROUGH_CUT_SOURCE_TRIM_PROTOCOL:
-            options["trim_duration_source"] = True
+        if rough_cut:
+            options.update(rough_cut_options(lease.required_worker_protocol))
+            if profile := _local_prompt_profile(context, "intent"):
+                options["local_prompt_profile"] = profile
+        if lease.required_worker_protocol in VISUAL_ROUGH_CUT_DURATION_PROTOCOLS:
+            options["visual_duration_phrases"] = True
         if with_vision:
             options["visual_tool"] = check_candidate
         if with_guidance:

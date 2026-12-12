@@ -70,6 +70,9 @@ const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 const identifier = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/
 const hash = /^[a-f0-9]{64}$/
 const stageStates = new Set(['READY', 'BLOCKED', 'RUNNING', 'RETRY_WAIT', 'SUCCEEDED', 'FAILED', 'CANCELLED', 'SKIPPED'])
+const transcriptRoughCutPrompts = new Set(['rough-cut-clips-v1', 'rough-cut-clips-v2', 'rough-cut-clips-v3', 'rough-cut-clips-v4', 'rough-cut-clips-v5'])
+const visualRoughCutPrompts = new Set(['rough-cut-visual-v1', 'rough-cut-visual-v2'])
+const ordinaryPrompts = new Set(['intent-clips-v1', 'montage-clips-v1'])
 function row(value: unknown): value is Row { return value !== null && typeof value === 'object' && !Array.isArray(value) }
 function integer(value: unknown, min = 0): value is number { return Number.isSafeInteger(value) && (value as number) >= min }
 function text(value: unknown, max: number, empty = false): value is string { return typeof value === 'string' && (empty || !!value.trim()) && [...value].length <= max }
@@ -224,7 +227,7 @@ export function parseIntentSnapshot(raw: unknown, jobId: string, requestId?: str
       || (plan.constraints.max_duration_ms !== undefined && (!wholeVideo || !integer(plan.constraints.max_duration_ms, 1) || plan.constraints.max_duration_ms > 1800000))
       || !row(plan.provenance) || !text(plan.provenance.text_model_id, 200) || !text(plan.provenance.prompt_version, 200)
       || (sourceAnswer ? plan.provenance.prompt_version !== (sourceAnswer.schema_version === '1.1' ? 'anchor-clips-v2' : 'anchor-clips-v1') || plan.provenance.retrieval_mode !== 'anchor_context'
-        : !(visualRoughCut ? ['rough-cut-visual-v1'] : wholeVideo ? ['rough-cut-clips-v1', 'rough-cut-clips-v2', 'rough-cut-clips-v3', 'rough-cut-clips-v4'] : ['intent-clips-v1', 'montage-clips-v1']).includes(plan.provenance.prompt_version)
+        : !(visualRoughCut ? visualRoughCutPrompts : wholeVideo ? transcriptRoughCutPrompts : ordinaryPrompts).has(plan.provenance.prompt_version)
           || !['bm25', 'bm25_dense_rrf'].includes(plan.provenance.retrieval_mode as string))
       || ((wholeVideo || plan.provenance.prompt_version === 'montage-clips-v1') && plan.goals.length !== 1)
       || !digest(plan.provenance.index_hash) || !Array.isArray(plan.outputs)) invalid()

@@ -199,8 +199,8 @@ public class ClipRequestService {
         if(budget<1||budget>24)throw bad("INVALID_CLIP_REQUEST","Text budget must be 1..24");
         String fingerprint=sha("resume\n"+requestId+"\n"+budget);
         var screenParent=jdbc.queryForList(
-            "SELECT c.job_id FROM clip_request c JOIN job_stage s ON s.job_id=c.job_id AND s.owner_type='CLIP_REQUEST' AND s.owner_id=c.id AND s.stage_type=? AND s.required_worker_protocol=? WHERE c.id=? AND c.output_policy=? AND c.status IN ('FAILED','CANCELLED') AND NOT EXISTS(SELECT 1 FROM clip_request replay WHERE replay.idempotency_key=?)",
-            String.class,ClipVisualReview.STAGE,ClipVisualReview.SCREEN_PROTOCOL,requestId,ClipVisualReview.POLICY,key);
+            "SELECT c.job_id FROM clip_request c JOIN job_stage s ON s.job_id=c.job_id AND s.owner_type='CLIP_REQUEST' AND s.owner_id=c.id AND s.stage_type=? AND s.required_worker_protocol IN (?,?) WHERE c.id=? AND c.output_policy=? AND c.status IN ('FAILED','CANCELLED') AND NOT EXISTS(SELECT 1 FROM clip_request replay WHERE replay.idempotency_key=?)",
+            String.class,ClipVisualReview.STAGE,ClipVisualReview.SCREEN_PROTOCOL,ClipVisualReview.SCREEN_DURATION_PROTOCOL,requestId,ClipVisualReview.POLICY,key);
         var preparedScreen=screenParent.size()==1?ClipScreenSource.discover(jdbc,artifacts,screenParent.getFirst()):null;
         try{return tx.execute(status->{
             var prior=lockPublicOwner(requestId);String parent=String.valueOf(prior.get("job_id"));
@@ -224,7 +224,7 @@ public class ClipRequestService {
                     throw conflict("CLIP_RESUME_SOURCE_CHANGED","The frozen topic overview no longer matches this clipping request");
             }
             JsonNode screen=null;
-            if(Objects.equals(prior.get(ClipVisualReview.STAGE_PROTOCOL),ClipVisualReview.SCREEN_PROTOCOL)){
+            if(prior.get(ClipVisualReview.STAGE_PROTOCOL) instanceof Number version && ClipVisualReview.usesScreen(version.intValue())){
                 screen=ClipScreenSource.current(jdbc,preparedScreen,job,source.hash(),source.duration());
                 ClipScreenSource.requireMatch(priorSource.path(ClipScreenSource.FIELD),screen);
             }else if(priorSource.has(ClipScreenSource.FIELD))throw ClipScreenSource.invalid();
@@ -263,7 +263,7 @@ public class ClipRequestService {
         int protocol = reviewer == null ? ClipOutputPolicy.requiredProtocol(outputPolicy,answer) : ClipIndependentReview.PROTOCOL;
         if(ClipOutputPolicy.WHOLE_VIDEO.equals(outputPolicy)&&resumedFrom!=null)protocol=transcriptRoughCutStageProtocol(resumedFrom);
         else if(visualModel!=null&&resumedFrom!=null)protocol=visualStageProtocol(resumedFrom);
-        else if(screen!=null)protocol=ClipVisualReview.SCREEN_PROTOCOL;
+        else if(screen!=null)protocol=ClipVisualReview.SCREEN_DURATION_PROTOCOL;
         String inputHash=stageInputHash(fingerprint,source.hash(),source.transcriptHash(),source.model(),fallbackModels,
             answerJson==null?"":"\n"+answerJson,policySuffix,topicSuffix(source.topicHints()),reviewSuffix,visualSuffix(visualModel,protocol,screen),transcriptContextSuffix(outputPolicy,protocol));
         jdbc.update("INSERT INTO job_stage (id,job_id,owner_type,owner_id,stage_type,shard_key,status,input_hash,required_worker_protocol) VALUES (?,?,'CLIP_REQUEST',?,?,?,'READY',?,?)",
@@ -292,7 +292,7 @@ public class ClipRequestService {
         return protocols.getFirst();
     }
 
-    /** Execution revisions have distinct identities; protocol 10 and 20 through 27 hashes remain byte-for-byte unchanged. */
+    /** Execution revisions have distinct identities. Older requests keep their original hashes. */
     private static void verifyTranscriptContext(Map<String,Object> owner,StageRow stage,JsonNode frozen){
         if(!ClipOutputPolicy.transcriptContextProtocol(stage.requiredWorkerProtocol()))return;
         String expected=stageInputHash((String)owner.get("request_hash"),(String)owner.get("source_hash"),
@@ -307,13 +307,18 @@ public class ClipRequestService {
     }
 
     /** Check the stored descriptor, leaving verification of source files to the worker before its first call. */
-    private static JsonNode frozenScreenContext(Map<String,Object> owner,StageRow stage,JsonNode frozen){
-        JsonNode screen=frozen.path(ClipScreenSource.FIELD);
-        ClipScreenSource.requireOwner(owner,screen);
+    private static JsonNode frozenVisualContext(Map<String,Object> owner,StageRow stage,JsonNode frozen){
+        JsonNode screen=frozen.get(ClipScreenSource.FIELD);
+        if(ClipVisualReview.usesScreen(stage.requiredWorkerProtocol()))ClipScreenSource.requireOwner(owner,frozen.path(ClipScreenSource.FIELD));
+        else if(screen!=null)throw ClipScreenSource.invalid();
+        else if(stage.requiredWorkerProtocol()!=ClipVisualReview.DURATION_PROTOCOL)return null;
         String expected=stageInputHash((String)owner.get("request_hash"),(String)owner.get("source_hash"),
             (String)owner.get("transcript_hash"),(String)owner.get("text_model_id"),TextExecutionPolicy.storedFallbacks(owner.get("text_fallback_models_json")),
             "\n"+ClipVisualReview.POLICY,topicSuffix(frozen.path("topic_hints")),visualSuffix((String)owner.get("visual_model_id"),stage.requiredWorkerProtocol(),screen));
-        if(!expected.equals(stage.inputHash()))throw ClipScreenSource.invalid();
+        if(!expected.equals(stage.inputHash())){
+            if(screen!=null)throw ClipScreenSource.invalid();
+            throw conflict("CLIP_STAGE_UNAVAILABLE","Frozen visual rough-cut context does not match its stage input");
+        }
         return screen;
     }
     private int visualStageProtocol(String requestId){
@@ -400,9 +405,8 @@ public class ClipRequestService {
                 throw conflict("CLIP_STAGE_UNAVAILABLE","Frozen rough-cut topic hints are invalid");
             clip.put("topic_hints",hints);
             verifyTranscriptContext(owner,stage,frozenSource);
-            if(stage.requiredWorkerProtocol()==ClipVisualReview.SCREEN_PROTOCOL)
-                clip.put(ClipScreenSource.FIELD,frozenScreenContext(owner,stage,frozenSource));
-            else if(frozenSource.has(ClipScreenSource.FIELD))throw ClipScreenSource.invalid();
+            JsonNode screen=frozenVisualContext(owner,stage,frozenSource);
+            if(screen!=null)clip.put(ClipScreenSource.FIELD,screen);
         }
         if(visualModel!=null)clip.put("visual_model_id",visualModel);
         if(reviewer!=null){clip.put("review_mode",ClipIndependentReview.MODE);clip.put("review_model_id",reviewer);}
@@ -417,8 +421,10 @@ public class ClipRequestService {
         var owner=lockOwner(stage.ownerId(),stage.jobId());var identity=identity(stage,job,String.valueOf(owner.get("source_hash")));
         if(ClipOutputPolicy.transcriptContextProtocol(stage.requiredWorkerProtocol()))
             verifyTranscriptContext(owner,stage,JSON.readTree(String.valueOf(owner.get("source_json"))));
-        if(stage.requiredWorkerProtocol()==ClipVisualReview.SCREEN_PROTOCOL)
-            ClipScreenSource.verify(jdbc,artifacts,owner,frozenScreenContext(owner,stage,JSON.readTree(String.valueOf(owner.get("source_json")))));
+        if(ClipVisualReview.supportsProtocol(stage.requiredWorkerProtocol())){
+            JsonNode screen=frozenVisualContext(owner,stage,JSON.readTree(String.valueOf(owner.get("source_json"))));
+            if(screen!=null)ClipScreenSource.verify(jdbc,artifacts,owner,screen);
+        }
         var manifest=artifacts.verifyClipPlanManifest(key,hash,identity);var plan=manifest.artifacts().stream().filter(a->a.kind().equals("clip_plan")).findFirst().orElseThrow();
         var checked=validate(artifacts.readJsonArtifact(plan,identity),owner,true);
         if(checked.path("provenance").has(ClipVisualReview.COMPARISON_FIELD)

@@ -32,6 +32,8 @@ def configured(monkeypatch):
     (VISUAL_ROUGH_CUT_STAGE, 17, 3, True),
     (VISUAL_ROUGH_CUT_STAGE, 18, 3, True),
     (VISUAL_ROUGH_CUT_STAGE, 19, 3, True),
+    (VISUAL_ROUGH_CUT_STAGE, 35, 3, True),
+    (VISUAL_ROUGH_CUT_STAGE, 36, 3, True),
     ("SEGMENT", 11, 3, False),
     ("SEGMENT", 14, 3, False),
     ("SEGMENT", 15, 3, False),
@@ -39,14 +41,18 @@ def configured(monkeypatch):
     ("SEGMENT", 17, 3, False),
     ("SEGMENT", 18, 3, False),
     ("SEGMENT", 19, 3, False),
+    ("SEGMENT", 35, 3, False),
+    ("SEGMENT", 36, 3, False),
     (VISUAL_ROUGH_CUT_STAGE, 10, 3, False),
     (VISUAL_ROUGH_CUT_STAGE, 11, 2, False),
     (VISUAL_ROUGH_CUT_STAGE, 14, 2, False),
     (VISUAL_ROUGH_CUT_STAGE, 18, 2, False),
     (VISUAL_ROUGH_CUT_STAGE, 19, 2, False),
+    (VISUAL_ROUGH_CUT_STAGE, 35, 2, False),
+    (VISUAL_ROUGH_CUT_STAGE, 36, 2, False),
 ])
 def test_visual_policy_is_bound_to_stage_protocol_and_minimum_budget(stage, protocol, budget, valid):
-    clip = CLIP | {"max_text_calls": budget} | ({"screen_context": {}} if protocol == 19 else {})
+    clip = CLIP | {"max_text_calls": budget} | ({"screen_context": {}} if protocol in (19, 36) else {})
     wire = claim(stage_type=stage, required_worker_protocol=protocol, config={"clip_request": clip})
     if valid:
         assert Lease.parse(wire).stage_type == VISUAL_ROUGH_CUT_STAGE
@@ -132,6 +138,8 @@ def test_unconfigured_worker_does_not_probe_visual_capabilities(monkeypatch):
 @pytest.mark.parametrize("method,field,wrong_protocol", [
     ("visual_rough_cut_guidance_supported", "visual_rough_cut_guidance_supported", 11),
     ("visual_rough_cut_focus_supported", "visual_rough_cut_focus_supported", 17),
+    ("visual_rough_cut_duration_supported", "visual_rough_cut_duration_supported", 18),
+    ("visual_rough_cut_screen_duration_supported", "visual_rough_cut_screen_duration_supported", 19),
 ])
 def test_visual_capability_rejects_a_legacy_protocol_on_new_endpoint(method, field, wrong_protocol):
     api = WorkerClient("http://localhost", "test-key", transport=httpx.MockTransport(lambda _: httpx.Response(
@@ -154,7 +162,7 @@ def test_visual_guidance_registration_keeps_srt_protocols_sorted(tmp_path, confi
     assert options["supported_protocol_versions"] == [1, 2, 11, 12, 13, 14, 15, 16, 17, 18]
 
 
-@pytest.mark.parametrize("protocol", [11, 14, 15, 16, 17, 18])
+@pytest.mark.parametrize("protocol", [11, 14, 15, 16, 17, 18, 35])
 def test_executor_shares_only_guided_scouts_with_visual_tool(tmp_path, configured, monkeypatch, protocol):
     source = tmp_path / "videos" / "video.mp4"
     source.parent.mkdir()
@@ -196,8 +204,10 @@ def test_executor_shares_only_guided_scouts_with_visual_tool(tmp_path, configure
         return lambda *_args: ("first", "second")
 
     def plan(_transcript, _duration, _brief, output_dir, **options):
+        assert options.get("visual_duration_phrases") is (True if protocol == 35 else None)
+        assert "preserve_rough_cut_coverage" not in options and "screen_index" not in options
         if protocol >= 14:
-            assert options["visual_guidance_version"] == protocol - 11
+            assert options["visual_guidance_version"] == (7 if protocol == 35 else protocol - 11)
             scout = options["visual_scout"]
             scout(500, 2500)["timestamps_ms"].append(0)
             assert scout(1000, 3000) is None and scout(1000, 3000) is None
@@ -232,7 +242,7 @@ def test_executor_shares_only_guided_scouts_with_visual_tool(tmp_path, configure
 
 
 def _context(tmp_path, protocol=11):
-    clip = CLIP | ({"screen_context": {}} if protocol == 19 else {})
+    clip = CLIP | ({"screen_context": {}} if protocol in (19, 36) else {})
     lease = Lease.parse(claim(stage_type=VISUAL_ROUGH_CUT_STAGE, required_worker_protocol=protocol, config={"clip_request": clip}))
     return StageContext(lease, tmp_path, tmp_path / "attempt", LeaseGuard(lease, threading.Event()))
 
@@ -242,7 +252,7 @@ def _pictures(count=2):
     return {"model": MODEL, "messages": [{"role": "user", "content": content}]}
 
 
-@pytest.mark.parametrize("protocol,count", [(11, 2), (14, 4), (15, 4), (16, 4), (17, 4), (18, 4), (19, 4)])
+@pytest.mark.parametrize("protocol,count", [(11, 2), (14, 4), (15, 4), (16, 4), (17, 4), (18, 4), (19, 4), (35, 4), (36, 4)])
 def test_image_role_freezes_endpoint_model_count_and_operation_identity(tmp_path, configured, protocol, count):
     events = []
     ledger = BudgetClient(events)
