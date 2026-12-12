@@ -1,5 +1,7 @@
 # 参与 LiveCut AI
 
+[第一次贡献网页试剪案例 · Browser demo in English](#browser-demo)
+
 可以用中文或英文反馈。发现问题时，请附提交号、操作环境、最短复现步骤和预期结果。[报告问题或提建议](https://github.com/Lshiii/LiveCut-AI/issues/new/choose)
 
 公开反馈请省略 API 密钥、Cookie、带签名的链接、未公开的视频和完整配置文件。视频问题可用分辨率、编码、时长和出错时间点复现，也可使用一段可分享的合成素材。
@@ -22,6 +24,43 @@
 - `READY`：本地配置检查已通过。仍有问题时，请附上失败的操作和报错。
 
 如果用的是 GitHub Releases 上的 `v0.1.0-preview.1`，且已有 `.env.workbench`，可在 Windows 运行 `py -3.11 scripts/start-workbench.py --check`，或在 macOS/Linux 运行 `python3 scripts/start-workbench.py --check`。这个旧版检查只核对配置和 Docker 环境。请在反馈里注明版本，并摘取脱敏后的报错。配置文件还未生成时，可直接提供系统、启动方式和报错。
+
+## Browser demo
+
+第一次贡献可以从给[字幕选段](frontend/preview/quickCut.ts)加一个回归案例开始。只需 Node.js 24.12+，无需 Docker、后端或模型密钥。从仓库根目录运行以下命令。
+
+For a first contribution, add a regression case for the browser’s [caption matcher](frontend/preview/quickCut.ts). Run these commands from the repository root with Node.js 24.12+. No Docker, backend or model key is needed.
+
+```sh
+npm --prefix frontend ci
+node --experimental-strip-types --test frontend/src/__tests__/quickCut.test.ts frontend/src/__tests__/courseReplay.test.ts
+npm --prefix frontend run build:demo
+npm --prefix frontend run serve:demo -- --base /LiveCut-AI/
+```
+
+打开[本机演示](http://127.0.0.1:4180/LiveCut-AI/)。想离线复现时，可给 [quickCut.test.ts](frontend/src/__tests__/quickCut.test.ts) 加几句合成字幕。要用真实课程验证，打开 [CS50 回放](http://127.0.0.1:4180/LiveCut-AI/replay.html?lang=zh-CN)，点「试剪两个主题」联网读取官方字幕。按 Ctrl+C 停止预览。
+
+Open the [local demo](http://127.0.0.1:4180/LiveCut-AI/). For an offline test, use synthetic cues in [quickCut.test.ts](frontend/src/__tests__/quickCut.test.ts). To try a real lecture, open [CS50 replay](http://127.0.0.1:4180/LiveCut-AI/replay.html?lang=en) and choose **Try two topics** to fetch the official captions. Press Ctrl+C to stop the server.
+
+### 可选的课程案例 / Optional lecture case
+
+把 [CS50 Web 第 0 讲英文字幕](https://cdn.cs50.net/web/2020/spring/lectures/0/lang/en/lecture0.srt)原样保存到仓库外。在 [check-topic-cuts.mjs](frontend/scripts/check-topic-cuts.mjs) 的 `cases` 末尾追加一项。例如，保留屏幕阅读器和替代文字的讲解，跳过猫的例子。字幕序号从 1 开始，区间包含首尾两句，`limit` 单位为秒。
+
+Save the [original CS50 Web Lecture 0 SRT](https://cdn.cs50.net/web/2020/spring/lectures/0/lang/en/lecture0.srt) unchanged outside the repository. Append a case to `cases` in [check-topic-cuts.mjs](frontend/scripts/check-topic-cuts.mjs). This example keeps the screen reader explanation and omits the cat example. Cue numbers start at 1, ranges include both ends and `limit` is in seconds.
+
+```js
+{ topics: ['screen reader'], limit: 40, skip: ['cat'], keep: [[368, 373]], exclude: [[374, 375]] },
+```
+
+换成本机字幕路径后运行。 / Replace the path with your local SRT.
+
+```sh
+node --experimental-strip-types frontend/scripts/check-topic-cuts.mjs "/path/to/lecture0.srt"
+```
+
+脚本校验原文件摘要后在本机运行，无需下载视频或调用模型。上例实测选中第 366–373 条，共 19.440 秒。请在 PR 中附上要求、预期保留和排除的原句编号及实测结果，勿提交课程素材。
+
+The script checks the file hash and runs locally without downloading video or calling a model. The example selected cues 366–373 for a total of 19.440 seconds. Include the brief, expected cue ranges to keep and exclude, and the actual result in your PR. Leave the course media and subtitles out of the commit.
 
 ## 先复现再改
 
