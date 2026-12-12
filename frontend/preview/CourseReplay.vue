@@ -24,7 +24,9 @@ const exactBrief = 'Make one beginner-friendly recap in at most 2 minutes. Keep 
 const copy = {
   'zh-CN': {
     language: '显示语言', back: '返回长视频实测', title: '试剪两小时的 CS50 课程',
-    intro: '用英文字幕找出嵌套列表和 Sass 继承的讲解，或直接播放下方 Agent 选出的两段。',
+    intro: '写下想保留的内容，或直接回放下方 Agent 选出的两段。课程词表支持常见中文主题和英文关键词。',
+    briefLabel: '想从这堂课剪出什么？', suggest: '按要求试剪',
+    briefExample: '用两分钟讲清嵌套列表的选择器和 Sass 成功提示，跳过 Bootstrap。',
     adjustedIntro: '播放已选片段，或点「看选段原句」核对英文字幕。你可以继续调整剪点。',
     customTitle: 'CS50 课程选段', manualIntro: '这份手动精简版保留了选择器对比和成功提示的实现。',
     localIntro: '这组剪点与浏览器按英文字幕匹配的示例一致。点「看选段原句」可以逐句回看。',
@@ -75,7 +77,9 @@ const copy = {
   },
   en: {
     language: 'Display language', back: 'Back to the long-video test', title: 'Cut a two-hour CS50 lecture',
-    intro: 'Find nested lists and Sass inheritance in the English captions, or play the two clips the Agent picked below.',
+    intro: 'Describe what to keep or play the two clips the Agent picked below. The lecture glossary supports English and common Chinese topics.',
+    briefLabel: 'What should the cut cover?', suggest: 'Suggest a cut',
+    briefExample: 'Explain the nested list selectors and the Sass success message in two minutes. Skip Bootstrap.',
     adjustedIntro: 'Play these excerpts, read the English transcript or adjust the cut points.',
     customTitle: 'CS50 lecture excerpts', manualIntro: 'This shorter manual cut keeps the selector comparison and the success message.',
     localIntro: 'These clips match a preset cut made by searching the English captions in the browser. Open the transcript to play any line.',
@@ -202,9 +206,15 @@ const fields = ref(timeFields(parts.value))
 const cues = shallowRef<readonly LocalCue[] | null>(null)
 const subtitlesLoading = shallowRef<AbortController | null>(null)
 const subtitlesFailed = ref(false)
-type CaptionUse = 'trial' | 'chat' | 'lines'
+type CaptionUse = 'trial' | 'chat' | 'lines' | 'brief'
 const readingFor = ref<CaptionUse | null>(null)
-const chatMode = ref<'trial' | 'chat' | null>(null)
+const chatMode = ref<Exclude<CaptionUse, 'lines'> | null>(null)
+const inputBrief = ref<string | null>(null)
+const typedBrief = computed({
+  get: () => inputBrief.value ?? t.value.briefExample,
+  set: (text: string) => { inputBrief.value = text },
+})
+const submittedBrief = ref('')
 const linesOpen = ref(false)
 const linesPanel = ref<HTMLElement | null>(null)
 const transcript = computed(() => courseTranscript(cues.value ?? [], parts.value))
@@ -359,6 +369,11 @@ async function loadSubtitles(mode: CaptionUse) {
     return
   }
   if (stopped || !valid || exportBusy.value) return
+  if (mode === 'brief') {
+    const text = typedBrief.value.trim()
+    if (!text || text.length > 2000) return
+    submittedBrief.value = text
+  }
   readingFor.value = mode
   const controller = new AbortController()
   const focus = document.activeElement
@@ -376,7 +391,7 @@ async function loadSubtitles(mode: CaptionUse) {
       } else {
         linesOpen.value = false
         chatMode.value = mode
-        if (reveal && mode === 'trial') void nextTick(showCandidates)
+        if (reveal && (mode === 'trial' || mode === 'brief')) void nextTick(showCandidates)
       }
     }
   } catch {
@@ -391,7 +406,7 @@ function applyChatCut(_source: number, previous: readonly SequencePreviewPart[],
   setParts(next.map(({ start_ms, end_ms }) => ({ start_ms, end_ms })))
   beforeChat.value = { parts: previous, draft }
   editing.value = true
-  if (chatMode.value === 'trial') void nextTick(() => {
+  if (chatMode.value === 'trial' || chatMode.value === 'brief') void nextTick(() => {
     if (beforeChat.value && !document.hidden) chatPanel.value?.scrollIntoView({ block: 'start' })
   })
 }
@@ -599,9 +614,17 @@ onBeforeUnmount(() => {
       <p v-else-if="valid && invalidMoment" role="alert">{{ t.invalidMoment }}</p>
       <div v-if="valid" ref="chatPanel" class="course-topic-panel" tabindex="-1">
         <div v-if="!chatMode" class="course-chat-intro">
-          <button v-if="!cssExample" id="course-topic-start" type="button" class="replay-primary"
+          <form v-if="!adjusted && linkedMoment === null" class="course-brief" @submit.prevent="loadSubtitles('brief')">
+            <textarea id="course-brief" v-model="typedBrief" :aria-label="t.briefLabel" :placeholder="t.briefExample"
+              rows="2" maxlength="2000" required autocomplete="off" spellcheck="false" :readonly="!!subtitlesLoading"
+              @keydown.ctrl.enter.prevent="!subtitlesLoading && loadSubtitles('brief')"
+              @keydown.meta.enter.prevent="!subtitlesLoading && loadSubtitles('brief')"></textarea>
+            <button id="course-brief-submit" class="replay-primary" type="submit"
+              :disabled="exportBusy || !typedBrief.trim() || (!!subtitlesLoading && readingFor !== 'brief')">{{ subtitlesLoading && readingFor === 'brief' ? t.chatCancel : t.suggest }}</button>
+          </form>
+          <button v-if="!cssExample" id="course-topic-start" type="button" :class="{ 'replay-primary': adjusted || linkedMoment !== null }"
             :disabled="exportBusy" :aria-disabled="!!subtitlesLoading" @click="!subtitlesLoading && loadSubtitles('trial')">{{ t.trial }}</button>
-          <button id="course-chat-load" type="button" :disabled="exportBusy || (!!subtitlesLoading && readingFor === 'lines')" @click="loadSubtitles('chat')">{{ subtitlesLoading && readingFor !== 'lines' ? t.chatCancel : t.chat }}</button>
+          <button id="course-chat-load" type="button" :disabled="exportBusy || (!!subtitlesLoading && (readingFor === 'lines' || readingFor === 'brief'))" @click="loadSubtitles('chat')">{{ subtitlesLoading && (readingFor === 'chat' || readingFor === 'trial') ? t.chatCancel : t.chat }}</button>
           <button id="course-lines-open" ref="lineButton" type="button" aria-controls="course-intervals" :aria-expanded="visibleLines"
             :disabled="exportBusy || (!!subtitlesLoading && readingFor !== 'lines')" @click="toggleLines">{{ lineToggleLabel }}</button>
           <p v-if="subtitlesFailed" role="alert">{{ t.chatError }}</p>
@@ -609,7 +632,7 @@ onBeforeUnmount(() => {
         </div>
         <LocalChatCut v-else-if="cues" :source="0" sample="course" :locale="locale" :duration-ms="timeline!.source.durationMs"
           :cues="cues" :ranges="parts" :busy="exportBusy" :can-undo="!!beforeChat"
-          :start-with-topics="chatMode === 'trial'" :fresh-course="freshCourse"
+          :initial-brief="chatMode === 'brief' ? submittedBrief : undefined" :start-with-topics="chatMode !== 'chat'" :fresh-course="freshCourse"
           @pending-selection="pendingSelection = $event"
           @apply="applyChatCut" @undo="undoChatCut" @seek="inspectClip" @dismiss-preview="candidate && dismissPreview()" />
       </div>

@@ -6,7 +6,7 @@
 
 > **Sample brief** · Explain the nested list selectors and the Sass success message in two minutes. Skip Bootstrap.
 
-The Workbench Agent picked two clips from a **2-hour, 3-minute CS50 lecture** in **two text-model calls**. Play the recorded cut, or choose **Try two topics → Apply to timeline → Export MP4 with audio** to make your own. The browser searches 2,350 English captions locally. No setup or API key needed.
+Open the lecture and choose **Suggest a cut**. The browser uses a course glossary to search 2,350 English captions and finds two clips totaling **117.230 seconds**. Play each match, **Apply to timeline**, confirm the change and **Export MP4 with audio**. No setup or API key needed. Try changing the brief to “Explain alternative text in one minute. Skip the cat example.”
 
 [![Review a missing condition, restore the source sentence and export a 14-second cut from a synthetic lesson](docs/images/readme/browser-demo-en.gif)](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short)
 
@@ -22,7 +22,7 @@ The Workbench Agent picked two clips from a **2-hour, 3-minute CS50 lecture** in
 
 **[Watch the 54-second cut. Why is the success message green?](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en&cut=7205610-7233950%2C7245950-7271730)** The Agent had 90 seconds to explain Sass inheritance and skip Bootstrap. The first clip defines the shared style. [Start at 00:28.340](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en&cut=7205610-7233950%2C7245950-7271730&at=28340) to see how the success message inherits it and adds a green background. Choose **Read transcript** to play or share any line. [See the brief and timecodes](docs/85-剪辑候选离线对照评测.md#sass-coverage)
 
-**Compare two cuts of the same lecture.** The [Workbench run](docs/37-按需求检索与剪辑方案.md#whole-course-bridge-run-en) reused the official subtitles and existing chapter analysis. The brief had no timestamps. The resulting timeline spans **113.860 seconds** and the exported MP4 lasts **113.917 seconds**. **Try two topics** uses keyword matching to find **95.900 seconds** introducing nested lists and Sass inheritance.
+**Compare two ways to cut the same lecture.** The player opens with the [Workbench run](docs/37-按需求检索与剪辑方案.md#whole-course-bridge-run-en). The Agent reused the official subtitles and existing chapter analysis to pick two clips from a **2-hour, 3-minute lecture** in **two text-model calls**. The brief had no timestamps. The resulting timeline spans **113.860 seconds** and the exported MP4 lasts **113.917 seconds**. **Try two topics** uses keyword matching to find **95.900 seconds** introducing nested lists and Sass inheritance.
 
 **Try leaving something out.** In the [lecture demo](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en), click **Try two topics** and choose **Selectors & success · with exclusions**. The browser skips sentences containing `Bootstrap`, `orange` or `red instead`. The cut keeps the selector comparison and the implementation of the green success message. [Play the two clips (117.230 seconds)](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en&cut=4773860-4831890%2C7212530-7271730)
 
@@ -100,7 +100,7 @@ Open **Review lines and trim** to add context or remove a stray sentence. Trims 
 
 #### Edit with your own AI chat
 
-1. Open the video and matching subtitles, choose **Start a rough cut**, describe the cut, and set a time limit. For long transcripts, use up to five phrases, one per line, to include matches and about 30 seconds of context on either side. Change or clear those phrases when switching topics.
+1. Open the video and matching subtitles, choose **Start a rough cut**, describe the cut, and set a time limit. For long transcripts, use up to five phrases, one per line, to include matches and about 30 seconds of context on either side. Change or clear those phrases when switching topics. If every topic has a match, clear the phrases to focus the prompt on the selected clips and 30 seconds of context on either side.
 2. Select **Build AI prompt**, check the included cues, then copy the message or download the TXT. The page never automatically uploads your video or subtitles. An external chat service sees the brief and included subtitles when you send them.
 3. Paste the JSON reply and select **Review clips**. Play each interval before applying. LiveCut accepts up to 12 clips totaling 180 seconds. It rejects mismatched replies, overlapping clips, excess duration and selections across omitted subtitles.
 4. Undo the edit or refine the points, then export MP4, SRT or OTIO. For background transcription or direct text model calls, use the [full Workbench](#use-your-own-video).
@@ -257,4 +257,4 @@ If your video has no subtitle file, run the local Whisper command with `--docker
 - **Real media workflow.** On a 59-minute lecture, a human trimmed two of the seven candidate sentences. The two resulting retained intervals totaled 77.273 seconds in the plan. The rendered MP4 measured 77.281 seconds. [Original verification notes](docs/83-逐句粗剪与可编辑时间线.md) · [Editing walkthrough](docs/workbench-guide.md#paper-edit)
 - **Recoverable stages.** Spring Boot stores job state, leases, revisions, and model budgets in MySQL. Python workers retrieve evidence and render with FFmpeg. Kafka notifications are optional, and the database is the authoritative stage state. [Task dispatch](docs/80-Kafka阶段通知与可靠调度.md) · [Capacity-aware claims](docs/86-容量感知阶段领取.md)
 
-[Contributing and local checks](CONTRIBUTING.md) · [Report a problem](https://github.com/Lshiii/LiveCut-AI/issues/new/choose) · [Architecture and usage in Chinese](README.md#技术实现)
+[Contributing and local checks](CONTRIBUTING.md) · [Contribute a browser test case](CONTRIBUTING.md#browser-demo) · [Report a problem](https://github.com/Lshiii/LiveCut-AI/issues/new/choose) · [Architecture and usage in Chinese](README.md#技术实现)

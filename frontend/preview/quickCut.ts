@@ -1,9 +1,11 @@
 import type { SequencePreviewPart } from '../src/sequencePreview.ts'
 import { prepareCutSource } from './localChatCut.ts'
-import { matchExclusions, parseCutBrief, sentenceBounds } from './cutExclusions.ts'
+import { matchExclusions, parseCutBrief, sentenceBounds, validExclusions } from './cutExclusions.ts'
 import type { LocalCue } from './localCut.ts'
 
 export { parseCutBrief } from './cutExclusions.ts'
+export { readBriefDuration } from './briefDuration.ts'
+export { parseCourseBrief } from './courseBrief.ts'
 
 export interface QuickClip extends SequencePreviewPart {
   first: number
@@ -284,9 +286,16 @@ function findChoices(text: string, terms: string[], groups: Sentence[], cues: re
 }
 
 export function suggestQuickCut(cues: readonly LocalCue[], durationMs: number, brief: string, maxSeconds: number, exclusions = ''): QuickCut | null {
-  if (!Number.isInteger(maxSeconds) || maxSeconds < 1 || maxSeconds > 180) return null
   const parsed = parseCutBrief(brief, exclusions)
-  if (!parsed || parsed.topics.length > 5) return null
+  return parsed && matchCutTopics(cues, durationMs, parsed, maxSeconds)
+}
+
+// Topic expansion may already have consumed explicit skip clauses. A second
+// parse could turn translated search terms into additional instructions.
+export function matchCutTopics(cues: readonly LocalCue[], durationMs: number,
+  parsed: NonNullable<ReturnType<typeof parseCutBrief>>, maxSeconds: number): QuickCut | null {
+  if (!Number.isInteger(maxSeconds) || maxSeconds < 1 || maxSeconds > 180
+    || !parsed.topics.length || parsed.topics.length > 5 || !validExclusions(parsed.exclusions)) return null
   const playable = prepareCutSource(cues, durationMs)?.playable
   if (!playable) return null
   const lines = parsed.topics

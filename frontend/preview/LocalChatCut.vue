@@ -7,7 +7,8 @@ import type { LocalCue } from './localCut'
 import type { ProofHint } from './localCorrections'
 import { spellingHints } from './spellingHints'
 import { makeChatCut, readChatCut, type ChatCutRequest, type ChatCutResult } from './localChatCut'
-import { adjustQuickRange, edgeActions, parseCutBrief, selectQuickRanges, suggestQuickCut, type EdgeAction, type QuickCut, type QuickRange } from './quickCut'
+import { adjustQuickRange, edgeActions, parseCourseBrief, parseCutBrief, readBriefDuration, selectQuickRanges,
+  matchCutTopics, type EdgeAction, type QuickCut, type QuickRange } from './quickCut'
 import './local-chat-cut.css'
 
 const props = defineProps<{
@@ -22,6 +23,7 @@ const props = defineProps<{
   canCorrect?: boolean
   practiceTopic?: string
   startWithTopics?: boolean
+  initialBrief?: string
   freshCourse?: boolean
 }>()
 const emit = defineEmits<{
@@ -45,11 +47,14 @@ const copy = {
     count: (n: number) => n + ' 句', reviewSkipped: '查看跳过的原句',
     emptyFilter: '筛选后未能生成提示词。请检查排除词、字幕范围和 1 MiB 的大小上限。',
     missedExclusions: '未命中的排除词', hint: '请换成字幕中的原话。例如用 154.9 排除具体报价。',
-    english: '示例使用对应的英文要求匹配英文字幕。换题请用英文。', try: '试试两个主题',
-    preset: '切换课程示例', custom: '自定义英文主题', editTopics: '改主题与时长', collapseTopics: '收起设置',
+    english: '示例使用对应的英文要求匹配英文字幕。', try: '试试两个主题',
+    preset: '切换课程示例', custom: '自定义要求', editTopics: '改主题与时长', collapseTopics: '收起设置',
     css: 'CSS 颜色优先级 · AI 示例', localMatch: '本机字幕匹配', play: '回看', reversible: '应用后可撤销',
     captionCount: (n: number, limit: number | string) => n.toLocaleString('zh-CN') + ' 条 · 上限 ' + limit + ' 秒',
-    courseHint: '每行输入一个英文主题，最多 5 个。匹配在浏览器完成，不调用模型。',
+    courseHint: '输入英文关键词或常见中文课程主题，最多 5 个。浏览器用课程词表匹配英文字幕。',
+    unknown: '课程词表未识别，请改用英文或换个说法', limitError: '请在要求中只写一个 1–180 秒的成片上限。',
+    fromBrief: (n: number, used: number) => '要求中指定 ' + n + ' 秒，本次上限 ' + used + ' 秒。',
+    searchTerms: '检索词', briefLabel: '本次要求',
     missed: '没有找到足够匹配的字幕', short: '时限内没有合适的片段，试试增加秒数或拆分主题',
     sound: '字幕里有读音相近的词。点开回听，确认后才能改字。', numbers: '回听带数字的字幕',
     spelling: '字幕里有拼写相近的词，请点开核对。', practice: '点开下面的词，核对原文和替换结果。',
@@ -101,7 +106,10 @@ const copy = {
     preset: 'Choose a lecture example', custom: 'Custom topics', editTopics: 'Edit topics & limit', collapseTopics: 'Hide settings',
     css: 'CSS colors · AI example', localMatch: 'Match by subtitle', play: 'Play', reversible: 'You can undo this edit',
     captionCount: (n: number, limit: number | string) => n.toLocaleString('en') + ' cues · ' + limit + ' s limit',
-    courseHint: 'Enter up to five English topics, one per line. Matching runs in this browser without a model.',
+    courseHint: 'Use up to five English keywords or common Chinese lecture topics. This browser uses a course glossary.',
+    unknown: 'Not in the lecture glossary. Try English or rephrase', limitError: 'Use one cut limit of 1–180 whole seconds in the brief.',
+    fromBrief: (n: number, used: number) => 'Your brief specifies ' + n + ' s. This cut is limited to ' + used + ' s.',
+    searchTerms: 'Search terms', briefLabel: 'Your brief',
     missed: 'No close subtitle match', short: 'No suitable clip fits. Allow more time or split the topic.',
     sound: 'Similar Mandarin pronunciations found. Listen before correcting the text.', numbers: 'Check lines with numbers',
     spelling: 'Similar spelling found. Check the source before replacing.', practice: 'Choose the word below to compare the original and revised lines.',
@@ -159,9 +167,12 @@ const sampleBrief = (locale: 'zh-CN' | 'en') => isCourse ? copy[locale].course :
 const sampleSeconds = isCourse ? 60 : 20
 const sampleKeywords = isCourse ? 'ID is Foo\nflip these around' : ''
 const expanded = ref(!!props.sample || !!props.practiceTopic)
-const brief = ref(props.practiceTopic || (props.sample ? sampleBrief(props.locale) : ''))
-const seconds = ref<number | string>(props.practiceTopic ? 12 : props.sample ? sampleSeconds : 120)
-const keywords = ref(sampleKeywords)
+const initial = trial ? props.initialBrief?.trim() : ''
+const brief = ref(initial || props.practiceTopic || (props.sample ? sampleBrief(props.locale) : ''))
+const seconds = ref<number | string>(initial ? readBriefDuration(initial).seconds ?? 120
+  : props.practiceTopic ? 12 : props.sample ? sampleSeconds : 120)
+const explicitLimit = ref(false)
+const keywords = ref(initial ? '' : sampleKeywords)
 const focusPrompt = ref(isCourse)
 const focused = ref(false)
 const automaticKeywords = ref(isCourse)
@@ -179,11 +190,20 @@ const choices = ref<number[]>([])
 const trims = shallowRef<QuickRange[] | null>(null)
 const suggested = computed(() => quick.value ? trims.value ?? selectQuickRanges(quick.value, choices.value) : [])
 const duration = computed(() => suggested.value.reduce((total, r) => total + (r.end_ms - r.start_ms), 0))
-const missing = computed(() => quick.value?.topics.some(topic => !topic.choices.length))
-const compact = computed(() => trial && !!quick.value && !settings.value)
+const defaultBrief = computed(() => props.sample && brief.value === sampleBrief(props.locale))
+const durationHint = computed(() => defaultBrief.value
+  ? { text: sampleBrief('en'), seconds: null, invalid: false } : readBriefDuration(brief.value))
+const effectiveSeconds = computed(() => Math.min(Number(seconds.value), durationHint.value.seconds ?? 180))
+const parsed = computed(() => {
+  if (isCourse && preset.value === 'custom' && !defaultBrief.value) return parseCourseBrief(durationHint.value.text, exclusions.value)
+  const raw = parseCutBrief(durationHint.value.text, exclusions.value)
+  return raw && { ...raw, unresolved: [] as string[] }
+})
+const unresolved = computed(() => parsed.value?.unresolved ?? [])
+const missing = computed(() => !!unresolved.value.length || quick.value?.topics.some(topic => !topic.choices.length))
+const compact = computed(() => trial && !!quick.value && !settings.value && (!missing.value || preset.value !== 'custom'))
 const firstPreset = computed(() => trial && !!quick.value && !missing.value && props.freshCourse === true
   && !props.canUndo && props.ranges === openingRanges && presets.some(item => item.id === preset.value))
-const defaultBrief = computed(() => props.sample && brief.value === sampleBrief(props.locale))
 const reply = ref('')
 const result = shallowRef<ChatCutResult | null>(null)
 const confirming = shallowRef<readonly SequencePreviewPart[] | null>(null)
@@ -230,6 +250,9 @@ watch(() => props.locale, (locale, previous) => {
 })
 // The CSS exercise has an exact prompt. Never reuse its source filter for a new task.
 watch(brief, text => {
+  if (isCourse && !explicitLimit.value && !defaultBrief.value) {
+    seconds.value = readBriefDuration(text).seconds ?? 120
+  }
   if (!automaticKeywords.value || text === sampleBrief('en') || text === sampleBrief('zh-CN')) return
   keywords.value = ''
   automaticKeywords.value = false
@@ -269,7 +292,8 @@ watch([brief, seconds, keywords, exclusions, () => props.locale], clearReply, { 
 watch(reply, () => { result.value = confirming.value = null }, { flush: 'sync' })
 watch([() => props.ranges, () => props.busy, expanded], () => { confirming.value = null }, { flush: 'sync' })
 onBeforeUnmount(() => { attempt++ })
-if (trial) tryTopics()
+if (initial) suggest()
+else if (trial) tryTopics()
 else if (props.practiceTopic) suggest()
 
 function toggle() {
@@ -281,14 +305,23 @@ function suggest() {
   changed.value = false
   confirming.value = null
   choices.value = []
-  const text = defaultBrief.value ? sampleBrief('en') : brief.value
-  quick.value = suggestQuickCut(props.cues, props.durationMs, text, Number(seconds.value), exclusions.value)
-  issue.value = quick.value ? null : parseCutBrief(text, exclusions.value) ? 'invalid' : 'invalidFilter'
+  const plan = parsed.value
+  if (durationHint.value.invalid || !plan || !plan.topics.length) {
+    quick.value = null
+    issue.value = durationHint.value.invalid || unresolved.value.length ? null : 'invalidFilter'
+    return
+  }
+  quick.value = plan.topics.length + plan.unresolved.length > 5 ? null
+    : matchCutTopics(props.cues, props.durationMs, plan, effectiveSeconds.value)
+  issue.value = quick.value ? null : 'invalid'
 }
 function rephrase(index: number, word: string) {
   if (props.busy || !quick.value?.topics[index]?.related.includes(word)) return
   const cut = quick.value
-  brief.value = cut.topics.map((topic, i) => i === index ? word : topic.text).join('\n')
+  const limit = effectiveSeconds.value
+  const topics = cut.topics.map((topic, i) => i === index ? word : topic.text)
+  brief.value = [...topics, ...unresolved.value].join('\n')
+  seconds.value = limit
   exclusions.value = cut.exclusions.map(rule => rule.text).join('\n')
   suggest()
 }
@@ -308,6 +341,7 @@ function tryTopics(id = 'lists') {
   const item = presets.find(option => option.id === id)
   if (!isCourse || !item || props.busy || reply.value) return
   brief.value = item.topics
+  explicitLimit.value = false
   seconds.value = item.limit
   keywords.value = ''
   automaticKeywords.value = false
@@ -333,6 +367,7 @@ function selectPreset(event: Event) {
     void nextTick(() => { briefBox.value?.focus(); briefBox.value?.select?.() })
   } else if (id === 'css') {
     brief.value = sampleBrief(props.locale)
+    explicitLimit.value = false
     seconds.value = sampleSeconds
     keywords.value = sampleKeywords
     automaticKeywords.value = true
@@ -342,7 +377,7 @@ function selectPreset(event: Event) {
   } else tryTopics(id)
 }
 function prepare() {
-  if (props.busy || !valid.value) return
+  if (props.busy || !valid.value || durationHint.value.invalid) return
   changed.value = false
   const focus = canFocus.value && focusPrompt.value ? suggested.value : undefined
   // A fresh suggestion can have different choices or trims. Keep an existing
@@ -353,12 +388,12 @@ function prepare() {
   if (phrases.length > 5 || phrases.some(s => s.length > 100)) { issue.value = 'tooMany'; return }
   if (request.value) { void nextTick(() => promptBox.value?.focus()); return }
   // Keep the exact reference prompt when the original CSS exercise is open.
-  const parsed = parseCutBrief(defaultBrief.value ? sampleBrief('en') : brief.value, exclusions.value)
-  if (!parsed) { issue.value = 'invalidFilter'; return }
-  const task = defaultBrief.value ? brief.value : parsed.brief
-  request.value = makeChatCut(props.cues, props.durationMs, task, props.locale, Number(seconds.value), keywords.value, parsed.exclusions, focus)
+  const plan = parsed.value
+  if (!plan) { issue.value = 'invalidFilter'; return }
+  const task = defaultBrief.value ? brief.value : plan.brief
+  request.value = makeChatCut(props.cues, props.durationMs, task, props.locale, effectiveSeconds.value, keywords.value, plan.exclusions, focus)
   focused.value = !!focus && !!request.value
-  issue.value = request.value ? null : parsed.exclusions.length ? 'emptyFilter' : 'noText'
+  issue.value = request.value ? null : plan.exclusions.length ? 'emptyFilter' : 'noText'
   if (request.value) void nextTick(() => {
     promptBox.value?.focus()
     promptBox.value?.setSelectionRange?.(0, 0)
@@ -450,23 +485,29 @@ function undo() {
             :placeholder="isCourse ? 'Bootstrap' : t.examples" aria-describedby="chat-cut-filter-help"></textarea>
         </label>
         <label for="chat-cut-seconds">{{ t.limit }}
-          <input id="chat-cut-seconds" v-model.number="seconds" type="number" min="1" max="180" step="1" placeholder="1–180" required>
+          <input id="chat-cut-seconds" v-model.number="seconds" type="number" min="1" max="180" step="1" placeholder="1–180"
+            required @input="explicitLimit = true">
         </label>
         <div class="chat-cut-actions">
-          <button id="quick-cut-suggest" type="button" class="preview-button preview-primary" :disabled="busy || !valid" @click="suggest">{{ t.suggest }}</button>
+          <button id="quick-cut-suggest" type="button" class="preview-button preview-primary" :disabled="busy || !valid || durationHint.invalid" @click="suggest">{{ t.suggest }}</button>
           <button v-if="isCourse && defaultBrief && !reply" id="quick-cut-try" type="button" class="preview-button" :disabled="busy" @click="tryTopics()">{{ t.try }}</button>
         </div>
         <p id="chat-cut-filter-help">{{ t.excludeHint }}</p>
+        <p v-if="valid && durationHint.seconds" id="chat-cut-time-limit">{{ t.fromBrief(durationHint.seconds, effectiveSeconds) }}</p>
       </div>
+      <p v-if="durationHint.invalid" class="local-error" role="alert">{{ t.limitError }}</p>
+      <p v-if="unresolved.length" id="course-unresolved" class="chat-cut-notice" role="status">{{ t.unknown }} · {{ unresolved.join(' / ') }}</p>
       <p v-if="sample && locale === 'zh-CN' && defaultBrief">{{ t.english }}</p>
       <p v-if="issue" class="local-error" role="alert">{{ t[issue] }}</p>
       <p v-if="changed" class="chat-cut-notice" role="status">{{ t.changed }}</p>
       <section v-if="quick" class="chat-cut-review quick-cut-review" aria-labelledby="quick-cut-heading">
         <div class="chat-cut-row course-match-heading">
-          <h3 id="quick-cut-heading">{{ compact ? t.captionCount(quick.cues.length, seconds) : t.quick }}</h3>
+          <h3 id="quick-cut-heading">{{ compact ? t.captionCount(quick.cues.length, effectiveSeconds) : t.quick }}</h3>
           <strong role="status">{{ t.summary(suggested.length, transcriptTime(duration, true)) }}</strong>
         </div>
+        <p v-if="compact && preset === 'custom'" id="course-brief-summary"><strong>{{ t.briefLabel }}</strong> · {{ brief }}</p>
         <p v-if="!compact">{{ t.method }}</p>
+        <p v-if="isCourse && preset === 'custom' && !defaultBrief" id="course-search-terms">{{ t.searchTerms }} · {{ quick.topics.map(topic => topic.text).join(' / ') }}</p>
         <div v-if="quick.exclusions.length" id="quick-cut-exclusions">
           <div class="chat-cut-actions">
             <strong>{{ t.excluded(quick.excludedCount) }}</strong>
@@ -566,7 +607,7 @@ function undo() {
           <input id="chat-cut-focus" v-model="focusPrompt" type="checkbox"> {{ t.focus }}
         </label>
         <p v-else>{{ t.ai }}</p>
-        <button id="chat-cut-prepare" type="button" class="preview-button" :disabled="busy || !valid" @click="prepare">{{ reply ? t.reopen : t.prepare }}</button>
+        <button id="chat-cut-prepare" type="button" class="preview-button" :disabled="busy || !valid || durationHint.invalid" @click="prepare">{{ reply ? t.reopen : t.prepare }}</button>
       </div>
       <details class="chat-cut-scope" :open="isCourse && !!request && !quick">
         <summary>{{ t.scope }}<span v-if="keywords.trim()"> · {{ keywords.trim().split('\n').filter(s => s.trim()).length }}</span></summary>

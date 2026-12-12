@@ -4,7 +4,7 @@ body { margin: 0; }
 button, a { -webkit-tap-highlight-color: transparent; }
 button { font: inherit; cursor: pointer; color: inherit; background: #fff; border: 1px solid #93897d; border-radius: 8px; padding: 8px 13px; }
 button:disabled { opacity: .5; cursor: default; }
-button:hover:not(:disabled):not(.replay-primary) { border-color: #a94424; color: #88371d; }
+button:hover:not(:disabled):not(.replay-primary, .preview-primary) { border-color: #a94424; color: #88371d; }
 a { color: #944022; text-underline-offset: 3px; }
 button:focus-visible, a:focus-visible { outline: 3px solid #a94424; outline-offset: 3px; }
 button[aria-pressed="true"] { background: #f3e2d4; }
@@ -22,6 +22,14 @@ h1 { font-size: clamp(24px, 3.2vw, 35px); line-height: 1.25; margin: 20px 0 6px;
 .course-chat-intro button[aria-disabled="true"] { opacity: .6; cursor: progress; }
 .course-chat-intro p { color: #675f56; font-size: 13px; margin: 0; }
 .course-chat-intro p[role="alert"] { color: #962e21; }
+.course-brief { flex: 1 0 100%; display: flex; align-items: center; gap: 12px; border: 1px solid #bcb1a5; border-radius: 12px; padding: 9px 10px 9px 15px; background: #fff; }
+.course-brief:focus-within { border-color: #a94424; box-shadow: 0 0 0 2px #a9442429; }
+.course-brief textarea { flex: 1; min-width: 0; min-height: 1.65em; max-height: 8em; font: inherit; line-height: 1.5; field-sizing: content; resize: vertical; color: inherit; background: transparent; border: 0; padding: 0; }
+.course-brief textarea:focus { outline: none; }
+.course-brief button { flex: none; }
+.course-replay #course-brief-summary { margin: 6px 0 3px; color: var(--preview-ink); }
+.course-replay #course-search-terms { font-size: 12px; }
+.course-replay #course-unresolved { color: #984020; padding: 5px 0; }
 .course-replay .chat-cut {
   --preview-muted: #675f56; --preview-paper: #fff; --preview-ink: #292621;
   --preview-green: #944022; --preview-green-soft: #fbf4ed; --preview-line: #e4e0d8;
@@ -33,6 +41,7 @@ h1 { font-size: clamp(24px, 3.2vw, 35px); line-height: 1.25; margin: 20px 0 6px;
 .course-replay .chat-cut input, .course-replay .chat-cut textarea { border-color: #bcb1a5; }
 .course-replay .chat-cut textarea[readonly] { background: #faf9f6; }
 .course-replay .chat-cut .preview-primary { color: #fff; background: #a94424; border-color: #a94424; }
+.course-replay .chat-cut .preview-primary:hover:not(:disabled) { background: #89351a; }
 .course-replay .chat-cut-review li { border-color: #e4d9d0; }
 .replay-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 30%); gap: 24px; align-items: start; }
 .replay-monitor { min-width: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; scroll-margin-top: 8px; }
@@ -147,6 +156,9 @@ h1 { font-size: clamp(24px, 3.2vw, 35px); line-height: 1.25; margin: 20px 0 6px;
   .replay-header-actions, .replay-controls, .replay-cta { font-size: 13px; }
   .replay-languages button { padding: 8px; }
   .replay-intro { font-size: 14px; }
+  .course-brief { padding: 10px; flex-direction: column; align-items: stretch; gap: 6px; }
+  .course-brief textarea { flex: none; font-size: 16px; min-height: 3.2em; }
+  .course-brief button { align-self: flex-end; }
   .replay-intervals ol { grid-template-columns: 1fr; }
   .replay-controls { gap: 6px; }
   .replay-controls button, .course-chat-intro button { padding: 8px 10px; }

@@ -42,9 +42,9 @@ Touching or overlapping cues form a single video range. If more than 3,000 range
 
 ## 按主题粗剪 / Cut by topic
 
-打开 [CS50 课程](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN)，点 **试剪两个主题**。浏览器此时才读取并核验官方英文字幕。可以切换五个例子，或点 **改主题与时长**，用英文填写 1–5 个主题，每行一个，设定 1–180 秒的上限。点 **回看** 核对原句，**返回候选** 后按句调整。点 **应用到时间线**，再在播放器上方选择 **导出有声 MP4**。第一次用完整预设替换未改过的默认回放时可以直接应用并撤销。已有的分享剪点、手动编辑和自定义要求仍需确认替换。
+打开 [CS50 课程](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN)，修改要求或直接点 **按要求试剪**。浏览器会读取并核验官方英文字幕，在本机匹配 1–5 个英文主题或课程词表中的中文主题，不调用模型。试试「讲讲 Flex 换行和网格列宽，90 秒以内」。未识别的中文主题会单独列出，可改用英文。点 **试剪两个主题** 还能切换五个例子。用 **改主题与时长** 设置 1–180 秒的上限，若要求里也写了明确的成片时长，取较短值。点 **回看** 核对原句，**返回候选** 后按句调整。点 **应用到时间线**，再在播放器上方选择 **导出有声 MP4**。第一次用完整预设替换未改过的默认回放时可以直接应用并撤销。已有的分享剪点、手动编辑和自定义要求仍需确认替换。
 
-[Open the CS50 lecture](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en) and choose **Try two topics**. Only then does the browser fetch and verify the official captions. Choose one of five examples or **Edit topics & limit**. Enter up to five English topics, one per line, and a 1–180 second limit. Play a match, return to the candidates and trim by sentence. Choose **Apply to timeline** and **Export MP4 with audio**. A complete preset can replace the untouched default in one click with undo. Replacing a shared cut or manual edits still needs confirmation.
+[Open the CS50 lecture](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en) and choose **Suggest a cut** or edit the brief first. The browser fetches and verifies the official English captions and matches up to five topics locally without a model. Try “Explain flex wrap and grid template columns in 90 seconds.” The course glossary also supports common Chinese topics. Rewrite any unrecognized terms in English. Choose **Try two topics** for five presets. **Edit topics & limit** accepts a limit of 1–180 seconds. If the brief also specifies a cut duration, the shorter limit applies. Play a match, return to the candidates and trim by sentence. Choose **Apply to timeline** and **Export MP4 with audio**. A complete preset can replace the untouched default in one click with undo. Replacing a shared cut or manual edits still needs confirmation.
 
 在播放器中拖动进度条可以从成片任一位置播放。两个时间码分别对应成片和原片，预览候选时只在该段内跳转。英文字幕随画面显示，可单独导出 SRT。网页按词检索，无法保证同义词、前置条件或排除项完整。预设不调用模型，工作台实测回放保留独立的原始剪点。
 
