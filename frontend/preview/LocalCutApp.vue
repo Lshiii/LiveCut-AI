@@ -65,6 +65,12 @@ const copy = {
     replaceRangesHelp: '现有的时间选段会被替换，原字幕选择会保留。',
     rangesCopied: '已将字幕选段复制到按时间剪辑。',
     transcript: '原片字幕', search: '搜索字幕', noMatches: '没有匹配的字幕。',
+    context: '看上下文', contextCue: (id: number) => `查看第 ${id} 条字幕的上下文`, backToHits: '返回搜索结果',
+    startRange: '从这里选', endRange: '选到这里', startCue: (id: number) => `从第 ${id} 条字幕开始选择`,
+    endCue: (id: number) => `选到第 ${id} 条字幕`,
+    rangeHint: (time: string) => `已选 ${time}。可以翻页或搜索另一句，再点「选到这里」。`,
+    rangeSummary: (count: number, added: number, duration: string) => `含首尾共 ${count} 条，新增 ${added} 条。保留后成片 ${duration}。`,
+    applyRange: '保留这些字幕', cancelRange: '取消选段', rangeKept: (n: number) => `已新增 ${n} 条字幕。`,
     chooseSrt: '选择字幕文件后可以按句定位和选段。', needVideo: '选择视频后可以定位和保留字幕。',
     count: (kept: number, total: number) => `保留 ${kept} / ${total} 条`,
     outside: (n: number) => `${n} 条字幕的起点在视频结尾之后，无法保留。`,
@@ -144,6 +150,14 @@ const copy = {
     replaceRangesHelp: 'This replaces your existing time ranges and keeps your subtitle selections.',
     rangesCopied: 'Subtitle ranges copied to time editing.',
     transcript: 'Source subtitles', search: 'Search subtitles', noMatches: 'No matching subtitles.',
+    context: 'Context', contextCue: (id: number) => `Show context for subtitle ${id}`, backToHits: 'Back to search results',
+    startRange: 'Start here', endRange: 'Select to here', startCue: (id: number) => `Start selection at subtitle ${id}`,
+    endCue: (id: number) => `Select through subtitle ${id}`,
+    rangeHint: (time: string) => `Started at ${time}. Browse or search for the other end and choose “Select to here”.`,
+    rangeSummary: (count: number, added: number, duration: string) =>
+      `${count} ${count === 1 ? 'subtitle' : 'subtitles'} selected, ${added} new. The cut will run ${duration}.`,
+    applyRange: 'Keep these subtitles', cancelRange: 'Cancel selection',
+    rangeKept: (n: number) => `Added ${n} ${n === 1 ? 'subtitle' : 'subtitles'}.`,
     chooseSrt: 'Choose a subtitle file to seek and select by subtitle.', needVideo: 'Choose a video to seek and keep subtitles.',
     count: (kept: number, total: number) => `Kept ${kept} of ${total}`,
     outside: (n: number) => `Subtitles starting at or after the video ends: ${n}. These cannot be kept.`,
@@ -326,15 +340,38 @@ const currentCues = computed<readonly LocalCue[]>((previous = []) => {
 const activeCue = computed(() => currentCues.value[0]?.id)
 const query = ref(''), page = ref(0)
 const cueList = ref<HTMLOListElement | null>(null)
+const contextHit = shallowRef<{ cue: LocalCue; resultsPage: number } | null>(null)
 const pageSize = 12
+function searchText(text: string) { return text.trim().toLowerCase().replace(/\s+/gu, ' ') }
 const matched = computed(() => {
-  const word = query.value.trim().toLowerCase()
-  return word ? cues.value.filter(cue => cue.text.toLowerCase().includes(word)) : cues.value
+  const word = searchText(query.value)
+  return word && !contextHit.value ? cues.value.filter(cue => searchText(cue.text).includes(word)) : cues.value
 })
 const pageCount = computed(() => Math.max(1, Math.ceil(matched.value.length / pageSize)))
 const shownCues = computed(() => matched.value.slice(page.value * pageSize, (page.value + 1) * pageSize))
-watch(query, () => { page.value = 0 })
-watch([query, page], () => { if (cueList.value) cueList.value.scrollTop = 0 }, { flush: 'post' })
+watch([query, subtitles], () => { contextHit.value = null; page.value = 0 }, { flush: 'sync' })
+watch([query, page, contextHit], () => { if (cueList.value) cueList.value.scrollTop = 0 }, { flush: 'post' })
+
+const rangeAnchor = shallowRef<LocalCue | null>(null)
+const rangeEndpoint = shallowRef<LocalCue | null>(null)
+const rangeAdded = ref(0)
+const canSelectRange = computed(() => editMode.value === 'subtitles' && ready.value && !pendingVideo.value
+  && !readingSrt.value && !pendingTimeRefinement.value)
+const proposedRange = computed(() => {
+  if (!canSelectRange.value || !rangeAnchor.value || !rangeEndpoint.value) return null
+  // The file's block IDs can be out of order. Always include the intervening source cues,
+  // even when a search hides some of them or the endpoints are on different pages.
+  const first = cues.value.indexOf(rangeAnchor.value), last = cues.value.indexOf(rangeEndpoint.value)
+  if (first < 0 || last < 0) return null
+  const selected = cues.value.slice(Math.min(first, last), Math.max(first, last) + 1)
+  const ids = new Set(selected.map(cue => cue.id))
+  const next = new Set([...kept.value, ...ids])
+  const duration = editSpans(localCutParts(cues.value, next, durationMs.value)).at(-1)?.editEndMs ?? 0
+  return {
+    ids, next, added: next.size - kept.value.size, duration,
+    start: selected[0]!.start_ms, end: Math.min(durationMs.value, Math.max(...selected.map(cue => cue.end_ms))),
+  }
+})
 
 const preview = new SequencePreview((state, reason) => {
   sequence.value = state
@@ -363,6 +400,8 @@ watch([media, pendingVideo, durationMs], () => closeSourceTime(), { flush: 'sync
 watch([media, pendingVideo, durationMs, ready, subtitles, readingSrt, kept, manualRanges, editMode], () => {
   pendingTimeRefinement.value = null
   timeRefinementComplete.value = false
+  rangeAnchor.value = rangeEndpoint.value = null
+  rangeAdded.value = 0
 }, { flush: 'sync' })
 watch(showSubtitles, value => {
   if (value) scheduleCaptionFrame()
@@ -804,6 +843,53 @@ function seekCue(cue: LocalCue) {
   seekSource(cue.start_ms)
   player.value?.scrollIntoView({ block: 'nearest' })
 }
+function focusCue(cue: LocalCue) {
+  void nextTick(() => {
+    if (!shownCues.value.includes(cue)) return
+    const row = document.getElementById(`local-cue-${cue.id}`)
+    row?.focus({ preventScroll: true })
+    row?.scrollIntoView({ block: 'center' })
+  })
+}
+function showCueContext(cue: LocalCue) {
+  if (!query.value.trim() || contextHit.value || !shownCues.value.includes(cue)) return
+  contextHit.value = { cue, resultsPage: page.value }
+  page.value = Math.floor(cues.value.indexOf(cue) / pageSize)
+  focusCue(cue)
+}
+function backToResults() {
+  const hit = contextHit.value
+  if (!hit) return
+  contextHit.value = null
+  page.value = hit.resultsPage
+  focusCue(hit.cue)
+}
+function selectRangeBoundary(cue: LocalCue) {
+  if (!canSelectRange.value || cue.start_ms >= durationMs.value || !shownCues.value.includes(cue)) return
+  rangeAdded.value = 0
+  if (!rangeAnchor.value) {
+    rangeAnchor.value = cue
+    return
+  }
+  rangeEndpoint.value = cue
+  void nextTick(() => {
+    if (rangeEndpoint.value !== cue) return
+    document.getElementById(proposedRange.value?.added ? 'local-cue-range-apply' : 'local-cue-range-cancel')?.focus()
+  })
+}
+function cancelCueRange() {
+  const boundary = rangeEndpoint.value ?? rangeAnchor.value
+  rangeAnchor.value = rangeEndpoint.value = null
+  if (boundary && shownCues.value.includes(boundary)) focusCue(boundary)
+  else document.getElementById('local-subtitle-query')?.focus()
+}
+function keepCueRange() {
+  const selection = proposedRange.value
+  if (!selection?.added) return
+  cancelCueRange()
+  updateKept(selection.next)
+  rangeAdded.value = selection.added
+}
 async function playSource() {
   const video = player.value
   if (!video || !ready.value) return
@@ -849,6 +935,9 @@ function toggleCue(cue: LocalCue, event: Event) {
   const next = new Set(kept.value)
   if (enabled) next.add(cue.id)
   else next.delete(cue.id)
+  updateKept(next)
+}
+function updateKept(next: Set<number>) {
   stopPlayback()
   kept.value = next
   exportStatus.value = null
@@ -1089,16 +1178,32 @@ onBeforeUnmount(() => {
           <p class="local-refine-status" :class="{ 'preview-screen-reader': !timeRefinementComplete }" role="status">{{ timeRefinementComplete ? t.rangesCopied : '' }}</p>
           <LocalManualRanges v-show="editMode === 'manual'" :key="(media?.url ?? '') + ':' + manualFormRevision" id="local-manual-editor" :locale="locale" :source-ms="sourceMs"
             :read-playhead="readPlayhead" :duration-ms="durationMs" :ranges="manualRanges" :disabled="!ready" @update:ranges="changeManualRanges" @seek="seekSource" />
-          <div v-show="editMode === 'subtitles'" id="local-subtitle-editor">
+          <div v-show="editMode === 'subtitles'" id="local-subtitle-editor" @keydown.esc="rangeAnchor && cancelCueRange()">
             <header class="preview-panel-heading"><h2 id="local-transcript-heading">{{ t.transcript }}</h2><span class="preview-panel-count">{{ t.count(kept.size, cues.length) }}</span></header>
             <template v-if="subtitles">
               <div class="local-transcript-tools">
-                <input v-model="query" type="search" :aria-label="t.search" :placeholder="t.search">
+                <input id="local-subtitle-query" v-model="query" type="search" :aria-label="t.search" :placeholder="t.search">
+                <button v-if="contextHit" id="local-cue-back-to-results" type="button" class="local-cue-link"
+                  @click="backToResults">{{ t.backToHits }}</button>
                 <p v-if="!ready" class="local-transcript-notice">{{ t.needVideo }}</p>
                 <p v-if="outsideCount" class="local-transcript-notice">{{ t.outside(outsideCount) }}</p>
                 <p v-if="clippedCount" class="local-transcript-notice">{{ t.clipped(clippedCount) }}</p>
               </div>
-              <div v-if="canRefineTime" class="local-refine">
+              <div v-if="rangeAnchor" class="local-refine local-cue-selection" role="group" aria-labelledby="local-cue-range-summary">
+                <div id="local-cue-range-summary" role="status">
+                  <template v-if="proposedRange">
+                    <strong>{{ topicTime(proposedRange.start) }} – {{ topicTime(proposedRange.end) }}</strong>
+                    <p>{{ t.rangeSummary(proposedRange.ids.size, proposedRange.added, topicTime(proposedRange.duration)) }}</p>
+                  </template>
+                  <p v-else>{{ t.rangeHint(topicTime(rangeAnchor.start_ms)) }}</p>
+                </div>
+                <div class="local-refine-actions">
+                  <button v-if="proposedRange" id="local-cue-range-apply" type="button" class="preview-button preview-primary"
+                    :disabled="!proposedRange.added" aria-describedby="local-cue-range-summary" @click="keepCueRange">{{ t.applyRange }}</button>
+                  <button id="local-cue-range-cancel" type="button" class="preview-button" @click="cancelCueRange">{{ t.cancelRange }}</button>
+                </div>
+              </div>
+              <div v-else-if="canRefineTime" class="local-refine">
                 <div v-if="pendingTimeRefinement" class="local-refine-confirm" role="group" aria-labelledby="local-refine-title"
                   aria-describedby="local-refine-description" @keydown.esc.stop="cancelTimeRefinement">
                   <strong id="local-refine-title">{{ t.replaceRangesTitle }}</strong>
@@ -1113,15 +1218,25 @@ onBeforeUnmount(() => {
                   <p id="local-refine-help">{{ t.refineHelp }}</p>
                 </template>
               </div>
+              <p class="preview-screen-reader" role="status">{{ rangeAdded ? t.rangeKept(rangeAdded) : '' }}</p>
               <ol v-if="shownCues.length" ref="cueList" class="preview-lines local-lines">
-                <li v-for="cue in shownCues" :key="cue.id" class="preview-line"
-                  :class="{ 'line-current': ready && activeCue === cue.id, 'line-kept': kept.has(cue.id) }">
+                <li v-for="cue in shownCues" :id="`local-cue-${cue.id}`" :key="cue.id" class="preview-line" tabindex="-1"
+                  :class="{ 'line-current': ready && activeCue === cue.id, 'line-kept': kept.has(cue.id),
+                    'line-hit': contextHit?.cue === cue, 'line-pending': rangeAnchor === cue || proposedRange?.ids.has(cue.id) }">
                   <button type="button" class="preview-line-text" :disabled="!ready || cue.start_ms >= durationMs"
                     :aria-current="ready && activeCue === cue.id ? 'true' : undefined" @click="seekCue(cue)">
                     <time>{{ topicTime(cue.start_ms) }} – {{ topicTime(cue.end_ms) }}</time><span class="local-cue-text">{{ cue.text }}</span>
                     <small v-if="ready && cue.start_ms >= durationMs">{{ t.outsideCue }}</small>
                     <small v-else-if="ready && cue.end_ms > durationMs">{{ t.clippedCue }}</small>
                   </button>
+                  <div class="local-cue-actions">
+                    <button v-if="query.trim() && !contextHit" type="button" class="local-cue-link" :data-cue-context="cue.id"
+                      :aria-label="t.contextCue(cue.id)" @click="showCueContext(cue)">{{ t.context }}</button>
+                    <button type="button" class="local-cue-link" :data-cue-range="cue.id"
+                      :disabled="!canSelectRange || cue.start_ms >= durationMs"
+                      :aria-label="rangeAnchor ? t.endCue(cue.id) : t.startCue(cue.id)"
+                      @click="selectRangeBoundary(cue)">{{ rangeAnchor ? t.endRange : t.startRange }}</button>
+                  </div>
                   <label class="preview-keep"><input type="checkbox" :checked="kept.has(cue.id)" :aria-label="t.keepCue(cue.id)"
                     :disabled="!ready || cue.start_ms >= durationMs" @change="toggleCue(cue, $event)"><span aria-hidden="true">{{ t.keep }}</span></label>
                 </li>

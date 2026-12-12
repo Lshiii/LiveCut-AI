@@ -40,11 +40,13 @@ async function fixture(t: TestContext, locale: keyof typeof labels = 'en', timel
   const drafts: { file: File; duration: number; edit: LocalDraftEdit }[] = []
   const exports: { blob: Blob; filename: string }[] = []
   const renders: { source: File; parts: typeof PARTS; includeAudio: boolean }[] = []
+  class TestDocument {}
   const globals = {
     window: { setTimeout, clearTimeout, requestAnimationFrame: () => 0, cancelAnimationFrame: () => {} },
     location: { href: `http://test/local.html?lang=${locale}${timeline ? '&timeline=cs50-rough-cut' : ''}` },
     HTMLMediaElement: { HAVE_CURRENT_DATA: 2 },
-    document: {
+    Document: TestDocument,
+    document: Object.assign(new TestDocument(), {
       documentElement: {},
       getElementById: (id: string) => nodes().find(node => node.props.id === id) ?? null,
       createElement: () => {
@@ -55,7 +57,7 @@ async function fixture(t: TestContext, locale: keyof typeof labels = 'en', timel
           removeAttribute() { this.src = '' },
           load() { if (this.src) queueMicrotask(() => listeners.get('loadeddata')?.()) } }
       },
-    },
+    }),
   }
   for (const [key, value] of Object.entries(globals)) {
     const descriptor = Object.getOwnPropertyDescriptor(globalThis, key)
@@ -145,9 +147,102 @@ async function fixture(t: TestContext, locale: keyof typeof labels = 'en', timel
     await click(text.time); await setRanges(OLD_RANGES); await click(text.subtitles)
   }
   const isSubtitleMode = () => button(text.subtitles).props['aria-pressed'] === true
+  const byId = (id: string) => nodes().find(node => node.props.id === id)
+  const search = async (query: string) => {
+    byId('local-subtitle-query')!.props['onUpdate:modelValue'](query)
+    await flushHost()
+  }
+  const rangeBoundary = async (id: number) => {
+    const control = nodes().find(node => node.props['data-cue-range'] === id)
+    assert.ok(control && !control.props.disabled)
+    control.props.onClick()
+    await flushHost()
+  }
   return { root, nodes, get video() { return video }, patchVideo, openVideo, file, text, button, findButton, click, choose, keep,
-    ranges, parts, setRanges, existingRanges, isSubtitleMode, mediaEvent, drafts, exports, renders }
+    ranges, parts, setRanges, existingRanges, isSubtitleMode, mediaEvent, drafts, exports, renders, byId, search, rangeBoundary }
 }
+
+test('a search hit opens its source page and returns to its own results page without losing the selected range', async t => {
+  const ui = await fixture(t)
+  const cues = Array.from({ length: 25 }, (_, index) => {
+    const at = (ms: number) => '00:' + topicTime(ms).replace('.', ',')
+    return `${index + 1}\n${at(index * 1000)} --> ${at((index + 1) * 1000)}\n${index % 2 ? 'other' : 'hit\nphrase'} ${index + 1}\n`
+  }).join('\n')
+  await ui.choose('local-subtitles', new File([cues], 'long.srt'))
+  await flushHost()
+  await ui.keep(1, true)
+  await ui.search('HiT   phrase')
+  await ui.rangeBoundary(11)
+  await ui.click('Next page')
+  ui.nodes().find(node => node.props['data-cue-context'] === 25)!.props.onClick()
+  await flushHost()
+  assert.ok(ui.byId('local-cue-25')!.props.class.includes('line-hit'))
+  assert.match(hostText(ui.root), /Page 3 of 3/)
+  await ui.click('Previous page')
+  assert.ok(ui.byId('local-cue-24'))
+  await ui.rangeBoundary(24)
+  const summary = ui.byId('local-cue-range-summary')!
+  assert.match(hostText(summary), /14.*14.*00:15\.000/)
+  assert.deepEqual(ui.parts(), [{ start_ms: 0, end_ms: 1000 }])
+  await ui.click('Back to search results')
+  assert.match(hostText(ui.root), /Page 2 of 2/)
+  assert.ok(ui.byId('local-cue-25'))
+  assert.equal(ui.byId('local-cue-24'), undefined)
+  await ui.click('Keep these subtitles')
+  assert.deepEqual(ui.parts(), [{ start_ms: 0, end_ms: 1000 }, { start_ms: 10000, end_ms: 24000 }])
+  await ui.click('Download cut SRT')
+  assert.equal(localCut.parseLocalSrt(await ui.exports[0]!.blob.text()).length, 15)
+})
+
+test('a reversed subtitle range uses source order, clips at the video end, and counts overlapping or kept cues once', async t => {
+  const ui = await fixture(t, 'zh-CN')
+  const reordered = SRT.trim().split('\n\n')
+  await ui.choose('local-subtitles', new File([[reordered[2], reordered[0], reordered[1]].join('\n\n')], 'unordered.srt'))
+  await flushHost()
+  await ui.keep(3, true)
+  await ui.search('clipped')
+  await ui.rangeBoundary(1)
+  await ui.search('first')
+  await ui.rangeBoundary(2)
+  assert.match(hostText(ui.byId('local-cue-range-summary')!), /共 3 条，新增 2 条。保留后成片 00:17\.500/)
+  await ui.click('取消选段')
+  assert.deepEqual(ui.parts(), [{ start_ms: 8000, end_ms: 10500 }])
+  await ui.search('')
+  await ui.rangeBoundary(2)
+  await ui.rangeBoundary(1)
+  await ui.click('保留这些字幕')
+  assert.deepEqual(ui.parts(), PARTS)
+  await ui.rangeBoundary(1)
+  await ui.rangeBoundary(2)
+  assert.equal(ui.byId('local-cue-range-apply')!.props.disabled, true)
+})
+
+test('an unconfirmed subtitle range cannot apply after changing modes, individual selection or subtitle input', async t => {
+  const ui = await fixture(t)
+  await ui.keep(2, false)
+  await ui.keep(3, false)
+  const start = async () => {
+    await ui.rangeBoundary(1)
+    await ui.rangeBoundary(3)
+    return ui.byId('local-cue-range-apply')!.props.onClick
+  }
+  const beforeSwitch = await start()
+  await ui.click('By time')
+  await ui.click('By subtitles')
+  beforeSwitch()
+  assert.equal(ui.byId('local-cue-range-summary'), undefined)
+  assert.deepEqual(ui.parts(), [{ start_ms: 4500, end_ms: 8500 }])
+  const beforeKeep = await start()
+  await ui.keep(2, true)
+  beforeKeep()
+  assert.equal(ui.byId('local-cue-range-summary'), undefined)
+  assert.deepEqual(ui.parts(), [PARTS[0]])
+  const beforeFile = await start()
+  await ui.choose('local-subtitles', new File([SRT], 'new.srt'))
+  await flushHost()
+  beforeFile()
+  assert.deepEqual(ui.parts(), [])
+})
 
 test('CS50 handoff stages a fixed timeline and applies it only after explicit approval with verified media', async t => {
   const sourceText = 'source bytes for the CS50 handoff fixture'

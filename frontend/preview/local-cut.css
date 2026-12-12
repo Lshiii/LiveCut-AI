@@ -181,6 +181,25 @@
 .local-cue-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .local-lines small { color: var(--preview-amber); font-size: 11px; }
 .local-lines .preview-keep { min-width: 46px; }
+.local-lines .line-hit { box-shadow: inset 3px 0 var(--preview-green); background: var(--preview-green-soft); }
+.local-lines .line-pending { background: var(--preview-amber-soft); }
+.local-lines li:focus-visible { outline: 2px solid var(--preview-green); outline-offset: -2px; }
+.local-cue-actions { display: grid; align-content: center; padding-block: 3px; }
+.local-cue-link {
+  justify-self: start;
+  min-height: 32px;
+  padding: 4px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--preview-green);
+  font-size: 12px;
+  font-weight: 650;
+}
+.local-cue-link:hover:not(:disabled) { background: var(--preview-green-soft); text-decoration: underline; }
+.local-cue-selection { background: var(--preview-amber-soft); border-color: #e8d9b9; color: var(--preview-ink); }
+.local-cue-selection strong { font: 12px var(--preview-mono); }
+.local-cue-selection p { margin-top: 3px; }
 .local-empty { padding: 12px; color: var(--preview-muted); }
 .local-pager {
   display: flex;

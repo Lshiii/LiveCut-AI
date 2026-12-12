@@ -52,7 +52,9 @@ Click **Choose video and subtitles** or drop an MP4, MOV, or WebM your browser c
 
 Select the source timecode, enter a time such as `1:29:35.800`, then select **Go** or press Enter. Use **−1s** and **+1s** to inspect nearby frames before marking the cut. The cut keeps its own preview position while you inspect the source or click subtitles. **Preview cut** starts at the first kept range the first time. Scrub the cut timeline to start somewhere else.
 
-Add a UTF-8 SRT or WebVTT file up to 1 MiB to search and keep cues in **By subtitles** mode. Select **Refine cut by time** to copy the retained ranges and adjust their in and out points. The editor asks before replacing existing time ranges. Switch back to **By subtitles** to revisit your cue selection. In time mode, the exported SRT includes subtitle cues that intersect the retained ranges.
+Add a UTF-8 SRT or WebVTT file up to 1 MiB to search and keep cues in **By subtitles** mode. Select **Context** on a search result to read the surrounding lines. Choose **Start here** on the first cue and **Select to here** on the last, even across pages. Review the new cue count and cut duration, then select **Keep these subtitles**. This includes intervening cues that did not match the search.
+
+Select **Refine cut by time** to copy the retained ranges and adjust their in and out points. The editor asks before replacing existing time ranges. Switch back to **By subtitles** to revisit your cue selection. In time mode, the exported SRT includes subtitle cues that intersect the retained ranges.
 
 If a replacement file fails to load, the current source and edits remain available. Once a replacement loads, choose the subtitles for the new video.
 
