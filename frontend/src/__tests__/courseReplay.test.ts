@@ -8,20 +8,23 @@ import { parseTopicTime, topicTime } from '../topics.ts'
 import { transcriptTime } from '../transcriptSearch.ts'
 import { parseLocalOtio } from '../../preview/localOtio.ts'
 import { cs50VideoSha256, cs50VideoUrl } from '../../preview/cs50RangeSource.ts'
-import { localOtio } from '../../preview/demoOtio.ts'
+import * as cs50Cut from '../../preview/cs50Cut.ts'
+import { readCs50Timeline } from '../../preview/localDemoTransfer.ts'
 import { allHostNodes, compileHostComponent, flushHost, hostNode, hostRenderer, hostText } from './support/vueHost.ts'
 
 const officialVideo = 'https://cdn.cs50.net/web/2020/spring/lectures/0/lecture0-360p.mp4'
 const bundledTimeline = readFileSync(new URL('../../preview/public/sample/cs50-rough-cut.otio', import.meta.url), 'utf8')
 
-function fixture(t: TestContext, clipboard?: { writeText(url: string): Promise<void> }) {
+function fixture(t: TestContext, clipboard?: { writeText(url: string): Promise<void> }, extra = '') {
   const downloads: Blob[] = []
   const start = t.mock.fn()
   const source = t.mock.fn(() => ({}))
   class TestDocument extends EventTarget {}
   const document = Object.assign(new TestDocument(), { documentElement: { lang: '' }, title: '', hidden: false, activeElement: null })
-  const globals = { document, Document: TestDocument, location: { href: 'https://test.invalid/replay.html?lang=zh-CN&src=https://test.invalid/injected.mp4#fragment' },
-    history: { replaceState() {} }, __CS50_ROUGH_CUT_OTIO__: bundledTimeline, window: { innerHeight: 800 }, navigator: { clipboard } }
+  const location = { href: 'https://test.invalid/replay.html?lang=zh-CN&src=https://test.invalid/injected.mp4' + extra + '#fragment' }
+  const globals = { document, Document: TestDocument, location,
+    history: { replaceState(_: unknown, _title: string, url: string) { location.href = url } },
+    __CS50_ROUGH_CUT_OTIO__: bundledTimeline, window: { innerHeight: 800 }, navigator: { clipboard } }
   const original = Object.keys(globals).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
   for (const [name, value] of Object.entries(globals)) Object.defineProperty(globalThis, name, { value, configurable: true })
   const root = hostNode('root')
@@ -37,11 +40,10 @@ function fixture(t: TestContext, clipboard?: { writeText(url: string): Promise<v
   const component = compileHostComponent(new URL('../../preview/CourseReplay.vue', import.meta.url), {
     '../src/editTimeline': editTimeline, '../src/sequencePreview': { SequencePreview }, '../src/topics': { parseTopicTime, topicTime },
     '../src/transcriptSearch': { transcriptTime },
-    '../src/localMp4': { maxLocalMp4Ms: 180_000 },
     '../src/useMp4Export': { downloadBlob: (blob: Blob) => downloads.push(blob),
       useMp4Export: () => ({ supported: true, progress: ref(null), stopping: ref(false), feedback: ref(null), cancel() {}, start }) },
     './cs50RangeSource': { createCs50RangeSource: source, cs50VideoSha256, cs50VideoUrl },
-    './demoOtio': { localOtio },
+    './cs50Cut': cs50Cut,
     './localOtio': { parseLocalOtio }, './replay.css': {}, './PreviewShareFeedback.vue': share,
   })
   hostRenderer.render(h(component), root)
@@ -166,6 +168,70 @@ test('the replay copies the localized public URL without passing along query and
   assert.deepEqual(links, ['https://test.invalid/replay.html?lang=zh-CN'])
   assert.match(hostText(root), /已复制回放链接/)
   assert.equal(video.src, undefined)
+})
+
+test('a shared edit restores exact clocks and hands the same verified selection to the local editor', async t => {
+  const cut = '4782250-4831890,7217360-7280330'
+  const links: string[] = []
+  const { root, findById, video } = fixture(t, { async writeText(text) { links.push(text) } }, '&cut=' + cut)
+  assert.equal(video.src, undefined)
+  assert.match(hostText(root), /01:19:42\.250–01:20:31\.890/)
+  assert.match(hostText(root), /01:52\.610/)
+  assert.equal(findById('course-replay-in-0').value, '01:19:42.250')
+  const editor = allHostNodes(root).find(node => node.props.href?.startsWith('./local.html?'))!
+  const staged = readCs50Timeline(new URL(editor.props.href, location.href).href)
+  assert.ok(staged)
+  const imported = parseLocalOtio(await staged.text())
+  assert.deepEqual(imported.source, parseLocalOtio(bundledTimeline).source)
+  assert.deepEqual(imported.parts, [{ start_ms: 4782250, end_ms: 4831890 }, { start_ms: 7217360, end_ms: 7280330 }])
+  assert.equal(imported.includeAudio, true)
+  allHostNodes(root).find(node => node.props.lang === 'en')!.props.onClick()
+  await flushHost()
+  findById('course-replay-in-0').props['onUpdate:modelValue']('01:19:43.000')
+  await findById('course-replay-share').props.onClick()
+  assert.equal(links[0], 'https://test.invalid/replay.html?lang=en&cut=' + encodeURIComponent(cut))
+  assert.equal(location.href, links[0])
+  findById('course-replay-reset').props.onClick()
+  await flushHost()
+  assert.equal(location.href, 'https://test.invalid/replay.html?lang=en')
+  assert.equal(editor.props.href, './local.html?lang=en&timeline=cs50')
+  assert.doesNotMatch(hostText(root), /Replay link copied/)
+})
+
+test('the original selection is clearly identified when a shared cut is invalid', async t => {
+  const { root, video, source } = fixture(t, undefined, '&cut=1-100,99-200')
+  assert.match(hostText(root), /链接中的剪点无效/)
+  assert.match(hostText(root), /01:19:41\.000–01:20:31\.890/)
+  assert.equal(location.href, 'https://test.invalid/replay.html?lang=zh-CN')
+  assert.equal(source.mock.callCount(), 0)
+  assert.equal(video.src, undefined)
+})
+
+test('an old clipboard result cannot claim a newly applied cut was shared', async t => {
+  let finish!: () => void
+  const { root, findById } = fixture(t, { writeText: () => new Promise(resolve => { finish = resolve }) })
+  const copying = findById('course-replay-share').props.onClick()
+  findById('course-replay-in-0').props['onUpdate:modelValue']('01:19:42.250')
+  allHostNodes(root).find(node => node.type === 'form')!.props.onSubmit({ preventDefault() {} })
+  await flushHost()
+  finish()
+  await copying
+  await flushHost()
+  assert.doesNotMatch(hostText(root), /已复制回放链接/)
+  assert.equal(new URL(location.href).searchParams.get('cut'), '4782250-4831890,7217360-7280330')
+})
+
+test('the two course ranges must be unambiguous, bounded, and valid on the same original clock', () => {
+  const duration = 7411625
+  for (const query of [
+    'cut=', 'cut=0-1', 'cut=0-1,2-3,4-5', 'cut=1-2,3-4&cut=0-1,2-3',
+    'cut=0-100,99-120', 'cut=1-1,2-3', 'cut=0-1,2-7411626', 'cut=0-179999,200000-200002',
+    'cut=-1-1,2-3', 'cut=0-1.5,2-3', 'cut=0-1,2-3%0A', 'cut=https://remote.invalid/clip',
+  ]) {
+    assert.equal(cs50Cut.readCourseCut(new URLSearchParams(query), duration), null, query)
+  }
+  assert.deepEqual(cs50Cut.readCourseCut(new URLSearchParams('cut=0-90000,7321625-7411625'), duration),
+    [{ start_ms: 0, end_ms: 90000 }, { start_ms: 7321625, end_ms: 7411625 }])
 })
 
 test('clipboard denial provides a plain link without stealing focus after the viewer has moved away', async t => {

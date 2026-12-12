@@ -100,6 +100,10 @@ test('the CS50 handoff stages only the bundled timeline for an exact, unambiguou
   const file = readCs50Timeline(base + 'lang=en&timeline=cs50&media=https://remote.invalid/video.mp4')
   assert.equal(file?.name, 'cs50-rough-cut.otio')
   assert.equal(await file?.text(), otio)
+  for (const invalid of ['cut=0-9,1-5', 'cut=0-1,2-3&cut=0-1,2-3', 'cut=0-1,2-7411626']) {
+    assert.equal(readCs50Timeline(base + 'timeline=cs50&' + invalid), null)
+  }
+  assert.equal(readLocalDemoTransfer(base + 'sample=lesson&keep=cache-hit&cut=0-1,2-3'), null)
 })
 
 for (const words of labels) {

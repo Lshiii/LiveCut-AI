@@ -2,13 +2,15 @@
 
 **用一句话从长视频找片段，沿原句核对剪辑理由，再导出成片。**
 
-[**在浏览器试剪 25 秒样片**](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short) · [回放两小时课程的实测粗剪](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN) · [用 AI 粗剪自己的视频](https://lshiii.github.io/LiveCut-AI/start.html#own-video-ai) · [下载当前工作台](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip) · [English](README.en.md)
+[**在浏览器试剪 25 秒样片**](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short) · [试剪两小时课程](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN) · [用 AI 粗剪自己的视频](https://lshiii.github.io/LiveCut-AI/start.html#own-video-ai) · [下载当前工作台](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip) · [English](README.en.md)
 
 **先试一遍**。打开「核对候选依据」，点 **00:13.500** 回看原片，再点「保留这条原句」。成片会从 **9 秒**变为 **14 秒**。从候选卡点「前往导出」，可以直接生成 MP4，也可以点「继续精剪这份样片」，把选段带到本机编辑器微调剪点。 [进入在线试剪](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short)
 
 [![在浏览器回看原句，将漏掉的条件加入剪辑，再下载 14 秒 MP4](docs/images/readme/browser-demo-zh.gif)](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short)
 
-用一句无时间戳的要求，从 **2 小时 3 分钟**的 CS50 课程里找出嵌套列表选择器和 Sass 成功提示的完整讲解。实测复用官方字幕和已有章节，发出 **两次文本模型请求**，确认后导出 **113.917 秒** MP4。打开回放页即可对照 **113.860 秒**的实测选段，修改入点和出点，导出有声 MP4 或 OTIO。生成 MP4 时浏览器按需读取官方原片，无需安装、密钥或手动下载整段课程。 [打开实测回放和试剪](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN) · [选择本机原片编辑](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN&timeline=cs50) · [实测与复跑步骤](docs/37-按需求检索与剪辑方案.md#whole-course-bridge-run)
+用一句无时间戳的要求，从 **2 小时 3 分钟**的 CS50 课程里找出嵌套列表选择器和 Sass 成功提示的完整讲解。实测复用官方字幕和已有章节，发出 **两次文本模型请求**，确认后导出 **113.917 秒** MP4。
+
+**对比两个剪法。** [回放实测选段（113.860 秒）](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN) · [看手动精简版（41.560 秒）](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=4807910-4823690%2C7245950-7271730)。在网页修改入点和出点，点 **应用剪点** → **分享当前剪辑**，对方打开链接就能回放你选的两段。也可直接导出有声 MP4 或 OTIO。浏览器按需读取官方原片，无需安装或密钥。 [选择本机原片编辑](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN&timeline=cs50) · [实测与复跑步骤](docs/37-按需求检索与剪辑方案.md#whole-course-bridge-run)
 
 **试试字幕里找不到的字。** 搜索样片画面的 `Version gate`，回到 **00:17.500** 核对，再只保留这一段，生成 **5 秒** MP4。示例使用样片上预先提取的 OCR 文字，搜索和导出都在浏览器内完成。[打开画面文字搜索](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&mode=screen)
 
