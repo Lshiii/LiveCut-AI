@@ -193,6 +193,31 @@ test('scrubbing a pending clip cannot jump to the applied cut, and returning rel
   assert.equal(slider.props.max, 113860)
 })
 
+test('reviewing a skipped line never applies it or enables sharing the preview', async t => {
+  const { findById, video, emit, root, load } = fixture(t)
+  load.mock.mockImplementationOnce(async () => trialCaptions())
+  await findById('course-topic-start').props.onClick()
+  await flushHost()
+  findById('chat-cut-exclude').props['onUpdate:modelValue']('Sass')
+  await flushHost()
+  findById('quick-cut-suggest').props.onClick()
+  await flushHost()
+  allHostNodes(root).find(node => node.props['data-skipped-start'] === 23000)!.props.onClick()
+  video.readyState = 1
+  emit('onLoadedmetadata', 'loadedmetadata')
+  emit('onPlaying', 'playing')
+  await flushHost()
+  assert.match(hostText(root), /这句话已被排除/)
+  assert.equal(video.currentTime, 23)
+  assert.equal(findById('course-replay-seek').props.max, 3000)
+  assert.ok(!allHostNodes(root).some(node => node.props.id === 'course-replay-share'))
+  findById('course-replay-back').props.onClick()
+  await flushHost()
+  assert.equal(video.src, undefined)
+  assert.equal(new URL(location.href).searchParams.has('cut'), false)
+  assert.deepEqual(allHostNodes(root).filter(n => n.props['data-start-ms']).map(n => n.props['data-start-ms']), [1200])
+})
+
 test('course captions are opt-in, cancellable and retryable without losing the current cut', async t => {
   const { root, findById, load, video } = fixture(t, undefined, '&cut=0-3000')
   assert.equal(load.mock.callCount(), 0)

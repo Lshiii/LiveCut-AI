@@ -1,12 +1,16 @@
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { maxSrtBytes, maxSrtCues, type LocalCue } from './localCut.ts'
+import { matchExclusions, validExclusions } from './cutExclusions.ts'
 
 export interface ChatCutRequest {
   readonly id: string
   readonly prompt: string
   readonly count: number
   readonly includedCount: number
+  /** Blocked playable cues, including those outside any keyword window. */
+  readonly excludedCount: number
+  readonly missedExclusions: readonly string[]
   readonly missingKeywords: readonly string[]
   readonly maxSeconds: number
   readonly cues: readonly LocalCue[]
@@ -28,12 +32,14 @@ function keywordText(value: string) {
   return value.replace(/\s+/gu, '').toLowerCase()
 }
 
-function selectSections(cues: readonly LocalCue[], phrases: readonly string[], durationMs: number) {
+function selectSections(cues: readonly LocalCue[], phrases: readonly string[], durationMs: number, blocked: readonly boolean[]) {
   if (!phrases.length) return { sections: cues.map(() => 1), missingKeywords: [] }
   const terms = phrases.map(keywordText)
   const matched = new Set<string>()
   const windows: { start: number; end: number }[] = []
-  for (const cue of cues) {
+  for (const [index, cue] of cues.entries()) {
+    // A withheld keyword match must not expose its surrounding context.
+    if (blocked[index]) continue
     const text = keywordText(cue.text)
     const hits = terms.filter(term => text.includes(term))
     if (!hits.length) continue
@@ -101,11 +107,12 @@ export function prepareCutSource(cues: readonly LocalCue[], durationMs: number) 
 
 export function makeChatCut(
   cues: readonly LocalCue[], durationMs: number, brief: string, locale: 'zh-CN' | 'en', maxSeconds: number, keywords = '',
+  exclusions: readonly string[] = [],
 ): ChatCutRequest | null {
   if (typeof brief !== 'string' || !brief.trim() || brief.trim().length > 2000
     || (locale !== 'zh-CN' && locale !== 'en')
     || !Number.isSafeInteger(maxSeconds) || maxSeconds < 1 || maxSeconds > 180
-    || typeof keywords !== 'string' || keywords.length > maxSrtBytes) return null
+    || typeof keywords !== 'string' || keywords.length > maxSrtBytes || !validExclusions(exclusions)) return null
 
   const phrases: string[] = []
   for (const [line] of keywords.matchAll(/[^\r\n]+/g)) {
@@ -118,23 +125,44 @@ export function makeChatCut(
   const prepared = prepareCutSource(cues, durationMs)
   if (!prepared) return null
   const { source, playable } = prepared
-  // Include original, unclipped times and text. Equal-looking prompts from different
-  // sources must not silently accept the same pasted result.
-  const identity = ['chat-cut-v1', durationMs, brief, locale, maxSeconds, source]
-  if (phrases.length) identity.push(keywords)
-  const id = bytesToHex(sha256(encoder.encode(JSON.stringify(identity)))).slice(0, 24)
-
-  const { sections, missingKeywords } = selectSections(playable, phrases, durationMs)
+  const { blocked, rules } = matchExclusions(playable, exclusions)
+  const { sections, missingKeywords } = selectSections(playable, phrases, durationMs, blocked)
+  // Retain original positions, including holes. Split even a single keyword
+  // window around a blocked sentence so no range may span that time.
+  let excludedCount = 0
+  if (exclusions.length) {
+    let previous = 0, section = 0
+    for (const [index, window] of sections.entries()) {
+      if (blocked[index]) excludedCount++
+      const visible = blocked[index] ? 0 : window
+      if (visible && visible !== previous) section++
+      sections[index] = visible ? section : 0
+      previous = visible
+    }
+  }
   const first = sections.findIndex(section => section > 0) + 1
   if (!first) return null
+  // Include original, unclipped times and text. Equal-looking prompts from different
+  // sources must not silently accept the same pasted result.
+  const identity: unknown[] = ['chat-cut-v1', durationMs, brief, locale, maxSeconds, source]
+  if (phrases.length) identity.push(keywords)
+  if (exclusions.length) identity.push({ exclusions, sections })
+  const id = bytesToHex(sha256(encoder.encode(JSON.stringify(identity)))).slice(0, 24)
+
   const lines = [promptHeader(id, brief, locale, maxSeconds, first)]
-  if (phrases.length) lines.push(locale === 'zh-CN'
-    ? '只列出关键词命中及其前后各 30 秒内的字幕。沿用原片序号，每个选段必须在同一节内，不能跨越省略的序号。'
-    : 'Only matching subtitles and their 30 seconds of context on each side are shown. Keep the original positions. Each range must stay in one section with no missing positions.')
+  const scoped = phrases.length > 0 || exclusions.length > 0
+  if (scoped) {
+    const zh = locale === 'zh-CN'
+    const scope = []
+    if (phrases.length) scope.push(zh ? '只列出关键词命中及其前后各 30 秒内的字幕。' : 'Only matching subtitles and their 30 seconds of context on each side are shown.')
+    if (exclusions.length) scope.push(zh ? '排除内容已在本机过滤。' : 'Exclusions were applied locally.')
+    scope.push(zh ? '沿用原片序号，每个选段必须在同一节内，不能跨越省略的序号。' : 'Keep the original positions. Each range must stay in one section with no missing positions.')
+    lines.push(scope.join(zh ? '' : ' '))
+  }
   let includedCount = 0
   for (const [index, cue] of playable.entries()) {
     if (!sections[index]) continue
-    if (phrases.length && sections[index] !== sections[index - 1]) {
+    if (scoped && sections[index] !== sections[index - 1]) {
       lines.push(locale === 'zh-CN' ? '--- 选段区 ---' : '--- SECTION ---')
     }
     const text = JSON.stringify(cue.text.replace(/\s+/gu, ' ').trim())
@@ -144,7 +172,8 @@ export function makeChatCut(
   const prompt = lines.join('\n')
   if (encoder.encode(prompt).byteLength > maxSrtBytes) return null
   return Object.freeze({
-    id, prompt, count: playable.length, includedCount, maxSeconds, cues: Object.freeze(playable),
+    id, prompt, count: playable.length, includedCount, excludedCount, maxSeconds, cues: Object.freeze(playable),
+    missedExclusions: Object.freeze(rules.filter(r => !r.count).map(r => r.text)),
     sections: Object.freeze(sections), missingKeywords: Object.freeze(missingKeywords),
   })
 }

@@ -28,15 +28,25 @@
 
 ## 按主题粗剪 / Cut by topic
 
-打开 [CS50 课程](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN)，点 **试剪两个主题**。浏览器此时才读取并核验官方英文字幕。可以切换四个例子，或点 **改主题与时长**，用英文填写 1–5 个主题，每行一个，设定 1–180 秒的上限。点 **回看** 核对原句，**返回候选** 后按句调整。点 **应用到时间线**，再在播放器上方选择 **导出有声 MP4**。第一次用完整预设替换未改过的默认回放时可以直接应用并撤销。已有的分享剪点、手动编辑和自定义要求仍需确认替换。
+打开 [CS50 课程](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN)，点 **试剪两个主题**。浏览器此时才读取并核验官方英文字幕。可以切换五个例子，或点 **改主题与时长**，用英文填写 1–5 个主题，每行一个，设定 1–180 秒的上限。点 **回看** 核对原句，**返回候选** 后按句调整。点 **应用到时间线**，再在播放器上方选择 **导出有声 MP4**。第一次用完整预设替换未改过的默认回放时可以直接应用并撤销。已有的分享剪点、手动编辑和自定义要求仍需确认替换。
 
-[Open the CS50 lecture](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en) and choose **Try two topics**. Only then does the browser fetch and verify the official captions. Choose one of four examples or **Edit topics & limit**. Enter up to five English topics, one per line, and a 1–180 second limit. Play a match, return to the candidates and trim by sentence. Choose **Apply to timeline** and **Export MP4 with audio**. A complete preset can replace the untouched default in one click with undo. Replacing a shared cut or manual edits still needs confirmation.
+[Open the CS50 lecture](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en) and choose **Try two topics**. Only then does the browser fetch and verify the official captions. Choose one of five examples or **Edit topics & limit**. Enter up to five English topics, one per line, and a 1–180 second limit. Play a match, return to the candidates and trim by sentence. Choose **Apply to timeline** and **Export MP4 with audio**. A complete preset can replace the untouched default in one click with undo. Replacing a shared cut or manual edits still needs confirmation.
 
 在播放器中拖动进度条可以从成片任一位置播放。两个时间码分别对应成片和原片，预览候选时只在该段内跳转。英文字幕随画面显示，可单独导出 SRT。网页按词检索，无法保证同义词、前置条件或排除项完整。预设不调用模型，工作台实测回放保留独立的原始剪点。
 
 Drag the playhead to seek on the cut. The two clocks show cut and source time. Candidate playback stays within the auditioned range. Toggle English captions or export a separate SRT. Keyword search can miss synonyms, prerequisites and exclusions. Presets run without a model and are independent of the recorded Workbench cut.
 
-The search groups overlapping cues and nearby sentence fragments. It scores windows of up to 96 groups per topic by term coverage, proximity, repetition, pauses and context. A gap over five seconds ends an automatic window. Each topic gets an equal share of the limit and up to three non-overlapping alternatives. The selected ranges merge in source order. Trims protect every displayed quote and the total budget. Use time editing for finer changes.
+The search groups overlapping cues and nearby sentence fragments. It scores windows of up to 96 groups per topic by term coverage, proximity, repetition, pauses and context. A gap over five seconds ends an automatic window. Each topic gets an equal share of the limit and up to three non-overlapping alternatives. For “why” questions, recent setup lines can help rank a short explanation. They never count as matches inside the clip. The selected ranges merge in source order. Trims protect every displayed quote and the total budget. Use time editing for finer changes.
+
+### 跳过指定内容 / Skip phrases
+
+在「跳过含这些词的句子」中填写原词，每行一个，最多 5 个，每个最多 100 字。主题末尾也可加一行 `跳过抽奖、右下角` 或 `Skip Bootstrap, orange, red instead`。排除词不占主题数和时长。匹配忽略全半角和英文大小写，区分完整英文单词，同一句中跨字幕的短语也能命中。点「查看跳过的原句」核对时间码和原文。
+
+候选、换段、按句补上下文和生成 AI 提示词都会跳过命中词所在的整组字幕。AI 返回的区间不能穿过隐藏的原句。工作台 Agent 和手动改时间独立运行。请检查未命中提示，字幕错字、同义词、没有说出来的画面信息都可能漏掉。需要去掉某个报价时，可以用字幕中出现的具体金额。
+
+Use **Skip sentences containing** for up to five phrases of 100 characters each, one per line. You can also add a line such as `Skip Bootstrap, orange, red instead`. Exclusions use whole English words and ignore case and character width. A phrase can span adjacent cues in one sentence. Check the timestamps under **Review skipped lines**.
+
+The browser withholds matching sentence groups from all topic candidates, sentence extensions and generated AI prompts. It rejects replies that cross omitted lines. Exclusions take no time from the topic budget. Check any missing terms, spelling errors, synonyms and details visible only on screen. Manual time edits and the separate Workbench Agent do not inherit these filters.
 
 <a id="proof"></a>
 ### 校对原片字幕 / Review source captions
@@ -65,9 +75,9 @@ After `npm ci` in `frontend`, save the [original SRT](https://cdn.cs50.net/web/2
 node --experimental-strip-types scripts/check-topic-cuts.mjs /path/to/lecture0.srt
 ```
 
-最初三组检查首次通过 2/3 组，漏掉了第三列自动缩放的说明。调整评分后 3/3 组通过。新增「嵌套列表与 Sass 继承」后，四组已知回归样例检查首选区间对 12 处必看内容的完整覆盖、对 10 处无关内容的排除，以及时长和顺序。没有评估画面质量或其他视频的准确率。
+九组已知回归样例包括四个基础剪法、三个带排除词的要求，以及两个同样提到红色与蓝色的不同问题。脚本核对必留原句、无关区间、总时长和顺序，也检查排除词对其他候选和 AI 回复的约束。未调用模型，结果不代表其他视频的准确率。
 
-Two of the original three cases passed on the first run. After tuning to include the automatic width of the third column, all three passed. The current four cases include the default nested lists and Sass example. They check 12 required passages, 10 exclusions, duration and order. These examples are known to the developers and do not estimate quality on unseen videos.
+The nine known cases include four original cuts, three briefs with exclusions and two different questions about red and blue. The script checks required passages, unwanted intervals, duration, order, alternatives and rejection of AI replies containing hidden cues. It runs without a model. These development cases do not measure quality on unseen videos.
 
 ## 用自己的 AI 对话剪辑 / Edit with your own AI chat
 

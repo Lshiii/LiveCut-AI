@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync, statSync } from 'node:fs'
 import { parseLocalSrt } from '../preview/localCut.ts'
+import { makeChatCut, readChatCut } from '../preview/localChatCut.ts'
 import { suggestQuickCut, selectQuickRanges } from '../preview/quickCut.ts'
 
 const file = process.argv[2]
@@ -15,7 +16,7 @@ const cues = parseLocalSrt(bytes.toString('utf8'))
 assert.equal(cues.length, 2350)
 const durationMs = 7411625
 
-// One-based caption positions. Only the topics and limit go into search.
+// One-based caption positions. Only the topics, excluded phrases and limit go into search.
 // These developer-selected examples are known to the algorithm's authors.
 const cases = [
   {
@@ -42,14 +43,60 @@ const cases = [
     keep: [[238, 240], [309, 312], [430, 434]],
     exclude: [[1, 213], [336, 414], [462, 2350]],
   },
+  {
+    topics: ['ul li descendant selector', 'generic message extends success green'], limit: 120,
+    skip: ['Bootstrap', 'orange', 'red instead'],
+    keep: [[1523, 1525], [1531, 1535], [2286, 2292], [2296, 2303]],
+    exclude: [[1887, 1897], [2308, 2311], [2331, 2350]],
+  },
+  {
+    topics: ['alternative text'], limit: 60, skip: ['cat'],
+    keep: [[363, 365], [368, 369], [371, 373]],
+    exclude: [[357, 360], [374, 375], [391, 399]],
+  },
+  {
+    topics: ['grid template columns'], limit: 90, skip: ['Flex'],
+    keep: [[1846, 1854]], exclude: [[1786, 1790]],
+  },
+  // Both passages mention the color staying red. In one it is a selector
+  // priority issue, in the other the stylesheet needs recompiling.
+  {
+    topics: ['Why is Hello still red when the blue rule comes last?'], limit: 25,
+    keep: [[1462, 1465]], exclude: [[2133, 2154]],
+  },
+  {
+    topics: ['Why is the Sass color still red after changing to blue?'], limit: 25,
+    keep: [[2145, 2150]], exclude: [[1441, 1465]],
+  },
 ]
 
-for (const { topics, limit, keep, exclude } of cases) {
-  const cut = suggestQuickCut(cues, durationMs, topics.join('\n'), limit)
+for (const { topics, limit, keep, exclude, skip = [] } of cases) {
+  const brief = topics.join('\n')
+  const cut = suggestQuickCut(cues, durationMs, brief, limit, skip.join('\n'))
   assert.ok(cut)
+  assert.ok(cut.topics.every(t => t.choices.length))
   const ranges = selectQuickRanges(cut)
   const totalMs = ranges.reduce((sum, part) => sum + part.end_ms - part.start_ms, 0)
-  console.log(topics.join(' + '), totalMs + ' ms', ranges.map(r => [r.first, r.last]))
+  console.log(topics.join(' + '), skip.length ? 'skip ' + skip.join(', ') : '', totalMs + ' ms', ranges.map(r => [r.first, r.last]))
+  if (skip.length) {
+    const inline = suggestQuickCut(cues, durationMs, brief + '\nSkip ' + skip.join(', '), limit)
+    assert.deepEqual(inline?.topics, cut.topics)
+    assert.ok(cut.exclusions.every(rule => rule.count > 0))
+    const prompt = makeChatCut(cues, durationMs, brief, 'en', limit, '', skip)
+    assert.ok(prompt)
+    const reply = ranges => readChatCut(prompt, JSON.stringify({ id: prompt.id, ranges }))
+    assert.ok(reply(ranges.map(r => [r.first, r.last])).ok)
+    assert.equal(prompt.excludedCount, cut.excludedCount)
+    for (const topic of cut.topics) {
+      for (const { first, last } of topic.choices) {
+        const text = cues.slice(first - 1, last).map(c => c.text).join(' ')
+        for (const phrase of skip) assert.doesNotMatch(text, new RegExp('\\b' + phrase.replaceAll(' ', '\\W+') + '\\b', 'i'))
+      }
+    }
+    for (const group of cut.boundaries.filter(g => g.blocked)) {
+      assert.equal(reply([[group.first + 1, group.last + 1]]).ok, false)
+    }
+  }
   assert.ok(totalMs > 0 && totalMs <= limit * 1000)
   assert.ok(ranges.every((r, i) => r.start_ms >= (ranges[i - 1]?.end_ms ?? 0)
     && r.end_ms > r.start_ms && r.end_ms <= durationMs))

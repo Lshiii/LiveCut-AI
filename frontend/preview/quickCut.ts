@@ -1,6 +1,9 @@
 import type { SequencePreviewPart } from '../src/sequencePreview.ts'
 import { prepareCutSource } from './localChatCut.ts'
+import { matchExclusions, parseCutBrief, sentenceBounds } from './cutExclusions.ts'
 import type { LocalCue } from './localCut.ts'
+
+export { parseCutBrief } from './cutExclusions.ts'
 
 export interface QuickClip extends SequencePreviewPart {
   first: number
@@ -17,8 +20,10 @@ export interface QuickTopic {
 export interface QuickCut {
   topics: QuickTopic[]
   cues: readonly LocalCue[]
-  boundaries: readonly Pick<Sentence, 'first' | 'last' | 'start' | 'end'>[]
+  boundaries: readonly Pick<Sentence, 'first' | 'last' | 'start' | 'end' | 'blocked'>[]
   budgetMs: number
+  exclusions: { text: string; count: number }[]
+  excludedCount: number
 }
 export interface QuickRange extends SequencePreviewPart {
   first: number
@@ -56,9 +61,13 @@ function* tokens(text: string, query = false) {
   }
 }
 
+const shortLabel = (text: string) => /^\p{Script=Han}{2,5}$/u.test(text) && !/怎么|如何|保留|讲解|介绍|为什么/u.test(text)
+
 function queryTerms(text: string) {
   text = text.normalize('NFKC')
-  if (/^(?:\p{Script=Han}{2,5}|[a-zA-Z0-9]+)$/u.test(text)) return [...new Set(tokens(text, true))]
+  if (shortLabel(text) || /^[a-zA-Z0-9]+$/u.test(text)) {
+    return [...new Set(tokens(text, true))]
+  }
   // Remove common editing instructions before forming bigrams, otherwise
   // "怎么剪" or "多少钱" can outrank the subject of the request.
   const subject = text
@@ -71,32 +80,9 @@ function queryTerms(text: string) {
   return terms.slice(48).some(numeric) ? [] : terms.slice(0, 48)
 }
 
-interface Sentence {
-  first: number
-  last: number
-  start: number
-  end: number
-  pause: number
-  complete: boolean
+type Sentence = ReturnType<typeof sentenceBounds>[number] & {
+  blocked: boolean
   terms: Set<string>
-}
-
-function sentences(cues: readonly LocalCue[], wanted: Set<string>): Sentence[] {
-  const groups: Sentence[] = []
-  for (const [i, cue] of cues.entries()) {
-    let group = groups.at(-1)
-    const pause = group ? cue.start_ms - group.end : Infinity
-    // Never create a boundary in the middle of an overlapping subtitle.
-    if (!group || (pause >= 0 && (pause > 800 || group.complete || cue.end_ms - group.start > 18_000))) {
-      group = { first: i, last: i, start: cue.start_ms, end: cue.end_ms, pause, complete: false, terms: new Set() }
-      groups.push(group)
-    }
-    group.last = i
-    group.end = Math.max(group.end, cue.end_ms)
-    group.complete = /[.?!。？！…]["'”’）)]*\s*$/u.test(cue.text)
-    for (const token of tokens(cue.text)) if (wanted.has(token)) group.terms.add(token)
-  }
-  return groups
 }
 
 // A near spelling is only a suggestion. Never select it as evidence for a missing term.
@@ -131,10 +117,10 @@ function findChoices(text: string, terms: string[], groups: Sentence[], cues: re
   }
   // Short topic labels need a close match. Longer briefs often include instructions
   // absent from the recording. Rank those by the distinct terms actually present.
-  const label = /^\p{Script=Han}{2,5}$/u.test(text)
+  const label = shortLabel(text)
   const minimum = label ? terms.length : terms.length === 1 ? 1 : Math.max(2, Math.min(3, Math.ceil(weights.size * 0.5)))
   if (weights.size < minimum) {
-    topic.related = relatedWords(text, cues)
+    topic.related = relatedWords(text, groups.filter(g => !g.blocked).flatMap(g => cues.slice(g.first, g.last + 1)))
     return topic
   }
   const total = [...weights.values()].reduce((sum, value) => sum + value, 0)
@@ -171,26 +157,40 @@ function findChoices(text: string, terms: string[], groups: Sentence[], cues: re
     const digression = /^(不好意思|对不起|抱歉|谢谢大家|sorry\b)|右下角.{0,6}拍/iu.test(line)
       || (!importance[i] && !shared && /[?？]$/u.test(line))
     const repetition = han.length && importance[i] ? [...line].filter(char => han.includes(char)).length / han.length : 0
-    return { explanation, shared, digression, repetition, continues: /^(因为|所以|因此|because\b|therefore\b)/iu.test(line) }
+    const action = asksWhy && importance[i] && /需要|应该|必须|解决|要先|\b(?:need to|have to|must|should)\b/iu.test(line)
+    return { explanation, action, shared, digression, repetition, continues: /^(因为|所以|因此|because\b|therefore\b)/iu.test(line) }
   })
   for (let start = 0; start < groups.length; start++) {
     const left = groups[start]!
+    if (left.blocked) continue
+    // A short "why" answer may refer back to a name in the setup. Only use
+    // nearby terms as a ranking hint, never to meet the evidence threshold.
+    const setup = new Set<number>()
+    if (asksWhy && !numbers.length) {
+      for (let i = start - 1; i >= 0 && i >= start - 10; i--) {
+        const before = groups[i]!
+        if (before.blocked || groups[i + 1]!.pause > 1500 || left.start - before.end > 22_000) break
+        for (const key of indices[i]!) setup.add(key)
+      }
+    }
     recent.fill(0)
     let seen = 0
     let coverage = 0, density = 0, anchor = start, bestHit = 0, firstHit = -1, lastHit = -1
     let cohesion = 0, compact = 0, pauses = 0, exactHits = 0, extra = 0, explanations = 0, digressions = 0
-    let multiTermHits = 0, lastExplanation = -1
+    let multiTermHits = 0, lastExplanation = -1, explainedAction = -1
     let best: Candidate | undefined
     // Bound the work even on millisecond-spaced cues. Never bridge long dead air.
     for (let end = start; end < Math.min(start + 96, groups.length); end++) {
       const right = groups[end]!
       const duration = right.end - left.start
-      if (duration > limit || (end > start && right.pause > 5000)) break
+      if (right.blocked || duration > limit || (end > start && right.pause > 5000)) break
       if (end > start) pauses += Math.max(0, right.pause - 800)
       if (exact[end]) exactHits++
       const detail = details[end]!
       extra += detail.shared + Math.min(1, detail.repetition * 0.45)
       if (detail.explanation) { explanations++; lastExplanation = end }
+      if (detail.action && lastExplanation >= 0 && lastExplanation < end &&
+        right.start - groups[lastExplanation]!.end <= 10_000) explainedAction = lastExplanation
       if (detail.digression) digressions++
       if (importance[end]!) {
         if (firstHit === -1) firstHit = end
@@ -221,7 +221,7 @@ function findChoices(text: string, terms: string[], groups: Sentence[], cues: re
       if (seen < minimum || (label && terms.length > 1 && !exactHits)) continue
       const lead = groups[firstHit]!.start - left.start
       const tail = right.end - groups[lastHit]!.end
-      const after = groups[end + 1]?.pause ?? Infinity
+      const after = groups[end + 1]?.blocked ? Infinity : groups[end + 1]?.pause ?? Infinity
       // Prefer a coherent explanation over a single mention. A gap is a good
       // break point, and the answer often follows the strongest matching line.
       const context = Math.min(lead / 6500, 1) + Math.min(tail / 16000, 1)
@@ -237,8 +237,15 @@ function findChoices(text: string, terms: string[], groups: Sentence[], cues: re
       const location = (finalSection ? position : 0) + (opening ? 1 - position : 0)
       // For "why" requests, a reason after the main statement is more useful
       // than a preceding explanation of something else.
-      const reason = lastExplanation >= anchor ? 1.25 : 0
+      // For an explanation followed by a concrete fix, prefer keeping both.
+      const reason = (lastExplanation >= anchor ? 1.25 : 0) + (explainedAction >= anchor ? 4 : 0)
+      let setupWeight = 0
+      for (const key of setup) if (!recent[key]) setupWeight += values[key]!
+      // Repetition of one word should not beat a compact answer that
+      // includes every requested term, e.g. a definition AND its example.
+      const complete = !asksWhy && terms.length >= 3 && terms.length <= 6 && seen === terms.length
       const score = 5 * coverage / total + 5 * cohesion / total + bestHit / total
+        + (complete ? 3 : 0) + 3 * setupWeight / total
         + Math.log1p((compact + density) / total) * 4 + Math.min(extra, 3)
         + Math.min(4, multiTermHits) * 0.6 + location * 5
         + Math.min(3, explanations) * 1.8 - digressions * 3 + (asksWhy ? reason : follow * 1.5) - intro / 6000 - detached * 2
@@ -276,18 +283,31 @@ function findChoices(text: string, terms: string[], groups: Sentence[], cues: re
   return topic
 }
 
-export function suggestQuickCut(cues: readonly LocalCue[], durationMs: number, brief: string, maxSeconds: number): QuickCut | null {
-  if (typeof brief !== 'string' || brief.length > 2000 || !Number.isInteger(maxSeconds) || maxSeconds < 1 || maxSeconds > 180) return null
-  const lines = [...new Set(brief.split(/[\n\r]+/).map(line => line.trim()).filter(Boolean))]
-  if (!lines.length || lines.length > 5) return null
+export function suggestQuickCut(cues: readonly LocalCue[], durationMs: number, brief: string, maxSeconds: number, exclusions = ''): QuickCut | null {
+  if (!Number.isInteger(maxSeconds) || maxSeconds < 1 || maxSeconds > 180) return null
+  const parsed = parseCutBrief(brief, exclusions)
+  if (!parsed || parsed.topics.length > 5) return null
   const playable = prepareCutSource(cues, durationMs)?.playable
   if (!playable) return null
+  const lines = parsed.topics
   const terms = lines.map(queryTerms)
-  const groups = sentences(playable, new Set(terms.flat()))
+  const wanted = new Set(terms.flat())
+  const bounds = sentenceBounds(playable)
+  const { blocked, rules } = matchExclusions(playable, parsed.exclusions, bounds)
+  const groups = bounds.map(group => {
+    const found = new Set<string>()
+    if (!blocked[group.first]) {
+      for (let i = group.first; i <= group.last; i++) {
+        for (const token of tokens(playable[i]!.text)) if (wanted.has(token)) found.add(token)
+      }
+    }
+    return { ...group, blocked: blocked[group.first]!, terms: found }
+  })
   const limit = Math.floor(maxSeconds * 1000 / lines.length)
   return {
     cues: playable, budgetMs: maxSeconds * 1000,
-    boundaries: groups.map(({ first, last, start, end }) => ({ first, last, start, end })),
+    exclusions: rules, excludedCount: blocked.filter(Boolean).length,
+    boundaries: groups.map(({ first, last, start, end, blocked }) => ({ first, last, start, end, blocked })),
     topics: lines.map((text, i) => findChoices(text, terms[i]!, groups, playable, limit)),
   }
 }
@@ -326,7 +346,7 @@ export function adjustQuickRange(cut: QuickCut, ranges: readonly QuickRange[], i
   if (first < 0 || last < first) return null
   const left = cut.boundaries[first + Number(action === 'trimFirst') - Number(action === 'addBefore')]
   const right = cut.boundaries[last + Number(action === 'addAfter') - Number(action === 'trimLast')]
-  if (!left || !right || left.first > right.last) return null
+  if (!left || !right || left.first > right.last || left.blocked || right.blocked) return null
   if (left.start < (ranges[index - 1]?.end_ms ?? 0) || right.end > (ranges[index + 1]?.start_ms ?? Infinity)) return null
   if (range.topics.some(({ clip }) => clip.evidence.start_ms < left.start || clip.evidence.end_ms > right.end)) return null
   const next = ranges.slice()

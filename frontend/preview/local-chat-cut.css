@@ -7,8 +7,20 @@
 .chat-cut-actions { gap: 6px; }
 .chat-cut-brief { margin-top: 12px; align-items: end; }
 .chat-cut label, .chat-cut summary { font-weight: 650; font-size: 13px; }
-.chat-cut-brief label:first-child { flex: 1 1 440px; }
-.chat-cut-brief label:nth-child(2) { flex: 0 1 122px; }
+.chat-cut-brief label { min-width: 0; }
+.chat-cut-brief label:first-child { flex: 2 1 290px; }
+.chat-cut-brief label[for="chat-cut-exclude"] { flex: 1 1 210px; }
+.chat-cut-brief label[for="chat-cut-exclude"] span { color: var(--preview-muted); font-weight: 400; }
+.chat-cut-brief label[for="chat-cut-seconds"] { flex: 0 1 122px; }
+#chat-cut-filter-help { flex-basis: 100%; }
+#quick-cut-exclusions { margin-top: 8px; font-size: 13px; }
+#quick-cut-exclusions .chat-cut-actions { gap: 4px 14px; }
+#quick-cut-exclusions details { margin-top: 4px; }
+#quick-cut-exclusions p { padding: 2px 0; }
+#quick-cut-exclusions [data-skipped-start] {
+  font: 14px/1.5 var(--preview-mono); text-decoration: underline; cursor: pointer;
+  border: 0; background: transparent; color: var(--preview-green); padding: 0 4px 0 0; min-height: 32px;
+}
 .chat-cut input, .chat-cut textarea {
   display: block;
   width: 100%;
@@ -91,6 +103,7 @@
 @media (max-width: 700px) {
   .chat-cut { padding: 10px 12px; }
   .chat-cut-transfer { grid-template-columns: minmax(0, 1fr); }
+  .chat-cut-brief label[for="chat-cut-exclude"] { flex-basis: 100%; }
   .chat-cut-review li { flex-direction: column; }
   .chat-cut-review .chat-cut-short { max-height: none; }
   .chat-cut #chat-cut-brief { field-sizing: content; min-height: 4.5em; max-height: 12em; }

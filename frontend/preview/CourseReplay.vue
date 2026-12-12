@@ -32,6 +32,7 @@ const copy = {
     captions: '英文字幕', playingClip: '正在预览候选。返回后可以修改或应用选段。', delivery: '回到播放器导出 MP4',
     chatCancel: '取消读取', chatError: '未能读取或核验官方字幕。可重试，也可以继续回放和手动调整。',
     inspecting: '候选片段', replayCandidate: '重播候选', srt: '导出成片字幕 SRT',
+    skipped: '已跳过的原句', replaySkipped: '重播原句', skippedHint: '这句话已被排除，回看不会更改候选。',
     cssTitle: '为什么蓝色规则写在后面，Hello 仍是红色？',
     cssIntro: 'Codex 从关键词附近的 57 条英文字幕中选了 4 段，合计 55.120 秒。点下方按钮可核对剪辑要求、换个问题或试剪。',
     cssNames: ['类型、类和 ID 的优先级', '给 div 设置蓝色', '用 #Foo 覆盖为红色', '交换顺序后为何仍然是红色'],
@@ -75,6 +76,7 @@ const copy = {
     captions: 'Captions', playingClip: 'Previewing a candidate. Return to adjust or apply the selection.', delivery: 'Go to the player to export MP4',
     chatCancel: 'Cancel loading', chatError: 'Could not load or verify the official subtitles. Retry or keep playing and trimming manually.',
     inspecting: 'Candidate clip', replayCandidate: 'Replay candidate', srt: 'Export cut subtitles (SRT)',
+    skipped: 'Skipped line', replaySkipped: 'Replay line', skippedHint: 'This line is excluded. Playing it does not change the selection.',
     cssTitle: 'Why is Hello still red when the blue rule comes last?',
     cssIntro: 'Codex selected four clips totaling 55.120 seconds from 57 English cues near two keywords. Review the brief or try a different question.',
     cssNames: ['Type, class and ID specificity', 'Make the div blue', 'Override it with a red #Foo rule', 'Reverse the rules and explain why red still wins'],
@@ -130,7 +132,9 @@ const invalidLink = ref(search.has('cut') && !sharedParts)
 const parts = shallowRef<readonly SequencePreviewPart[]>(sharedParts ?? recordedParts)
 const spans = computed(() => editSpans(parts.value))
 const total = computed(() => spans.value.at(-1)?.editEndMs ?? 0)
-const candidate = shallowRef<SequencePreviewPart | null>(null)
+type Audition = SequencePreviewPart & { skipped?: boolean }
+const candidate = shallowRef<Audition | null>(null)
+const auditionLabel = computed(() => candidate.value?.skipped ? t.value.skipped : t.value.inspecting)
 const monitorTotal = computed(() => candidate.value ? candidate.value.end_ms - candidate.value.start_ms : total.value)
 const adjusted = computed(() => parts.value.length !== recordedParts.length || parts.value.some((part, index) =>
   part.start_ms !== recordedParts[index]?.start_ms || part.end_ms !== recordedParts[index]?.end_ms))
@@ -359,7 +363,7 @@ function begin(token: number, selected: readonly SequencePreviewPart[], offset: 
     if (!stopped && token === attempt && result === 'failed') fail()
   })
 }
-function play(partIndex: number | null = null, inspect: SequencePreviewPart | null = null, offset = 0) {
+function play(partIndex: number | null = null, inspect: Audition | null = null, offset = 0) {
   const video = player.value
   if (!valid || stopped || document.hidden || !video || partIndex !== null && !spans.value[partIndex]) return
   const selected = inspect ? [inspect] : partIndex === null ? parts.value : [parts.value[partIndex]!]
@@ -418,10 +422,10 @@ function showPlayer() {
   monitor.value?.focus({ preventScroll: true })
   monitor.value?.scrollIntoView({ block: 'start' })
 }
-function inspectClip(start_ms: number, end_ms: number) {
-  playInterval(null, { start_ms, end_ms })
+function inspectClip(start_ms: number, end_ms: number, skipped = false) {
+  playInterval(null, skipped ? { start_ms, end_ms, skipped } : { start_ms, end_ms })
 }
-function playInterval(index: number | null, inspect: SequencePreviewPart | null = null) {
+function playInterval(index: number | null, inspect: Audition | null = null) {
   if (!valid || document.hidden || stopped || !player.value) return
   play(index, inspect)
   const panel = monitor.value
@@ -516,7 +520,7 @@ onBeforeUnmount(() => {
         <section ref="monitor" class="replay-monitor" tabindex="-1" :aria-label="t.video" :data-cover="showCover">
           <div class="replay-delivery">
             <div v-if="candidate" class="replay-delivery-row">
-              <strong>{{ t.inspecting }} · {{ topicTime(monitorTotal) }}</strong>
+              <strong>{{ auditionLabel }} · {{ topicTime(monitorTotal) }}</strong>
               <button id="course-replay-back" type="button" @click="returnToCandidates">{{ t.candidateCut }}</button>
             </div>
             <div v-else class="replay-delivery-row">
@@ -528,7 +532,7 @@ onBeforeUnmount(() => {
                 <button v-else type="button" class="replay-primary" :disabled="!deliveryReady" @click="exportOtio">{{ t.otio }}</button>
               </div>
             </div>
-            <p v-if="candidate">{{ t.playingClip }}</p>
+            <p v-if="candidate">{{ candidate.skipped ? t.skippedHint : t.playingClip }}</p>
             <p v-else-if="pendingSelection" id="course-replay-pending">{{ t.appliedOnly }}</p>
             <p v-else-if="pendingFields">{{ t.dirty }}</p>
             <div v-if="exportBusy" class="replay-delivery-row replay-export-progress">
@@ -556,14 +560,14 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <button id="course-replay-play" type="button" class="replay-primary replay-cta" @click="play(null, candidate)">
-            <span v-if="showCover" aria-hidden="true">▶</span> {{ candidate ? t.replayCandidate : t.play }}
+            <span v-if="showCover" aria-hidden="true">▶</span> {{ candidate?.skipped ? t.replaySkipped : candidate ? t.replayCandidate : t.play }}
           </button>
           <div class="replay-clocks">
-            <span>{{ candidate ? t.inspecting : t.cut }} <b id="course-replay-cut-time">{{ topicTime(cursor) }}</b> / {{ topicTime(monitorTotal) }}</span>
+            <span>{{ candidate ? auditionLabel : t.cut }} <b id="course-replay-cut-time">{{ topicTime(cursor) }}</b> / {{ topicTime(monitorTotal) }}</span>
             <span>{{ t.source }} <b id="course-replay-source-time">{{ status === 'idle' && dragging === null ? '—' : transcriptTime(cursorSource, true) }}</b></span>
           </div>
           <div class="replay-track">
-            <progress :max="monitorTotal" :value="cursor" :aria-label="candidate ? t.inspecting : t.progress" />
+            <progress :max="monitorTotal" :value="cursor" :aria-label="candidate ? auditionLabel : t.progress" />
             <div v-if="!candidate" class="replay-dividers" aria-hidden="true">
               <i v-for="part in spans" :key="part.start_ms" :style="{ flexGrow: part.editEndMs - part.editStartMs }"></i>
             </div>

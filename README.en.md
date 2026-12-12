@@ -20,7 +20,9 @@ The Workbench Agent picked two clips from a **2-hour, 3-minute CS50 lecture** in
 
 ## What you can do
 
-**Compare two cuts of the same lecture.** The [Workbench run](docs/37-按需求检索与剪辑方案.md#whole-course-bridge-run-en) reused the official subtitles and existing chapter analysis. The brief had no timestamps. The resulting timeline spans **113.860 seconds** and the exported MP4 lasts **113.917 seconds**. **Try two topics** uses keyword matching to find **95.900 seconds** introducing nested lists and Sass inheritance. Choose from four examples or enter your own English topics. Check the source for missing conditions.
+**Compare two cuts of the same lecture.** The [Workbench run](docs/37-按需求检索与剪辑方案.md#whole-course-bridge-run-en) reused the official subtitles and existing chapter analysis. The brief had no timestamps. The resulting timeline spans **113.860 seconds** and the exported MP4 lasts **113.917 seconds**. **Try two topics** uses keyword matching to find **95.900 seconds** introducing nested lists and Sass inheritance.
+
+**Try leaving something out.** In the [lecture demo](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en), click **Try two topics** and choose **Selectors & success · with exclusions**. The browser skips sentences containing `Bootstrap`, `orange` or `red instead`. The cut keeps the selector comparison and the implementation of the green success message. [Play the two clips (117.230 seconds)](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en&cut=4773860-4831890%2C7212530-7271730)
 
 <details>
 <summary>More edits you can reproduce</summary>
@@ -90,7 +92,9 @@ Select **Start a rough cut**. Enter up to five topics, one per line, using words
 
 Edit one line or preview a batch replacement. Confirming a change reruns the same topics and time limit without moving cuts already on the timeline. You can undo the last five corrections in the current session. Download the source SRT or save a draft before leaving. [Matching rules and limits](frontend/preview/README.md#proof)
 
-Open **Review lines and trim** to add context or remove a stray sentence. Trims keep the matched lines, avoid overlap and stay within the total limit. You can undo after applying. Matching can miss synonyms and exclusions. For more complex instructions, try the chat option below.
+In **Skip sentences containing**, enter up to five phrases from the captions, one per line. You can also enter `Skip sponsor, giveaway` below your topics. Open **Review skipped lines** and select a timestamp to check the source. Exclusions match the caption wording. For instance, “price” won't catch an amount spoken without that word.
+
+Open **Review lines and trim** to add context or remove a stray sentence. Trims keep the matched lines, avoid exclusions and overlap, and stay within the time limit. You can undo after applying. Check any manual time edits yourself. For synonyms or complex instructions, try the chat option below.
 
 #### Edit with your own AI chat
 
