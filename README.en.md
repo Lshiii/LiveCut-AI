@@ -20,7 +20,7 @@ The Workbench Agent picked two clips from a **2-hour, 3-minute CS50 lecture** in
 
 ## What you can do
 
-**[Watch the 54-second cut. Why is the success message green?](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en&cut=7205610-7233950%2C7245950-7271730)** The Agent had 90 seconds to explain Sass inheritance and skip Bootstrap. The first clip defines the shared style. The second shows how the success message inherits it and adds a green background. [See the brief and timecodes](docs/85-剪辑候选离线对照评测.md#sass-coverage)
+**[Watch the 54-second cut. Why is the success message green?](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en&cut=7205610-7233950%2C7245950-7271730)** The Agent had 90 seconds to explain Sass inheritance and skip Bootstrap. The first clip defines the shared style. [Start at 00:28.340](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en&cut=7205610-7233950%2C7245950-7271730&at=28340) to see how the success message inherits it and adds a green background. Choose **Read transcript** to play or share any line. [See the brief and timecodes](docs/85-剪辑候选离线对照评测.md#sass-coverage)
 
 **Compare two cuts of the same lecture.** The [Workbench run](docs/37-按需求检索与剪辑方案.md#whole-course-bridge-run-en) reused the official subtitles and existing chapter analysis. The brief had no timestamps. The resulting timeline spans **113.860 seconds** and the exported MP4 lasts **113.917 seconds**. **Try two topics** uses keyword matching to find **95.900 seconds** introducing nested lists and Sass inheritance.
 

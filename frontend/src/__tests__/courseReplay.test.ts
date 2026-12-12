@@ -9,6 +9,7 @@ import { transcriptTime } from '../transcriptSearch.ts'
 import { parseLocalOtio } from '../../preview/localOtio.ts'
 import { cs50VideoSha256, cs50VideoUrl } from '../../preview/cs50RangeSource.ts'
 import * as cs50Cut from '../../preview/cs50Cut.ts'
+import * as courseExamples from '../../preview/courseExamples.ts'
 import * as localChatCut from '../../preview/localChatCut.ts'
 import * as quickCut from '../../preview/quickCut.ts'
 import * as spellingHints from '../../preview/spellingHints.ts'
@@ -41,6 +42,9 @@ function fixture(t: TestContext, clipboard?: { writeText(url: string): Promise<v
     }
   })
   const share = compileHostComponent(new URL('../../preview/PreviewShareFeedback.vue', import.meta.url), {})
+  const lines = compileHostComponent(new URL('../../preview/CourseLines.vue', import.meta.url), {
+    '../src/topics': { topicTime }, '../src/transcriptSearch': { transcriptTime },
+  })
   const load = t.mock.fn(async (_signal: AbortSignal): Promise<readonly LocalCue[]> => [
     { id: 1, start_ms: 1500, end_ms: 3700, text: 'ID is Foo' },
     { id: 2, start_ms: 4500, end_ms: 6000, text: 'flip these around' },
@@ -56,7 +60,7 @@ function fixture(t: TestContext, clipboard?: { writeText(url: string): Promise<v
     '../src/useMp4Export': { downloadBlob: (blob: Blob) => downloads.push(blob),
       useMp4Export: () => ({ supported: true, progress: ref(null), stopping: ref(false), feedback: ref(null), cancel() {}, start }) },
     './cs50RangeSource': { createCs50RangeSource: source, cs50VideoSha256, cs50VideoUrl },
-    './cs50Cut': cs50Cut,
+    './cs50Cut': cs50Cut, './courseExamples': courseExamples, './CourseLines.vue': { default: lines, __esModule: true },
     './cs50Transcript': { loadCs50Transcript: load }, './localCut': { localSrtForParts },
     './LocalChatCut.vue': { default: chat, __esModule: true },
     './localOtio': { parseLocalOtio }, './replay.css': {}, './PreviewShareFeedback.vue': share,
@@ -456,6 +460,130 @@ test('a shared edit restores exact clocks and hands the same verified selection 
   assert.doesNotMatch(hostText(root), /Replay link copied/)
 })
 
+test('an edit link only accepts one canonical millisecond inside the cut', () => {
+  const read = (query: string) => cs50Cut.readCourseMoment(new URLSearchParams(query), 6000)
+  assert.equal(read('at=0'), 0)
+  assert.equal(read('at=5999'), 5999)
+  for (const query of ['', 'at=', 'at=6000', 'at=-1', 'at=00', 'at=12.0', 'at=5e2', 'at=1&at=2',
+    'at=1234567', 'at=0%0A', 'at=%2B1', 'at=one']) assert.equal(read(query), null, query)
+})
+
+test('transcript clips crossing lines to each retained interval on the edit clock', () => {
+  const groups = cs50Cut.courseTranscript([
+    { id: 1, start_ms: 1, end_ms: 30, text: 'spans both' },
+    { id: 2, start_ms: 3, end_ms: 5, text: 'kept' },
+    { id: 3, start_ms: 5, end_ms: 20, text: 'omitted' },
+  ], [{ start_ms: 2, end_ms: 5 }, { start_ms: 20, end_ms: 35 }, { start_ms: 36, end_ms: 37 }])
+  assert.deepEqual(groups.map(g => g.lines.map(l => [l.id, l.sourceMs, l.editMs, l.untilMs, l.partial])), [
+    [[1, 2, 0, 3, true], [2, 3, 1, 3, false]], [[1, 20, 3, 13, true]], [],
+  ])
+})
+
+test('a shared moment shows both clocks before connecting and starts at the second source interval', async t => {
+  const links: string[] = []
+  const { root, findById, video, emit, downloads, load, source, start } = fixture(t, {
+    async writeText(text) { links.push(text) },
+  }, '&cut=1200-4200,23000-26000&at=3000')
+  load.mock.mockImplementationOnce(async () => trialCaptions())
+  const url = 'https://test.invalid/replay.html?lang=zh-CN&cut=1200-4200%2C23000-26000'
+  assert.equal(location.href, url + '&at=3000')
+  assert.equal(hostText(findById('course-replay-cut-time')), '00:03.000')
+  assert.equal(hostText(findById('course-replay-source-time')), '00:23.000')
+  assert.equal(load.mock.callCount(), 0)
+  await findById('course-lines-open').props.onClick()
+  await flushHost()
+  assert.equal(video.src, undefined)
+  assert.equal(source.mock.callCount() + start.mock.callCount(), 0)
+  assert.equal(load.mock.callCount(), 1)
+  const line = (at: number) => allHostNodes(root).find(node => node.props['data-line-ms'] === at)!
+  assert.equal(line(3000).props['aria-current'], 'time')
+  assert.match(hostText(line(3000)), /Sass inheritance/)
+  assert.ok(!allHostNodes(root).some(node => node.props.id === 'chat-cut-brief'))
+  findById('course-lines-srt').props.onClick()
+  assert.equal(await downloads[0]!.text(), localSrtForParts(trialCaptions(), [
+    { start_ms: 1200, end_ms: 4200 }, { start_ms: 23000, end_ms: 26000 },
+  ]))
+  allHostNodes(root).find(node => node.props['data-share-ms'] === 3000)!.props.onClick()
+  await flushHost()
+  assert.match(hostText(root), /已复制带播放位置的链接/)
+  await findById('course-replay-share').props.onClick()
+  await flushHost()
+  assert.deepEqual(links, [url + '&at=3000', url])
+  assert.doesNotMatch(hostText(root), /已复制带播放位置的链接/)
+  findById('course-replay-play').props.onClick()
+  video.readyState = 1
+  emit('onLoadedmetadata', 'loadedmetadata')
+  emit('onPlaying', 'playing')
+  await flushHost()
+  assert.equal(video.currentTime, 23)
+  line(0).props.onClick()
+  emit('onPlaying', 'playing')
+  await flushHost()
+  assert.equal(video.currentTime, 1.2)
+  assert.equal(line(0).props['aria-current'], 'time')
+  allHostNodes(root).find(node => node.props.lang === 'en')!.props.onClick()
+  await flushHost()
+  assert.equal(location.href, url.replace('zh-CN', 'en') + '&at=3000')
+  findById('course-replay-stop').props.onClick()
+  await findById('course-topic-start').props.onClick()
+  await flushHost()
+  assert.equal(load.mock.callCount(), 1)
+  assert.equal(findById('chat-cut-brief').value, 'nested lists\nSass inheritance')
+  assert.ok(!allHostNodes(root).some(node => node.props['data-share-ms'] !== undefined))
+})
+
+test('manual line links follow applied edits and cannot outlive a changed cut', async t => {
+  const { root, findById, load } = fixture(t, undefined, '&cut=1200-4200,23000-26000&at=3000')
+  load.mock.mockImplementationOnce(async () => trialCaptions())
+  await findById('course-lines-open').props.onClick()
+  await flushHost()
+  const share = async (ms: number) => {
+    allHostNodes(root).find(node => node.props['data-share-ms'] === ms)!.props.onClick()
+    await flushHost()
+    return findById('course-line-share-url').props.value
+  }
+  assert.equal(await share(0), 'https://test.invalid/replay.html?lang=zh-CN&cut=1200-4200%2C23000-26000&at=0')
+  assert.equal(findById('course-line-share-url').selectCalls, 1)
+  findById('course-replay-in-0').props['onUpdate:modelValue']('00:00:01.250')
+  allHostNodes(root).find(node => node.type === 'form')!.props.onSubmit({ preventDefault() {} })
+  await flushHost()
+  assert.ok(!allHostNodes(root).some(node => node.props.id === 'course-line-share-url' || node.props.id === 'course-replay-start'))
+  assert.equal(location.href, 'https://test.invalid/replay.html?lang=zh-CN&cut=1250-4200%2C23000-26000')
+  assert.match(hostText(root), /部分保留/)
+  assert.equal(await share(2950), location.href + '&at=2950')
+})
+
+test('a bad playback position preserves the valid cut and caption failure leaves playback available', async t => {
+  const { root, findById, video, load } = fixture(t, undefined, '&cut=1200-4200&at=3000')
+  assert.equal(location.href, 'https://test.invalid/replay.html?lang=zh-CN&cut=1200-4200')
+  assert.match(hostText(root), /播放位置无效/)
+  load.mock.mockImplementationOnce(async () => { throw new Error('Bad checksum') })
+  await findById('course-lines-open').props.onClick()
+  await flushHost()
+  assert.match(hostText(findById('course-lines-open')), /重试读取字幕/)
+  assert.equal(video.src, undefined)
+  findById('course-replay-play').props.onClick()
+  assert.equal(video.src, officialVideo)
+  await findById('course-lines-open').props.onClick()
+  await flushHost()
+  assert.equal(load.mock.callCount(), 2)
+  assert.equal(findById('course-lines-open').props['aria-expanded'], true)
+})
+
+test('only the exact published Sass cut can claim its brief and measured result', async t => {
+  const { root, findById, document, load } = fixture(t, undefined, '&cut=7205610-7233950,7245950-7271730&at=28340')
+  assert.match(document.title, /Sass/)
+  assert.match(hostText(root), /DeepSeek Flash/)
+  assert.match(hostText(root), /Skip Bootstrap/)
+  assert.equal(hostText(findById('course-replay-source-time')), '02:00:45.950')
+  findById('course-replay-in-0').props['onUpdate:modelValue']('02:00:05.611')
+  allHostNodes(root).find(node => node.type === 'form')!.props.onSubmit({ preventDefault() {} })
+  await flushHost()
+  assert.doesNotMatch(hostText(root), /DeepSeek Flash|Skip Bootstrap/)
+  assert.doesNotMatch(document.title, /Sass/)
+  assert.equal(load.mock.callCount(), 0)
+})
+
 test('only the four recorded CSS intervals show the specific explanation and its provenance', async t => {
   const cut = '4518980-4524510,4533930-4548320,4553270-4561670,4570580-4597380'
   const { root, findById, load } = fixture(t, undefined, '&cut=' + cut)
@@ -474,7 +602,7 @@ test('only the four recorded CSS intervals show the specific explanation and its
 })
 
 test('the original selection is clearly identified when a shared cut is invalid', async t => {
-  const { root, video, source } = fixture(t, undefined, '&cut=1-100,99-200')
+  const { root, video, source } = fixture(t, undefined, '&cut=1-100,99-200&at=100')
   assert.match(hostText(root), /链接中的剪点无效/)
   assert.match(hostText(root), /01:19:41\.000–01:20:31\.890/)
   assert.equal(location.href, 'https://test.invalid/replay.html?lang=zh-CN')

@@ -127,7 +127,9 @@ npm --prefix frontend run serve:demo -- --base /LiveCut-AI/
 
 点击 **应用剪点** 后，地址栏和 **分享当前剪辑** 会保留 1–12 个区间。链接中的 `cut` 只接受原片毫秒区间，例如 [41.560 秒手动精简版](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=4807910-4823690%2C7245950-7271730)。各段须按时间顺序排列、互不重叠，总长不超过 3 分钟。无效剪点会提示并回到实测版。接收者可以恢复实测剪点，也可以带着调整后的时间线选择本机原片继续精剪。
 
-[55.120 秒 CSS 选段](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=4518980-4524510%2C4533930-4548320%2C4553270-4561670%2C4570580-4597380)来自一次英文对话剪辑实测。切到 English，点 **Custom & AI example** 才会读取[CS50 英文字幕](https://cdn.cs50.net/web/2020/spring/lectures/0/lang/en/lecture0.srt)，核验字节数和 SHA-256 后在内存解析。保留预填要求、60 秒上限和两个关键词，点 **Build AI prompt**。实测 Codex 仅收到这份带 57 条字幕的提示词，选中第 1441–1443、1447–1450、1453–1454、1458–1465 条。选 **Use sample reply** 可复核这次的四段，或把提示词发给自己的 AI 做独立对比。导出的 SRT 按已应用的成片时间重排。分享链接只携带语言和剪点。
+点 **看选段原句** 可按成片时间逐句回放、关闭或开启跟随播放，也可以下载成片 SRT。只保留了部分音频的字幕会标注「部分保留」，请回听确认。点原句右侧的链接图标可分享该句起点，例如[从 00:28.340 回看 Sass 继承](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=7205610-7233950%2C7245950-7271730&at=28340)。接收方点播放才会连接课程视频。链接里的 `at` 是成片毫秒位置，修改并应用剪点后会清除。位置无效时保留有效剪点，从头播放。**分享当前剪辑** 始终分享完整选段。链接不带字幕文本、提示词或本机文件。
+
+[55.120 秒 CSS 选段](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=4518980-4524510%2C4533930-4548320%2C4553270-4561670%2C4570580-4597380)来自一次英文对话剪辑实测。切到 English，点 **Custom & AI example** 加载[CS50 英文字幕](https://cdn.cs50.net/web/2020/spring/lectures/0/lang/en/lecture0.srt)，核验字节数和 SHA-256 后在内存解析。保留预填要求、60 秒上限和两个关键词，点 **Build AI prompt**。实测 Codex 仅收到这份带 57 条字幕的提示词，选中第 1441–1443、1447–1450、1453–1454、1458–1465 条。选 **Use sample reply** 可复核这次的四段，或把提示词发给自己的 AI 做独立对比。导出的 SRT 按已应用的成片时间重排。本页看原句、试剪和自定义剪辑共用已核验的字幕。
 
 项目导览中的两张预览图来自 Brian Yu 的 CS50 Web 第 0 周课程。取帧后以 640×360 JPEG 保留在 `public/visual-proof`。蓝色网页与编辑器截图分别取自原片 **01:29:45.333** 和 **01:29:56.625**，两张图均沿用课程的 CC BY-NC-SA 4.0 许可。 [原片及字幕](https://cs50.harvard.edu/web/weeks/0/) · [课程许可](https://cs50.harvard.edu/web/license/)
 

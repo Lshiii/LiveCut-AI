@@ -6,7 +6,9 @@ import { parseTopicTime, topicTime } from '../src/topics'
 import { transcriptTime } from '../src/transcriptSearch'
 import { downloadBlob, useMp4Export } from '../src/useMp4Export'
 import { createCs50RangeSource, cs50VideoSha256, cs50VideoUrl } from './cs50RangeSource'
-import { courseCutOtio, maxCourseParts, readCourseCut, validCourseCut } from './cs50Cut'
+import { courseCutOtio, courseTranscript, maxCourseParts, readCourseCut, readCourseMoment, validCourseCut } from './cs50Cut'
+import { courseExample, cssCut, sassBrief, sassDoc } from './courseExamples'
+import CourseLines from './CourseLines.vue'
 import { parseLocalOtio } from './localOtio'
 import { localSrtForParts, type LocalCue } from './localCut'
 import { loadCs50Transcript } from './cs50Transcript'
@@ -23,7 +25,14 @@ const copy = {
   'zh-CN': {
     language: '显示语言', back: '返回长视频实测', title: '试剪两小时的 CS50 课程',
     intro: '用英文字幕找出嵌套列表和 Sass 继承的讲解，或直接播放下方 Agent 选出的两段。',
-    adjustedIntro: '这是从 CS50 官方原片选出的自定义剪辑。可以直接回放、继续修改，或恢复原始实测剪点。',
+    adjustedIntro: '播放已选片段，或点「看选段原句」核对英文字幕。你可以继续调整剪点。',
+    customTitle: 'CS50 课程选段', manualIntro: '这份手动精简版保留了选择器对比和成功提示的实现。',
+    localIntro: '这组剪点与浏览器按英文字幕匹配的示例一致。点「看选段原句」可以逐句回看。',
+    localResult: '字幕匹配示例', manualResult: '手动精简版', modelResult: 'Agent 实测',
+    sassSummary: '90 秒内讲清 Sass 公共样式的定义、继承和成功提示的绿色背景，跳过 Bootstrap。',
+    lines: '看选段原句', hideLines: '返回选段', linesTitle: '成片原句', tryAgain: '重试读取字幕',
+    fromHere: '从分享处播放', fromStart: '从头播放', positionCopied: '已复制带播放位置的链接',
+    invalidMoment: '链接中的播放位置无效，将从头播放。', positionLabel: '带播放位置的剪辑链接',
     invalidLink: '链接中的剪点无效，已载入原始实测选段。',
     trial: '试剪两个主题', chat: '自定义与 AI 示例', chatHint: '点击后读取 CS50 官方英文字幕（214 KiB），在本机匹配，无需密钥。',
     reading: '正在读取并核验官方字幕…', sourceCut: '已应用的剪辑', candidateCut: '返回候选', savedCut: '工作台实测',
@@ -67,7 +76,14 @@ const copy = {
   en: {
     language: 'Display language', back: 'Back to the long-video test', title: 'Cut a two-hour CS50 lecture',
     intro: 'Find nested lists and Sass inheritance in the English captions, or play the two clips the Agent picked below.',
-    adjustedIntro: 'This cut has custom in and out points. Play it, refine it or restore the original selection.',
+    adjustedIntro: 'Play these excerpts, read the English transcript or adjust the cut points.',
+    customTitle: 'CS50 lecture excerpts', manualIntro: 'This shorter manual cut keeps the selector comparison and the success message.',
+    localIntro: 'These clips match a preset cut made by searching the English captions in the browser. Open the transcript to play any line.',
+    localResult: 'Caption match', manualResult: 'Manual edit', modelResult: 'Agent selection',
+    sassSummary: 'Explain the shared Sass style, inheritance and the green success message in 90 seconds or less. Skip Bootstrap.',
+    lines: 'Read transcript', hideLines: 'Back to clips', linesTitle: 'Cut transcript', tryAgain: 'Retry captions',
+    fromHere: 'Play from', fromStart: 'Play from start', positionCopied: 'Copied link to',
+    invalidMoment: 'This playback position is invalid. Playback will start at the beginning.', positionLabel: 'Link to this moment',
     invalidLink: 'The link contains invalid cut points. The original recorded selection is shown.',
     trial: 'Try two topics', chat: 'Custom & AI example', chatHint: 'Load the official CS50 captions (214 KiB) to match topics locally without a key.',
     reading: 'Loading and checking the official captions…', sourceCut: 'Applied cut', candidateCut: 'Back to candidates', savedCut: 'Workbench result',
@@ -97,7 +113,7 @@ const copy = {
     share: 'Share this cut', shareLabel: 'Rough cut replay link', shareManual: 'Copy this link to share the applied cut points.', copied: 'Replay link copied.', closeShare: 'Close link',
     repository: 'View on GitHub',
     sample: 'Try editing the 25-second sample',
-    refine: 'Adjust the cut in your browser', inPoint: 'In point', outPoint: 'Out point', apply: 'Apply cut points', reset: 'Restore recorded cut',
+    refine: 'Trim clips', inPoint: 'In point', outPoint: 'Out point', apply: 'Apply cut points', reset: 'Restore recorded cut',
     refineHint: 'Enter source times, such as 01:19:41.000. Keep up to 12 excerpts totaling 3 minutes or less. Playback, sharing and export use the applied cut points.',
     invalidCut: 'Enter valid in and out points in source order without overlap. Keep the combined cut under or equal to 3 minutes.',
     appliedCut: 'Cut points applied. Preview or export the cut.',
@@ -140,15 +156,40 @@ const adjusted = computed(() => parts.value.length !== recordedParts.length || p
   part.start_ms !== recordedParts[index]?.start_ms || part.end_ms !== recordedParts[index]?.end_ms))
 const cutParam = computed(() => adjusted.value
   ? parts.value.map(({ start_ms, end_ms }) => `${start_ms}-${end_ms}`).join(',') : '')
-const cssExample = computed(() => cutParam.value === '4518980-4524510,4533930-4548320,4553270-4561670,4570580-4597380')
-const heading = computed(() => cssExample.value ? t.value.cssTitle : t.value.title)
-const intro = computed(() => cssExample.value ? t.value.cssIntro : adjusted.value ? t.value.adjustedIntro : t.value.intro)
+const cssExample = computed(() => cutParam.value === cssCut)
+const example = computed(() => courseExample(cutParam.value))
+const summary = computed(() => example.value?.[locale.value])
+const sassExample = computed(() => example.value?.kind === 'model')
+const heading = computed(() => cssExample.value ? t.value.cssTitle : summary.value?.title
+  ?? (adjusted.value ? t.value.customTitle : t.value.title))
+const intro = computed(() => {
+  if (cssExample.value) return t.value.cssIntro
+  if (summary.value?.intro) return summary.value.intro
+  if (example.value) return example.value.kind === 'manual' ? t.value.manualIntro : t.value.localIntro
+  return adjusted.value ? t.value.adjustedIntro : t.value.intro
+})
+const cutLabel = computed(() => {
+  if (sassExample.value) return t.value.modelResult
+  if (example.value) return example.value.kind === 'manual' ? t.value.manualResult : t.value.localResult
+  return adjusted.value ? t.value.sourceCut : t.value.savedCut
+})
+const names = computed(() => summary.value?.names ?? (cssExample.value ? t.value.cssNames : adjusted.value
+  ? parts.value.map((_, i) => t.value.excerpt(i + 1)) : t.value.names))
+const reasons = computed(() => summary.value?.reasons ?? (adjusted.value ? [] : t.value.reasons))
+const linkedMoment = ref(invalidLink.value ? null : readCourseMoment(search, total.value))
+const invalidMoment = ref(!invalidLink.value && search.has('at') && linkedMoment.value === null)
 const shareUrl = computed(() => {
   const url = new URL(location.href)
   url.search = new URLSearchParams({ lang: locale.value }).toString()
   if (cutParam.value) url.searchParams.set('cut', cutParam.value)
   url.hash = ''
   return url.href
+})
+const withMoment = (at: number | null) => at === null ? shareUrl.value : shareUrl.value + '&at=' + at
+const address = computed(() => withMoment(linkedMoment.value))
+const sharedAt = ref<number | null>(null)
+const shareText = computed(() => sharedAt.value === null ? t.value : {
+  ...t.value, copied: t.value.positionCopied + ' ' + topicTime(sharedAt.value), shareLabel: t.value.positionLabel,
 })
 const localEditor = computed(() => {
   const params = new URLSearchParams({ lang: locale.value, timeline: 'cs50' })
@@ -161,7 +202,22 @@ const fields = ref(timeFields(parts.value))
 const cues = shallowRef<readonly LocalCue[] | null>(null)
 const subtitlesLoading = shallowRef<AbortController | null>(null)
 const subtitlesFailed = ref(false)
-const startWithTopics = ref(false)
+type CaptionUse = 'trial' | 'chat' | 'lines'
+const readingFor = ref<CaptionUse | null>(null)
+const chatMode = ref<'trial' | 'chat' | null>(null)
+const linesOpen = ref(false)
+const linesPanel = ref<HTMLElement | null>(null)
+const transcript = computed(() => courseTranscript(cues.value ?? [], parts.value))
+const lineButton = ref<HTMLButtonElement | null>(null)
+const visibleLines = computed(() => linesOpen.value && !!cues.value && !candidate.value)
+const lineToggleLabel = computed(() => {
+  if (visibleLines.value) return t.value.hideLines
+  if (readingFor.value === 'lines') {
+    if (subtitlesLoading.value) return t.value.chatCancel
+    if (subtitlesFailed.value) return t.value.tryAgain
+  }
+  return t.value.lines
+})
 const pendingSelection = ref(false)
 const chatPanel = ref<HTMLElement | null>(null)
 // Even a link containing exactly the recorded ranges is an explicit user edit.
@@ -192,9 +248,11 @@ const activeCaption = computed(() => {
 })
 const monitorParts = computed(() => candidate.value ? [candidate.value] : parts.value)
 const dragging = ref<number | null>(null)
-const cursor = computed(() => dragging.value ?? cutMs.value)
-const cursorSource = computed(() => dragging.value === null ? sourceMs.value
-  : editToSource(monitorParts.value, dragging.value)?.sourceMs ?? sourceMs.value)
+const previewPosition = computed(() => dragging.value ?? (status.value === 'idle' ? linkedMoment.value : null))
+const cursor = computed(() => previewPosition.value ?? cutMs.value)
+const cursorSource = computed(() => previewPosition.value === null ? sourceMs.value
+  : editToSource(monitorParts.value, previewPosition.value)?.sourceMs ?? sourceMs.value)
+const transcriptPosition = computed(() => previewPosition.value ?? (showCover.value ? null : cutMs.value))
 const cursorLabel = computed(() => topicTime(cursor.value) + ' / ' + topicTime(monitorTotal.value))
 const busyPlaying = computed(() => status.value === 'playing' || status.value === 'loading')
 let attempt = 0, stopped = false, timer: ReturnType<typeof setTimeout> | undefined
@@ -211,13 +269,18 @@ const preview = new SequencePreview((value, reason) => {
   else if (reason === 'failed') { status.value = 'failed'; clearTimeout(timer) }
   else if (reason === 'cancelled' && status.value !== 'failed') status.value = 'stopped'
 })
-watch(shareUrl, url => {
+function resetShare() {
   shareAttempt++
   shareFeedback.value = null
+  sharedAt.value = null
+}
+watch(address, url => {
+  resetShare()
   document.documentElement.lang = locale.value
   document.title = `${heading.value} · LiveCut AI`
   history.replaceState(null, '', url)
 }, { immediate: true })
+watch([candidate, pendingSelection, linesOpen], resetShare)
 function fallback(part: SequencePreviewPart) {
   return `https://video.cs50.io/zFZrkCIc2Oc?screen=HbCJtscq-U8&start=${Math.floor(part.start_ms / 1000)}&end=${Math.ceil(part.end_ms / 1000)}`
 }
@@ -254,6 +317,8 @@ function dismissPreview() {
 }
 function setParts(next: readonly SequencePreviewPart[]) {
   dismissPreview()
+  linkedMoment.value = null
+  invalidMoment.value = false
   parts.value = next
   invalidLink.value = false
   fields.value = timeFields(next)
@@ -277,24 +342,42 @@ function showCandidates() {
   chatPanel.value?.focus({ preventScroll: true })
   chatPanel.value?.scrollIntoView({ block: 'start' })
 }
-async function loadSubtitles(trial = false) {
+function revealLines() {
+  const panel = linesPanel.value
+  if (!panel || !visibleLines.value) return
+  panel.focus({ preventScroll: true })
+  const top = panel.getBoundingClientRect().top
+  if (top > window.innerHeight * 0.6) {
+    const videoTop = player.value?.getBoundingClientRect().top ?? top
+    window.scrollBy({ top: Math.max(0, Math.min(videoTop - 8, top - window.innerHeight * 0.48)) })
+  }
+}
+async function loadSubtitles(mode: CaptionUse) {
   if (subtitlesLoading.value) {
     subtitlesLoading.value.abort()
     subtitlesLoading.value = null
     return
   }
-  if (stopped || !valid || cues.value || exportBusy.value) return
+  if (stopped || !valid || exportBusy.value) return
+  readingFor.value = mode
   const controller = new AbortController()
   const focus = document.activeElement
+  const selection = parts.value
   subtitlesFailed.value = false
   subtitlesLoading.value = controller
   try {
-    const verified = await loadCs50Transcript(controller.signal)
+    const verified = cues.value ?? await loadCs50Transcript(controller.signal)
     if (!controller.signal.aborted && !stopped) {
-      const reveal = !document.hidden && document.activeElement === focus
-      startWithTopics.value = trial
+      const reveal = !document.hidden && document.activeElement === focus && selection === parts.value
       cues.value = verified
-      if (reveal && trial) void nextTick(showCandidates)
+      if (mode === 'lines') {
+        linesOpen.value = true
+        if (reveal) void nextTick(revealLines)
+      } else {
+        linesOpen.value = false
+        chatMode.value = mode
+        if (reveal && mode === 'trial') void nextTick(showCandidates)
+      }
     }
   } catch {
     if (!controller.signal.aborted) subtitlesFailed.value = true
@@ -308,7 +391,7 @@ function applyChatCut(_source: number, previous: readonly SequencePreviewPart[],
   setParts(next.map(({ start_ms, end_ms }) => ({ start_ms, end_ms })))
   beforeChat.value = { parts: previous, draft }
   editing.value = true
-  if (startWithTopics.value) void nextTick(() => {
+  if (chatMode.value === 'trial') void nextTick(() => {
     if (beforeChat.value && !document.hidden) chatPanel.value?.scrollIntoView({ block: 'start' })
   })
 }
@@ -425,9 +508,9 @@ function showPlayer() {
 function inspectClip(start_ms: number, end_ms: number, skipped = false) {
   playInterval(null, skipped ? { start_ms, end_ms, skipped } : { start_ms, end_ms })
 }
-function playInterval(index: number | null, inspect: Audition | null = null) {
+function playInterval(index: number | null, inspect: Audition | null = null, offset = 0) {
   if (!valid || document.hidden || stopped || !player.value) return
-  play(index, inspect)
+  play(index, inspect, offset)
   const panel = monitor.value
   const screen = player.value.getBoundingClientRect()
   if (panel && (screen.top < 0 || screen.bottom > window.innerHeight)) {
@@ -435,24 +518,36 @@ function playInterval(index: number | null, inspect: Audition | null = null) {
     panel.scrollIntoView({ block: 'start' })
   }
 }
-async function copyShareLink() {
-  if (pendingSelection.value || candidate.value) return
+async function copyShareLink(at: number | null = null) {
+  if (pendingSelection.value || candidate.value || (at !== null && (!Number.isSafeInteger(at) || at < 0 || at >= total.value))) return
   const token = ++shareAttempt
   const focus = document.activeElement
   shareFeedback.value = null
+  sharedAt.value = at
   try {
-    await navigator.clipboard.writeText(shareUrl.value)
+    await navigator.clipboard.writeText(withMoment(at))
     if (token === shareAttempt) shareFeedback.value = { state: 'copied' }
   } catch {
+    // Clipboard access can throw before Vue mounts the manual link field.
+    await nextTick()
     if (token === shareAttempt) {
       shareFeedback.value = { state: 'manual', focusLink: document.activeElement === focus || document.activeElement === shareButton.value }
     }
   }
 }
 function closeShare() {
-  shareAttempt++
-  shareFeedback.value = null
-  shareButton.value?.focus({ preventScroll: true })
+  const button = sharedAt.value === null ? shareButton.value : linesPanel.value?.querySelector<HTMLButtonElement>(
+    '[data-share-ms="' + sharedAt.value + '"]')
+  resetShare()
+  button?.focus({ preventScroll: true })
+}
+function toggleLines() {
+  if (linesOpen.value) {
+    linesOpen.value = false
+    lineButton.value?.focus({ preventScroll: true })
+    return
+  }
+  return loadSubtitles('lines')
 }
 function onMedia(event: Event) {
   const video = player.value
@@ -501,17 +596,20 @@ onBeforeUnmount(() => {
     <main>
       <h1>{{ heading }}</h1><p class="replay-intro">{{ intro }}</p>
       <p v-if="valid && invalidLink" role="alert">{{ t.invalidLink }}</p>
+      <p v-else-if="valid && invalidMoment" role="alert">{{ t.invalidMoment }}</p>
       <div v-if="valid" ref="chatPanel" class="course-topic-panel" tabindex="-1">
-        <div v-if="!cues" class="course-chat-intro">
+        <div v-if="!chatMode" class="course-chat-intro">
           <button v-if="!cssExample" id="course-topic-start" type="button" class="replay-primary"
-            :disabled="exportBusy" :aria-disabled="!!subtitlesLoading" @click="!subtitlesLoading && loadSubtitles(true)">{{ t.trial }}</button>
-          <button id="course-chat-load" type="button" :disabled="exportBusy" @click="loadSubtitles()">{{ subtitlesLoading ? t.chatCancel : t.chat }}</button>
+            :disabled="exportBusy" :aria-disabled="!!subtitlesLoading" @click="!subtitlesLoading && loadSubtitles('trial')">{{ t.trial }}</button>
+          <button id="course-chat-load" type="button" :disabled="exportBusy || (!!subtitlesLoading && readingFor === 'lines')" @click="loadSubtitles('chat')">{{ subtitlesLoading && readingFor !== 'lines' ? t.chatCancel : t.chat }}</button>
+          <button id="course-lines-open" ref="lineButton" type="button" aria-controls="course-intervals" :aria-expanded="visibleLines"
+            :disabled="exportBusy || (!!subtitlesLoading && readingFor !== 'lines')" @click="toggleLines">{{ lineToggleLabel }}</button>
           <p v-if="subtitlesFailed" role="alert">{{ t.chatError }}</p>
-          <p v-else role="status">{{ subtitlesLoading ? t.reading : t.chatHint }}</p>
+          <p v-else-if="!cues" role="status">{{ subtitlesLoading ? t.reading : t.chatHint }}</p>
         </div>
-        <LocalChatCut v-else :source="0" sample="course" :locale="locale" :duration-ms="timeline!.source.durationMs"
+        <LocalChatCut v-else-if="cues" :source="0" sample="course" :locale="locale" :duration-ms="timeline!.source.durationMs"
           :cues="cues" :ranges="parts" :busy="exportBusy" :can-undo="!!beforeChat"
-          :start-with-topics="startWithTopics" :fresh-course="freshCourse"
+          :start-with-topics="chatMode === 'trial'" :fresh-course="freshCourse"
           @pending-selection="pendingSelection = $event"
           @apply="applyChatCut" @undo="undoChatCut" @seek="inspectClip" @dismiss-preview="candidate && dismissPreview()" />
       </div>
@@ -524,9 +622,9 @@ onBeforeUnmount(() => {
               <button id="course-replay-back" type="button" @click="returnToCandidates">{{ t.candidateCut }}</button>
             </div>
             <div v-else class="replay-delivery-row">
-              <strong>{{ adjusted ? t.sourceCut : t.savedCut }} · {{ topicTime(total) }}</strong>
+              <strong>{{ cutLabel }} · {{ topicTime(total) }}</strong>
               <div v-if="!pendingSelection">
-                <button id="course-replay-share" ref="shareButton" type="button" @click="copyShareLink">{{ t.share }}</button>
+                <button id="course-replay-share" ref="shareButton" type="button" @click="copyShareLink()">{{ t.share }}</button>
                 <button v-if="mp4.supported" id="course-replay-mp4" type="button" class="replay-primary"
                   :disabled="!deliveryReady" @click="exportMp4">{{ t.mp4 }}</button>
                 <button v-else type="button" class="replay-primary" :disabled="!deliveryReady" @click="exportOtio">{{ t.otio }}</button>
@@ -541,7 +639,7 @@ onBeforeUnmount(() => {
               <button type="button" :disabled="mp4.stopping.value" @click="mp4.cancel()">{{ t.stopExport }}</button>
             </div>
             <p v-if="exportMessage" id="course-replay-export-status" :role="mp4.feedback.value?.error ? 'alert' : 'status'">{{ exportMessage }}</p>
-            <div v-if="!candidate && !pendingSelection" class="replay-share-feedback">
+            <div v-if="!candidate && !pendingSelection && sharedAt === null" class="replay-share-feedback">
               <PreviewShareFeedback id="course-replay-share-url" :url="shareUrl" :result="shareFeedback" :copy="t" @close="closeShare" />
             </div>
           </div>
@@ -559,12 +657,12 @@ onBeforeUnmount(() => {
                 :style="{ flexGrow: part.editEndMs - part.editStartMs }">{{ String(i + 1).padStart(2, '0') }}</span>
             </div>
           </div>
-          <button id="course-replay-play" type="button" class="replay-primary replay-cta" @click="play(null, candidate)">
-            <span v-if="showCover" aria-hidden="true">▶</span> {{ candidate?.skipped ? t.replaySkipped : candidate ? t.replayCandidate : t.play }}
+          <button id="course-replay-play" type="button" class="replay-primary replay-cta" @click="play(null, candidate, candidate ? 0 : linkedMoment ?? 0)">
+            <span v-if="showCover" aria-hidden="true">▶</span> {{ candidate?.skipped ? t.replaySkipped : candidate ? t.replayCandidate : linkedMoment !== null ? t.fromHere + ' ' + topicTime(linkedMoment) : t.play }}
           </button>
           <div class="replay-clocks">
             <span>{{ candidate ? auditionLabel : t.cut }} <b id="course-replay-cut-time">{{ topicTime(cursor) }}</b> / {{ topicTime(monitorTotal) }}</span>
-            <span>{{ t.source }} <b id="course-replay-source-time">{{ status === 'idle' && dragging === null ? '—' : transcriptTime(cursorSource, true) }}</b></span>
+            <span>{{ t.source }} <b id="course-replay-source-time">{{ status === 'idle' && previewPosition === null ? '—' : transcriptTime(cursorSource, true) }}</b></span>
           </div>
           <div class="replay-track">
             <progress :max="monitorTotal" :value="cursor" :aria-label="candidate ? auditionLabel : t.progress" />
@@ -576,11 +674,14 @@ onBeforeUnmount(() => {
               @input="drag" @change="seek" @pointercancel="dragging = null" @blur="dragging = null">
           </div>
           <div class="replay-controls">
+            <button v-if="!candidate && linkedMoment !== null && linkedMoment > 0" id="course-replay-start" type="button" @click="play()">{{ t.fromStart }}</button>
             <button v-if="status === 'playing' || status === 'paused'" id="course-replay-pause" type="button"
               @click="togglePause">{{ status === 'paused' ? t.resume : t.pause }}</button>
             <button v-show="busyPlaying || status === 'paused'" id="course-replay-stop" type="button" @click="stop(true)">{{ t.stop }}</button>
             <button type="button" :aria-pressed="muted" @click="toggleMute">{{ t.mute }}</button>
             <button v-if="cues" id="course-caption-toggle" type="button" :aria-pressed="captionsOn" @click="captionsOn = !captionsOn">{{ t.captions }}</button>
+            <button v-if="chatMode && !candidate" id="course-lines-open" ref="lineButton" type="button"
+              :aria-expanded="visibleLines" aria-controls="course-intervals" @click="toggleLines">{{ visibleLines ? t.hideLines : t.lines }}</button>
             <button id="course-replay-edit" type="button" :aria-expanded="editing" aria-controls="course-replay-editor"
               @click="openEditing">{{ t.refine }}</button>
           </div>
@@ -590,27 +691,42 @@ onBeforeUnmount(() => {
             <a :href="sample">{{ t.sample }}</a>
           </div>
         </section>
-        <section class="replay-intervals" aria-labelledby="replay-intervals-heading">
-          <div v-if="!adjusted" class="replay-brief">
-            <h2>{{ t.request }}</h2>
-            <p>{{ t.requestSummary }}</p>
-            <details>
-              <summary>{{ t.exactBrief }}</summary>
-              <p lang="en">{{ exactBrief }}</p>
-            </details>
-            <a :href="runRecord">{{ t.runDoc }}</a>
-          </div>
-          <h2 id="replay-intervals-heading">{{ adjusted ? t.adjustedParts : t.parts }}</h2>
-          <ol :class="{ 'replay-many': parts.length > 3 }">
-            <li v-for="(part, index) in parts" :key="part.start_ms" :class="{ 'replay-selected': sequence && !candidate && (selectedPart === index || selectedPart === null && sequence.part_index === index) }">
-              <h3>{{ cssExample ? t.cssNames[index] : adjusted ? t.excerpt(index + 1) : t.names[index] }}</h3>
-              <p class="replay-timecode">{{ transcriptTime(part.start_ms, true) }}–{{ transcriptTime(part.end_ms, true) }}</p>
-              <p v-if="!adjusted" class="replay-reason">{{ t.reasons[index] }}</p>
-              <button type="button" aria-controls="course-replay-video" :data-replay-part="index" :aria-pressed="selectedPart === index && !!sequence" @click="playInterval(index)">{{ t.part }}</button>
-              <a :href="fallback(part)" target="_blank" rel="noopener noreferrer">{{ t.original }}</a>
-            </li>
-          </ol>
-          <p class="replay-note">{{ t.fallbackNote }}</p>
+        <section id="course-intervals" ref="linesPanel" class="replay-intervals" tabindex="-1" aria-labelledby="replay-intervals-heading">
+          <template v-if="visibleLines">
+            <div class="replay-lines-heading">
+              <h2 id="replay-intervals-heading">{{ t.linesTitle }}</h2>
+              <button type="button" @click="toggleLines">{{ t.hideLines }}</button>
+            </div>
+            <CourseLines :groups="transcript" :names="names" :locale="locale" :cursor="transcriptPosition"
+              :can-share="!pendingSelection" :can-export="deliveryReady && !!srt"
+              @play="playInterval(null, null, $event)" @share="copyShareLink" @save="exportSrt">
+              <div v-if="!pendingSelection && sharedAt !== null" class="replay-share-feedback">
+                <PreviewShareFeedback id="course-line-share-url" :url="withMoment(sharedAt)" :result="shareFeedback" :copy="shareText" @close="closeShare" />
+              </div>
+            </CourseLines>
+          </template>
+          <template v-else>
+            <div v-if="!adjusted || sassExample" class="replay-brief">
+              <h2>{{ t.request }}</h2>
+              <p>{{ sassExample ? t.sassSummary : t.requestSummary }}</p>
+              <details>
+                <summary>{{ t.exactBrief }}</summary>
+                <p lang="en">{{ sassExample ? sassBrief : exactBrief }}</p>
+              </details>
+              <a :href="sassExample ? sassDoc : runRecord">{{ t.runDoc }}</a>
+            </div>
+            <h2 id="replay-intervals-heading">{{ adjusted ? t.adjustedParts : t.parts }}</h2>
+            <ol :class="{ 'replay-many': parts.length > 3 }">
+              <li v-for="(part, index) in parts" :key="part.start_ms" :class="{ 'replay-selected': sequence && !candidate && (selectedPart === index || selectedPart === null && sequence.part_index === index) }">
+                <h3>{{ names[index] }}</h3>
+                <p class="replay-timecode">{{ transcriptTime(part.start_ms, true) }}–{{ transcriptTime(part.end_ms, true) }}</p>
+                <p v-if="reasons[index]" class="replay-reason">{{ reasons[index] }}</p>
+                <button type="button" aria-controls="course-replay-video" :data-replay-part="index" :aria-pressed="selectedPart === index && !!sequence" @click="playInterval(index)">{{ t.part }}</button>
+                <a :href="fallback(part)" target="_blank" rel="noopener noreferrer">{{ t.original }}</a>
+              </li>
+            </ol>
+            <p class="replay-note">{{ t.fallbackNote }}</p>
+          </template>
         </section>
       </div>
       <section v-if="valid" v-show="editing" id="course-replay-editor" ref="editPanel" class="replay-editor"

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync, statSync } from 'node:fs'
 import { parseLocalSrt } from '../preview/localCut.ts'
+import { courseExample } from '../preview/courseExamples.ts'
 import { makeChatCut, readChatCut } from '../preview/localChatCut.ts'
 import { suggestQuickCut, selectQuickRanges } from '../preview/quickCut.ts'
 
@@ -70,12 +71,19 @@ const cases = [
   },
 ]
 
-for (const { topics, limit, keep, exclude, skip = [] } of cases) {
+for (const [index, { topics, limit, keep, exclude, skip = [] }] of cases.entries()) {
   const brief = topics.join('\n')
   const cut = suggestQuickCut(cues, durationMs, brief, limit, skip.join('\n'))
   assert.ok(cut)
   assert.ok(cut.topics.every(t => t.choices.length))
   const ranges = selectQuickRanges(cut)
+  // The first five cases are published presets with clip descriptions in both languages.
+  if (index < 5) {
+    const key = ranges.map(r => r.start_ms + '-' + r.end_ms).join(',')
+    const example = courseExample(key)
+    assert.equal(example?.kind, 'local', 'Missing replay summary for ' + key)
+    for (const language of ['en', 'zh-CN']) assert.equal(example[language].names.length, ranges.length)
+  }
   const totalMs = ranges.reduce((sum, part) => sum + part.end_ms - part.start_ms, 0)
   console.log(topics.join(' + '), skip.length ? 'skip ' + skip.join(', ') : '', totalMs + ' ms', ranges.map(r => [r.first, r.last]))
   if (skip.length) {

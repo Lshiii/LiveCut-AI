@@ -3,8 +3,31 @@ import { maxLocalMp4Ms } from '../src/localMp4.ts'
 import type { SequencePreviewPart } from '../src/sequencePreview.ts'
 import { localOtio } from './demoOtio.ts'
 import type { LocalOtioTimeline } from './localOtio.ts'
+import type { LocalCue } from './localCut.ts'
 
 export const maxCourseParts = 12
+
+// A link can point into the applied edit. It never alters its boundaries.
+export function readCourseMoment(search: URLSearchParams, totalMs: number): number | null {
+  const values = search.getAll('at')
+  if (values.length !== 1 || !/^(0|[1-9]\d{0,5})$/.test(values[0]!)) return null
+  const at = Number(values[0])
+  return at < totalMs ? at : null
+}
+
+export function courseTranscript(cues: readonly LocalCue[], parts: readonly SequencePreviewPart[]) {
+  return editSpans(parts).map(span => ({
+    ...span,
+    lines: cues.filter(c => c.start_ms < span.end_ms && c.end_ms > span.start_ms).map(c => {
+      const start = Math.max(c.start_ms, span.start_ms)
+      const end = Math.min(c.end_ms, span.end_ms)
+      return {
+        id: c.id, text: c.text, sourceMs: start, partial: start !== c.start_ms || end !== c.end_ms,
+        editMs: span.editStartMs + (start - span.start_ms), untilMs: span.editStartMs + (end - span.start_ms),
+      }
+    }),
+  }))
+}
 
 export function validCourseCut(parts: readonly SequencePreviewPart[], durationMs: number): boolean {
   if (!parts.length || parts.length > maxCourseParts) return false

@@ -102,6 +102,27 @@ h1 { font-size: clamp(24px, 3.2vw, 35px); line-height: 1.25; margin: 20px 0 6px;
 .replay-intervals h3 { font-size: 15px; line-height: 1.4; margin: 0; font-weight: 600; }
 .replay-timecode { font-size: 12px; margin: 8px 0 13px; overflow-wrap: anywhere; }
 .replay-intervals button { width: 100%; }
+.replay-intervals:focus-visible { outline: 2px solid #a94424; outline-offset: 4px; }
+.replay-lines-heading, .course-lines-actions { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; }
+.replay-lines-heading h2 { margin: 0; }
+.replay-lines-heading button, .course-lines-actions button { width: auto; padding: 6px 9px; color: #944022; font-size: 13px; }
+.course-lines > p, .course-lines-group p { font-size: 13px; margin: 6px 0 8px; color: #675f56; }
+.course-lines-actions label { cursor: pointer; font-size: 13px; }
+.course-lines-actions input { margin: 0 4px 0 0; accent-color: #a94424; vertical-align: middle; }
+.course-lines-scroll { margin-top: 10px; background: #fff; border: 1px solid #dedbd3; border-radius: 10px; overflow: auto; max-height: clamp(240px, 47vw, 57vh); }
+.course-lines-group h3 { display: flex; align-items: baseline; gap: 10px; background: #eeeae1; border-bottom: 1px solid #e4ded5; padding: 12px; font-size: 14px; overflow-wrap: anywhere; }
+.course-lines-group h3 span { flex-shrink: 0; color: #964021; font: bold 13px ui-monospace, monospace; }
+.course-lines-group p { padding: 7px 12px; }
+.course-line { display: grid; grid-template-columns: minmax(0, 1fr) 42px; align-items: center; }
+.course-line + .course-line { border-top: 1px solid #f0ede9; }
+.course-line.is-current { background: #fbede4; box-shadow: inset 3px 0 #b04620; }
+.course-line button { border: 0; background: transparent; border-radius: 0; outline-offset: -3px; }
+.course-line .course-line-play { text-align: left; padding: 10px 6px 10px 13px; color: #372d25; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.course-line-clock { display: flex; gap: 8px; margin-bottom: 3px; font: 12px/1.35 ui-monospace, monospace; color: #944022; }
+.course-line-clock em { font: 12px/1.35 'Segoe UI', sans-serif; }
+.course-line .course-line-share { padding: 0; display: grid; place-content: center; color: #705d4d; height: 42px; border-radius: 6px; }
+.course-line .course-line-share:hover { background: #f5e9de; }
+.course-lines-scroll:focus-visible { outline: 2px solid #a94424; outline-offset: 2px; }
 .replay-intervals a { display: inline-block; font-size: 13px; margin-top: 11px; }
 .replay-note { color: #675f56; font-size: 13px; max-width: 78em; margin: 17px 0 0; }
 .replay-editor { margin-top: 22px; padding: 18px; border: 1px solid #e4e0d8; border-radius: 12px; background: #fff; }
@@ -132,9 +153,13 @@ h1 { font-size: clamp(24px, 3.2vw, 35px); line-height: 1.25; margin: 20px 0 6px;
   .replay-clocks { font-size: 12px; }
   .replay-cover-track { bottom: 6%; }
   .replay-monitor[data-cover="true"] .replay-cta { margin-top: 14%; }
-  .replay-monitor[data-cover="false"] .replay-controls { grid-column: 2; }
+  .replay-monitor[data-cover="false"] .replay-controls { grid-area: 6 / 1 / 7 / -1; margin-top: 0; }
+  .replay-monitor[data-cover="false"] .replay-cta { margin-bottom: 6px; }
+  #course-replay-status { grid-row: 7; }
+  .replay-fallback { grid-row: 8; }
   .replay-delivery-row > div { flex: 1 0 100%; }
   .replay-delivery-row > div button { flex: 1 1 auto; }
 }
 @media (max-width: 640px) { .replay-editor-ranges { grid-template-columns: 1fr; } }
+@media (max-width: 850px) { .course-lines-scroll { max-height: 46vh; } }
 @media (max-width: 850px) { .replay-intervals .replay-many:not(:has(li:nth-child(5))) { max-height: none; } }
