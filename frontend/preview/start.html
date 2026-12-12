@@ -46,7 +46,7 @@
             <a class="button button-secondary" id="hero-course-replay" href="./replay.html?lang=zh-CN">试剪两小时课程</a>
             <a class="button button-secondary" href="#own-video-ai">AI 剪自己的视频</a>
           </div>
-          <p class="hero-note">回放和样片试剪都无需密钥。也可以<a href="./local.html?lang=zh-CN">手动剪本机视频</a>、<a href="#docker-demo">在本机试用工作台</a>，或<a href="./?lang=zh-CN&amp;case=agent">查看样片的 Agent 实测结果</a>。</p>
+          <p class="hero-note">无需密钥。<a href="./local.html?lang=zh-CN&amp;sample=lesson&amp;chat=1">用自己的 AI 试剪样片</a>、<a href="./local.html?lang=zh-CN">剪本机视频</a>、<a href="#docker-demo">启动本地工作台</a>，或<a href="./?lang=zh-CN&amp;case=agent">查看 Agent 实测结果</a>。</p>
           <div class="hero-proof-links">
             <a class="hero-proof-link text-link" href="#whole-course-cut">核对课程粗剪的原片证据</a>
             <a class="hero-proof-link text-link" href="#commerce-replay">看直播回放如何剪出商品讲解</a>
@@ -74,6 +74,7 @@
               <a class="button button-primary" href="./replay.html?lang=zh-CN">回放并调整剪点</a>
             </div>
             <p class="focused-note">从 CS50 官方原片连续播放两段。应用剪点后，可分享当前剪辑链接或导出有声 MP4，无需新模型请求。</p>
+            <p class="focused-note">换个问题，蓝色规则写在后面，为什么文字仍是红色？<a href="./replay.html?lang=zh-CN&amp;cut=4518980-4524510%2C4533930-4548320%2C4553270-4561670%2C4570580-4597380">看 55 秒的答案</a>。这次用关键词筛出 57 条字幕，Codex 从中选出 4 段。</p>
             <div class="whole-course-timelines">
               <figure>
                 <figcaption><strong>两段在原片中的位置</strong><span class="timecode">00:00 – 2:03:31.625</span></figcaption>
@@ -347,6 +348,7 @@
         <div class="run-options">
           <article aria-labelledby="own-video-ai-title">
             <h3 id="own-video-ai-title">用 AI 粗剪自己的视频</h3>
+            <p>已有配套字幕？<a href="./local.html?lang=zh-CN">在浏览器打开视频和字幕</a>，生成提示词，手动发给常用的 AI。把回复贴回来，核对后再剪。下方的完整工作台还支持自动转写和直接调用模型。</p>
             <div class="run-option-actions">
               <a class="button button-primary" href="./livecut-workbench-fast.zip" download="livecut-workbench-fast.zip">下载快速启动 ZIP</a>
             </div>

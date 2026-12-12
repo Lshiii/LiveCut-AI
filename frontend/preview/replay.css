@@ -14,6 +14,22 @@ button[aria-pressed="true"] { background: #f3e2d4; }
 .replay-languages { display: flex; gap: 6px; }
 h1 { font-size: clamp(25px, 3.2vw, 36px); line-height: 1.25; margin: 30px 0 12px; font-weight: 650; letter-spacing: -.025em; }
 .replay-intro { max-width: 58em; color: #675f56; margin: 0 0 25px; }
+.course-chat-intro { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; margin: -7px 0 20px; }
+.course-chat-intro button { border-color: #b35a3a; color: #944022; font-size: 14px; font-weight: 600; }
+.course-chat-intro p { color: #675f56; font-size: 13px; margin: 0; }
+.course-chat-intro p[role="alert"] { color: #962e21; }
+.course-replay .chat-cut {
+  --preview-muted: #675f56; --preview-paper: #fff; --preview-ink: #292621;
+  --preview-green: #944022; --preview-green-soft: #fbf4ed; --preview-line: #e4e0d8;
+  --preview-amber: #8c411e; --preview-mono: ui-monospace, Consolas, monospace;
+  background: #fff; border: 1px solid var(--preview-line); border-radius: 12px;
+  font-size: 14px; margin-bottom: 22px;
+}
+.course-replay .chat-cut :is(p, h2, h3) { margin: 0 0 4px; }
+.course-replay .chat-cut input, .course-replay .chat-cut textarea { border-color: #bcb1a5; }
+.course-replay .chat-cut textarea[readonly] { background: #faf9f6; }
+.course-replay .chat-cut .preview-primary { color: #fff; background: #a94424; border-color: #a94424; }
+.course-replay .chat-cut-review li { border-color: #e4d9d0; }
 .replay-layout { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 24px; align-items: start; }
 .replay-monitor { min-width: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; scroll-margin-top: 12px; }
 .replay-monitor:focus-visible { outline: 2px solid #a94424; outline-offset: 4px; }
@@ -52,6 +68,7 @@ h1 { font-size: clamp(25px, 3.2vw, 36px); line-height: 1.25; margin: 30px 0 12px
 .replay-brief details p { margin: 7px 0 0; }
 .replay-brief > a { display: inline-block; margin-top: 5px; }
 .replay-intervals ol { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
+.replay-intervals .replay-many { max-height: min(68vh, 660px); overflow-y: auto; }
 .replay-intervals li { padding: 17px; background: #fff; border: 1px solid #e4e0d8; border-radius: 12px; }
 .replay-intervals li.replay-selected { border-color: #a94424; }
 .replay-intervals h3 { font-size: 15px; line-height: 1.4; margin: 0; font-weight: 600; }
@@ -67,6 +84,7 @@ h1 { font-size: clamp(25px, 3.2vw, 36px); line-height: 1.25; margin: 30px 0 12px
 .replay-editor-ranges { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .replay-editor fieldset { min-width: 0; margin: 0; padding: 10px; border: 1px solid #ded7cc; border-radius: 8px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .replay-editor legend { padding: 0 4px; font-size: 13px; font-weight: 600; }
+.replay-editor .replay-remove { grid-column: 1 / -1; justify-self: start; font-size: 12px; padding: 3px 8px; min-height: 30px; }
 .replay-editor label { display: grid; gap: 3px; font-size: 12px; }
 .replay-editor input { width: 100%; min-width: 0; min-height: 36px; padding: 5px 7px; color: inherit; border: 1px solid #93897d; border-radius: 6px; font: 13px ui-monospace, Consolas, monospace; }
 .replay-editor input:focus-visible { outline: 2px solid #a94424; outline-offset: 2px; }
@@ -76,3 +94,4 @@ h1 { font-size: clamp(25px, 3.2vw, 36px); line-height: 1.25; margin: 30px 0 12px
 @media (max-width: 850px) { .replay-layout { grid-template-columns: 1fr; gap: 20px; } .replay-intervals ol { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 520px) { .course-replay { padding: 16px 16px 30px; } .replay-header { padding-bottom: 17px; } .replay-intervals ol { grid-template-columns: 1fr; } .replay-placeholder { padding-top: 11%; } .replay-controls { gap: 7px; } .replay-controls button { padding: 8px 10px; } .replay-clocks { font-size: 12px; } }
 @media (max-width: 640px) { .replay-editor-ranges { grid-template-columns: 1fr; } }
+@media (max-width: 850px) { .replay-intervals .replay-many:not(:has(li:nth-child(5))) { max-height: none; } }

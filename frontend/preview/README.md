@@ -8,6 +8,12 @@
 
 点 **继续精剪这份样片**，可把当前选段直接放进本机编辑器的时间选段，微调起止时间，再导出。编辑器验证随页面发布的样片，并带入它的配套字幕。链接只包含固定样片的原句标识；自己的视频仍通过本机文件选择器打开。
 
+## 用自己的 AI 对话剪辑 / Edit with your own AI chat
+
+[25 秒样片](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN&sample=lesson&chat=1)和带字幕的本机视频都可生成提示词。手动复制给常用的 AI，贴回 JSON 后核对字幕序号和实际画面，最后应用到时间线。网页不会自动向模型发送信息。示例按钮会填入已知的选段，改要求、关键词或时长后需重新询问。
+
+[Try the 25-second sample](https://lshiii.github.io/LiveCut-AI/local.html?lang=en&sample=lesson&chat=1) or open a local video with matching subtitles. Build a prompt, send it to your own chat, then paste the JSON and review each clip before applying. The sample reply uses saved ranges. The page makes no model calls.
+
 ## 搜索画面文字 / Search on-screen text
 
 进入画面文字模式搜索 `Version gate`，在 **00:17.500** 处回看画面上的标题。选择只保留这一段后，成片会使用原片 **00:13.500–00:18.500** 的区间。搜索使用预先识别的样片画面文字，时间戳指向对应原片帧。保留区间和模式会写入分享链接，输入的搜索词保留在当前页面。[打开画面文字模式](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&mode=screen)
@@ -34,7 +40,9 @@ npm --prefix frontend run serve:demo -- --base /LiveCut-AI/
 
 在 CS50 回放页主动加载后，浏览器从官方 360p 课程原片串播 **01:19:41.000–01:20:31.890** 与 **02:00:17.360–02:01:20.330** 两段。时间线总长 **113.860 秒**，实测当时的导出文件为 **113.917 秒**。回放页也可以直接修改两个原片区间，试听并导出有声 MP4 或 OTIO。MP4 导出使用已校验的 2 MiB 分块，限制在同一官方文件，单次导出请求上限为 64 MiB。生成的 MP4 记录课程署名与许可，OTIO 保留原片的 SHA-256。 [CS50 课程原片](https://cs50.harvard.edu/web/weeks/0/) · [课程许可](https://cs50.harvard.edu/web/license/)
 
-点击 **应用剪点** 后，地址栏和 **分享当前剪辑** 会保留两个区间。链接中的 `cut` 只接受原片毫秒区间，例如 [41.560 秒手动精简版](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=4807910-4823690%2C7245950-7271730)。两段须按时间顺序排列、互不重叠，总长不超过 3 分钟。无效剪点会提示并回到实测版。接收者可以恢复实测剪点，也可以带着调整后的时间线选择本机原片继续精剪。
+点击 **应用剪点** 后，地址栏和 **分享当前剪辑** 会保留 1–12 个区间。链接中的 `cut` 只接受原片毫秒区间，例如 [41.560 秒手动精简版](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=4807910-4823690%2C7245950-7271730)。各段须按时间顺序排列、互不重叠，总长不超过 3 分钟。无效剪点会提示并回到实测版。接收者可以恢复实测剪点，也可以带着调整后的时间线选择本机原片继续精剪。
+
+[55.120 秒 CSS 选段](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=4518980-4524510%2C4533930-4548320%2C4553270-4561670%2C4570580-4597380)来自一次英文对话剪辑实测。切到 English，点 **Cut this lecture with your AI** 才会读取[CS50 英文字幕](https://cdn.cs50.net/web/2020/spring/lectures/0/lang/en/lecture0.srt)，核验字节数和 SHA-256 后在内存解析。保留预填要求、60 秒上限和两个关键词，点 **Build prompt**。实测 Codex 仅收到这份带 57 条字幕的提示词，选中第 1441–1443、1447–1450、1453–1454、1458–1465 条。选 **Use sample reply** 可复核这次的四段，或把提示词发给自己的 AI 做独立对比。导出的 SRT 按已应用的成片时间重排。分享链接只携带语言和剪点。
 
 项目导览中的两张预览图来自 Brian Yu 的 CS50 Web 第 0 周课程。取帧后以 640×360 JPEG 保留在 `public/visual-proof`。蓝色网页与编辑器截图分别取自原片 **01:29:45.333** 和 **01:29:56.625**，两张图均沿用课程的 CC BY-NC-SA 4.0 许可。 [原片及字幕](https://cs50.harvard.edu/web/weeks/0/) · [课程许可](https://cs50.harvard.edu/web/license/)
 

@@ -4,13 +4,17 @@
 
 [**Edit a 25-second sample in your browser**](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [Edit a two-hour lecture](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en) · [Use AI to cut your own video](https://lshiii.github.io/LiveCut-AI/start.en.html#own-video-ai) · [Download the current Workbench](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip) · [简体中文](README.md)
 
-**Try it on a sample.** Open **Review evidence**, then select **00:13.500** to jump to the source. Choose **Keep this sentence** to grow the cut from **9 to 14 seconds**. Select **Go to export** to render an MP4, or **Refine this sample cut** to adjust the same ranges in the browser editor. [Open the interactive demo](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short)
+**[Try a chat edit without installing anything](https://lshiii.github.io/LiveCut-AI/local.html?lang=en&sample=lesson&chat=1)**. Choose **Build prompt → Use sample reply → Review clips → Apply to timeline**. Or send the prompt to your AI chat and paste its selection back. [Use your own video and subtitles](#edit-your-own-video-in-the-browser)
+
+**Recover a missing condition.** In the [25-second sample](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short), select **00:13.500** to check the source. Choose **Keep this sentence** to grow the cut from **9 to 14 seconds**.
 
 [![Seek to the missing prerequisite, add it to the cut, and download a 14-second MP4](docs/images/readme/browser-demo-en.gif)](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short)
 
-Given a brief with no timestamps, LiveCut found the nested-list selector comparison and Sass success-message example in a **2-hour, 3-minute** CS50 lecture. It reused the official subtitles and existing chapter analysis, made **two live text-model requests**, and exported a **113.917-second** MP4 after confirmation.
+**[Watch the 55-second answer. Why is Hello still red when the blue rule comes last?](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en&cut=4518980-4524510%2C4533930-4548320%2C4553270-4561670%2C4570580-4597380)** Two phrases, `ID is Foo` and `flip these around`, narrowed the CS50 lecture from 2,350 cues to 57. Codex received only the English brief and those cues. It chose four clips totaling **55.120 seconds**. The page replays that selection. Choose **Cut this lecture with your AI** to try a different question.
 
-**Compare two cuts.** [Watch the recorded selection (113.860 s)](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en) · [Try a shorter manual edit (41.560 s)](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en&cut=4807910-4823690%2C7245950-7271730). Adjust the in and out points, then select **Apply cut points** → **Share this cut**. Anyone with the link can play your two excerpts. Export an MP4 with audio or an OTIO timeline in your browser. The player reads only the required parts of the official video. No installation or API key is required. [Edit with the local source](https://lshiii.github.io/LiveCut-AI/local.html?lang=en&timeline=cs50) · [Verification and reproduction](docs/37-按需求检索与剪辑方案.md#whole-course-bridge-run-en)
+**Automatic editing in the Workbench.** Given a brief with no timestamps, LiveCut found the nested-list selector comparison and Sass success-message example in a **2-hour, 3-minute** CS50 lecture. It reused the official subtitles and existing chapter analysis, made **two live text-model requests**, and exported a **113.917-second** MP4 after confirmation.
+
+**Compare two cuts.** [Watch the recorded selection (113.860 s)](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en) · [Try a shorter manual edit (41.560 s)](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en&cut=4807910-4823690%2C7245950-7271730). Adjust the in and out points, then select **Apply cut points** → **Share this cut**. Anyone with the link can play your applied cut. Export an MP4 with audio or an OTIO timeline in your browser. The player reads only the required parts of the official video. No installation or API key is required. [Edit with the local source](https://lshiii.github.io/LiveCut-AI/local.html?lang=en&timeline=cs50) · [Verification and reproduction](docs/37-按需求检索与剪辑方案.md#whole-course-bridge-run-en)
 
 **Find words that never appear in the transcript.** Search for `Version gate`, jump to the source frame at **00:17.500**, and keep just that scene to render a **5-second** MP4. The demo uses precomputed OCR from the sample. Search and rendering both run in the browser. [Search on-screen text](https://lshiii.github.io/LiveCut-AI/?lang=en&mode=screen)
 
@@ -49,6 +53,13 @@ For further editing, click **Download timeline ZIP**. Extract `livecut-demo.otio
 ### Edit your own video in the browser
 
 Click **Choose video and subtitles** or drop an MP4, MOV, or WebM your browser can play. Add matching SRT or WebVTT at the same time to cut by subtitle. In **By time** mode, mark an in point and an out point with the source playhead or type the timecodes. Click **Add range** for each part you want to keep. The editor joins ranges in source order and merges adjacent or overlapping ranges. Your media stays in the browser. [Open the local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en)
+
+**Edit with your own AI chat**
+
+1. Open the video and matching subtitles, choose **Start a chat edit**, describe the cut, and set a time limit. For long transcripts, use up to five phrases, one per line, to include matches and about 30 seconds of context on either side. Change or clear those phrases when switching topics.
+2. Select **Build prompt**, check the included cues, then copy the message or download the TXT. The page never automatically uploads your video or subtitles. An external chat service sees the brief and included subtitles when you send them.
+3. Paste the JSON reply and select **Review clips**. Play each interval before applying. LiveCut accepts up to 12 clips totaling 180 seconds. It rejects mismatched replies, overlapping clips, excess duration and selections across omitted subtitles.
+4. Undo the edit or refine the points, then export MP4, SRT or OTIO. For transcription and direct model calls, use the [full Workbench](#use-your-own-video).
 
 Select the source timecode, enter a time such as `1:29:35.800`, then select **Go** or press Enter. Use **−1s** and **+1s** to inspect nearby frames before marking the cut. The cut keeps its own preview position while you inspect the source or click subtitles. **Preview cut** starts at the first kept range the first time. Scrub the cut timeline to start somewhere else.
 

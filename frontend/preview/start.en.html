@@ -46,7 +46,7 @@
             <a class="button button-secondary" id="hero-course-replay" href="./replay.html?lang=en">Edit a two-hour lecture</a>
             <a class="button button-secondary" href="#own-video-ai">Use AI on your own video</a>
           </div>
-          <p class="hero-note">The replay and sample edit need no API key. You can also <a href="./local.html?lang=en">edit a local video by hand</a>, <a href="#docker-demo">try the local workbench</a>, or <a href="./?lang=en&amp;case=agent">replay the Agent result for the sample</a>.</p>
+          <p class="hero-note">No API key required. <a href="./local.html?lang=en&amp;sample=lesson&amp;chat=1">Try a chat edit</a>, <a href="./local.html?lang=en">cut a local video</a>, <a href="#docker-demo">try the local workbench</a>, or <a href="./?lang=en&amp;case=agent">replay the sample Agent result</a>.</p>
           <div class="hero-proof-links">
             <a class="hero-proof-link text-link" href="#whole-course-cut">Review the lecture cut’s source evidence</a>
             <a class="hero-proof-link text-link" href="#commerce-replay">See product explanations cut from a sales replay</a>
@@ -74,6 +74,7 @@
               <a class="button button-primary" href="./replay.html?lang=en">Play and trim both clips</a>
             </div>
             <p class="focused-note">Stream both clips from the official CS50 lecture. Apply your edits, then share a link or export an MP4 with audio. No new model requests are needed.</p>
+            <p class="focused-note">Why is the text still red when the blue rule comes last? <a href="./replay.html?lang=en&amp;cut=4518980-4524510%2C4533930-4548320%2C4553270-4561670%2C4570580-4597380">Watch the 55-second answer</a>. In this separate test, Codex selected four clips from 57 cues filtered by keywords.</p>
             <div class="whole-course-timelines">
               <figure>
                 <figcaption><strong>Where the clips came from</strong><span class="timecode">00:00 – 2:03:31.625</span></figcaption>
@@ -347,6 +348,7 @@
         <div class="run-options">
           <article aria-labelledby="own-video-ai-title">
             <h3 id="own-video-ai-title">Use AI to cut your own video</h3>
+            <p>Already have subtitles? <a href="./local.html?lang=en">Open the video and subtitles in your browser</a>, build a prompt and send it to your AI chat. Paste the reply back to review the clips. The full Workbench below also supports transcription and direct model calls.</p>
             <div class="run-option-actions">
               <a class="button button-primary" href="./livecut-workbench-fast.zip" download="livecut-workbench-fast.zip">Download quick-start ZIP</a>
             </div>

@@ -9,6 +9,8 @@ import { transcriptTime } from '../transcriptSearch.ts'
 import { parseLocalOtio } from '../../preview/localOtio.ts'
 import { cs50VideoSha256, cs50VideoUrl } from '../../preview/cs50RangeSource.ts'
 import * as cs50Cut from '../../preview/cs50Cut.ts'
+import * as localChatCut from '../../preview/localChatCut.ts'
+import { localSrtForParts, type LocalCue } from '../../preview/localCut.ts'
 import { readCs50Timeline } from '../../preview/localDemoTransfer.ts'
 import { allHostNodes, compileHostComponent, flushHost, hostNode, hostRenderer, hostText } from './support/vueHost.ts'
 
@@ -37,6 +39,14 @@ function fixture(t: TestContext, clipboard?: { writeText(url: string): Promise<v
     }
   })
   const share = compileHostComponent(new URL('../../preview/PreviewShareFeedback.vue', import.meta.url), {})
+  const load = t.mock.fn(async (_signal: AbortSignal): Promise<readonly LocalCue[]> => [
+    { id: 1, start_ms: 1500, end_ms: 3700, text: 'ID is Foo' },
+    { id: 2, start_ms: 4500, end_ms: 6000, text: 'flip these around' },
+  ])
+  const chat = compileHostComponent(new URL('../../preview/LocalChatCut.vue', import.meta.url), {
+    '../src/transcriptSearch': { transcriptTime }, './localChatCut': localChatCut, './local-chat-cut.css': {},
+    '../src/useMp4Export': { downloadBlob: (blob: Blob) => downloads.push(blob) },
+  })
   const component = compileHostComponent(new URL('../../preview/CourseReplay.vue', import.meta.url), {
     '../src/editTimeline': editTimeline, '../src/sequencePreview': { SequencePreview }, '../src/topics': { parseTopicTime, topicTime },
     '../src/transcriptSearch': { transcriptTime },
@@ -44,6 +54,8 @@ function fixture(t: TestContext, clipboard?: { writeText(url: string): Promise<v
       useMp4Export: () => ({ supported: true, progress: ref(null), stopping: ref(false), feedback: ref(null), cancel() {}, start }) },
     './cs50RangeSource': { createCs50RangeSource: source, cs50VideoSha256, cs50VideoUrl },
     './cs50Cut': cs50Cut,
+    './cs50Transcript': { loadCs50Transcript: load }, './localCut': { localSrtForParts },
+    './LocalChatCut.vue': { default: chat, __esModule: true },
     './localOtio': { parseLocalOtio }, './replay.css': {}, './PreviewShareFeedback.vue': share,
   })
   hostRenderer.render(h(component), root)
@@ -58,8 +70,62 @@ function fixture(t: TestContext, clipboard?: { writeText(url: string): Promise<v
     getBoundingClientRect: () => ({ top: 100, bottom: 480 }),
   })
   const emit = (prop: string, type: string) => video.props[prop]({ target: video, type })
-  return { document, root, findById, video, emit, downloads, start, source }
+  return { document, root, findById, video, emit, downloads, start, source, load }
 }
+
+test('course captions are opt-in, cancellable and retryable without losing the current cut', async t => {
+  const { root, findById, load, video } = fixture(t, undefined, '&cut=0-3000')
+  assert.equal(load.mock.callCount(), 0)
+  const open = () => findById('course-chat-load').props.onClick()
+  const pending = open()
+  await open()
+  await pending
+  await flushHost()
+  assert.ok(load.mock.calls[0]!.arguments[0].aborted)
+  load.mock.mockImplementationOnce(async () => { throw new Error('Bad checksum') })
+  await open()
+  await flushHost()
+  assert.match(hostText(root), /未能读取或核验/)
+  await open()
+  await flushHost()
+  assert.ok(findById('chat-cut-prepare'))
+  assert.equal(new URL(location.href).searchParams.get('cut'), '0-3000')
+  assert.equal(video.src, undefined)
+})
+
+test('course chat previews separately and applies, exports and undoes an edit preserving unsaved points', async t => {
+  const { root, findById, video, emit, downloads } = fixture(t)
+  const click = async (id: string) => { await findById(id).props.onClick(); await flushHost() }
+  const input = (id: string, value: string) => findById(id).props['onUpdate:modelValue'](value)
+  await click('course-chat-load')
+  input('course-replay-in-0', '01:19:42.250')
+  await click('chat-cut-prepare')
+  const id = findById('chat-cut-prompt').props.value.match(/[a-f0-9]{24}/)[0]
+  input('chat-cut-answer', JSON.stringify({ id, ranges: [[1, 2]] }))
+  await click('chat-cut-review')
+  allHostNodes(root).find(node => node.props['data-chat-cut-seek'] === 0)!.props.onClick()
+  video.readyState = 1
+  emit('onLoadedmetadata', 'loadedmetadata')
+  emit('onPlaying', 'playing')
+  await flushHost()
+  assert.equal(video.currentTime, 1.5)
+  assert.equal(allHostNodes(root).find(node => node.type === 'progress')!.props.max, 4500)
+  await click('chat-cut-apply')
+  assert.equal(new URL(location.href).searchParams.has('cut'), false)
+  await click('chat-cut-replace')
+  assert.equal(new URL(location.href).searchParams.get('cut'), '1500-6000')
+  assert.equal(video.src, undefined)
+  await click('course-replay-srt')
+  assert.match(await downloads[0]!.text(), /00:00:03,000 --> 00:00:04,500\nflip these around/)
+  await click('chat-cut-undo')
+  assert.equal(new URL(location.href).searchParams.has('cut'), false)
+  assert.equal(findById('course-replay-in-0').value, '01:19:42.250')
+  await click('chat-cut-apply')
+  await click('chat-cut-replace')
+  input('course-replay-in-0', '00:00:02.000')
+  await flushHost()
+  assert.ok(!allHostNodes(root).some(node => node.props.id === 'chat-cut-undo'))
+})
 
 test('the recorded cut only loads the fixed source on request and cannot restart after cancellation', async t => {
   const { document, root, findById, video, emit } = fixture(t)
@@ -198,6 +264,23 @@ test('a shared edit restores exact clocks and hands the same verified selection 
   assert.doesNotMatch(hostText(root), /Replay link copied/)
 })
 
+test('only the four recorded CSS intervals show the specific explanation and its provenance', async t => {
+  const cut = '4518980-4524510,4533930-4548320,4553270-4561670,4570580-4597380'
+  const { root, findById, load } = fixture(t, undefined, '&cut=' + cut)
+  assert.match(hostText(root), /57 条英文字幕/)
+  assert.match(hostText(root), /交换顺序/)
+  assert.equal(load.mock.callCount(), 0)
+  const editor = allHostNodes(root).find(node => node.props.href?.startsWith('./local.html?'))!
+  const staged = readCs50Timeline(new URL(editor.props.href, location.href).href)!
+  const imported = parseLocalOtio(await staged.text())
+  assert.equal(imported.parts.map(p => p.start_ms + '-' + p.end_ms).join(','), cut)
+  findById('course-replay-in-0').props['onUpdate:modelValue']('01:15:19.000')
+  allHostNodes(root).find(node => node.type === 'form')!.props.onSubmit({ preventDefault() {} })
+  await flushHost()
+  assert.doesNotMatch(hostText(root), /57 条英文字幕|交换顺序/)
+  assert.match(hostText(root), /选段 4/)
+})
+
 test('the original selection is clearly identified when a shared cut is invalid', async t => {
   const { root, video, source } = fixture(t, undefined, '&cut=1-100,99-200')
   assert.match(hostText(root), /链接中的剪点无效/)
@@ -221,10 +304,13 @@ test('an old clipboard result cannot claim a newly applied cut was shared', asyn
   assert.equal(new URL(location.href).searchParams.get('cut'), '4782250-4831890,7217360-7280330')
 })
 
-test('the two course ranges must be unambiguous, bounded, and valid on the same original clock', () => {
+test('course edits of one to twelve ranges must be unambiguous and valid on the same original clock', () => {
   const duration = 7411625
+  const ranges = Array.from({ length: 12 }, (_, i) => `${i * 2000}-${i * 2000 + 1000}`).join(',')
+  assert.equal(cs50Cut.readCourseCut(new URLSearchParams({ cut: ranges }), duration)?.length, 12)
+  assert.equal(cs50Cut.readCourseCut(new URLSearchParams({ cut: '1-2' }), duration)?.length, 1)
   for (const query of [
-    'cut=', 'cut=0-1', 'cut=0-1,2-3,4-5', 'cut=1-2,3-4&cut=0-1,2-3',
+    'cut=', 'cut=0-1,', 'cut=0-1,,2-3', 'cut=' + ranges + ',25000-26000', 'cut=1-2,3-4&cut=0-1,2-3',
     'cut=0-100,99-120', 'cut=1-1,2-3', 'cut=0-1,2-7411626', 'cut=0-179999,200000-200002',
     'cut=-1-1,2-3', 'cut=0-1.5,2-3', 'cut=0-1,2-3%0A', 'cut=https://remote.invalid/clip',
   ]) {
