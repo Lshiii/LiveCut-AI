@@ -1,20 +1,26 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test, { type TestContext } from 'node:test'
-import { h } from 'vue'
+import { h, ref } from 'vue'
 import * as editTimeline from '../editTimeline.ts'
 import { SequencePreview } from '../sequencePreview.ts'
-import { topicTime } from '../topics.ts'
+import { parseTopicTime, topicTime } from '../topics.ts'
 import { transcriptTime } from '../transcriptSearch.ts'
 import { parseLocalOtio } from '../../preview/localOtio.ts'
+import { cs50VideoSha256, cs50VideoUrl } from '../../preview/cs50RangeSource.ts'
+import { localOtio } from '../../preview/demoOtio.ts'
 import { allHostNodes, compileHostComponent, flushHost, hostNode, hostRenderer, hostText } from './support/vueHost.ts'
 
 const officialVideo = 'https://cdn.cs50.net/web/2020/spring/lectures/0/lecture0-360p.mp4'
 const bundledTimeline = readFileSync(new URL('../../preview/public/sample/cs50-rough-cut.otio', import.meta.url), 'utf8')
 
 function fixture(t: TestContext, clipboard?: { writeText(url: string): Promise<void> }) {
-  const document = Object.assign(new EventTarget(), { documentElement: { lang: '' }, title: '', hidden: false, activeElement: null })
-  const globals = { document, location: { href: 'https://test.invalid/replay.html?lang=zh-CN&src=https://test.invalid/injected.mp4#fragment' },
+  const downloads: Blob[] = []
+  const start = t.mock.fn()
+  const source = t.mock.fn(() => ({}))
+  class TestDocument extends EventTarget {}
+  const document = Object.assign(new TestDocument(), { documentElement: { lang: '' }, title: '', hidden: false, activeElement: null })
+  const globals = { document, Document: TestDocument, location: { href: 'https://test.invalid/replay.html?lang=zh-CN&src=https://test.invalid/injected.mp4#fragment' },
     history: { replaceState() {} }, __CS50_ROUGH_CUT_OTIO__: bundledTimeline, window: { innerHeight: 800 }, navigator: { clipboard } }
   const original = Object.keys(globals).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
   for (const [name, value] of Object.entries(globals)) Object.defineProperty(globalThis, name, { value, configurable: true })
@@ -29,8 +35,13 @@ function fixture(t: TestContext, clipboard?: { writeText(url: string): Promise<v
   })
   const share = compileHostComponent(new URL('../../preview/PreviewShareFeedback.vue', import.meta.url), {})
   const component = compileHostComponent(new URL('../../preview/CourseReplay.vue', import.meta.url), {
-    '../src/editTimeline': editTimeline, '../src/sequencePreview': { SequencePreview }, '../src/topics': { topicTime },
+    '../src/editTimeline': editTimeline, '../src/sequencePreview': { SequencePreview }, '../src/topics': { parseTopicTime, topicTime },
     '../src/transcriptSearch': { transcriptTime },
+    '../src/localMp4': { maxLocalMp4Ms: 180_000 },
+    '../src/useMp4Export': { downloadBlob: (blob: Blob) => downloads.push(blob),
+      useMp4Export: () => ({ supported: true, progress: ref(null), stopping: ref(false), feedback: ref(null), cancel() {}, start }) },
+    './cs50RangeSource': { createCs50RangeSource: source, cs50VideoSha256, cs50VideoUrl },
+    './demoOtio': { localOtio },
     './localOtio': { parseLocalOtio }, './replay.css': {}, './PreviewShareFeedback.vue': share,
   })
   hostRenderer.render(h(component), root)
@@ -45,7 +56,7 @@ function fixture(t: TestContext, clipboard?: { writeText(url: string): Promise<v
     getBoundingClientRect: () => ({ top: 100, bottom: 480 }),
   })
   const emit = (prop: string, type: string) => video.props[prop]({ target: video, type })
-  return { document, root, findById, video, emit }
+  return { document, root, findById, video, emit, downloads, start, source }
 }
 
 test('the recorded cut only loads the fixed source on request and cannot restart after cancellation', async t => {
@@ -87,6 +98,49 @@ test('the recorded cut only loads the fixed source on request and cannot restart
   document.dispatchEvent(new Event('visibilitychange'))
   assert.equal(video.src, undefined)
   assert.equal(video.paused, true)
+})
+
+test('the replay exports only applied points and preserves the recorded source fingerprint', async t => {
+  const { findById, root, video, downloads, start, source } = fixture(t)
+  const editPanel = findById('course-replay-editor')
+  editPanel.focus = () => {}
+  editPanel.scrollIntoView = () => {}
+  const form = allHostNodes(editPanel).find(node => node.type === 'form')!
+  const apply = () => form.props.onSubmit({ preventDefault() {} })
+  const setPoint = (id: string, value: string) => {
+    const input = findById(id)
+    input.props['onUpdate:modelValue'](value)
+  }
+  findById('course-replay-edit').props.onClick()
+  await flushHost()
+  assert.equal(video.src, undefined)
+  assert.equal(source.mock.callCount(), 0)
+  setPoint('course-replay-in-0', '02:00:30.000')
+  apply()
+  await flushHost()
+  assert.match(hostText(root), /不重叠/)
+  assert.match(hostText(root), /01:19:41\.000–01:20:31\.890/)
+  setPoint('course-replay-in-0', '01:19:42.250')
+  apply()
+  await flushHost()
+  assert.match(hostText(root), /01:19:42\.250–01:20:31\.890/)
+  const otio = allHostNodes(editPanel).find(node => node.type === 'button' && hostText(node) === '导出当前 OTIO')!
+  otio.props.onClick()
+  const imported = parseLocalOtio(await downloads[0]!.text())
+  assert.equal(imported.source.sha256, parseLocalOtio(bundledTimeline).source.sha256)
+  assert.equal(imported.parts[0]?.start_ms, 4_782_250)
+  findById('course-replay-mp4').props.onClick()
+  assert.equal(source.mock.callCount(), 1)
+  assert.deepEqual((start.mock.calls[0]?.arguments as unknown[])[0], {
+    source: {}, parts: imported.parts, includeAudio: true, filename: 'cs50-web-cut.mp4',
+    metadata: {
+      title: 'CS50 Web Week 0 — edited excerpts', artist: 'Brian Yu',
+      comment: 'Trimmed and joined using LiveCut AI. Source: https://cs50.harvard.edu/web/weeks/0/ · CC BY-NC-SA 4.0: https://cs50.harvard.edu/web/license/',
+    },
+  })
+  findById('course-replay-reset').props.onClick()
+  await flushHost()
+  assert.match(hostText(root), /01:19:41\.000–01:20:31\.890/)
 })
 
 test('playing an offscreen interval focuses and reveals the monitor', async t => {

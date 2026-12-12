@@ -666,7 +666,8 @@ jobs:
           parts = [item.split() for item in replay.policies[0].split(";") if item.strip()]
           replay_policy = {item[0].lower(): item[1:] for item in parts}
           assert len(replay_policy) == len(parts)
-          assert replay_policy["default-src"] == replay_policy["connect-src"] == ["'none'"]
+          assert replay_policy["default-src"] == ["'none'"]
+          assert replay_policy["connect-src"] == [course_video]
           assert replay_policy["script-src"] == ["'self'"] and replay_policy["media-src"] == [course_video]
           assert replay.canonical[0] in (root / "sitemap.xml").read_text(encoding="utf-8")
 

@@ -906,11 +906,14 @@ function chooseSavedOtio(file: File) {
   return openOtio(file)
 }
 function downloadOtio() {
-  if (!media.value || !total.value) return
+  const file = media.value?.file
+  if (!file || !total.value) return
   try {
-    const filename = media.value.file.name
+    const filename = file.name
     const title = filename.slice(0, filename.lastIndexOf('.')).trim() || t.value.defaultTimeline
-    const json = localOtio(parts.value, title, { filename, durationMs: durationMs.value, includeAudio: includeAudio.value })
+    const json = localOtio(parts.value, title, {
+      filename, durationMs: durationMs.value, includeAudio: includeAudio.value, sha256: sourceHashes.get(file),
+    })
     downloadBlob(new Blob([json], { type: 'application/json;charset=utf-8' }), 'livecut-timeline.otio')
     exportStatus.value = 'downloaded'
   } catch { exportStatus.value = 'failedDownload' }

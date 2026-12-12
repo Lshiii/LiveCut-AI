@@ -1,4 +1,4 @@
-import type { CanvasSink, Output, VideoSample, VideoSampleSource } from 'mediabunny'
+import type { CanvasSink, MetadataTags, Output, VideoSample, VideoSampleSource } from 'mediabunny'
 import { editSpans, type EditSpan } from './editTimeline.ts'
 import type { SequencePreviewPart } from './sequencePreview'
 import { webmTailContainsEnd } from './localVideo.ts'
@@ -95,7 +95,9 @@ async function writeVideo(
 export async function renderLocalMp4(
   file: Blob | RangedMp4Source,
   parts: readonly SequencePreviewPart[],
-  { includeAudio, signal, onProgress }: { includeAudio: boolean; signal: AbortSignal; onProgress?: (percent: number) => void },
+  { includeAudio, signal, onProgress, metadata }: {
+    includeAudio: boolean; signal: AbortSignal; onProgress?: (percent: number) => void; metadata?: MetadataTags
+  },
 ): Promise<Blob> {
   let stop: (() => Promise<void>) | undefined
   let abort: (() => void) | undefined
@@ -171,6 +173,7 @@ export async function renderLocalMp4(
 
     const target = new media.BufferTarget()
     output = new media.Output({ format: new media.Mp4OutputFormat({ fastStart: false }), target })
+    if (metadata) output.setMetadataTags(metadata)
     const video = new media.VideoSampleSource({ codec: 'avc', bitrate: videoBitrate })
     const sink = new media.CanvasSink(videoTrack, { ...size, fit: 'contain', poolSize: 1 })
     // Giving the muxer a constant frame rate would round shortened frames at the joins.

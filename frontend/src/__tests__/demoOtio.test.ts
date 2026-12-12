@@ -76,6 +76,25 @@ test('local OTIO preserves the MP4 basename and aligns video and optional audio'
   assert.deepEqual(silent.tracks.children, [video])
 })
 
+test('local OTIO preserves a known source hash at the timeline and every media reference', () => {
+  const filename = 'Renamed file.mp4'
+  const sha256 = 'ab01'.repeat(16)
+  const parts = [{ start_ms: 151, end_ms: 1201 }, { start_ms: 2100, end_ms: 5237 }]
+  const source = { filename, durationMs: 5237, includeAudio: true }
+  const timeline = JSON.parse(localOtio(parts, 'Verified local cut', { ...source, sha256: sha256.toUpperCase() }))
+  assert.deepEqual(timeline.metadata, { livecut: { source_filename: filename, source_sha256: sha256 } })
+  for (const track of timeline.tracks.children) {
+    for (const clip of track.children) {
+      assert.deepEqual(clip.media_reference.metadata, { livecut: { source_sha256: sha256 } })
+    }
+  }
+  assert.equal(localOtio(parts, 'Unverified local cut', { ...source, sha256: null }),
+    localOtio(parts, 'Unverified local cut', source))
+  for (const invalid of ['', 'f'.repeat(63), 'f'.repeat(65), 'g'.repeat(64), sha256 + '\n']) {
+    assert.throws(() => localOtio(parts, 'Invalid local cut', { ...source, sha256: invalid }), TypeError)
+  }
+})
+
 test('local OTIO rejects invalid media and cuts against the selected source duration', () => {
   const parts = [{ start_ms: 0, end_ms: 1000 }]
   const source = { filename: 'source.mp4', durationMs: 1000, includeAudio: false }

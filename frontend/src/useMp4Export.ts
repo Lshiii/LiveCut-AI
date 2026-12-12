@@ -22,6 +22,7 @@ interface Mp4ExportRequest {
   parts: readonly SequencePreviewPart[]
   includeAudio: boolean
   filename: string
+  metadata?: Parameters<typeof renderLocalMp4>[2]['metadata']
 }
 
 export function downloadBlob(blob: Blob, filename: string) {
@@ -68,7 +69,7 @@ export function useMp4Export() {
     active.abort()
   }
 
-  async function start({ source, parts, includeAudio, filename }: Mp4ExportRequest): Promise<void> {
+  async function start({ source, parts, includeAudio, filename, metadata }: Mp4ExportRequest): Promise<void> {
     if (!supported || active || disposed) return
     const spans = editSpans(parts)
     const last = spans.at(-1)
@@ -96,6 +97,7 @@ export function useMp4Export() {
       }
       const blob = await renderLocalMp4(file, selection, {
         includeAudio,
+        metadata,
         signal,
         onProgress(percent) {
           if (current() && Number.isFinite(percent)) {

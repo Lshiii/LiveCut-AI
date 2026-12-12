@@ -61,6 +61,19 @@ test('the published CS50 timeline imports both recorded source ranges and verifi
   })
 })
 
+test('refining and exporting a verified CS50 timeline retains its original file identity', () => {
+  const asset = new URL('../../preview/public/sample/cs50-rough-cut.otio', import.meta.url)
+  const imported = parseLocalOtio(readFileSync(asset, 'utf8'))
+  const parts = imported.parts.map(({ start_ms, end_ms }) => ({ start_ms: start_ms + 90, end_ms: end_ms - 50 }))
+  const source = { ...imported.source, filename: 'CS50 renamed.mp4' }
+  const exported = localOtio(parts, 'CS50 refined', { ...source, includeAudio: imported.includeAudio })
+  assert.deepEqual(parseLocalOtio(exported), { source, parts, includeAudio: true })
+
+  const contradictory = JSON.parse(exported)
+  contradictory.tracks.children[1].children[0].media_reference.metadata.livecut.source_sha256 = HASH
+  assert.throws(() => parse(contradictory), TypeError)
+})
+
 test('Java confirmed and exported documents share one source and never duplicate the audio cuts', () => {
   for (const exported of [false, true]) {
     const document = confirmed(exported), before = JSON.stringify(document)

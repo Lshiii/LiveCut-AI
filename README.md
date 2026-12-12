@@ -8,7 +8,7 @@
 
 [![在浏览器回看原句，将漏掉的条件加入剪辑，再下载 14 秒 MP4](docs/images/readme/browser-demo-zh.gif)](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short)
 
-用一句无时间戳的要求，从 **2 小时 3 分钟**的 CS50 课程里找出嵌套列表选择器和 Sass 成功提示的完整讲解。实测复用官方字幕和已有章节，发出 **两次文本模型请求**，确认后导出 **113.917 秒** MP4。回放页从 CS50 官方原片连续播放两个区间，合计 **113.860 秒**，无需密钥。可以单独回看或分享这次粗剪，也可将时间线带到本机继续精剪。 [播放和分享这次粗剪](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN) · [打开可编辑时间线](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN&timeline=cs50) · [实测与复跑步骤](docs/37-按需求检索与剪辑方案.md#whole-course-bridge-run)
+用一句无时间戳的要求，从 **2 小时 3 分钟**的 CS50 课程里找出嵌套列表选择器和 Sass 成功提示的完整讲解。实测复用官方字幕和已有章节，发出 **两次文本模型请求**，确认后导出 **113.917 秒** MP4。打开回放页即可对照 **113.860 秒**的实测选段，修改入点和出点，导出有声 MP4 或 OTIO。生成 MP4 时浏览器按需读取官方原片，无需安装、密钥或手动下载整段课程。 [打开实测回放和试剪](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN) · [选择本机原片编辑](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN&timeline=cs50) · [实测与复跑步骤](docs/37-按需求检索与剪辑方案.md#whole-course-bridge-run)
 
 **试试字幕里找不到的字。** 搜索样片画面的 `Version gate`，回到 **00:17.500** 核对，再只保留这一段，生成 **5 秒** MP4。示例使用样片上预先提取的 OCR 文字，搜索和导出都在浏览器内完成。[打开画面文字搜索](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&mode=screen)
 
