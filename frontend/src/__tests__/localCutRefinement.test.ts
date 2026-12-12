@@ -8,6 +8,8 @@ import { topicTime } from '../topics.ts'
 import * as demoOtio from '../../preview/demoOtio.ts'
 import { decodeLocalBrowserDraft, encodeLocalBrowserDraft, type LocalDraftEdit } from '../../preview/localBrowserDraft.ts'
 import * as localCut from '../../preview/localCut.ts'
+import * as localChatCut from '../../preview/localChatCut.ts'
+import { transcriptTime } from '../transcriptSearch.ts'
 import * as localMediaPair from '../../preview/localMediaPair.ts'
 import { localVideoMime } from '../localVideo.ts'
 import { manualCutParts, type ManualCutEntry } from '../../preview/manualCut.ts'
@@ -73,6 +75,10 @@ async function fixture(t: TestContext, locale: keyof typeof labels = 'en', timel
   const draft = defineComponent({ emits: ['save'], setup: (_props, { emit }) => () =>
     h('button', { onClick: () => emit('save') }, 'Save draft by test') })
   const empty = defineComponent({ render: () => null })
+  const chat = compileHostComponent(new URL('../../preview/LocalChatCut.vue', import.meta.url), {
+    '../src/transcriptSearch': { transcriptTime }, './localChatCut': localChatCut, './local-chat-cut.css': {},
+    '../src/useMp4Export': { downloadBlob: (blob: Blob, filename: string) => exports.push({ blob, filename }) },
+  })
   const otio = compileHostComponent(new URL('../../preview/LocalOtioPanel.vue', import.meta.url), {
     '../src/topics': { topicTime }, './local-otio-panel.css': {},
   })
@@ -81,6 +87,7 @@ async function fixture(t: TestContext, locale: keyof typeof labels = 'en', timel
     '../src/editTimeline': editTimeline, '../src/sequencePreview': { SequencePreview: ControlledPreview },
     '../src/topics': { topicTime },
     './LocalDraftPanel.vue': { default: draft, __esModule: true },
+    './LocalChatCut.vue': { default: chat, __esModule: true },
     './LocalManualRanges.vue': { default: manual, __esModule: true },
     './LocalOfflinePanel.vue': { default: empty, __esModule: true },
     './LocalOtioPanel.vue': { default: otio, __esModule: true },
@@ -160,6 +167,176 @@ async function fixture(t: TestContext, locale: keyof typeof labels = 'en', timel
   }
   return { root, nodes, get video() { return video }, patchVideo, openVideo, file, text, button, findButton, click, choose, keep,
     ranges, parts, setRanges, existingRanges, isSubtitleMode, mediaEvent, drafts, exports, renders, byId, search, rangeBoundary }
+}
+
+async function chatEdit(t: TestContext, locale: keyof typeof labels = 'en') {
+  const ui = await fixture(t, locale)
+  const control = (name: string) => {
+    const node = ui.byId('chat-cut-' + name)
+    assert.ok(node, `Expected chat control: ${name}`)
+    return node
+  }
+  const input = async (name: string, value: string | number) => {
+    control(name).props['onUpdate:modelValue'](value)
+    await flushHost()
+  }
+  const press = async (name: string) => {
+    const { disabled, onClick } = control(name).props
+    assert.ok(!disabled, `Disabled chat control: ${name}`)
+    await onClick()
+    await flushHost()
+  }
+  const prepare = async () => {
+    await press('prepare')
+    const prompt: string = control('prompt').props.value
+    const example = prompt.split('\n').find(line => line.startsWith('{'))
+    assert.ok(example)
+    const { id } = JSON.parse(example)
+    assert.ok(id)
+    return JSON.stringify({ id, ranges: [[3, 3]] })
+  }
+  await press('open')
+  await input('brief', 'Keep the last explanation.')
+  const reply = await prepare()
+  const review = async (answer = reply) => {
+    await input('answer', answer)
+    await press('review')
+  }
+  return Object.assign(ui, { control, input, press, prepare, reply, review })
+}
+
+test('chat replies require the current prompt id and valid JSON, even after a successful review', async t => {
+  const ui = await chatEdit(t)
+  await ui.input('seconds', 20)
+  assert.equal(ui.byId('chat-cut-answer'), undefined)
+  const current = await ui.prepare()
+  assert.notEqual(current, ui.reply)
+  await ui.review(ui.reply)
+  assert.match(hostText(ui.control('error')), /different prompt/)
+  assert.equal(ui.control('answer').props['aria-invalid'], true)
+  assert.equal(ui.byId('chat-cut-apply'), undefined)
+  await ui.review(current)
+  const staleApply = ui.control('apply').props.onClick
+  await ui.input('answer', 'Keep the last line, please')
+  assert.equal(ui.byId('chat-cut-apply'), undefined)
+  await ui.press('review')
+  assert.match(hostText(ui.control('error')), /JSON/)
+  await staleApply()
+  await flushHost()
+  assert.equal(ui.byId('chat-cut-apply'), undefined)
+  assert.equal(ui.isSubtitleMode(), true)
+  assert.deepEqual(ui.ranges(), [])
+  assert.deepEqual(ui.parts(), PARTS)
+})
+
+test('chat suggests and previews the clipped source range without editing until explicit apply', async t => {
+  const ui = await chatEdit(t)
+  assert.equal(ui.control('review').props.disabled, true)
+  await ui.input('answer', ui.reply)
+  assert.equal(ui.byId('chat-cut-apply'), undefined)
+  assert.deepEqual(ui.parts(), PARTS)
+  await ui.press('review')
+  assert.match(hostText(ui.root), /1 clip · 00:11\.500 total/)
+  await ui.click('Check clip 1')
+  assert.equal(ui.video.currentTime, 13.5)
+  assert.equal(ui.isSubtitleMode(), true)
+  assert.deepEqual(ui.ranges(), [])
+  assert.deepEqual(ui.parts(), PARTS)
+  await ui.press('apply')
+  assert.equal(ui.isSubtitleMode(), false)
+  assert.deepEqual(ui.parts(), [PARTS[1]])
+  assert.deepEqual(ui.ranges(), [{ id: 1, ...PARTS[1] }])
+  assert.equal(ui.control('open').props['aria-expanded'], false)
+  assert.deepEqual(ui.renders, [])
+  await ui.press('undo')
+  assert.equal(ui.isSubtitleMode(), true)
+  assert.deepEqual(ui.parts(), PARTS)
+  assert.deepEqual(ui.ranges(), [])
+  assert.equal(ui.byId('chat-cut-undo'), undefined)
+})
+
+test('chat asks before replacing time ranges and undo restores both drafts', async t => {
+  const ui = await chatEdit(t, 'zh-CN')
+  await ui.existingRanges()
+  await ui.review()
+  await ui.press('apply')
+  const staleReplace = ui.control('replace').props.onClick
+  assert.deepEqual(ui.ranges(), OLD_RANGES)
+  await ui.click('取消')
+  await staleReplace()
+  await flushHost()
+  assert.equal(ui.byId('chat-cut-replace'), undefined)
+  assert.deepEqual(ui.ranges(), OLD_RANGES)
+  assert.deepEqual(ui.parts(), PARTS)
+  await ui.press('apply')
+  await ui.press('replace')
+  assert.deepEqual(ui.parts(), [PARTS[1]])
+  await ui.press('undo')
+  assert.equal(ui.isSubtitleMode(), true)
+  assert.deepEqual(ui.ranges(), OLD_RANGES)
+  assert.deepEqual(ui.parts(), PARTS)
+})
+
+test('manual changes invalidate both pending chat replacement and undo', async t => {
+  const ui = await chatEdit(t)
+  await ui.click(ui.text.time)
+  await ui.setRanges(OLD_RANGES)
+  await ui.review()
+  await ui.press('apply')
+  const staleReplace = ui.control('replace').props.onClick
+  const edited = [{ id: 8, start_ms: 1000, end_ms: 3000 }]
+  await ui.setRanges(edited)
+  assert.equal(ui.byId('chat-cut-replace'), undefined)
+  await staleReplace()
+  await flushHost()
+  assert.deepEqual(ui.ranges(), edited)
+  await ui.press('apply')
+  await ui.press('replace')
+  assert.deepEqual(ui.parts(), [PARTS[1]])
+  const staleUndo = ui.control('undo').props.onClick
+  await ui.setRanges(OLD_RANGES)
+  assert.equal(ui.byId('chat-cut-undo'), undefined)
+  await staleUndo()
+  await flushHost()
+  assert.deepEqual(ui.ranges(), OLD_RANGES)
+})
+
+for (const changed of ['duration', 'subtitles', 'media'] as const) {
+  test(`a reviewed chat edit cannot apply after changing ${changed} and restoring the same cue times`, async t => {
+    const ui = await chatEdit(t)
+    await ui.review()
+    const staleApply = ui.control('apply').props.onClick
+    if (changed === 'duration') {
+      ui.video.duration = 24; ui.mediaEvent('loadedmetadata'); await flushHost()
+      ui.video.duration = 25; ui.mediaEvent('loadedmetadata'); await flushHost()
+    } else {
+      if (changed === 'media') await ui.openVideo(new File(['replacement'], 'source.mp4', { type: 'video/mp4' }))
+      const file = new File([SRT], 'same.srt')
+      let complete!: (value: ArrayBuffer) => void
+      file.arrayBuffer = () => new Promise<ArrayBuffer>(resolve => { complete = resolve })
+      const reading = ui.choose('local-subtitles', file)
+      await flushHost()
+      if (changed === 'subtitles') {
+        assert.equal(ui.control('apply').props.disabled, true)
+        await staleApply()
+        await flushHost()
+        assert.deepEqual(ui.ranges(), [])
+        assert.deepEqual(ui.parts(), PARTS)
+      }
+      complete(new TextEncoder().encode(SRT).buffer)
+      await reading
+      await flushHost()
+      for (const number of [1, 2, 3]) await ui.keep(number, true)
+    }
+    assert.equal(ui.byId('chat-cut-prompt'), undefined)
+    assert.equal(ui.byId('chat-cut-apply'), undefined)
+    await staleApply()
+    await flushHost()
+    assert.equal(ui.isSubtitleMode(), true)
+    assert.deepEqual(ui.ranges(), [])
+    assert.deepEqual(ui.parts(), PARTS)
+    assert.equal(ui.byId('chat-cut-undo'), undefined)
+  })
 }
 
 test('a search hit opens its source page and returns to its own results page without losing the selected range', async t => {

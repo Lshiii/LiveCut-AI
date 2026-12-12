@@ -13,7 +13,7 @@ declare const __CS50_ROUGH_CUT_OTIO__: string
 export function readCs50Timeline(href: string): File | null {
   const search = new URL(href).searchParams
   const timeline = search.getAll('timeline')
-  if (timeline.length !== 1 || timeline[0] !== 'cs50' || search.has('sample') || search.has('keep')) return null
+  if (timeline.length !== 1 || timeline[0] !== 'cs50' || search.has('sample') || search.has('keep') || search.has('chat')) return null
   if (search.has('cut')) {
     try {
       const recorded = parseLocalOtio(__CS50_ROUGH_CUT_OTIO__)
@@ -43,6 +43,11 @@ export function readLocalDemoTransfer(href: string): readonly LocalCue[] | null 
   const search = new URL(href).searchParams
   if (search.has('timeline') || search.has('cut')) return null
   const sample = search.getAll('sample'), keep = search.getAll('keep')
+  // The chat walkthrough starts with the bundled lesson and an empty timeline.
+  if (search.has('chat')) {
+    return sample.length === 1 && sample[0] === 'lesson' && !keep.length
+      && search.getAll('chat').length === 1 && search.get('chat') === '1' ? [] : null
+  }
   if (sample.length !== 1 || sample[0] !== 'lesson' || keep.length !== 1 || !keep[0]
     || keep[0].length > maxSelectionLength) return null
   const ids = keep[0].split(',')

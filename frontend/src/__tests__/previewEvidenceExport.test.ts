@@ -76,7 +76,10 @@ const labels = [
 
 test('a handoff link only resolves exact ordered cue IDs in the bundled sample', () => {
   const base = 'https://demo.test/local.html?'
+  assert.deepEqual(readLocalDemoTransfer(base + 'sample=lesson&chat=1'), [])
   for (const invalid of [
+    'sample=lesson&chat=0', 'sample=other&chat=1', 'chat=1', 'sample=lesson&chat=1&chat=1',
+    'sample=lesson&keep=cache-hit&chat=1', 'sample=lesson&chat=1&timeline=cs50',
     'sample=other&keep=cache-hit', 'sample=lesson&keep=cache-hit,cache-hit',
     'sample=lesson&keep=same-schema,cache-hit', 'sample=lesson&keep=https://remote.invalid/media.mp4',
     'sample=lesson&keep=4500-9000', 'sample=lesson&sample=lesson&keep=cache-hit',
@@ -89,7 +92,7 @@ test('a handoff link only resolves exact ordered cue IDs in the bundled sample',
 test('the CS50 handoff stages only the bundled timeline for an exact, unambiguous selector', async t => {
   const base = 'https://demo.test/local.html?'
   for (const invalid of [
-    'lang=en', 'timeline=', 'timeline=other', 'timeline=cs50&timeline=cs50',
+    'lang=en', 'timeline=', 'timeline=other', 'timeline=cs50&timeline=cs50', 'timeline=cs50&chat=1',
     'timeline=https://remote.invalid/cut.otio', 'timeline=cs50&sample=lesson', 'timeline=cs50&keep=cache-hit',
   ]) assert.equal(readCs50Timeline(base + invalid), null, invalid)
   assert.equal(readLocalDemoTransfer(base + 'sample=lesson&keep=cache-hit&timeline=cs50'), null)

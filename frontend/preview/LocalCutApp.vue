@@ -5,6 +5,7 @@ import { editSpans, editToSource } from '../src/editTimeline'
 import { SequencePreview, type SequencePreviewPart, type SequencePreviewPlayer, type SequencePreviewState } from '../src/sequencePreview'
 import { parseTopicTime, topicTime } from '../src/topics'
 import LocalDraftPanel from './LocalDraftPanel.vue'
+import LocalChatCut from './LocalChatCut.vue'
 import LocalManualRanges from './LocalManualRanges.vue'
 import LocalOfflinePanel from './LocalOfflinePanel.vue'
 import LocalOtioPanel from './LocalOtioPanel.vue'
@@ -25,7 +26,8 @@ const copy = {
   'zh-CN': {
     local: '本地剪辑', title: '试剪自己的视频', language: '显示语言', back: '返回演示样例',
     notices: '第三方许可', mediabunny: 'Mediabunny 源码',
-    intro: '打开本机视频，标记想保留的片段。也可以导入字幕，按句选段。',
+    intro: '打开视频和字幕，按句剪辑，或把剪辑要求和字幕交给你常用的 AI 选段。',
+    chatTry: '用 25 秒样片试试 AI 对话剪辑', chatReady: '样片和 5 条英文字幕已就绪。试试下面的剪辑要求，或改写成自己的想法。',
     privacy: '素材在此页面内处理。下载草稿可保留选段，下次重新选择原片即可恢复。',
     demoLoading: '正在载入样片和所选片段…', demoReady: '样片和所选片段已载入，可调整剪点。',
     demoFailed: '未能载入样片。可以重载本页再试，也可以选择自己的视频。',
@@ -33,7 +35,7 @@ const copy = {
     cs50Title: 'CS50 课程粗剪',
     cs50Next: '时间线已就绪。选择官方 360p 原片，再点击「应用时间线」。',
     cs50Choose: '选择 CS50 原片', cs50Download: '下载官方原片（约 568 MB）',
-    aiWorkbench: '让 AI 按要求找片段', aiRequirements: '在本机用 Docker Linux 容器、Compose 2.17+ 和 Python 3.11+ 启动。首次启动需联网。AI 分析支持本地 GGUF 或云端文本模型。',
+    aiWorkbench: '需要自动转写或直接调用模型？', aiRequirements: '完整工作台支持本地 GGUF 或云端模型。需 Docker Linux 容器、Compose 2.17+ 和 Python 3.11+，首次启动需联网。',
     aiDownload: '下载快速启动 ZIP', aiSetup: '用 AI 粗剪自己的视频',
     aiSetupUrl: './start.html#own-video-ai',
     files: '本地素材', video: '视频（MP4、MOV、WebM）', srt: 'SRT 或 WebVTT 字幕（可选）', choose: '选择文件', replace: '更换文件',
@@ -110,7 +112,8 @@ const copy = {
   en: {
     local: 'Local editing', title: 'Cut your own video', language: 'Display language', back: 'Back to sample',
     notices: 'Third-party notices', mediabunny: 'Mediabunny source',
-    intro: 'Open a local video and mark the parts you want to keep. Add a subtitle file to cut by subtitle.',
+    intro: 'Open a video and subtitles. Pick lines yourself or ask your preferred AI chat to suggest a cut.',
+    chatTry: 'Try AI chat editing on the 25-second sample', chatReady: 'The sample and five English subtitles are ready. Try the brief below or write your own.',
     privacy: 'Media stays in this tab. Download a draft to resume after reselecting the source video.',
     demoLoading: 'Loading the sample and selected ranges…', demoReady: 'Sample and selected ranges are ready to edit.',
     demoFailed: 'The sample could not be loaded. Reload to try again, or choose your own video.',
@@ -118,7 +121,7 @@ const copy = {
     cs50Title: 'CS50 lecture rough cut',
     cs50Next: 'The timeline is ready. Choose the official 360p video, then apply the timeline.',
     cs50Choose: 'Choose the CS50 source', cs50Download: 'Download the official video (about 568 MB)',
-    aiWorkbench: 'Use AI to find clips', aiRequirements: 'Run locally with Docker Linux containers, Compose 2.17+, and Python 3.11+. First startup needs internet access. AI analysis supports a local GGUF or hosted text model.',
+    aiWorkbench: 'Need transcription or direct model access?', aiRequirements: 'The full Workbench runs local GGUF or hosted models. It requires Docker Linux containers, Compose 2.17+, Python 3.11+ and internet for initial setup.',
     aiDownload: 'Download quick-start ZIP', aiSetup: 'Use AI to cut your own video',
     aiSetupUrl: './start.en.html#own-video-ai',
     files: 'Local media', video: 'Video (MP4, MOV, WebM)', srt: 'SRT or WebVTT subtitles (optional)', choose: 'Choose file', replace: 'Replace file',
@@ -210,6 +213,7 @@ const media = shallowRef<Media | null>(null)
 const cs50Timeline = readCs50Timeline(location.href)
 const cs50Handoff = ref(cs50Timeline !== null)
 const demoSelection = readLocalDemoTransfer(location.href)
+const chatLesson = shallowRef<LocalSubtitles | null>(null)
 const demoStatus = ref<'demoLoading' | 'demoReady' | 'demoFailed' | null>(null)
 let demoOwner: AbortController | null = null
 let demoPending: { media: Media; subtitles: LocalSubtitles } | null = null
@@ -316,6 +320,8 @@ const otioDisabled = computed(() => readingDraft.value || draftProgress.value !=
 const otioReady = computed(() => draftReady.value && !pendingVideo.value)
 const pairedOperationBlocked = computed(() => readingSrt.value || readingDraft.value || readingOtio.value
   || mp4Progress.value !== null || draftProgress.value !== null || otioProgress.value !== null)
+const chatUndo = shallowRef<{ mode: EditMode; ranges: readonly ManualCutEntry[] } | null>(null)
+const chatSource = ref(0)
 const subtitleParts = computed(() => localCutParts(cues.value, kept.value, durationMs.value))
 const canRefineTime = computed(() => editMode.value === 'subtitles' && ready.value
   && !pendingVideo.value && !readingSrt.value && subtitleParts.value.length > 0)
@@ -353,6 +359,8 @@ watch([query, subtitles], () => { contextHit.value = null; page.value = 0 }, { f
 watch([query, page, contextHit], () => { if (cueList.value) cueList.value.scrollTop = 0 }, { flush: 'post' })
 
 const rangeAnchor = shallowRef<LocalCue | null>(null)
+const chatBusy = computed(() => pairedOperationBlocked.value || !!pendingVideo.value || !!pendingTimeRefinement.value
+  || !!rangeAnchor.value)
 const rangeEndpoint = shallowRef<LocalCue | null>(null)
 const rangeAdded = ref(0)
 const canSelectRange = computed(() => editMode.value === 'subtitles' && ready.value && !pendingVideo.value
@@ -397,6 +405,9 @@ watch([mp4Feedback, pendingVideo], () => { postExportDraftActive.value = false }
 watch([media, pendingVideo, durationMs, subtitles, readingSrt, kept, manualRanges, editMode, includeAudio, otioDisabled],
   () => cancelOtio('changed'), { flush: 'sync' })
 watch([media, pendingVideo, durationMs], () => closeSourceTime(), { flush: 'sync' })
+watch([media, durationMs, subtitles], () => { chatSource.value++ }, { flush: 'sync' })
+watch(subtitles, () => { chatLesson.value = null }, { flush: 'sync' })
+watch([chatSource, manualRanges, editMode, kept], () => { chatUndo.value = null }, { flush: 'sync' })
 watch([media, pendingVideo, durationMs, ready, subtitles, readingSrt, kept, manualRanges, editMode], () => {
   pendingTimeRefinement.value = null
   timeRefinementComplete.value = false
@@ -452,6 +463,24 @@ function replaceManualParts(selected: readonly SequencePreviewPart[]) {
     manualRanges.value = ranges
     chooseEditMode('manual')
   }
+}
+function applyChatCut(source: number, previous: readonly SequencePreviewPart[], ranges: readonly SequencePreviewPart[]) {
+  if (!ready.value || chatBusy.value || source !== chatSource.value || previous !== manualRanges.value) return
+  const mode = editMode.value, original = manualRanges.value
+  replaceManualParts(ranges.map(({ start_ms, end_ms }) => ({ start_ms, end_ms })))
+  positionMs.value = 0
+  chatUndo.value = { mode, ranges: original }
+}
+function undoChatCut() {
+  const previous = chatUndo.value
+  if (!previous || chatBusy.value || !ready.value) return
+  changeManualRanges([...previous.ranges])
+  chooseEditMode(previous.mode)
+}
+function inspectChatCut(ms: number) {
+  if (chatBusy.value) return
+  seekSource(ms)
+  player.value?.scrollIntoView({ block: 'nearest' })
 }
 function applyTimeRefinement(selected: readonly SequencePreviewPart[]) {
   replaceManualParts(selected)
@@ -712,10 +741,14 @@ function videoMetadata(event: Event) {
     if (ms !== localDemoDurationMs) { stopDemoTransfer(true); return }
     const selected = new Set(demoSelection.map(cue => cue.id))
     const cut = localCutParts(lesson.subtitles.cues, selected, ms)
-    if (!cut.length) { stopDemoTransfer(true); return }
+    if (demoSelection.length && !cut.length) { stopDemoTransfer(true); return }
     demoPending = null
     demoOwner = null
     subtitles.value = lesson.subtitles
+    if (!demoSelection.length) {
+      chatLesson.value = lesson.subtitles
+      showSubtitles.value = true
+    }
     kept.value = selected
     manualRanges.value = cut.map((part, index) => ({ ...part, id: index + 1 }))
     editMode.value = 'manual'
@@ -1048,12 +1081,14 @@ onBeforeUnmount(() => {
 
     <main class="preview-main">
       <header class="preview-intro local-intro">
-        <div><h1>{{ t.title }}</h1><p class="preview-description">{{ t.intro }}</p></div>
+        <div><h1>{{ t.title }}</h1><p class="preview-description">{{ t.intro }}</p>
+          <a v-if="!media && !demoSelection && !cs50Handoff" class="preview-link" :href="`./local.html?lang=${locale}&sample=lesson&chat=1`">{{ t.chatTry }}</a>
+        </div>
         <p class="local-privacy">{{ t.privacy }}</p>
       </header>
 
       <aside v-if="demoStatus" id="local-demo-transfer" class="local-ai-workbench" aria-label="LiveCut Demo">
-        <p :role="demoStatus === 'demoFailed' ? 'alert' : 'status'">{{ t[demoStatus] }}</p>
+        <p :role="demoStatus === 'demoFailed' ? 'alert' : 'status'">{{ chatLesson ? t.chatReady : t[demoStatus] }}</p>
         <button v-if="demoStatus === 'demoLoading'" class="preview-button" type="button" @click="stopDemoTransfer()">{{ t.demoCancel }}</button>
         <button v-else-if="demoStatus === 'demoFailed'" class="preview-button" type="button" @click="reloadSelectedDemo">{{ t.demoReload }}</button>
       </aside>
@@ -1066,7 +1101,7 @@ onBeforeUnmount(() => {
         </div>
       </aside>
 
-      <aside v-else id="local-ai-workbench" class="local-ai-workbench" aria-labelledby="local-ai-heading">
+      <aside v-else-if="!subtitles || !ready" id="local-ai-workbench" class="local-ai-workbench" aria-labelledby="local-ai-heading">
         <div><h2 id="local-ai-heading">{{ t.aiWorkbench }}</h2><p>{{ t.aiRequirements }}</p></div>
         <div class="local-ai-links">
           <a class="preview-link" href="./livecut-workbench-fast.zip" download="livecut-workbench-fast.zip">{{ t.aiDownload }}</a>
@@ -1117,6 +1152,10 @@ onBeforeUnmount(() => {
           <p v-if="srtMessage" class="local-error" role="alert">{{ srtMessage }}</p>
         </div>
       </section>
+      <LocalChatCut v-if="media && ready && subtitles" :key="chatSource" :source="chatSource"
+        :locale="locale" :duration-ms="durationMs" :cues="cues" :sample="chatLesson === subtitles"
+        :ranges="manualRanges" :busy="chatBusy" :can-undo="!!chatUndo"
+        @apply="applyChatCut" @undo="undoChatCut" @seek="inspectChatCut" />
       <LocalDraftPanel :locale="locale" :can-save="draftReady && hasDraftEdits" :ready="draftReady"
         :replacing="hasDraftEdits" :reading="readingDraft" :pending="pendingDraft" :progress="draftProgress" :feedback="draftFeedback"
         @save="saveDraft" @open="chooseSavedDraft" @restore="restoreDraft" @dismiss="dismissDraft" @cancel="cancelDraft()" />
@@ -1314,6 +1353,7 @@ onBeforeUnmount(() => {
       <LocalOfflinePanel :locale="locale" />
       <footer class="preview-footer local-licenses">
         <a class="preview-link" href="./THIRD-PARTY-NOTICES.md" target="_blank" rel="noopener noreferrer">{{ t.notices }}</a>
+        <a v-if="ready && subtitles" class="preview-link" :href="t.aiSetupUrl" target="_blank" rel="noopener noreferrer">{{ t.aiWorkbench }}</a>
         <a class="preview-link" href="https://github.com/Vanilagy/mediabunny/tree/52ca0157194bad6ae3f2a4238cf7cffaa7b8449a" target="_blank" rel="noopener noreferrer">{{ t.mediabunny }}</a>
       </footer>
     </main>
