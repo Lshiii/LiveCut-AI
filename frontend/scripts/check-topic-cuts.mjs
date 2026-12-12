@@ -85,6 +85,14 @@ for (const [index, { topics, limit, keep, exclude, skip = [] }] of cases.entries
     for (const language of ['en', 'zh-CN']) assert.equal(example[language].names.length, ranges.length)
   }
   const totalMs = ranges.reduce((sum, part) => sum + part.end_ms - part.start_ms, 0)
+  const focused = makeChatCut(cues, durationMs, brief, 'en', limit, '', skip, ranges)
+  assert.ok(focused && focused.includedCount < cues.length)
+  const positions = ranges.map(r => [r.first, r.last])
+  assert.ok(readChatCut(focused, JSON.stringify({ id: focused.id, ranges: positions })).ok)
+  for (const [first, last] of positions) assert.ok(focused.sections.slice(first - 1, last).every(Boolean))
+  for (const group of cut.boundaries.filter(g => g.blocked)) {
+    assert.ok(focused.sections.slice(group.first, group.last + 1).every(section => section === 0))
+  }
   console.log(topics.join(' + '), skip.length ? 'skip ' + skip.join(', ') : '', totalMs + ' ms', ranges.map(r => [r.first, r.last]))
   if (skip.length) {
     const inline = suggestQuickCut(cues, durationMs, brief + '\nSkip ' + skip.join(', '), limit)

@@ -58,6 +58,7 @@ const copy = {
     occurrences: (count: number) => count + ' 处', checking: '正在查找同音词…',
     related: '字幕里有这些近似词，点选可换词重试', partial: '只应用已匹配的片段',
     next: '换一段', context: '查看字幕与调整剪点', match: '命中原句', ai: '需要更复杂的剪法？把提示词交给常用的 AI，再贴回回复。',
+    focus: '只给 AI 当前选段和前后各 30 秒的字幕', focused: '已按候选选段补入前后各 30 秒的字幕。', reopen: '返回已有 AI 回复',
     addBefore: '前补一句', trimFirst: '去掉首句', trimLast: '去掉尾句', addAfter: '后补一句', resetEdges: '还原剪点',
     edgeHint: '调整须保留命中原句，不能与其他片段重叠或超出总时长。', adjusted: '已调整剪点。如需换段，请先还原剪点。',
     sample: '说明什么条件下可以复用过期缓存，以及结构版本变化时应该怎么做。保留完整解释。',
@@ -112,6 +113,7 @@ const copy = {
     addBefore: 'Add before', trimFirst: 'Trim first', trimLast: 'Trim last', addAfter: 'Add after', resetEdges: 'Reset trims',
     edgeHint: 'Keep the matched lines, avoid overlapping clips and stay within the total limit.', adjusted: 'Trims applied. Reset trims to switch clips.',
     sample: 'Explain when it is safe to reuse a stale cache value and what to do if the schema version changes. Keep the complete explanation.',
+    focus: 'Only include the current clips and 30 seconds on each side', focused: 'The prompt includes the selected clips and 30 seconds on each side.', reopen: 'Return to your AI reply',
     course: 'Make a one-minute answer to "Why is Hello still red when the blue rule comes last?" Keep the div and Foo setup, the original blue result and red override, then the reversed rules and the explanation. Cut repeated narration.',
     courseNote: 'The sample reuses four clips Codex selected from 57 cues for the English brief. No model runs here.',
     courseConfirm: 'Replace the current cut? Undo also restores any unapplied edits.',
@@ -143,9 +145,9 @@ const isCourse = props.sample === 'course'
 const trial = isCourse && props.startWithTopics === true
 const openingRanges = props.ranges
 const presets = [
-  { id: 'lists', 'zh-CN': '嵌套列表与 Sass 继承', en: 'Nested lists & Sass', topics: 'nested lists\nSass inheritance', keywords: 'nested lists\nSass', limit: 120 },
+  { id: 'lists', 'zh-CN': '嵌套列表与 Sass 继承', en: 'Nested lists & Sass', topics: 'nested lists\nSass inheritance', limit: 120 },
   { id: 'selectors', 'zh-CN': '选择器与成功提示 · 含排除词', en: 'Selectors & success · with exclusions',
-    topics: 'ul li descendant selector\ngeneric message extends success green', keywords: 'ul li\ngeneric message\nsuccess messages',
+    topics: 'ul li descendant selector\ngeneric message extends success green',
     exclusions: 'Bootstrap\norange\nred instead', limit: 120 },
   { id: 'accessibility', 'zh-CN': '图片的替代文字', en: 'Image alt text', topics: 'alternative text', limit: 60 },
   { id: 'layout', 'zh-CN': 'Flex 换行与网格列宽', en: 'Flex & grid', topics: 'flex wrap\ngrid template columns', limit: 90 },
@@ -160,6 +162,9 @@ const expanded = ref(!!props.sample || !!props.practiceTopic)
 const brief = ref(props.practiceTopic || (props.sample ? sampleBrief(props.locale) : ''))
 const seconds = ref<number | string>(props.practiceTopic ? 12 : props.sample ? sampleSeconds : 120)
 const keywords = ref(sampleKeywords)
+const focusPrompt = ref(isCourse)
+const focused = ref(false)
+const automaticKeywords = ref(isCourse)
 const exclusions = ref('')
 const request = shallowRef<ChatCutRequest | null>(null)
 const issue = ref<'noText' | 'tooMany' | 'invalid' | 'invalidFilter' | 'emptyFilter' | null>(null)
@@ -188,6 +193,8 @@ const briefBox = ref<HTMLTextAreaElement | null>(null)
 const openButton = ref<HTMLButtonElement | null>(null)
 const sampleReady = computed(() => defaultBrief.value
   && seconds.value === sampleSeconds && keywords.value.trim() === sampleKeywords && !exclusions.value.trim())
+const canFocus = computed(() => !!suggested.value.length && !missing.value
+  && !keywords.value.trim() && !sampleReady.value && !reply.value)
 const valid = computed(() => !!brief.value.trim() && typeof seconds.value === 'number' && Number.isInteger(seconds.value)
   && seconds.value >= 1 && seconds.value <= 180)
 let attempt = 0
@@ -221,6 +228,12 @@ watch(quick, async (cut, _, onCleanup) => {
 watch(() => props.locale, (locale, previous) => {
   if (props.sample && brief.value === sampleBrief(previous)) brief.value = sampleBrief(locale)
 })
+// The CSS exercise has an exact prompt. Never reuse its source filter for a new task.
+watch(brief, text => {
+  if (!automaticKeywords.value || text === sampleBrief('en') || text === sampleBrief('zh-CN')) return
+  keywords.value = ''
+  automaticKeywords.value = false
+}, { flush: 'sync' })
 watch([brief, seconds, exclusions, () => trial ? undefined : props.locale], () => {
   quick.value = null
 }, { flush: 'sync' })
@@ -248,6 +261,7 @@ if (isCourse) {
 }
 function clearReply() {
   attempt++
+  focused.value = false
   request.value = result.value = issue.value = feedback.value = confirming.value = null
   reply.value = ''
 }
@@ -295,7 +309,9 @@ function tryTopics(id = 'lists') {
   if (!isCourse || !item || props.busy || reply.value) return
   brief.value = item.topics
   seconds.value = item.limit
-  keywords.value = item.keywords ?? item.topics
+  keywords.value = ''
+  automaticKeywords.value = false
+  focusPrompt.value = true
   exclusions.value = item.exclusions ?? ''
   preset.value = item.id
   settings.value = false
@@ -319,6 +335,7 @@ function selectPreset(event: Event) {
     brief.value = sampleBrief(props.locale)
     seconds.value = sampleSeconds
     keywords.value = sampleKeywords
+    automaticKeywords.value = true
     exclusions.value = ''
     settings.value = true
     quick.value = null
@@ -327,6 +344,10 @@ function selectPreset(event: Event) {
 function prepare() {
   if (props.busy || !valid.value) return
   changed.value = false
+  const focus = canFocus.value && focusPrompt.value ? suggested.value : undefined
+  // A fresh suggestion can have different choices or trims. Keep an existing
+  // pasted answer intact until the user changes its inputs.
+  if (quick.value && !reply.value && (focused.value || focus)) clearReply()
   quick.value = confirming.value = issue.value = null
   const phrases = keywords.value.split('\n').map(s => s.trim()).filter(Boolean)
   if (phrases.length > 5 || phrases.some(s => s.length > 100)) { issue.value = 'tooMany'; return }
@@ -335,7 +356,8 @@ function prepare() {
   const parsed = parseCutBrief(defaultBrief.value ? sampleBrief('en') : brief.value, exclusions.value)
   if (!parsed) { issue.value = 'invalidFilter'; return }
   const task = defaultBrief.value ? brief.value : parsed.brief
-  request.value = makeChatCut(props.cues, props.durationMs, task, props.locale, Number(seconds.value), keywords.value, parsed.exclusions)
+  request.value = makeChatCut(props.cues, props.durationMs, task, props.locale, Number(seconds.value), keywords.value, parsed.exclusions, focus)
+  focused.value = !!focus && !!request.value
   issue.value = request.value ? null : parsed.exclusions.length ? 'emptyFilter' : 'noText'
   if (request.value) void nextTick(() => {
     promptBox.value?.focus()
@@ -540,14 +562,17 @@ function undo() {
         </div>
       </section>
       <div class="chat-cut-row chat-cut-ai">
-        <p>{{ t.ai }}</p>
-        <button id="chat-cut-prepare" type="button" class="preview-button" :disabled="busy || !valid" @click="prepare">{{ t.prepare }}</button>
+        <label v-if="canFocus" class="chat-cut-focus">
+          <input id="chat-cut-focus" v-model="focusPrompt" type="checkbox"> {{ t.focus }}
+        </label>
+        <p v-else>{{ t.ai }}</p>
+        <button id="chat-cut-prepare" type="button" class="preview-button" :disabled="busy || !valid" @click="prepare">{{ reply ? t.reopen : t.prepare }}</button>
       </div>
       <details class="chat-cut-scope" :open="isCourse && !!request && !quick">
         <summary>{{ t.scope }}<span v-if="keywords.trim()"> · {{ keywords.trim().split('\n').filter(s => s.trim()).length }}</span></summary>
-        <p id="chat-cut-scope-help">{{ t.scopeHint }}</p>
+        <p id="chat-cut-scope-help">{{ focused && !quick ? t.focused : canFocus && focusPrompt ? t.focus : t.scopeHint }}</p>
         <textarea id="chat-cut-keywords" v-model="keywords" :aria-label="t.keywords" aria-describedby="chat-cut-scope-help"
-          rows="2" maxlength="600" autocomplete="off" spellcheck="false"></textarea>
+          rows="2" maxlength="600" autocomplete="off" spellcheck="false" @input="automaticKeywords = false"></textarea>
       </details>
       <template v-if="request && !quick">
         <div class="chat-cut-transfer">

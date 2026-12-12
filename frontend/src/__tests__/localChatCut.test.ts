@@ -210,3 +210,83 @@ test('overlapping context windows merge even for a full transcript of matches', 
   assert.equal(cut.prompt.match(/--- SECTION ---/g)?.length, 1)
   assert.equal(readChatCut(cut, JSON.stringify({ id: cut.id, ranges: [[9986, 10_000]] })).ok, true)
 })
+
+test('candidate context keeps full playable ranges, including long pauses and the longest nested cue', () => {
+  const cues = [
+    { id: 7, start_ms: 0, end_ms: 10_000, text: 'Outside before.' },
+    { id: 3, start_ms: 10_000, end_ms: 10_001, text: 'Left edge.' },
+    { id: 2, start_ms: 40_000, end_ms: 41_000, text: 'Start.' },
+    { id: 5, start_ms: 100_000, end_ms: 101_000, text: 'Middle.' },
+    { id: 9, start_ms: 151_000, end_ms: 158_000, text: 'Long outer cue.' },
+    { id: 4, start_ms: 152_000, end_ms: 153_000, text: 'Nested.' },
+    { id: 6, start_ms: 187_999, end_ms: 188_000, text: 'Right edge.' },
+    { id: 1, start_ms: 188_000, end_ms: 189_000, text: 'Outside after.' },
+  ]
+  const cut = makeChatCut(cues.reverse(), 190_000, brief, 'zh-CN', 120, '', [], [{ first: 3, last: 6 }])!
+  assert.equal(cut.includedCount, 6)
+  assert.deepEqual(cut.sections, [0, 1, 1, 1, 1, 1, 1, 0])
+  assert.deepEqual(cut.missingKeywords, [])
+  assert.match(cut.prompt, /候选区间.*\[\[3,6\]\].*前后各 30 秒/)
+  assert.doesNotMatch(cut.prompt, /Outside|关键词/)
+  assert.match(cut.prompt, /4 100-101 "Middle\."/)
+  assert.deepEqual(readChatCut(cut, JSON.stringify({ id: cut.id, ranges: [[3, 6]] })), {
+    ok: true, ranges: [{ first: 3, last: 6, start_ms: 40_000, end_ms: 158_000 }], durationMs: 118_000,
+  })
+})
+
+test('the edge of a candidate context cannot expose a hidden cue in a nested interval', () => {
+  const cut = makeChatCut(filteredData, 160_000, brief, 'en', 180, '', [], [{ first: 3, last: 3 }])!
+  assert.deepEqual(cut.sections, [0, 1, 1, 1, 0, 0, 0])
+  assert.doesNotMatch(cut.prompt, /Private/)
+  for (const pair of [[2, 3], [3, 4]]) {
+    assert.deepEqual(readChatCut(cut, JSON.stringify({ id: cut.id, ranges: [pair] })), { ok: false, error: 'range' })
+  }
+})
+
+test('candidate sections merge nearby windows but never bridge a filtered sentence or a gap between windows', () => {
+  const cues = [1, 2, 3, 4, 5, 6, 100, 101].map((s, i) => ({
+    id: i + 1, start_ms: s * 1000, end_ms: (s + 1) * 1000, text: i === 3 ? 'Skip this.' : 'Keep this.',
+  }))
+  const cut = makeChatCut(cues, 110_000, brief, 'en', 180, '', ['Skip'], [
+    { first: 1, last: 2 }, { first: 5, last: 5 }, { first: 7, last: 8 },
+  ])!
+  assert.equal(cut.includedCount, 7)
+  assert.equal(cut.excludedCount, 1)
+  assert.deepEqual(cut.sections, [1, 1, 1, 0, 2, 2, 3, 3])
+  assert.equal(cut.prompt.match(/--- SECTION ---/g)?.length, 3)
+  assert.match(cut.prompt, /candidate ranges.*\[\[1,2\],\[5,5\],\[7,8\]\].*30 seconds/)
+  assert.doesNotMatch(cut.prompt, /Skip this|matching subtitles/)
+  const answer = (ranges: number[][]) => readChatCut(cut, JSON.stringify({ id: cut.id, ranges }))
+  assert.equal(answer([[1, 3], [5, 6], [7, 8]]).ok, true)
+  for (const range of [[3, 5], [4, 4], [6, 7]]) assert.deepEqual(answer([range]), { ok: false, error: 'range' })
+})
+
+test('the prompt identity binds only canonical candidate positions even if all visible rows are the same', () => {
+  const original = [{ first: 2, last: 4, score: 2 }]
+  const cut = makeChatCut(data, 10_000, brief, 'en', 8, '', [], original)!
+  original[0]!.first = 1
+  const same = makeChatCut(data, 10_000, brief, 'en', 8, '  ', [], [{ first: 2, last: 4 }])!
+  assert.deepEqual(cut, same)
+  assert.deepEqual(cut.sections, request.sections)
+  for (const other of [request, makeChatCut(data, 10_000, brief, 'en', 8, '', [], original)!]) {
+    assert.notEqual(other.id, cut.id)
+    assert.deepEqual(readChatCut(cut, JSON.stringify({ id: other.id, ranges: [[2, 4]] })), { ok: false, error: 'mismatch' })
+  }
+})
+
+test('malformed, overlapping, blocked or conflicting candidate ranges never fall back to the full video', () => {
+  const single = { first: 1, last: 1 }
+  const nested = { first: 2, last: 3 }
+  for (const ranges of [
+    null, {}, [], [null], new Array(1), [{}], [{ first: 1, last: '2' }], [{ first: 1.5, last: 2 }],
+    [{ first: 0, last: 1 }], [{ first: 2, last: 1 }], [{ first: 1, last: 6 }],
+    [single, single], [nested, single], [nested, { first: 3, last: 5 }], [nested, { first: 4, last: 4 }],
+  ]) assert.equal(makeChatCut(data, 10_000, brief, 'en', 8, '', [], ranges as typeof single[]), null)
+  assert.equal(makeChatCut(data, 10_000, brief, 'en', 8, 'First', [], [single]), null)
+  assert.equal(makeChatCut(data, 10_000, brief, 'en', 8, '', ['Nested'], [{ first: 1, last: 5 }]), null)
+  assert.equal(makeChatCut(data, 10_000, brief, 'en', 8, '', ['Nested'], [{ first: 2, last: 2 }]), null)
+  const cues = Array.from({ length: 13 }, (_, i) => ({ id: i + 1, start_ms: i, end_ms: i + 1, text: 'Keep.' }))
+  const ranges = cues.map(({ id }) => ({ first: id, last: id }))
+  assert.equal(makeChatCut(cues, 13, brief, 'en', 8, '', [], ranges), null)
+  assert.ok(makeChatCut(cues, 13, brief, 'en', 8, '', [], ranges.slice(0, 12)))
+})

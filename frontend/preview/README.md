@@ -52,6 +52,12 @@ Drag the playhead to seek on the cut. The two clocks show cut and source time. C
 
 The search groups overlapping cues and nearby sentence fragments. It scores windows of up to 96 groups per topic by term coverage, proximity, repetition, pauses and context. A gap over five seconds ends an automatic window. Each topic gets an equal share of the limit and up to three non-overlapping alternatives. For “why” questions, recent setup lines can help rank a short explanation. They never count as matches inside the clip. The selected ranges merge in source order. Trims protect every displayed quote and the total budget. Use time editing for finer changes.
 
+### 按候选范围生成提示词 / Focus the AI prompt
+
+在网页里按主题粗剪后，可以只把当前候选和每段前后各 30 秒内的原句写入提示词。所有主题都找到候选且未填写关键词时，这个选项才会出现。课程试剪默认开启，本机视频需手动勾选。换段或微调后重新生成提示词，核对新范围后再复制。已经粘贴回复时，点「返回已有 AI 回复」可继续核对原来的选段。
+
+Once all topics have matches, leave the keyword field blank to enable the option to include only the current clips and 30 seconds around each one. It starts on for the lecture and off for local files. Changing clips or trim points changes the next prompt. An existing pasted reply stays paired with its original prompt. Nothing is sent automatically.
+
 ### 跳过指定内容 / Skip phrases
 
 在「跳过含这些词的句子」中填写原词，每行一个，最多 5 个，每个最多 100 字。主题末尾也可加一行 `跳过抽奖、右下角` 或 `Skip Bootstrap, orange, red instead`。排除词不占主题数和时长。匹配忽略全半角和英文大小写，区分完整英文单词，同一句中跨字幕的短语也能命中。点「查看跳过的原句」核对时间码和原文。

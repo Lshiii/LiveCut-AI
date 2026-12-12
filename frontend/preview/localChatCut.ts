@@ -8,7 +8,7 @@ export interface ChatCutRequest {
   readonly prompt: string
   readonly count: number
   readonly includedCount: number
-  /** Blocked playable cues, including those outside any keyword window. */
+  /** Blocked playable cues, including those outside the requested context. */
   readonly excludedCount: number
   readonly missedExclusions: readonly string[]
   readonly missingKeywords: readonly string[]
@@ -18,7 +18,8 @@ export interface ChatCutRequest {
   readonly sections: readonly number[]
 }
 
-interface ChatCutRange { start_ms: number; end_ms: number; first: number; last: number }
+interface CueRange { first: number; last: number }
+interface ChatCutRange extends CueRange { start_ms: number; end_ms: number }
 export type ChatCutResult =
   | { ok: true; ranges: ChatCutRange[]; durationMs: number }
   | { ok: false; error: 'format' | 'mismatch' | 'range' | 'duration' | 'empty' | 'tooLarge' }
@@ -32,20 +33,15 @@ function keywordText(value: string) {
   return value.replace(/\s+/gu, '').toLowerCase()
 }
 
-function selectSections(cues: readonly LocalCue[], phrases: readonly string[], durationMs: number, blocked: readonly boolean[]) {
-  if (!phrases.length) return { sections: cues.map(() => 1), missingKeywords: [] }
-  const terms = phrases.map(keywordText)
-  const matched = new Set<string>()
+// Keep the full source interval of each anchor, including pauses and long
+// nested cues. Only the context on either side is bounded to 30 seconds.
+function contextSections(
+  cues: readonly LocalCue[], durationMs: number, anchors: readonly Pick<LocalCue, 'start_ms' | 'end_ms'>[],
+) {
   const windows: { start: number; end: number }[] = []
-  for (const [index, cue] of cues.entries()) {
-    // A withheld keyword match must not expose its surrounding context.
-    if (blocked[index]) continue
-    const text = keywordText(cue.text)
-    const hits = terms.filter(term => text.includes(term))
-    if (!hits.length) continue
-    for (const term of hits) matched.add(term)
-    const start = Math.max(0, cue.start_ms - contextMs)
-    const end = Math.min(durationMs, cue.end_ms + contextMs)
+  for (const anchor of anchors) {
+    const start = Math.max(0, anchor.start_ms - contextMs)
+    const end = Math.min(durationMs, anchor.end_ms + contextMs)
     const previous = windows.at(-1)
     if (previous && previous.end >= start) previous.end = Math.max(previous.end, end)
     else windows.push({ start, end })
@@ -54,12 +50,54 @@ function selectSections(cues: readonly LocalCue[], phrases: readonly string[], d
   // Both lists are in source order. A long cue can overlap the next window
   // while a shorter cue after it remains private, so check each cue's end.
   let index = 0
-  const sections = cues.map(cue => {
+  return cues.map(cue => {
     while (index < windows.length && windows[index]!.end <= cue.start_ms) index++
     const window = windows[index]
     return window && cue.end_ms > window.start ? index + 1 : 0
   })
-  return { sections, missingKeywords: phrases.filter((_, i) => !matched.has(terms[i]!)) }
+}
+
+function focusAnchors(cues: readonly LocalCue[], ranges: readonly CueRange[], blocked: readonly boolean[]) {
+  if (!Array.isArray(ranges) || !ranges.length || ranges.length > maxParts) return null
+  const anchors: ChatCutRange[] = []
+  for (const range of ranges) {
+    if (!range || typeof range !== 'object' || Array.isArray(range)) return null
+    const { first, last } = range
+    const previous = anchors.at(-1)
+    if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last)
+      || first <= (previous?.last ?? 0) || last < first || last > cues.length) return null
+    const start_ms = cues[first - 1]!.start_ms
+    if (previous && start_ms < previous.end_ms) return null
+    let end_ms = 0
+    for (let i = first - 1; i < last; i++) {
+      if (blocked[i]) return null
+      end_ms = Math.max(end_ms, cues[i]!.end_ms)
+    }
+    anchors.push({ first, last, start_ms, end_ms })
+  }
+  return anchors
+}
+
+function selectSections(
+  cues: readonly LocalCue[], phrases: readonly string[], durationMs: number, blocked: readonly boolean[],
+  focus: readonly ChatCutRange[] | undefined,
+) {
+  if (focus) return { sections: contextSections(cues, durationMs, focus), missingKeywords: [] }
+  if (!phrases.length) return { sections: cues.map(() => 1), missingKeywords: [] }
+  const terms = phrases.map(keywordText)
+  const matched = new Set<string>()
+  const hits = cues.filter((cue, index) => {
+    // A withheld keyword match must not expose its surrounding context.
+    if (blocked[index]) return false
+    const text = keywordText(cue.text)
+    const matches = terms.filter(term => text.includes(term))
+    for (const term of matches) matched.add(term)
+    return matches.length > 0
+  })
+  return {
+    sections: contextSections(cues, durationMs, hits),
+    missingKeywords: phrases.filter((_, i) => !matched.has(terms[i]!)),
+  }
 }
 
 function promptHeader(id: string, brief: string, locale: 'zh-CN' | 'en', maxSeconds: number, first: number) {
@@ -105,9 +143,11 @@ export function prepareCutSource(cues: readonly LocalCue[], durationMs: number) 
   return { source, playable }
 }
 
+/** focusRanges uses 1-based positions in prepareCutSource().playable, not source cue IDs.
+ * Supplying it overrides full-transcript mode and cannot be combined with keywords. */
 export function makeChatCut(
   cues: readonly LocalCue[], durationMs: number, brief: string, locale: 'zh-CN' | 'en', maxSeconds: number, keywords = '',
-  exclusions: readonly string[] = [],
+  exclusions: readonly string[] = [], focusRanges?: readonly CueRange[],
 ): ChatCutRequest | null {
   if (typeof brief !== 'string' || !brief.trim() || brief.trim().length > 2000
     || (locale !== 'zh-CN' && locale !== 'en')
@@ -126,11 +166,13 @@ export function makeChatCut(
   if (!prepared) return null
   const { source, playable } = prepared
   const { blocked, rules } = matchExclusions(playable, exclusions)
-  const { sections, missingKeywords } = selectSections(playable, phrases, durationMs, blocked)
-  // Retain original positions, including holes. Split even a single keyword
-  // window around a blocked sentence so no range may span that time.
+  if (focusRanges !== undefined && phrases.length) return null
+  const focus = focusRanges === undefined ? undefined : focusAnchors(playable, focusRanges, blocked)
+  if (focus === null) return null
+  const { sections, missingKeywords } = selectSections(playable, phrases, durationMs, blocked, focus)
+  // Split each context window at withheld positions, preserving source numbers.
   let excludedCount = 0
-  if (exclusions.length) {
+  if (exclusions.length || focus) {
     let previous = 0, section = 0
     for (const [index, window] of sections.entries()) {
       if (blocked[index]) excludedCount++
@@ -146,14 +188,22 @@ export function makeChatCut(
   // sources must not silently accept the same pasted result.
   const identity: unknown[] = ['chat-cut-v1', durationMs, brief, locale, maxSeconds, source]
   if (phrases.length) identity.push(keywords)
+  const positions = focus?.map(({ first, last }) => [first, last])
+  if (positions) identity.push({ focusRanges: positions })
   if (exclusions.length) identity.push({ exclusions, sections })
   const id = bytesToHex(sha256(encoder.encode(JSON.stringify(identity)))).slice(0, 24)
 
   const lines = [promptHeader(id, brief, locale, maxSeconds, first)]
-  const scoped = phrases.length > 0 || exclusions.length > 0
+  const scoped = phrases.length > 0 || exclusions.length > 0 || !!positions
   if (scoped) {
     const zh = locale === 'zh-CN'
     const scope = []
+    if (positions) {
+      const selected = JSON.stringify(positions)
+      scope.push(zh
+        ? `当前候选区间为 ${selected}。只列出与这些区间及其前后各 30 秒相交的原句。请按要求核对并调整选段。`
+        : `The candidate ranges are ${selected}. Only subtitles intersecting these ranges and up to 30 seconds on either side are shown. Review and adjust the cuts to match the brief.`)
+    }
     if (phrases.length) scope.push(zh ? '只列出关键词命中及其前后各 30 秒内的字幕。' : 'Only matching subtitles and their 30 seconds of context on each side are shown.')
     if (exclusions.length) scope.push(zh ? '排除内容已在本机过滤。' : 'Exclusions were applied locally.')
     scope.push(zh ? '沿用原片序号，每个选段必须在同一节内，不能跨越省略的序号。' : 'Keep the original positions. Each range must stay in one section with no missing positions.')

@@ -34,6 +34,8 @@
   font: inherit;
 }
 .chat-cut textarea { resize: vertical; font-weight: 400; }
+.chat-cut .chat-cut-focus { cursor: pointer; font-weight: 500; }
+.chat-cut .chat-cut-focus input { display: inline-block; width: 16px; height: 16px; min-height: 0; margin: 0 4px 0 0; vertical-align: middle; accent-color: var(--preview-green); }
 .chat-cut textarea:focus-visible { outline: 2px solid var(--preview-green); outline-offset: 2px; }
 .chat-cut-scope { margin-top: 10px; }
 .chat-cut-scope summary { width: fit-content; color: var(--preview-green); cursor: pointer; }
