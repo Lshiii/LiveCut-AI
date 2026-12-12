@@ -8,6 +8,20 @@
 
 点 **继续精剪这份样片**，可把当前选段直接放进本机编辑器的时间选段，微调起止时间，再导出。编辑器验证随页面发布的样片，并带入它的配套字幕。链接只包含固定样片的原句标识；自己的视频仍通过本机文件选择器打开。
 
+## 在长视频里找原句 / Find a line in a long video
+
+在[本机剪辑页](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN)打开视频和 UTF-8 字幕。SRT 和 WebVTT 最多 10,000 条，原文件和转换后的 SRT 各不超过 1 MiB。
+
+字幕超过一页时，拖动原片进度条，再点 **定位到播放处** 查看当前原句。两句之间会定位到下一句，片尾会定位到最后一句。已选内容不变，点 **返回搜索结果** 可回到原来的搜索页。
+
+相接或重叠的字幕会合并为一个视频区间。合并后若超过 3,000 个区间，仍可下载草稿和成片 SRT。要按时间微调或导出 OTIO，请先减少区间数。浏览器生成 MP4 的成片仍限 3 分钟。
+
+Open a video with UTF-8 SRT or WebVTT captions in the [local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en). It accepts up to 10,000 cues. Both the source file and the converted SRT must fit within 1 MiB each.
+
+For subtitles spanning multiple pages, scrub the source video and click **Find playhead** to see the current line, the next one in a gap, or the last one at the end. Your selection stays intact. **Back to search results** restores your previous results page.
+
+Touching or overlapping cues form a single video range. If more than 3,000 ranges remain, you can still save your draft and cut SRT. Reduce the range count before refining by time or exporting OTIO. Browser MP4 exports are limited to three minutes.
+
 ## 无字幕视频本机转写 / Transcribe a video in your browser
 
 1. 打开[本机剪辑页](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN)，只选择有声 MP4、MOV 或 WebM，点 **本机转写**。已有 SRT 或 WebVTT 可以直接导入，跳过转写。
@@ -15,14 +29,14 @@
 3. 选中文、英语或自动检测，设置原片起止时间，每次最多 150 分钟。点 **开始转写**，长视频也可 **先试转一段（最多 30 秒）**。点时间码回听原声，核对人名、数字和分段处的语句。可以直接改字，清空一行会跳过该句。试转后点 **继续转写** 处理余下部分。
 4. 点 **下载原片 SRT** 保存原片时间码，再点 **使用这些字幕 → 开始粗剪**。输入主题，点 **生成粗剪**，核对后 **应用到时间线 → 预览成片**。可分别生成 MP4（最长 3 分钟）、下载成片 SRT 和 OTIO。成片 SRT 按剪辑后的时间排列。
 
-**续转与离线。** 每段最多 30 秒，完成一段就保存进度。分段后若末段不足 5 秒，会从前一段划出少量原声补足 5 秒，两段不重叠。点 **停止并保留进度** 或某段失败后，在当前页继续会从首个未完成段开始。**下载已完成部分** 后仍可继续，**仅使用已完成部分** 会结束这次转写。刷新、关闭、重设或换片前请先下载字幕。SRT 最多 3,000 条、1 MiB，超限时缩短范围。要断网使用，先联网下载模型，再点 **准备离线使用** 并等待就绪。离线包包含转写程序，模型文件需单独保留并重新选择。
+**续转与离线。** 每段最多 30 秒，完成一段就保存进度。分段后若末段不足 5 秒，会从前一段划出少量原声补足 5 秒，两段不重叠。点 **停止并保留进度** 或某段失败后，在当前页继续会从首个未完成段开始。**下载已完成部分** 后仍可继续，**仅使用已完成部分** 会结束这次转写。刷新、关闭、重设或换片前请先下载字幕。SRT 最多 10,000 条、1 MiB，超限时缩短范围。要断网使用，先联网下载模型，再点 **准备离线使用** 并等待就绪。离线包包含转写程序，模型文件需单独保留并重新选择。
 
 1. [Open the local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) with an MP4, MOV or WebM containing speech. Choose **Transcribe locally**. If you already have SRT or WebVTT captions, import them and skip transcription.
 2. Use **Download Whisper Base (57 MiB)** to save the file below from Hugging Face, then **Choose model file**. The browser checks the size and SHA-256. Use a desktop browser with WebAssembly and support for the source audio codec. Media stays on your device. Transcription uses one CPU thread and may take longer than playback.
 3. Choose Chinese, English or auto-detection and a source interval of up to 150 minutes. Select **Start transcription** or **Try up to 30 seconds** for a sample. Click a timestamp to listen. Check names, numbers and lines near chunk boundaries. Edit the text or clear a line to omit it. After a sample, choose **Continue** to process the rest.
 4. **Download source SRT** to keep the original timestamps. Select **Use these subtitles → Start a rough cut**, enter a topic and choose **Suggest a cut**. Review the result, then **Apply to timeline → Preview cut**. Export MP4 (up to three minutes), cut SRT and OTIO separately. Cut SRT uses the edited timeline.
 
-**Resume and offline use.** Progress stays in this tab after each chunk of up to 30 seconds. If the final chunk would be shorter than five seconds, it borrows time from the previous chunk to reach five seconds without overlap. After **Stop and keep progress** or a failure, resume from the first unfinished chunk. **Download partial SRT** preserves the option to continue. **Use completed part only** ends the run. Save captions before reloading, closing, resetting or changing videos. Shorten the range if the SRT exceeds 3,000 cues or 1 MiB. While online, download the model and select **Prepare offline use**. Once ready, the editor includes the speech runtime. Keep the model separately and select it again when reopening offline.
+**Resume and offline use.** Progress stays in this tab after each chunk of up to 30 seconds. If the final chunk would be shorter than five seconds, it borrows time from the previous chunk to reach five seconds without overlap. After **Stop and keep progress** or a failure, resume from the first unfinished chunk. **Download partial SRT** preserves the option to continue. **Use completed part only** ends the run. Save captions before reloading, closing, resetting or changing videos. Shorten the range if the SRT exceeds 10,000 cues or 1 MiB. While online, download the model and select **Prepare offline use**. Once ready, the editor includes the speech runtime. Keep the model separately and select it again when reopening offline.
 
 **模型文件 / Model file** · [`ggml-base-q5_1.bin`](https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin?download=true) · 59,707,625 bytes · SHA-256 `422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898`
 

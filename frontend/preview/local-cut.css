@@ -147,7 +147,10 @@
 }
 .local-edit-method .preview-button { flex: 1 1 auto; }
 .local-transcript-tools { display: grid; gap: 5px; padding: 9px 12px 6px; }
+.local-subtitle-search { display: flex; align-items: center; gap: 6px; }
+.local-subtitle-search button { flex: none; }
 .local-transcript-tools input {
+  flex: 1;
   min-width: 0;
   min-height: 38px;
   padding: 6px 9px;
@@ -181,7 +184,7 @@
 .local-cue-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .local-lines small { color: var(--preview-amber); font-size: 11px; }
 .local-lines .preview-keep { min-width: 46px; }
-.local-lines .line-hit { box-shadow: inset 3px 0 var(--preview-green); background: var(--preview-green-soft); }
+.local-lines .line-hit, .local-lines li:focus { box-shadow: inset 3px 0 var(--preview-green); background: var(--preview-green-soft); }
 .local-lines .line-pending { background: var(--preview-amber-soft); }
 .local-lines li:focus-visible { outline: 2px solid var(--preview-green); outline-offset: -2px; }
 .local-cue-actions { display: grid; align-content: center; padding-block: 3px; }

@@ -11,7 +11,32 @@ export function localCaptionTimeMs(seconds: number): number {
 type SrtErrorCode = 'SRT_TOO_LARGE' | 'SRT_EMPTY' | 'SRT_TOO_MANY_CUES' | 'SRT_INVALID_CUE'
 
 export const maxSrtBytes = 1024 * 1024
-export const maxSrtCues = 3000
+export const maxSrtCues = 10_000
+// Source captions and editable intervals are independent. Contiguous cues
+// collapse into one interval, but individual subtitle identities stay intact.
+export const maxLocalCutRanges = 3000
+
+/** Source cues are ordered by start time, but overlapping cues may end in any order.
+ * Index once on import or correction instead of scanning all lines for every video frame.
+ */
+export function indexLocalCaptions(cues: readonly LocalCue[]) {
+  let end = 0
+  const ends = cues.map(cue => (end = Math.max(end, cue.end_ms)))
+  return (at: number) => {
+    let first = 0, stop = ends.length
+    while (first < stop) {
+      const mid = first + Math.floor((stop - first) / 2)
+      if (ends[mid]! <= at) first = mid + 1
+      else stop = mid
+    }
+    const active: LocalCue[] = []
+    for (let index = first; index < cues.length && cues[index]!.start_ms <= at; index++) {
+      const cue = cues[index]!
+      if (at < cue.end_ms) active.push(cue)
+    }
+    return active
+  }
+}
 
 export class LocalSrtError extends Error {
   readonly code: SrtErrorCode

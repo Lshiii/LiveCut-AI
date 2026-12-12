@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { appendSpeech, cleanSpeechText, speechCues, speechSubtitles, speechWindows } from '../../preview/speechTranscript.ts'
-import { localSrtForParts, parseLocalSrt } from '../../preview/localCut.ts'
+import { localSrtForParts, maxSrtCues, parseLocalSrt } from '../../preview/localCut.ts'
 
 test('source intervals are bounded, contiguous and do not leave a tiny final fragment', () => {
   const limit = 150 * 60_000
@@ -42,7 +42,9 @@ test('a malformed reply or overflow fails the entire chunk without changing prio
   for (const endMs of [-10, 3.25, Infinity]) {
     assert.throws(() => speechCues(range, [cue, { ...cue, endMs }], 1), /INFERENCE/)
   }
-  assert.throws(() => speechCues(range, [cue, { ...cue, startMs: 100, endMs: 200 }], 2999), /LIMIT/)
+  assert.equal(speechCues(range, [cue], 3000)[0]?.id, 3001)
+  assert.equal(speechCues(range, [cue], maxSrtCues - 1)[0]?.id, 10_000)
+  assert.throws(() => speechCues(range, [cue, { ...cue, startMs: 100, endMs: 200 }], maxSrtCues - 1), /LIMIT/)
   const prior = speechCues(range, [cue], 0)
   const huge = { id: 2, start_ms: 80100, end_ms: 80500, text: '字'.repeat(350_000) }
   assert.throws(() => appendSpeech(prior, [huge], range.endMs), /LIMIT/)

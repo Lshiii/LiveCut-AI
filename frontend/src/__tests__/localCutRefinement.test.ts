@@ -597,6 +597,98 @@ test('a reversed subtitle range uses source order, clips at the video end, and c
   assert.equal(ui.byId('local-cue-range-apply')!.props.disabled, true)
 })
 
+test('locating playback across 10,000 cues keeps search, selection and source position intact', async t => {
+  const ui = await fixture(t)
+  const durationMs = 7_200_000
+  ui.video.duration = durationMs / 1000
+  ui.mediaEvent('loadedmetadata')
+  const srt = Array.from({ length: 10_000 }, (_, i) =>
+    localCut.srtBlock(i + 1, i * 720, i * 720 + 630, (i < 13 ? 'start ' : 'line ') + (i + 1))).join('')
+  await ui.choose('local-subtitles', new File([srt], 'full.srt'))
+  await flushHost()
+  await ui.search('start')
+  await ui.click('Next page')
+  await ui.rangeBoundary(13)
+  const locate = async (seconds: number, target: number) => {
+    ui.video.currentTime = seconds // The video clock can move ahead of the last timeupdate.
+    await ui.click('Find playhead')
+    assert.ok(ui.byId('local-cue-' + target)!.props.class.includes('line-hit'))
+    assert.equal(ui.video.currentTime, seconds)
+  }
+  await locate(24 * 0.72 - 0.05, 25) // Gap between pages.
+  await locate(7199.32, 10_000)
+  await locate(7200, 10_000)
+  await ui.rangeBoundary(10_000)
+  await ui.click('Back to search results')
+  assert.match(hostText(ui.root), /Page 2 of 2/)
+  assert.equal(ui.byId('local-cue-10000'), undefined)
+  assert.ok(ui.byId('local-cue-13'))
+  await ui.click('Keep these subtitles')
+  assert.equal(ui.parts().length, 9988)
+  assert.equal(ui.button('Download OTIO').props.disabled, true)
+  assert.equal(ui.button(ui.text.refine).props.disabled, true)
+  assert.match(hostText(ui.byId('local-refine-help')!), /3,000 ranges/)
+  assert.equal(ui.button('Download cut SRT').props.disabled, false)
+  await ui.click('Download cut SRT')
+  const exported = localCut.parseLocalSrt(await ui.exports.at(-1)!.blob.text())
+  assert.equal(exported.length, 9988)
+  assert.equal(exported.at(-1)?.text, 'line 10000')
+  assert.equal(exported.at(-1)?.end_ms, 9988 * 630)
+  await ui.click('Save draft by test')
+  const parsed = decodeLocalBrowserDraft(encodeLocalBrowserDraft({ filename: ui.file.name,
+    sizeBytes: ui.file.size, sha256: 'a'.repeat(64), durationMs }, ui.drafts.at(-1)!.edit))
+  assert.equal(parsed.cues.length, 10_000)
+  assert.equal(parsed.draft.edit.kept.at(-1), 10_000)
+  assert.equal(parsed.draft.edit.kept.length, 9988)
+  assert.deepEqual(parsed.draft.edit.ranges, [])
+})
+
+test('locating an empty result ignores captions beyond the video and can return to no matches', async t => {
+  const ui = await fixture(t, 'zh-CN')
+  const srt = Array.from({ length: 27 }, (_, i) => localCut.srtBlock(i + 1, i * 1000, i * 1000 + 800, '词条')).join('')
+  await ui.choose('local-subtitles', new File([srt], 'extra.srt'))
+  await flushHost()
+  ui.video.currentTime = 25
+  await ui.search('不存在')
+  await ui.click('定位到播放处')
+  assert.ok(ui.byId('local-cue-25')!.props.class.includes('line-hit'))
+  await ui.click('返回搜索结果')
+  assert.match(hostText(ui.root), /没有匹配的字幕/)
+  assert.deepEqual(ui.parts(), [])
+})
+
+test('10,000 contiguous subtitle selections refine and export as one playable interval', async t => {
+  const ui = await fixture(t)
+  const durationMs = 7_200_000
+  ui.video.duration = durationMs / 1000
+  ui.mediaEvent('loadedmetadata')
+  const srt = Array.from({ length: 10_000 }, (_, i) =>
+    localCut.srtBlock(i + 1, i * 720, (i + 1) * 720, 'line ' + (i + 1))).join('')
+  await ui.choose('local-subtitles', new File([srt], 'continuous.srt'))
+  await flushHost()
+  await ui.rangeBoundary(1)
+  ui.video.currentTime = 7199.5
+  await ui.click('Find playhead')
+  assert.match(hostText(ui.root), /Page 834 of 834/)
+  await ui.rangeBoundary(10_000)
+  await ui.click('Keep these subtitles')
+  const full = [{ start_ms: 0, end_ms: durationMs }]
+  assert.deepEqual(ui.parts(), full)
+  assert.equal(ui.button('Download OTIO').props.disabled, false)
+  assert.equal(ui.button(ui.text.refine).props.disabled, false)
+  assert.equal(ui.button('Render MP4').props.disabled, true)
+  await ui.click('Download OTIO')
+  const otio = JSON.parse(await ui.exports.at(-1)!.blob.text())
+  assert.equal(otio.tracks.children[0].children[0].source_range.duration.value, durationMs)
+  await ui.click(ui.text.refine)
+  assert.deepEqual(ui.parts(), full)
+  await ui.click('Save draft by test')
+  const parsed = decodeLocalBrowserDraft(encodeLocalBrowserDraft({ filename: ui.file.name,
+    sizeBytes: ui.file.size, sha256: 'a'.repeat(64), durationMs }, ui.drafts.at(-1)!.edit))
+  assert.equal(parsed.draft.edit.kept.length, 10_000)
+  assert.deepEqual(parsed.draft.edit.ranges, full)
+})
+
 test('an unconfirmed subtitle range cannot apply after changing modes, individual selection or subtitle input', async t => {
   const ui = await fixture(t)
   await ui.keep(2, false)

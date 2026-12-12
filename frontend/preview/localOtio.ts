@@ -1,5 +1,6 @@
 import type { SequencePreviewPart } from '../src/sequencePreview.ts'
 import { localVideoMime } from '../src/localVideo.ts'
+import { maxLocalCutRanges } from './localCut.ts'
 
 export const maxLocalOtioBytes = 16 * 1024 * 1024
 export interface LocalOtioTimeline {
@@ -9,7 +10,6 @@ export interface LocalOtioTimeline {
 }
 
 type Node = Record<string, unknown>
-const maxClips = 3000
 const invalid = () => new TypeError('Choose a LiveCut single-source hard-cut OTIO timeline with millisecond timecodes.')
 function object(value: unknown): Node {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalid()
@@ -76,7 +76,7 @@ function track(value: unknown, kind: 'Video' | 'Audio'): unknown[] {
   const node = item(value, 'Track.1', ['kind', 'children'], false)
   if (node.kind !== kind || node.name !== (kind === 'Video' ? 'V1' : 'A1')) throw invalid()
   const clips = array(node.children)
-  if (!clips.length || clips.length > maxClips) throw invalid()
+  if (!clips.length || clips.length > maxLocalCutRanges) throw invalid()
   return clips
 }
 

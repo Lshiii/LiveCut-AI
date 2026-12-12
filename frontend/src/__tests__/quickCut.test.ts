@@ -23,6 +23,17 @@ test('reject invalid, empty or unplayable sources, malformed budgets and excessi
   }
 })
 
+test('a topic mentioned only in the 10,000th cue can still anchor a short cut', () => {
+  const source = Array.from({ length: 10_000 }, (_, i) =>
+    cue(i + 1, i * 800, (i + 1) * 800, i === 9999 ? 'Graphite.' : 'Brush.'))
+  const duration = source.at(-1)!.end_ms
+  const cut = suggestQuickCut(source, duration, 'Graphite', 15)!
+  const [range] = selectQuickRanges(cut)
+  assert.equal(range!.topics[0]!.clip.evidence.id, 10_000)
+  assert.equal(range!.end_ms, duration)
+  assert.ok(range!.end_ms - range!.start_ms <= 15_000)
+})
+
 test('sort by source clock and retain topic identities, even with reversed input, repeated topics and clipped cues', () => {
   const source = [
     cue(20, 12_000, 16_000, 'Varnish.'),

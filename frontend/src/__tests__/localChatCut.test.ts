@@ -98,7 +98,7 @@ test('reject invalid positions, reversed or repeated selections and temporal ove
 })
 
 test('the prompt accepts a full-length transcript and enforces the source, text and budget limits', () => {
-  const long = Array.from({ length: maxSrtCues }, (_, index) =>
+  const long = Array.from({ length: 3000 }, (_, index) =>
     ({ id: index + 1, start_ms: index * 2400, end_ms: (index + 1) * 2400, text: 'An explanation.' }))
   const allowed = makeChatCut(long, 7_200_000, brief, 'en', 180)
   assert.equal(allowed?.count, 3000)
@@ -106,7 +106,8 @@ test('the prompt accepts a full-length transcript and enforces the source, text 
   const twelve = Array.from({ length: 12 }, (_, i) => [i + 1, i + 1])
   assert.equal(readChatCut(allowed!, JSON.stringify({ id: allowed!.id, ranges: twelve })).ok, true)
   for (const invalid of [
-    [], [...long, long[0]!], [data[0]!, data[0]!], [{ ...data[0]!, text: ' ' }],
+    [], Array.from({ length: maxSrtCues + 1 }, (_, i) => ({ ...long[0]!, id: i + 1 })),
+    [data[0]!, data[0]!], [{ ...data[0]!, text: ' ' }],
     [{ ...data[0]!, text: '字'.repeat(Math.ceil(maxSrtBytes / 3)) }],
     [{ ...data[0]!, start_ms: -1 }], [{ ...data[0]!, end_ms: 4000 }], [{ ...data[0]!, end_ms: Infinity }],
   ]) assert.equal(makeChatCut(invalid, 10000, brief, 'en', 8), null)
@@ -204,8 +205,8 @@ test('ranges cannot cross omitted nested subtitles or disjoint time sections wit
 test('overlapping context windows merge even for a full transcript of matches', () => {
   const cues = Array.from({ length: maxSrtCues }, (_, index) =>
     ({ id: index + 1, start_ms: index * 2000, end_ms: (index + 1) * 2000, text: 'Match' }))
-  const cut = makeChatCut(cues, 6_000_000, brief, 'en', 30, 'match')!
+  const cut = makeChatCut(cues, cues.at(-1)!.end_ms, brief, 'en', 30, 'match')!
   assert.equal(cut.includedCount, maxSrtCues)
   assert.equal(cut.prompt.match(/--- SECTION ---/g)?.length, 1)
-  assert.equal(readChatCut(cut, JSON.stringify({ id: cut.id, ranges: [[2986, 3000]] })).ok, true)
+  assert.equal(readChatCut(cut, JSON.stringify({ id: cut.id, ranges: [[9986, 10_000]] })).ok, true)
 })

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef, useId, watch } from 'vue'
 import { parseTopicTime, topicTime } from '../src/topics'
+import { maxLocalCutRanges } from './localCut'
 import { manualCutRange, type ManualCutEntry } from './manualCut'
 import './local-manual-ranges.css'
 
@@ -24,6 +25,7 @@ const labels = {
     hint: '可用原片播放位置设点，也可输入时间，例如 00:14.250。',
     needVideo: '选择视频并读取时长后，即可设置剪点。',
     add: '添加区间', save: '保存区间', cancel: '取消编辑',
+    limit: '已达到 3,000 个手动区间。仍可编辑或删除已有区间。',
     retained: '已保留的原片区间', empty: '添加区间后会显示在这里。',
     rangeTime: (start: string, end: string) => `原片 ${start} 至 ${end}`,
     jump: (number: number) => `定位到第 ${number} 段入点`,
@@ -45,6 +47,7 @@ const labels = {
     hint: 'Use the source playhead or enter a time such as 00:14.250.',
     needVideo: 'Choose a video and wait for its duration to load.',
     add: 'Add range', save: 'Save range', cancel: 'Cancel edit',
+    limit: 'All 3,000 manual ranges are in use. You can still edit or remove a range.',
     retained: 'Retained source ranges', empty: 'Add a range to show it here.',
     rangeTime: (start: string, end: string) => `Source ${start} to ${end}`,
     jump: (number: number) => `Seek to start of range ${number}`,
@@ -70,6 +73,7 @@ const ready = computed(() => !props.disabled && Number.isSafeInteger(props.durat
 const uid = useId()
 const start = ref(''), end = ref('')
 const editing = ref<number | null>(null)
+const atLimit = computed(() => editing.value === null && props.ranges.length >= maxLocalCutRanges)
 const invalid = shallowRef<{ field: Field; issue: Issue } | null>(null)
 const notice = shallowRef<Notice | null>(null)
 const startInput = ref<HTMLInputElement | null>(null), endInput = ref<HTMLInputElement | null>(null)
@@ -111,7 +115,7 @@ function focusField(field: Field) {
   void nextTick(() => { input.value?.focus(); input.value?.select() })
 }
 function saveRange() {
-  if (!ready.value) return
+  if (!ready.value || atLimit.value) return
   const from = parsed(start.value), to = parsed(end.value)
   const result = manualCutRange(from, to, props.durationMs)
   if (result.issue !== null) {
@@ -189,10 +193,11 @@ watch(() => props.ranges, ranges => {
           </div>
         </div>
         <div class="local-manual-actions">
-          <button class="preview-button preview-primary" type="submit">{{ editing === null ? t.add : t.save }}</button>
+          <button class="preview-button preview-primary" type="submit" :disabled="atLimit">{{ editing === null ? t.add : t.save }}</button>
           <button v-if="editing !== null" class="preview-button" type="button" @click="cancelEdit">{{ t.cancel }}</button>
         </div>
       </fieldset>
+      <p v-if="atLimit" class="local-manual-hint" role="status">{{ t.limit }}</p>
       <p v-if="errorText" :id="`${uid}-issue`" class="local-manual-error" role="alert">{{ errorText }}</p>
       <p class="local-manual-notice" :class="{ 'preview-screen-reader': !noticeText }" role="status">{{ noticeText }}</p>
     </form>

@@ -13,7 +13,7 @@ import LocalManualRanges from './LocalManualRanges.vue'
 import LocalOfflinePanel from './LocalOfflinePanel.vue'
 import LocalOtioPanel from './LocalOtioPanel.vue'
 import { localOtio } from './demoOtio'
-import { localCaptionTimeMs, localCutParts, localCutSrt, localSrtForParts, type LocalCue } from './localCut'
+import { indexLocalCaptions, localCaptionTimeMs, localCutParts, localCutSrt, localSrtForParts, maxLocalCutRanges, type LocalCue } from './localCut'
 import { readLocalSubtitles, selectLocalMediaPair, type LocalSubtitleIssue, type LocalSubtitles } from './localMediaPair'
 import { loadLocalDemoTransfer, localDemoDurationMs, readCs50Timeline, readLocalDemoTransfer } from './localDemoTransfer'
 import { maxLocalMp4Ms, prepareLocalMp4 } from '../src/localMp4'
@@ -50,14 +50,15 @@ const copy = {
     pairInvalid: '请选择一个 MP4、MOV 或 WebM 视频，最多配一份 SRT 或 WebVTT 字幕。',
     pairFailed: '未导入这批文件。', pairBusy: '请等当前读取、草稿操作或导出完成后再导入。',
     pairChanged: '素材或剪辑已变更，请重新选择要导入的文件。',
-    noVideo: '请选择浏览器可播放的视频。', noSrt: 'UTF-8 编码，最大 1 MiB。WebVTT 在本机转为 SRT。',
+    noVideo: '请选择浏览器可播放的视频。', noSrt: 'UTF-8 编码，最多 10,000 条、1 MiB。WebVTT 在本机转为 SRT。',
     loadingVideo: '正在读取视频信息…', checkingVideo: (name: string) => `正在检查 ${name} 是否可播放…`,
     cancelVideo: '取消检查视频', loadingSrt: '正在读取字幕…',
     invalidVideo: '请选择 MP4、MOV 或 WebM 视频。', unreadableVideo: '浏览器无法播放所选视频。请试试其他文件。',
     keptVideo: '当前原片和选段仍可使用。',
     SRT_WRONG_TYPE: '请选择 .srt 或 .vtt 字幕文件。', SRT_READ_ERROR: '字幕无法读取，请确认文件使用 UTF-8 编码。',
     SRT_TOO_LARGE: '字幕不能超过 1 MiB。', SRT_EMPTY: '文件中没有字幕条目。',
-    SRT_TOO_MANY_CUES: '字幕不能超过 3,000 条。', invalidVtt: '请检查 WebVTT 文件头和字幕时间码。',
+    SRT_TOO_MANY_CUES: '字幕不能超过 10,000 条。', invalidVtt: '请检查 WebVTT 文件头和字幕时间码。',
+    rangeLimit: '按时间微调和 OTIO 最多支持 3,000 个区间。请缩减选段，或保存草稿和成片 SRT。',
     badCue: (block: number) => `第 ${block} 个字幕条目的格式或时间不正确。`,
     monitor: '视频监看', chooseVideo: '选择视频后可以预览原片。', source: '原片', cut: '成片',
     playSource: '播放原片', pauseSource: '暂停原片', sourcePosition: '原片播放位置',
@@ -73,6 +74,7 @@ const copy = {
     replaceRangesHelp: '现有的时间选段会被替换，原字幕选择会保留。',
     rangesCopied: '已将字幕选段复制到按时间剪辑。',
     transcript: '原片字幕', search: '搜索字幕', noMatches: '没有匹配的字幕。',
+    locate: '定位到播放处', locateHelp: '查看播放处的原句，遇到空白时定位到下一句，片尾定位到最后一句。',
     context: '看上下文', contextCue: (id: number) => `查看第 ${id} 条字幕的上下文`, backToHits: '返回搜索结果',
     startRange: '从这里选', endRange: '选到这里', startCue: (id: number) => `从第 ${id} 条字幕开始选择`,
     endCue: (id: number) => `选到第 ${id} 条字幕`,
@@ -139,14 +141,15 @@ const copy = {
     pairInvalid: 'Choose one MP4, MOV, or WebM video, with at most one SRT or WebVTT file.',
     pairFailed: 'These files were not imported.', pairBusy: 'Wait for the current file read, draft operation, or export to finish.',
     pairChanged: 'The media or edit changed. Choose the files again to import them.',
-    noVideo: 'Choose a video your browser can play.', noSrt: 'UTF-8 encoded, up to 1 MiB. WebVTT converts to SRT in your browser.',
+    noVideo: 'Choose a video your browser can play.', noSrt: 'UTF-8, up to 10,000 cues and 1 MiB. WebVTT converts to SRT in your browser.',
     loadingVideo: 'Reading video information…', checkingVideo: (name: string) => `Checking whether ${name} can play…`,
     cancelVideo: 'Cancel video check', loadingSrt: 'Reading subtitles…',
     invalidVideo: 'Choose an MP4, MOV, or WebM video.', unreadableVideo: 'Your browser could not play the selected video. Try another file.',
     keptVideo: 'Your current video and cuts are still open.',
     SRT_WRONG_TYPE: 'Choose an .srt or .vtt subtitle file.', SRT_READ_ERROR: 'The subtitles could not be read. Check that the file is encoded in UTF-8.',
     SRT_TOO_LARGE: 'The subtitles must be 1 MiB or smaller.', SRT_EMPTY: 'The file has no subtitle cues.',
-    SRT_TOO_MANY_CUES: 'The file must contain at most 3,000 subtitle cues.', invalidVtt: 'Check the WEBVTT header and subtitle timestamps.',
+    SRT_TOO_MANY_CUES: 'The file must contain at most 10,000 subtitle cues.', invalidVtt: 'Check the WEBVTT header and subtitle timestamps.',
+    rangeLimit: 'Time editing and OTIO support up to 3,000 ranges. Select fewer ranges, or save the draft and cut SRT.',
     badCue: (block: number) => `Subtitle block ${block} has an invalid format or time range.`,
     monitor: 'Video monitor', chooseVideo: 'Choose a video to preview it here.', source: 'Source', cut: 'Cut',
     playSource: 'Play source', pauseSource: 'Pause source', sourcePosition: 'Source playback position',
@@ -162,6 +165,7 @@ const copy = {
     replaceRangesHelp: 'This replaces your existing time ranges and keeps your subtitle selections.',
     rangesCopied: 'Subtitle ranges copied to time editing.',
     transcript: 'Source subtitles', search: 'Search subtitles', noMatches: 'No matching subtitles.',
+    locate: 'Find playhead', locateHelp: 'Show the current subtitle, the next one in a gap, or the last one at the end.',
     context: 'Context', contextCue: (id: number) => `Show context for subtitle ${id}`, backToHits: 'Back to search results',
     startRange: 'Start here', endRange: 'Select to here', startCue: (id: number) => `Start selection at subtitle ${id}`,
     endCue: (id: number) => `Select through subtitle ${id}`,
@@ -340,6 +344,7 @@ const subtitleParts = computed(() => localCutParts(cues.value, kept.value, durat
 const canRefineTime = computed(() => editMode.value === 'subtitles' && ready.value
   && !pendingVideo.value && !readingSrt.value && subtitleParts.value.length > 0)
 const parts = computed(() => editMode.value === 'manual' ? manualCutParts(manualRanges.value, durationMs.value) : subtitleParts.value)
+const overRangeLimit = computed(() => parts.value.length > maxLocalCutRanges)
 const spans = computed(() => editSpans(parts.value))
 const total = computed(() => spans.value.at(-1)?.editEndMs ?? 0)
 const cutSrt = computed(() => !subtitles.value || !total.value ? '' : editMode.value === 'manual'
@@ -348,13 +353,14 @@ const canRenderMp4 = computed(() => mp4Supported && total.value > 0 && total.val
 const outsideCount = computed(() => ready.value ? cues.value.filter(cue => cue.start_ms >= durationMs.value).length : 0)
 const clippedCount = computed(() => ready.value
   ? cues.value.filter(cue => cue.start_ms < durationMs.value && cue.end_ms > durationMs.value).length : 0)
+const captionsAt = computed(() => indexLocalCaptions(cues.value))
 const currentCues = computed<readonly LocalCue[]>((previous = []) => {
   const at = captionMs.value
   const inSource = monitorMode.value === 'source'
   const byTime = editMode.value === 'manual'
   const inCut = !byTime || parts.value.some(part => part.start_ms <= at && at < part.end_ms)
-  const current = ready.value && at < durationMs.value && (inSource || inCut) ? cues.value.filter(cue =>
-    cue.start_ms <= at && at < cue.end_ms && (inSource || byTime || kept.value.has(cue.id))) : []
+  const active = ready.value && at < durationMs.value && (inSource || inCut) ? captionsAt.value(at) : []
+  const current = inSource || byTime ? active : active.filter(cue => kept.value.has(cue.id))
   return current.length === previous.length && current.every((cue, index) => cue === previous[index]) ? previous : current
 })
 const activeCue = computed(() => currentCues.value[0]?.id)
@@ -363,9 +369,12 @@ const cueList = ref<HTMLOListElement | null>(null)
 const contextHit = shallowRef<{ cue: LocalCue; resultsPage: number } | null>(null)
 const pageSize = 12
 function searchText(text: string) { return text.trim().toLowerCase().replace(/\s+/gu, ' ') }
+const searchable = computed(() => cues.value.map(cue => searchText(cue.text)))
 const matched = computed(() => {
   const word = searchText(query.value)
-  return word && !contextHit.value ? cues.value.filter(cue => searchText(cue.text).includes(word)) : cues.value
+  if (!word || contextHit.value) return cues.value
+  const texts = searchable.value
+  return cues.value.filter((_, index) => texts[index]!.includes(word))
 })
 const pageCount = computed(() => Math.max(1, Math.ceil(matched.value.length / pageSize)))
 const shownCues = computed(() => matched.value.slice(page.value * pageSize, (page.value + 1) * pageSize))
@@ -510,7 +519,7 @@ function applyTimeRefinement(selected: readonly SequencePreviewPart[]) {
   void nextTick(() => { if (timeRefinementComplete.value) timeModeButton.value?.focus() })
 }
 function requestTimeRefinement() {
-  if (!canRefineTime.value || pendingTimeRefinement.value) return
+  if (!canRefineTime.value || pendingTimeRefinement.value || overRangeLimit.value) return
   const selected = subtitleParts.value
   if (!manualRanges.value.length) {
     applyTimeRefinement(selected)
@@ -932,18 +941,33 @@ function focusCue(cue: LocalCue) {
     row?.scrollIntoView({ block: 'center' })
   })
 }
-function showCueContext(cue: LocalCue) {
-  if (!query.value.trim() || contextHit.value || !shownCues.value.includes(cue)) return
-  contextHit.value = { cue, resultsPage: page.value }
+function revealCue(cue: LocalCue) {
+  if (query.value.trim()) contextHit.value = { cue, resultsPage: contextHit.value?.resultsPage ?? page.value }
   page.value = Math.floor(cues.value.indexOf(cue) / pageSize)
   focusCue(cue)
+}
+function showCueContext(cue: LocalCue) {
+  if (!query.value.trim() || contextHit.value || !shownCues.value.includes(cue)) return
+  revealCue(cue)
+}
+function locatePlayhead() {
+  if (!sourceSeekReady.value || readingSrt.value || !player.value) return
+  const at = localCaptionTimeMs(player.value.currentTime)
+  // This only changes the visible page. Keep playback, an active selection
+  // and the original search results in place while inspecting nearby lines.
+  const visible = at < durationMs.value ? captionsAt.value(at) : []
+  const active = monitorMode.value === 'cut' ? visible.find(cue => kept.value.has(cue.id)) : visible[0]
+  const target = active ?? visible[0] ?? cues.value.find(cue => at < cue.start_ms && cue.start_ms < durationMs.value)
+    ?? cues.value[cues.value.length - outsideCount.value - 1]
+  if (target) revealCue(target)
 }
 function backToResults() {
   const hit = contextHit.value
   if (!hit) return
   contextHit.value = null
   page.value = hit.resultsPage
-  focusCue(hit.cue)
+  if (shownCues.value.includes(hit.cue)) focusCue(hit.cue)
+  else document.getElementById('local-subtitle-query')?.focus()
 }
 function selectRangeBoundary(cue: LocalCue) {
   if (!canSelectRange.value || cue.start_ms >= durationMs.value || !shownCues.value.includes(cue)) return
@@ -1079,7 +1103,7 @@ function chooseSavedOtio(file: File) {
 }
 function downloadOtio() {
   const file = media.value?.file
-  if (!file || !total.value) return
+  if (!file || !total.value || overRangeLimit.value) return
   try {
     const filename = file.name
     const title = filename.slice(0, filename.lastIndexOf('.')).trim() || t.value.defaultTimeline
@@ -1283,7 +1307,12 @@ onBeforeUnmount(() => {
             <header class="preview-panel-heading"><h2 id="local-transcript-heading">{{ t.transcript }}</h2><span class="preview-panel-count">{{ t.count(kept.size, cues.length) }}</span></header>
             <template v-if="subtitles">
               <div class="local-transcript-tools">
-                <input id="local-subtitle-query" v-model="query" type="search" :aria-label="t.search" :placeholder="t.search">
+                <div class="local-subtitle-search">
+                  <input id="local-subtitle-query" v-model="query" type="search" :aria-label="t.search" :placeholder="t.search">
+                  <button v-if="ready && cues.length > pageSize" id="local-cue-locate" type="button" class="local-cue-link"
+                    :title="t.locateHelp" :disabled="!sourceSeekReady || readingSrt || outsideCount === cues.length"
+                    @click="locatePlayhead">{{ t.locate }}</button>
+                </div>
                 <button v-if="contextHit" id="local-cue-back-to-results" type="button" class="local-cue-link"
                   @click="backToResults">{{ t.backToHits }}</button>
                 <p v-if="!ready" class="local-transcript-notice">{{ t.needVideo }}</p>
@@ -1315,8 +1344,8 @@ onBeforeUnmount(() => {
                   </div>
                 </div>
                 <template v-else>
-                  <button ref="refineTimeButton" type="button" class="preview-button" aria-describedby="local-refine-help" @click="requestTimeRefinement">{{ t.refineTime }}</button>
-                  <p id="local-refine-help">{{ t.refineHelp }}</p>
+                  <button ref="refineTimeButton" type="button" class="preview-button" :disabled="overRangeLimit" aria-describedby="local-refine-help" @click="requestTimeRefinement">{{ t.refineTime }}</button>
+                  <p id="local-refine-help">{{ overRangeLimit ? t.rangeLimit : t.refineHelp }}</p>
                 </template>
               </div>
               <p class="preview-screen-reader" role="status">{{ rangeAdded ? t.rangeKept(rangeAdded) : '' }}</p>
@@ -1398,7 +1427,7 @@ onBeforeUnmount(() => {
           </div>
           <div class="preview-handoff">
             <div class="preview-handoff-copy">
-              <p id="local-handoff-instructions">{{ t.handoff }}</p>
+              <p id="local-handoff-instructions">{{ overRangeLimit ? t.rangeLimit : t.handoff }}</p>
               <p id="local-srt-handoff">{{ !subtitles ? t.noCutSrt : total && !cutSrt ? t.emptyCutSrt : t.srtHandoff }}</p>
               <p v-if="exportStatus" class="preview-handoff-status" :data-error="exportStatus === 'failedDownload' || exportStatus === 'failedSrtDownload'"
                 role="status">{{ t[exportStatus] }}</p>
@@ -1406,7 +1435,7 @@ onBeforeUnmount(() => {
             <div class="local-export">
               <button type="button" class="preview-button" :disabled="!cutSrt"
                 aria-describedby="local-srt-handoff" @click="downloadSrt">{{ t.downloadSrt }}</button>
-              <button type="button" class="preview-button preview-primary" :disabled="!total"
+              <button type="button" class="preview-button preview-primary" :disabled="!total || overRangeLimit"
                 aria-describedby="local-handoff-instructions" @click="downloadOtio">{{ t.download }}</button>
             </div>
           </div>

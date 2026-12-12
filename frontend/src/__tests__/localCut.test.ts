@@ -1,12 +1,27 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { LocalSrtError, localCaptionTimeMs, localCutParts, localCutSrt, maxSrtBytes, maxSrtCues, parseLocalSrt, type LocalCue } from '../../preview/localCut.ts'
+import { LocalSrtError, indexLocalCaptions, localCaptionTimeMs, localCutParts, localCutSrt, maxSrtBytes, maxSrtCues, parseLocalSrt, type LocalCue } from '../../preview/localCut.ts'
 import { editSpans } from '../editTimeline.ts'
 
 test('media clock precision preserves an exact subtitle seek without rounding early', () => {
   assert.equal(localCaptionTimeMs(1.000999), 1001)
   assert.equal(localCaptionTimeMs(1.000998), 1000)
   assert.equal(localCaptionTimeMs(1.001), 1001)
+})
+
+test('indexed playback finds overlapping lines across seeks, gaps and exclusive end times', () => {
+  const cues = parseLocalSrt([
+    '00:00:01,000 --> 00:00:02,000\nOne',
+    '00:00:00,500 --> 00:00:04,000\nFull',
+    '00:00:01,000 --> 00:00:02,500\nTwo',
+    '00:00:05,000 --> 00:00:07,000\nLast',
+  ].join('\n\n'))
+  const at = indexLocalCaptions(cues)
+  for (const time of [0, 500, 1500, 3000, 7000, 5000, 4999, 4000, 1000, 2000, 2500, 1001]) {
+    assert.deepEqual(at(time), cues.filter(cue => cue.start_ms <= time && time < cue.end_ms))
+  }
+  assert.equal(at(1000)[1], cues[1])
+  assert.deepEqual(indexLocalCaptions([])(1000), [])
 })
 
 test('SRT parsing preserves multilingual multiline text and orders overlapping cues by source time', () => {

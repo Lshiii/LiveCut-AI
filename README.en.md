@@ -86,7 +86,7 @@ Click **Choose video and subtitles** or drop an MP4, MOV, or WebM your browser c
 2. Set the language and time range. For long videos, select **Try up to 30 seconds**. Click a timestamp to listen, correct names, numbers and split sentences, or clear a line to omit it. Select **Continue** for the rest.
 3. Select **Download source SRT** to save a copy, then **Use these subtitles → Start a rough cut**. The exported cut SRT follows the new timeline.
 
-Each CPU pass covers up to 30 seconds of audio and can take longer than playback. If you stop or a chunk fails, you can resume from the first unfinished chunk in the same tab. Reloading or changing videos clears progress. Select up to 150 minutes per run, with a limit of 3,000 cues and 1 MiB. Use a desktop browser that can decode your audio. [Offline setup and model verification](frontend/preview/README.md)
+Each CPU pass covers up to 30 seconds of audio and can take longer than playback. If you stop or a chunk fails, you can resume from the first unfinished chunk in the same tab. Reloading or changing videos clears progress. Select up to 150 minutes per run, with a limit of 10,000 cues and 1 MiB. Use a desktop browser that can decode your audio. [Offline setup and model verification](frontend/preview/README.md)
 
 **Cut by topic**
 
@@ -107,7 +107,9 @@ Open **Review lines and trim** to add context or remove a stray sentence. Trims 
 
 Select the source timecode, enter a time such as `1:29:35.800`, then select **Go** or press Enter. Use **−1s** and **+1s** to inspect nearby frames before marking the cut. The cut keeps its own preview position while you inspect the source or click subtitles. **Preview cut** starts at the first kept range the first time. Scrub the cut timeline to start somewhere else.
 
-Add a UTF-8 SRT or WebVTT file up to 1 MiB to search and keep cues in **By subtitles** mode. Select **Context** on a search result to read the surrounding lines. Choose **Start here** on the first cue and **Select to here** on the last, even across pages. Review the new cue count and cut duration, then select **Keep these subtitles**. This includes intervening cues that did not match the search.
+Add a UTF-8 SRT or WebVTT file with up to 10,000 cues. Both the original file and its SRT conversion must fit within 1 MiB. In **By subtitles** mode, search for a phrase or scrub through the source and select **Find playhead** to jump to the current cue.
+
+Select **Context** on a search result to read the surrounding lines. Choose **Start here** on the first cue and **Select to here** on the last, even across pages. Review the new cue count and cut duration, then select **Keep these subtitles**. This includes intervening cues that did not match the search.
 
 Select **Refine cut by time** to copy the retained ranges and adjust their in and out points. The editor asks before replacing existing time ranges. Switch back to **By subtitles** to revisit your cue selection. In time mode, the exported SRT includes subtitle cues that intersect the retained ranges.
 

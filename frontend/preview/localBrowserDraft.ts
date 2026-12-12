@@ -1,6 +1,6 @@
 import { MAX_DRAFT_DOWNLOAD_BYTES } from '../src/browserDrafts.ts'
 import type { SequencePreviewPart } from '../src/sequencePreview.ts'
-import { maxSrtCues, parseLocalSrt, type LocalCue } from './localCut.ts'
+import { maxLocalCutRanges, maxSrtCues, parseLocalSrt, type LocalCue } from './localCut.ts'
 import { localVideoMime } from '../src/localVideo.ts'
 import { manualCutRange } from './manualCut.ts'
 
@@ -24,7 +24,7 @@ export interface LocalBrowserDraft {
 interface ParsedLocalBrowserDraft { draft: LocalBrowserDraft; cues: readonly LocalCue[] }
 
 export const maxLocalDraftBytes = MAX_DRAFT_DOWNLOAD_BYTES
-export const maxLocalDraftRanges = 3000
+export const maxLocalDraftRanges = maxLocalCutRanges
 
 function exact(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
