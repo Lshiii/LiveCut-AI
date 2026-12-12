@@ -5,6 +5,7 @@ import vue from '@vitejs/plugin-vue'
 import { defineConfig, type Plugin } from 'vite'
 
 const lesson = readFileSync(new URL('./preview/public/sample/lesson.mp4', import.meta.url))
+const speechWorkerName = /^local\.html\.speech\.worker-[\w-]+\.js$/
 
 function localOfflineWorker(): Plugin {
   return {
@@ -15,6 +16,11 @@ function localOfflineWorker(): Plugin {
       handler(_options, bundle) {
         const html = bundle['local.html']
         if (html?.type !== 'asset' || typeof html.source !== 'string') throw new Error('The local editor HTML is missing.')
+        // The speech runtime lives in a separately built worker, outside
+        // the page's license scan. Include its notices in the verified file.
+        const notices = bundle['THIRD-PARTY-NOTICES.md']
+        if (notices?.type !== 'asset' || typeof notices.source !== 'string') throw new Error('Missing license file.')
+        notices.source += '\n\n' + readFileSync(new URL('./preview/whisper.NOTICE.md', import.meta.url), 'utf8')
 
         const initialAssets = [...html.source.matchAll(/\b(?:src|href)="\.\/(assets\/[^"?]+\.(?:js|css))"/g)]
           .map(match => match[1]!)
@@ -23,7 +29,7 @@ function localOfflineWorker(): Plugin {
         const files = new Map<string, string>()
         const visit = (path: string) => {
           if (files.has(path)) return
-          if (!/^(?:local\.html|THIRD-PARTY-NOTICES\.md|assets\/[\w.-]+\.(?:js|css))$/.test(path)) {
+          if (!/^(?:local\.html|THIRD-PARTY-NOTICES\.md|assets\/[\w.-]+\.(?:js|css))$/.test(path) && !speechWorkerName.test(path)) {
             throw new Error(`Unexpected local editor asset: ${path}`)
           }
           const output = bundle[path]
@@ -36,6 +42,12 @@ function localOfflineWorker(): Plugin {
           }
         }
         for (const path of ['local.html', 'THIRD-PARTY-NOTICES.md', ...initialAssets]) visit(path)
+        const speechWorkers = Object.keys(bundle).filter(path => speechWorkerName.test(path))
+        if (speechWorkers.length !== 1) throw new Error('Missing standalone speech worker.')
+        const worker = bundle[speechWorkers[0]!]!
+        const code = worker.type === 'chunk' ? worker.code : Buffer.from(worker.source).toString()
+        if (!code.includes('data:application/wasm;base64,')) throw new Error('Speech worker needs embedded WebAssembly.')
+        visit(speechWorkers[0]!)
 
         const template = readFileSync(new URL('./preview/local-offline-worker.template.js', import.meta.url), 'utf8')
         const marker = '/*__LIVECUT_OFFLINE_CONFIG__*/'
@@ -54,6 +66,11 @@ export default defineConfig({
   input: ['index.html', 'local.html', 'replay.html', 'start.html', 'start.en.html'],
   base: './',
   plugins: [vue(), localOfflineWorker()],
+  // The initial fetch of a dedicated worker is scoped by its own URL. Keep
+  // it within the local.html prefix without taking control of other pages.
+  worker: { rolldownOptions: { output: {
+    entryFileNames: chunk => chunk.name === 'speech.worker' ? 'local.html.[name]-[hash].js' : 'assets/[name]-[hash].js',
+  } } },
   define: {
     __DEMO_LESSON_SIZE__: lesson.byteLength,
     __DEMO_LESSON_SHA256__: JSON.stringify(createHash('sha256').update(lesson).digest('hex')),
@@ -63,6 +80,7 @@ export default defineConfig({
     )),
   },
   build: {
+    assetsInlineLimit: path => path.endsWith('/whisper-node.wasm') ? true : undefined,
     modulePreload: { polyfill: false },
     license: { fileName: 'THIRD-PARTY-NOTICES.md' },
   },

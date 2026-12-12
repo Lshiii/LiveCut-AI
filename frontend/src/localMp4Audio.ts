@@ -2,6 +2,7 @@ import { AudioSample, AudioSampleSink, EncodedPacketSink, type AudioSampleSource
 import type { EditSpan } from './editTimeline'
 
 interface AudioLayout { sampleRate: number; numberOfChannels: number }
+type SampleWriter = Pick<AudioSampleSource, 'add'>
 const metadataOnly = { metadataOnly: true }
 
 async function sparseAacStart(
@@ -70,7 +71,7 @@ async function* sparseAacSamples(
 }
 
 async function addSilence(
-  source: AudioSampleSource, layout: AudioLayout, startFrame: number, endFrame: number, signal: AbortSignal,
+  source: SampleWriter, layout: AudioLayout, startFrame: number, endFrame: number, signal: AbortSignal,
 ): Promise<void> {
   for (let frame = startFrame; frame < endFrame;) {
     signal.throwIfAborted()
@@ -86,7 +87,7 @@ async function addSilence(
 
 /** Decode only retained ranges and append their PCM on the zero-based cut clock. */
 export async function writeLocalMp4Audio(
-  track: InputAudioTrack, source: AudioSampleSource, spans: readonly EditSpan[], signal: AbortSignal,
+  track: InputAudioTrack, source: SampleWriter, spans: readonly EditSpan[], signal: AbortSignal,
 ): Promise<void> {
   signal.throwIfAborted()
   const [sampleRate, numberOfChannels] = await Promise.all([track.getSampleRate(), track.getNumberOfChannels()])

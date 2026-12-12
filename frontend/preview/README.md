@@ -1,6 +1,6 @@
 # LiveCut AI 浏览器试剪
 
-试用页共用工作台的成片时间轴、区间映射和连续预览逻辑。候选、复核和台词来自固定合成样例。保留或移除原句会更新当前链接，刷新或在另一个浏览器打开可以恢复同一套时间区间。完整工作台的 FFmpeg 导出见[免模型密钥演示](../../README.md#用-docker-启动)。
+浏览器试剪共用工作台的成片时间轴、区间映射和连续预览逻辑。`index.html` 的候选、复核和台词来自固定合成样例。保留或移除原句会更新当前链接，刷新或在另一个浏览器打开可以恢复同一套时间区间。完整工作台的 FFmpeg 导出见[免模型密钥演示](../../README.md#用-docker-启动)。
 
 分享链接带上语言和示例候选。修改过的版本还会带上当前保留的原句标识。切换语言会保留编辑。点 **重置演示** 会恢复当前模式的默认时间轴，原句模式为 9 秒，画面文字模式从空白开始。[默认候选](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [补齐条件后的 14 秒版本](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short&keep=stale-while-refresh%2Cbackground%2Csame-schema)
 
@@ -8,9 +8,27 @@
 
 点 **继续精剪这份样片**，可把当前选段直接放进本机编辑器的时间选段，微调起止时间，再导出。编辑器验证随页面发布的样片，并带入它的配套字幕。链接只包含固定样片的原句标识；自己的视频仍通过本机文件选择器打开。
 
+## 无字幕视频本机转写 / Transcribe a video in your browser
+
+1. 打开[本机剪辑页](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN)，只选择有声 MP4、MOV 或 WebM，点 **本机转写**。已有 SRT 或 WebVTT 可以直接导入，跳过转写。
+2. 首次使用点 **下载 Whisper Base 模型（57 MiB）**，从 Hugging Face 保存下方指定的文件，再点 **选择模型文件**。浏览器核对字节数和 SHA-256。请用支持 WebAssembly 和原片音频解码的桌面浏览器。视频和音频留在本机，单线程 CPU 转写可能比原片播放更耗时。
+3. 选中文、英语或自动检测，设置原片起止时间，每次最多 150 分钟。点 **开始转写**，长视频也可 **先试转一段（最多 30 秒）**。点时间码回听原声，核对人名、数字和分段处的语句。可以直接改字，清空一行会跳过该句。试转后点 **继续转写** 处理余下部分。
+4. 点 **下载原片 SRT** 保存原片时间码，再点 **使用这些字幕 → 开始粗剪**。输入主题，点 **生成粗剪**，核对后 **应用到时间线 → 预览成片**。可分别生成 MP4（最长 3 分钟）、下载成片 SRT 和 OTIO。成片 SRT 按剪辑后的时间排列。
+
+**续转与离线。** 每段最多 30 秒，完成一段就保存进度。分段后若末段不足 5 秒，会从前一段划出少量原声补足 5 秒，两段不重叠。点 **停止并保留进度** 或某段失败后，在当前页继续会从首个未完成段开始。**下载已完成部分** 后仍可继续，**仅使用已完成部分** 会结束这次转写。刷新、关闭、重设或换片前请先下载字幕。SRT 最多 3,000 条、1 MiB，超限时缩短范围。要断网使用，先联网下载模型，再点 **准备离线使用** 并等待就绪。离线包包含转写程序，模型文件需单独保留并重新选择。
+
+1. [Open the local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) with an MP4, MOV or WebM containing speech. Choose **Transcribe locally**. If you already have SRT or WebVTT captions, import them and skip transcription.
+2. Use **Download Whisper Base (57 MiB)** to save the file below from Hugging Face, then **Choose model file**. The browser checks the size and SHA-256. Use a desktop browser with WebAssembly and support for the source audio codec. Media stays on your device. Transcription uses one CPU thread and may take longer than playback.
+3. Choose Chinese, English or auto-detection and a source interval of up to 150 minutes. Select **Start transcription** or **Try up to 30 seconds** for a sample. Click a timestamp to listen. Check names, numbers and lines near chunk boundaries. Edit the text or clear a line to omit it. After a sample, choose **Continue** to process the rest.
+4. **Download source SRT** to keep the original timestamps. Select **Use these subtitles → Start a rough cut**, enter a topic and choose **Suggest a cut**. Review the result, then **Apply to timeline → Preview cut**. Export MP4 (up to three minutes), cut SRT and OTIO separately. Cut SRT uses the edited timeline.
+
+**Resume and offline use.** Progress stays in this tab after each chunk of up to 30 seconds. If the final chunk would be shorter than five seconds, it borrows time from the previous chunk to reach five seconds without overlap. After **Stop and keep progress** or a failure, resume from the first unfinished chunk. **Download partial SRT** preserves the option to continue. **Use completed part only** ends the run. Save captions before reloading, closing, resetting or changing videos. Shorten the range if the SRT exceeds 3,000 cues or 1 MiB. While online, download the model and select **Prepare offline use**. Once ready, the editor includes the speech runtime. Keep the model separately and select it again when reopening offline.
+
+**模型文件 / Model file** · [`ggml-base-q5_1.bin`](https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin?download=true) · 59,707,625 bytes · SHA-256 `422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898`
+
 ## 按主题粗剪 / Cut by topic
 
-打开 [CS50 课程](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN)，点 **按主题试剪这堂课 → 试试两个主题**。也可以每行输入一个英文主题，再点 **生成粗剪**。本机视频用配套 SRT 或 WebVTT，输入和字幕相同语言的词。设置 1–180 秒，最多 5 个主题。浏览器在全部可播放字幕上按词匹配，AI 提示词的关键词范围不参与。中文预填示例用对应的英文要求查英文字幕，自定义要求不会自动翻译。
+打开 [CS50 课程](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN)，点 **按主题试剪这堂课 → 试试两个主题**。也可以每行输入一个英文主题，再点 **生成粗剪**。本机视频可以导入字幕或使用本机转写，输入和字幕相同语言的词。设置 1–180 秒，最多 5 个主题。浏览器在全部可播放字幕上按词匹配，AI 提示词的关键词范围不参与。中文预填示例用对应的英文要求查英文字幕，自定义要求不会自动翻译。
 
 [Try the CS50 lecture](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en) with **Try a topic cut → Try two topics**. Or enter `flex wrap` and `grid template columns` on separate lines, set 90 seconds and choose **Suggest a cut**. Inspect the quoted lines, expand **Review lines and trim**, then apply and export. A keyword match can miss a prerequisite or a synonym. This path uses no AI or backend.
 
@@ -34,7 +52,7 @@ The first run passed two of three cases and missed the automatic width of the th
 
 [25 秒样片](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN&sample=lesson&chat=1)和带字幕的本机视频都可生成提示词。手动复制给常用的 AI，贴回 JSON 后核对字幕序号和实际画面，最后应用到时间线。网页不会自动向模型发送信息。示例按钮会填入已知的选段，改要求、关键词或时长后需重新询问。
 
-[Try the 25-second sample](https://lshiii.github.io/LiveCut-AI/local.html?lang=en&sample=lesson&chat=1) or open a local video with matching subtitles. Build a prompt, send it to your own chat, then paste the JSON and review each clip before applying. The sample reply uses saved ranges. The page makes no model calls.
+[Try the 25-second sample](https://lshiii.github.io/LiveCut-AI/local.html?lang=en&sample=lesson&chat=1) or open a local video with subtitles. Build a prompt, send it to your own chat, then paste the JSON and review each clip before applying. The sample reply uses saved ranges. This chat workflow makes no automatic requests to an AI service.
 
 ## 搜索画面文字 / Search on-screen text
 
@@ -89,9 +107,9 @@ python scripts/make-public-workbench.py --revision <commit-sha> --output fronten
 
 **生成 MP4** 在浏览器内解码保留的片段，并以 H.264 重编码，最长保留 3 分钟。可保留单声道或双声道原声并编码为 AAC。视频与成片 SRT 分开下载。浏览器缺少所需编解码器时仍可下载 OTIO 与成片 SRT。
 
-**准备离线使用** 会安装本机剪辑页的离线资源。构建时从 `local.html` 追踪所需的静态依赖和编码组件，安装前逐项核对 SHA-256。剪辑页可在断网后重新打开，视频和草稿由用户重新选择。更新准备好后，关闭本机剪辑的标签页，再打开地址即可切到新版本。清除浏览器网站数据后，可以联网重新准备离线资源。
+**准备离线使用** 会安装本机剪辑页的静态依赖、编码组件和 Whisper 转写程序，安装前逐项核对 SHA-256。断网后可以重新打开剪辑页，再选择原片和草稿或模型文件。更新准备好后，关闭本机剪辑的标签页，再打开地址即可切到新版本。清除浏览器网站数据后，可以联网重新准备离线资源。
 
-浏览器 MP4 导出打包了未修改的 Mediabunny 1.66.5，以 MPL 2.0 许可分发。 [对应版本源码](https://github.com/Vanilagy/mediabunny/tree/52ca0157194bad6ae3f2a4238cf7cffaa7b8449a) · [Mediabunny 许可](https://github.com/Vanilagy/mediabunny/blob/52ca0157194bad6ae3f2a4238cf7cffaa7b8449a/LICENSE) · [打包依赖许可声明](https://lshiii.github.io/LiveCut-AI/THIRD-PARTY-NOTICES.md)
+浏览器转写和 MP4 导出共用未修改的 Mediabunny 1.66.5，以 MPL 2.0 许可分发。转写程序包含 `@fugood/node-whisper-wasm` 1.2.0-rc.3 与 whisper.cpp。 [Mediabunny 源码](https://github.com/Vanilagy/mediabunny/tree/52ca0157194bad6ae3f2a4238cf7cffaa7b8449a) · [Mediabunny 许可](https://github.com/Vanilagy/mediabunny/blob/52ca0157194bad6ae3f2a4238cf7cffaa7b8449a/LICENSE) · [Whisper runtime notices](whisper.NOTICE.md) · [打包依赖许可声明 / Third-party notices](https://lshiii.github.io/LiveCut-AI/THIRD-PARTY-NOTICES.md)
 
 ## 重建素材
 

@@ -4,6 +4,7 @@ const directory = new URL('./', self.location.href)
 const localPage = new URL('local.html', directory)
 const digestPattern = /^[0-9a-f]{64}$/
 const assetPattern = /^assets\/[A-Za-z0-9._-]+\.(?:js|css)$/
+const speechWorkerPattern = /^local\.html\.speech\.worker-[\w-]+\.js$/
 const cachePrefix = `livecut:offline:${encodeURIComponent(self.registration.scope)}:`
 const cacheName = cachePrefix + config.revision
 const files = new Map()
@@ -14,7 +15,7 @@ if (!secureOrigin || self.registration.scope !== localPage.href || !digestPatter
   throw new Error('Invalid local editor offline configuration.')
 }
 for (const { path, sha256 } of config.files) {
-  if (path !== 'local.html' && path !== 'THIRD-PARTY-NOTICES.md' && !assetPattern.test(path)) {
+  if (path !== 'local.html' && path !== 'THIRD-PARTY-NOTICES.md' && !assetPattern.test(path) && !speechWorkerPattern.test(path)) {
     throw new Error('Unexpected local editor offline path.')
   }
   const url = new URL(path, directory).href
@@ -101,7 +102,10 @@ async function navigateLocal(request) {
 }
 
 async function readAsset(request, url, clientId) {
-  if (clientId && isLocalClient(await self.clients.get(clientId))) {
+  // A dedicated worker's initial request can lack a window client ID.
+  // Only allow the exact, digest-verified entry in this revision's manifest.
+  if ((request.destination === 'worker' && speechWorkerPattern.test(url.slice(directory.href.length)))
+    || (clientId && isLocalClient(await self.clients.get(clientId)))) {
     const cached = await fromBundle(url)
     if (cached) return cached
   }

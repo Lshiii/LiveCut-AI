@@ -2,7 +2,7 @@
 
 **Find the part of a long video you want to keep, check the quoted evidence, and export the cut.**
 
-[**Try a two-hour lecture in your browser**](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en) · [Edit a local video with subtitles](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) · [Use AI to cut your own video](https://lshiii.github.io/LiveCut-AI/start.en.html#own-video-ai) · [Download the current Workbench](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip) · [简体中文](README.md)
+[**Try a two-hour lecture in your browser**](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en) · [Cut a video without subtitles](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) · [Use AI to cut your own video](https://lshiii.github.io/LiveCut-AI/start.en.html#own-video-ai) · [Download the current Workbench](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip) · [简体中文](README.md)
 
 **Find two topics in two hours.** Open [the CS50 lecture](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en) and choose **Try a topic cut → Try two topics**. Your browser searches 2,350 English captions for nested lists and an introduction to Sass inheritance. Play the matches, adjust the edges by sentence, then apply or export. No API key required. [Try the 25-second sample](https://lshiii.github.io/LiveCut-AI/local.html?lang=en&sample=lesson&chat=1)
 
@@ -22,7 +22,7 @@ The browser demo uses a 25-second synthetic lesson. You can review a prepared ca
 
 | What you want to do | Where to start |
 | --- | --- |
-| Cut a video you already have | Open an MP4, MOV, or WebM. Select subtitle cues or pick up a LiveCut OTIO timeline, then refine and export the cut. [Open the local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) |
+| Cut a video without captions | [Open the browser editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en), transcribe a sample with Whisper, listen and correct the words, then cut by topic. Media stays on your device. [Steps](#browser-whisper) |
 | See the full review and export workflow | Open the workbench with a built-in sample and a ready-to-review plan. [Run the Docker demo](#run-with-docker) |
 | Use AI to find moments in your own video | Start the full workbench with Docker. Try the sample with its matching SRT, or upload your own MP4 up to 2 GiB by default, configurable up to 8 GiB. [Make your first Agent cut](docs/quickstart.en.md#first-agent-cut) · [Download quick-start ZIP](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip) · [Setup guide](#use-your-own-video) · [Video without subtitles](#hosted-text-local-whisper) |
 
@@ -54,6 +54,15 @@ For further editing, click **Download timeline ZIP**. Extract `livecut-demo.otio
 
 Click **Choose video and subtitles** or drop an MP4, MOV, or WebM your browser can play. Add matching SRT or WebVTT at the same time to cut by subtitle. In **By time** mode, mark an in point and an out point with the source playhead or type the timecodes. Click **Add range** for each part you want to keep. The editor joins ranges in source order and merges adjacent or overlapping ranges. Your media stays in the browser. [Open the local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en)
 
+<a id="browser-whisper"></a>
+**Start with speech if you have no captions**
+
+1. Open a video with speech and select **Transcribe locally**. Download Whisper Base (about 57 MiB) once and use **Choose model file** to open `ggml-base-q5_1.bin`. No Docker or API key required.
+2. Set the language and time range. For long videos, select **Try up to 30 seconds**. Click a timestamp to listen, correct names, numbers and split sentences, or clear a line to omit it. Select **Continue** for the rest.
+3. Select **Download source SRT** to save a copy, then **Use these subtitles → Start a rough cut**. The exported cut SRT follows the new timeline.
+
+Each CPU pass covers up to 30 seconds of audio and can take longer than playback. If you stop or a chunk fails, you can resume from the first unfinished chunk in the same tab. Reloading or changing videos clears progress. Select up to 150 minutes per run, with a limit of 3,000 cues and 1 MiB. Use a desktop browser that can decode your audio. [Offline setup and model verification](frontend/preview/README.md)
+
 **Cut by topic**
 
 Select **Start a rough cut**. Enter up to five topics, one per line, using words from the subtitles. Set a 1–180 second limit and select **Suggest a cut**. The browser divides time evenly, finds up to three alternatives per topic and merges overlapping clips in source order. No model runs. Unmatched topics are listed separately. You can choose to retry with a similar Chinese term.
@@ -65,7 +74,7 @@ Open **Review lines and trim** to add context or remove a stray sentence. Trims 
 1. Open the video and matching subtitles, choose **Start a rough cut**, describe the cut, and set a time limit. For long transcripts, use up to five phrases, one per line, to include matches and about 30 seconds of context on either side. Change or clear those phrases when switching topics.
 2. Select **Build AI prompt**, check the included cues, then copy the message or download the TXT. The page never automatically uploads your video or subtitles. An external chat service sees the brief and included subtitles when you send them.
 3. Paste the JSON reply and select **Review clips**. Play each interval before applying. LiveCut accepts up to 12 clips totaling 180 seconds. It rejects mismatched replies, overlapping clips, excess duration and selections across omitted subtitles.
-4. Undo the edit or refine the points, then export MP4, SRT or OTIO. For transcription and direct model calls, use the [full Workbench](#use-your-own-video).
+4. Undo the edit or refine the points, then export MP4, SRT or OTIO. For background transcription or direct text model calls, use the [full Workbench](#use-your-own-video).
 
 Select the source timecode, enter a time such as `1:29:35.800`, then select **Go** or press Enter. Use **−1s** and **+1s** to inspect nearby frames before marking the cut. The cut keeps its own preview position while you inspect the source or click subtitles. **Preview cut** starts at the first kept range the first time. Scrub the cut timeline to start somewhere else.
 

@@ -14,6 +14,7 @@
     "type-check": "vue-tsc --build"
   },
   "dependencies": {
+    "@fugood/node-whisper-wasm": "1.2.0-rc.3",
     "@noble/hashes": "2.4.0",
     "fflate": "0.8.3",
     "hash-wasm": "4.12.0",

@@ -672,6 +672,10 @@ jobs:
           assert replay.canonical[0] in (root / "sitemap.xml").read_text(encoding="utf-8")
 
           allowed = required | {"sample/lesson.jpg"}
+          speech = [p.name for p in root.glob("local.html.speech.worker-*.js")]
+          assert len(speech) == 1 and re.fullmatch(r"local\.html\.speech\.worker-[\w-]+\.js", speech[0])
+          assert b"data:application/wasm;base64," in (root / speech[0]).read_bytes()
+          allowed.add(speech[0])
           for file in root.rglob("*"):
               assert not file.is_symlink(), file
               if file.is_file():
@@ -684,10 +688,10 @@ jobs:
           paths = []
           for entry in offline["files"]:
               path = entry["path"]
-              assert path in {"local.html", "THIRD-PARTY-NOTICES.md"} or re.fullmatch(r"assets/[\w.-]+\.(js|css)", path), path
+              assert path in {"local.html", "THIRD-PARTY-NOTICES.md", speech[0]} or re.fullmatch(r"assets/[\w.-]+\.(js|css)", path), path
               assert hashlib.sha256((root / path).read_bytes()).hexdigest() == entry["sha256"], path
               paths.append(path)
-          assert {"local.html", "THIRD-PARTY-NOTICES.md"} <= set(paths)
+          assert {"local.html", "THIRD-PARTY-NOTICES.md", speech[0]} <= set(paths)
           assert paths == sorted(set(paths)) and any(path.endswith(".js") for path in paths)
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
               expected = (

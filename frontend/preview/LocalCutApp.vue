@@ -6,6 +6,7 @@ import { SequencePreview, type SequencePreviewPart, type SequencePreviewPlayer, 
 import { parseTopicTime, topicTime } from '../src/topics'
 import LocalDraftPanel from './LocalDraftPanel.vue'
 import LocalChatCut from './LocalChatCut.vue'
+import LocalSpeechPanel from './LocalSpeechPanel.vue'
 import LocalManualRanges from './LocalManualRanges.vue'
 import LocalOfflinePanel from './LocalOfflinePanel.vue'
 import LocalOtioPanel from './LocalOtioPanel.vue'
@@ -26,7 +27,7 @@ const copy = {
   'zh-CN': {
     local: '本地剪辑', title: '试剪自己的视频', language: '显示语言', back: '返回演示样例',
     notices: '第三方许可', mediabunny: 'Mediabunny 源码',
-    intro: '打开视频和字幕，输入主题生成粗剪，也可以按句选段或交给自己的 AI。',
+    intro: '选择视频，导入字幕或在浏览器里转写原声，输入主题生成粗剪。',
     chatTry: '用 25 秒样片试试按主题粗剪', chatReady: '样片和 5 条英文字幕已就绪。试试下面的剪辑要求，或改写成自己的想法。',
     privacy: '素材在此页面内处理。下载草稿可保留选段，下次重新选择原片即可恢复。',
     demoLoading: '正在载入样片和所选片段…', demoReady: '样片和所选片段已载入，可调整剪点。',
@@ -35,7 +36,7 @@ const copy = {
     cs50Title: 'CS50 课程粗剪',
     cs50Next: '时间线已就绪。选择官方 360p 原片，再点击「应用时间线」。',
     cs50Choose: '选择 CS50 原片', cs50Download: '下载官方原片（约 568 MB）',
-    aiWorkbench: '需要自动转写或直接调用模型？', aiRequirements: '完整工作台支持本地 GGUF 或云端模型。需 Docker Linux 容器、Compose 2.17+ 和 Python 3.11+，首次启动需联网。',
+    aiWorkbench: '需要后台转写或直接调用文本模型？', aiRequirements: '完整工作台支持本地 GGUF 或云端模型。需 Docker Linux 容器、Compose 2.17+ 和 Python 3.11+，首次启动需联网。',
     aiDownload: '下载快速启动 ZIP', aiSetup: '用 AI 粗剪自己的视频',
     aiSetupUrl: './start.html#own-video-ai',
     files: '本地素材', video: '视频（MP4、MOV、WebM）', srt: 'SRT 或 WebVTT 字幕（可选）', choose: '选择文件', replace: '更换文件',
@@ -112,7 +113,7 @@ const copy = {
   en: {
     local: 'Local editing', title: 'Cut your own video', language: 'Display language', back: 'Back to sample',
     notices: 'Third-party notices', mediabunny: 'Mediabunny source',
-    intro: 'Open a video and subtitles. Cut by topic, select lines or ask your preferred AI for a cut.',
+    intro: 'Choose a video. Import subtitles or transcribe locally, then cut by topic.',
     chatTry: 'Try a topic cut on the 25-second sample', chatReady: 'The sample and five English subtitles are ready. Try the brief below or write your own.',
     privacy: 'Media stays in this tab. Download a draft to resume after reselecting the source video.',
     demoLoading: 'Loading the sample and selected ranges…', demoReady: 'Sample and selected ranges are ready to edit.',
@@ -121,7 +122,7 @@ const copy = {
     cs50Title: 'CS50 lecture rough cut',
     cs50Next: 'The timeline is ready. Choose the official 360p video, then apply the timeline.',
     cs50Choose: 'Choose the CS50 source', cs50Download: 'Download the official video (about 568 MB)',
-    aiWorkbench: 'Need transcription or direct model access?', aiRequirements: 'The full Workbench runs local GGUF or hosted models. It requires Docker Linux containers, Compose 2.17+, Python 3.11+ and internet for initial setup.',
+    aiWorkbench: 'Need background transcription or a text model?', aiRequirements: 'The full Workbench runs local GGUF or hosted models. It requires Docker Linux containers, Compose 2.17+, Python 3.11+ and internet for initial setup.',
     aiDownload: 'Download quick-start ZIP', aiSetup: 'Use AI to cut your own video',
     aiSetupUrl: './start.en.html#own-video-ai',
     files: 'Local media', video: 'Video (MP4, MOV, WebM)', srt: 'SRT or WebVTT subtitles (optional)', choose: 'Choose file', replace: 'Replace file',
@@ -436,7 +437,9 @@ function selectedFile(event: Event) {
   input.value = ''
   return file
 }
+let reviewEndMs: number | null = null
 function stopPlayback() {
+  reviewEndMs = null
   cancelCaptionFrame()
   playAttempt++
   sourcePlayPermitted = false
@@ -695,6 +698,16 @@ function dropPair(event: DragEvent) {
   event.preventDefault()
   importPair(Array.from(event.dataTransfer.files))
 }
+function useSpeech(source: number, file: File, result: LocalSubtitles) {
+  if (source !== chatSource.value || file !== media.value?.file || !ready.value || subtitles.value || chatBusy.value) return
+  srtIssue.value = null
+  installSubtitles(result, true)
+}
+function listenToSpeech(source: number, start: number, end: number) {
+  if (source !== chatSource.value || !ready.value || subtitles.value || chatBusy.value) return
+  seekSource(start)
+  if (!playbackIssue.value) void playSource(Math.min(durationMs.value, end + 300))
+}
 function installSubtitles(value: LocalSubtitles, preferSubtitles: boolean) {
   stopPlayback()
   subtitles.value = value
@@ -786,13 +799,14 @@ function readCaptionPosition(video: HTMLVideoElement) {
 function captionTick() {
   captionFrame = null
   const video = player.value
-  if (!video || !showSubtitles.value || video.paused || video.ended) return
+  if (!video || video.paused || video.ended) return
+  if (reviewEndMs !== null && !video.seeking && sourcePosition(video) >= reviewEndMs) { stopPlayback(); return }
   readCaptionPosition(video)
   scheduleCaptionFrame()
 }
 function scheduleCaptionFrame() {
   const video = player.value
-  if (captionFrame === null && showSubtitles.value && video && !video.paused && !video.ended) {
+  if (captionFrame === null && (showSubtitles.value || reviewEndMs !== null) && video && !video.paused && !video.ended) {
     captionFrame = window.requestAnimationFrame(captionTick)
   }
 }
@@ -821,6 +835,7 @@ function onMedia(event: Event) {
     default: preview.timeUpdate(editing)
   }
   readPosition(video)
+  if (reviewEndMs !== null && !video.seeking && sourceMs.value >= reviewEndMs) { stopPlayback(); return }
   scheduleCaptionFrame()
 }
 function seekSource(ms: number, mode: MonitorMode = 'source') {
@@ -923,7 +938,7 @@ function keepCueRange() {
   updateKept(selection.next)
   rangeAdded.value = selection.added
 }
-async function playSource() {
+async function playSource(untilMs: number | null = null) {
   const video = player.value
   if (!video || !ready.value) return
   if (sourcePlayPermitted) { stopPlayback(); return }
@@ -932,6 +947,7 @@ async function playSource() {
   video.muted = false
   playbackIssue.value = false
   const attempt = playAttempt
+  reviewEndMs = untilMs
   sourcePlayPermitted = true
   try {
     if (video.ended || sourceMs.value >= durationMs.value) video.currentTime = 0
@@ -950,6 +966,7 @@ function playCut() {
   if (!position) return
   const group = parts.value.slice(position.partIndex, position.partIndex + 12)
   playAttempt++
+  reviewEndMs = null
   sourcePlayPermitted = false
   editStart = start
   editEnd = spans.value[position.partIndex + group.length - 1]!.editEndMs
@@ -1101,7 +1118,7 @@ onBeforeUnmount(() => {
         </div>
       </aside>
 
-      <aside v-else-if="!subtitles || !ready" id="local-ai-workbench" class="local-ai-workbench" aria-labelledby="local-ai-heading">
+      <aside v-else-if="!ready" id="local-ai-workbench" class="local-ai-workbench" aria-labelledby="local-ai-heading">
         <div><h2 id="local-ai-heading">{{ t.aiWorkbench }}</h2><p>{{ t.aiRequirements }}</p></div>
         <div class="local-ai-links">
           <a class="preview-link" href="./livecut-workbench-fast.zip" download="livecut-workbench-fast.zip">{{ t.aiDownload }}</a>
@@ -1152,6 +1169,9 @@ onBeforeUnmount(() => {
           <p v-if="srtMessage" class="local-error" role="alert">{{ srtMessage }}</p>
         </div>
       </section>
+      <LocalSpeechPanel v-if="media && ready && !subtitles" :key="chatSource" :source="chatSource"
+        :locale="locale" :file="media.file" :duration-ms="durationMs" :busy="chatBusy" :position="sourceMs"
+        :playing="sourcePlaying && !sequence" @apply="useSpeech" @listen="listenToSpeech" @pause="stopPlayback" />
       <LocalChatCut v-if="media && ready && subtitles" :key="chatSource" :source="chatSource"
         :locale="locale" :duration-ms="durationMs" :cues="cues" :sample="chatLesson === subtitles"
         :ranges="manualRanges" :busy="chatBusy" :can-undo="!!chatUndo"
@@ -1201,7 +1221,7 @@ onBeforeUnmount(() => {
           </form>
           <div class="preview-transport local-transport">
             <button type="button" class="preview-button preview-primary" :disabled="!ready || !total" @click="playCut">{{ sequence ? t.pauseCut : t.playCut }}</button>
-            <button type="button" class="preview-button" :disabled="!ready" @click="playSource">{{ sourcePlaying && !sequence ? t.pauseSource : t.playSource }}</button>
+            <button type="button" class="preview-button" :disabled="!ready" @click="playSource()">{{ sourcePlaying && !sequence ? t.pauseSource : t.playSource }}</button>
             <label class="local-option"><input v-model="showSubtitles" type="checkbox" :disabled="!subtitles">{{ t.showSubtitles }}</label>
           </div>
           <p v-if="playbackIssue" class="local-playback-error local-error" role="alert">{{ t.failedPlayback }}</p>
@@ -1353,7 +1373,7 @@ onBeforeUnmount(() => {
       <LocalOfflinePanel :locale="locale" />
       <footer class="preview-footer local-licenses">
         <a class="preview-link" href="./THIRD-PARTY-NOTICES.md" target="_blank" rel="noopener noreferrer">{{ t.notices }}</a>
-        <a v-if="ready && subtitles" class="preview-link" :href="t.aiSetupUrl" target="_blank" rel="noopener noreferrer">{{ t.aiWorkbench }}</a>
+        <a v-if="ready" class="preview-link" :href="t.aiSetupUrl" target="_blank" rel="noopener noreferrer">{{ t.aiWorkbench }}</a>
         <a class="preview-link" href="https://github.com/Vanilagy/mediabunny/tree/52ca0157194bad6ae3f2a4238cf7cffaa7b8449a" target="_blank" rel="noopener noreferrer">{{ t.mediabunny }}</a>
       </footer>
     </main>

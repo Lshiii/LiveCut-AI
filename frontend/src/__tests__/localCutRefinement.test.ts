@@ -90,6 +90,7 @@ async function fixture(t: TestContext, locale: keyof typeof labels = 'en', timel
     '../src/topics': { topicTime },
     './LocalDraftPanel.vue': { default: draft, __esModule: true },
     './LocalChatCut.vue': { default: chat, __esModule: true },
+    './LocalSpeechPanel.vue': { default: empty, __esModule: true },
     './LocalManualRanges.vue': { default: manual, __esModule: true },
     './LocalOfflinePanel.vue': { default: empty, __esModule: true },
     './LocalOtioPanel.vue': { default: otio, __esModule: true },
