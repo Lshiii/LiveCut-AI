@@ -5,6 +5,7 @@ import { downloadBlob } from '../src/useMp4Export'
 import type { SequencePreviewPart } from '../src/sequencePreview'
 import type { LocalCue } from './localCut'
 import { makeChatCut, readChatCut, type ChatCutRequest, type ChatCutResult } from './localChatCut'
+import { adjustQuickRange, edgeActions, selectQuickRanges, suggestQuickCut, type EdgeAction, type QuickCut, type QuickRange } from './quickCut'
 import './local-chat-cut.css'
 
 const props = defineProps<{
@@ -21,17 +22,26 @@ const emit = defineEmits<{
   seek: [startMs: number, endMs: number]
   apply: [source: number, previous: readonly SequencePreviewPart[], ranges: readonly SequencePreviewPart[]]
   undo: []
+  dismissPreview: []
 }>()
 const copy = {
   'zh-CN': {
-    title: '用自己的 AI 对话剪辑', intro: '复制要求和字幕，粘贴到你常用的 AI。把回复贴回这里，核对原句再剪。',
-    open: '开始对话剪辑', close: '收起', applied: '已应用到时间线。可以预览成片或按时间微调。', undo: '撤销本次应用',
+    title: '按主题粗剪', intro: '用字幕里的词找片段，每行一个主题，最多 5 个。浏览器本地匹配，不调用模型。',
+    open: '开始粗剪', close: '收起', applied: '已应用到时间线。可以预览成片或按时间微调。', undo: '撤销本次应用',
+    suggest: '生成粗剪', invalid: '请填写 1–5 个主题，并检查字幕时间。', quick: '字幕匹配结果',
+    method: '每个主题平分时长，按原片顺序合并重叠片段。请核对上下文，尤其是同义词和排除条件。',
+    english: '示例使用对应的英文要求匹配英文字幕。换题请用英文。', try: '试试两个主题',
+    missed: '没有找到足够匹配的字幕', short: '时限内没有合适的片段，试试增加秒数或拆分主题',
+    related: '字幕里有这些近似词，点选可换词重试', partial: '只应用已匹配的片段',
+    next: '换一段', context: '查看字幕与调整剪点', match: '命中原句', ai: '需要更复杂的剪法？把提示词交给常用的 AI，再贴回回复。',
+    addBefore: '前补一句', trimFirst: '去掉首句', trimLast: '去掉尾句', addAfter: '后补一句', resetEdges: '还原剪点',
+    edgeHint: '调整须保留命中原句，不能与其他片段重叠或超出总时长。', adjusted: '已调整剪点。如需换段，请先还原剪点。',
     sample: '说明什么条件下可以复用过期缓存，以及结构版本变化时应该怎么做。保留完整解释。',
     course: '用一分钟解释，为什么蓝色规则写在后面，Hello 仍是红色？保留 div 和 Foo 的设置、最初显示蓝色、红色覆盖蓝色、交换规则顺序及原因。删掉重复讲解。',
     courseNote: '示例复用 Codex 根据英文要求和 57 条字幕选出的 4 段。点击不会调用模型。',
     courseConfirm: '将替换当前回放选段。撤销时也会恢复尚未应用的剪点。',
-    brief: '想保留什么？', placeholder: '例如，讲清领券条件和最终到手价，跳过抽奖。',
-    limit: '上限（1–180 秒）', prepare: '生成提示词', scope: '只选关键词附近的字幕', scopeHint: '每行一个词，最多 5 个，每个最多 100 字。只带上命中句和前后约 30 秒的字幕。留空使用全部可播放字幕。',
+    brief: '想保留什么？', placeholder: '领券条件\n到手价',
+    limit: '上限（1–180 秒）', prepare: '生成 AI 提示词', scope: '限定 AI 提示词的字幕范围', scopeHint: '每行一个词，最多 5 个，每个最多 100 字。只带上命中句和前后约 30 秒的字幕。留空使用全部可播放字幕。',
     keywords: '关键词', tooMany: '请检查关键词数量和长度。', noText: '找不到可用字幕或提示词超过 1 MiB。请调整关键词或检查字幕时间。',
     size: (used: number, all: number, chars: string) => `包含 ${used} / ${all} 条字幕，约 ${chars} 字符`,
     absent: '未匹配的词', prompt: '发给 AI 的内容', copy: '复制提示词', download: '下载 TXT',
@@ -51,14 +61,22 @@ const copy = {
     busy: '请先完成当前操作，再应用或撤销剪辑。',
   },
   en: {
-    title: 'Edit with your own AI chat', intro: 'Send the brief and subtitles to your preferred AI. Paste its reply here and check the source before cutting.',
-    open: 'Start a chat edit', close: 'Collapse', applied: 'Applied to the timeline. Preview the cut or refine it by time.', undo: 'Undo this edit',
+    title: 'Cut by topic', intro: 'Use words from the subtitles. Enter up to five topics, one per line. Matching runs in your browser without a model.',
+    open: 'Start a rough cut', close: 'Collapse', applied: 'Applied to the timeline. Preview the cut or refine it by time.', undo: 'Undo this edit',
+    suggest: 'Suggest a cut', invalid: 'Enter 1–5 topics and check subtitle timing.', quick: 'Subtitle matches',
+    method: 'Topics share the time equally. Overlapping clips merge in source order. Check context, especially synonyms and exclusions.',
+    english: 'This sample matches the English brief against English subtitles. Use English for new topics.', try: 'Try two topics',
+    missed: 'No close subtitle match', short: 'No suitable clip fits. Allow more time or split the topic.',
+    related: 'Similar words in the subtitles. Choose one to retry', partial: 'Apply matched clips only',
+    next: 'Another clip', context: 'Review lines and trim', match: 'Matched line', ai: 'Need more control? Send the prompt to your preferred AI, then paste its reply here.',
+    addBefore: 'Add before', trimFirst: 'Trim first', trimLast: 'Trim last', addAfter: 'Add after', resetEdges: 'Reset trims',
+    edgeHint: 'Keep the matched lines, avoid overlapping clips and stay within the total limit.', adjusted: 'Trims applied. Reset trims to switch clips.',
     sample: 'Explain when it is safe to reuse a stale cache value and what to do if the schema version changes. Keep the complete explanation.',
     course: 'Make a one-minute answer to "Why is Hello still red when the blue rule comes last?" Keep the div and Foo setup, the original blue result and red override, then the reversed rules and the explanation. Cut repeated narration.',
     courseNote: 'The sample reuses four clips Codex selected from 57 cues for the English brief. No model runs here.',
     courseConfirm: 'Replace the current cut? Undo also restores any unapplied edits.',
-    brief: 'What should the cut keep?', placeholder: 'For example, explain how to redeem the coupon and show the final price. Skip the giveaway.',
-    limit: 'Limit (1–180 s)', prepare: 'Build prompt', scope: 'Limit subtitles to keyword matches', scopeHint: 'One phrase per line, up to 5 phrases of 100 characters each. Include matches and about 30 seconds on either side. Leave blank for all playable cues.',
+    brief: 'What should the cut keep?', placeholder: 'Coupon conditions\nFinal price',
+    limit: 'Limit (1–180 s)', prepare: 'Build AI prompt', scope: 'Limit subtitles in the AI prompt', scopeHint: 'One phrase per line, up to 5 phrases of 100 characters each. Include matches and about 30 seconds on either side. Leave blank for all playable cues.',
     keywords: 'Keywords', tooMany: 'Check the number and length of the phrases.', noText: 'No usable subtitles or the prompt exceeds 1 MiB. Adjust the keywords or check subtitle timing.',
     size: (used: number, all: number, chars: string) => `${used} of ${all} cues · about ${chars} characters`,
     absent: 'No matches for', prompt: 'Message for your AI', copy: 'Copy prompt', download: 'Download TXT',
@@ -88,7 +106,14 @@ const brief = ref(props.sample ? sampleBrief(props.locale) : '')
 const seconds = ref<number | string>(props.sample ? sampleSeconds : 120)
 const keywords = ref(sampleKeywords)
 const request = shallowRef<ChatCutRequest | null>(null)
-const issue = ref<'noText' | 'tooMany' | null>(null)
+const issue = ref<'noText' | 'tooMany' | 'invalid' | null>(null)
+const quick = shallowRef<QuickCut | null>(null)
+const choices = ref<number[]>([])
+const trims = shallowRef<QuickRange[] | null>(null)
+const suggested = computed(() => quick.value ? trims.value ?? selectQuickRanges(quick.value, choices.value) : [])
+const duration = computed(() => suggested.value.reduce((total, r) => total + (r.end_ms - r.start_ms), 0))
+const missing = computed(() => quick.value?.topics.some(topic => !topic.choices.length))
+const defaultBrief = computed(() => props.sample && brief.value === sampleBrief(props.locale))
 const reply = ref('')
 const result = shallowRef<ChatCutResult | null>(null)
 const confirming = shallowRef<readonly SequencePreviewPart[] | null>(null)
@@ -105,7 +130,15 @@ let attempt = 0
 watch(() => props.locale, (locale, previous) => {
   if (props.sample && brief.value === sampleBrief(previous)) brief.value = sampleBrief(locale)
 })
-watch([brief, seconds, keywords, () => props.locale], () => {
+watch([brief, seconds, () => props.locale, () => props.source], () => {
+  quick.value = null
+}, { flush: 'sync' })
+watch(quick, () => { trims.value = null }, { flush: 'sync' })
+watch([suggested, result], () => {
+  confirming.value = null
+  emit('dismissPreview')
+}, { flush: 'sync' })
+watch([brief, seconds, keywords, () => props.locale, () => props.source], () => {
   attempt++
   request.value = result.value = issue.value = feedback.value = confirming.value = null
   reply.value = ''
@@ -118,11 +151,43 @@ function toggle() {
   expanded.value = !expanded.value
   if (expanded.value) void nextTick(() => briefBox.value?.focus())
 }
+function suggest() {
+  if (props.busy || !valid.value) return
+  confirming.value = null
+  choices.value = []
+  const text = defaultBrief.value ? sampleBrief('en') : brief.value
+  quick.value = suggestQuickCut(props.cues, props.durationMs, text, Number(seconds.value))
+  issue.value = quick.value ? null : 'invalid'
+}
+function rephrase(index: number, word: string) {
+  if (props.busy || !quick.value?.topics[index]?.related.includes(word)) return
+  brief.value = quick.value.topics.map((topic, i) => i === index ? word : topic.text).join('\n')
+  suggest()
+}
+function alternate(index: number) {
+  const topic = quick.value?.topics[index]
+  if (props.busy || trims.value || !topic?.choices.length) return
+  choices.value[index] = ((choices.value[index] ?? 0) + 1) % topic.choices.length
+}
+function adjustedRange(index: number, action: EdgeAction) {
+  return quick.value && !props.busy && adjustQuickRange(quick.value, suggested.value, index, action)
+}
+function trim(index: number, action: EdgeAction) {
+  const next = adjustedRange(index, action)
+  if (next) trims.value = next
+}
+function tryTopics() {
+  brief.value = 'nested lists\nSass inheritance'
+  seconds.value = 120
+  keywords.value = 'nested lists\nSass'
+  suggest()
+}
 function prepare() {
   if (props.busy || !valid.value) return
+  quick.value = confirming.value = issue.value = null
   const phrases = keywords.value.split('\n').map(s => s.trim()).filter(Boolean)
   if (phrases.length > 5 || phrases.some(s => s.length > 100)) { issue.value = 'tooMany'; return }
-  if (request.value) { promptBox.value?.focus(); return }
+  if (request.value) { void nextTick(() => promptBox.value?.focus()); return }
   request.value = makeChatCut(props.cues, props.durationMs, brief.value, props.locale, Number(seconds.value), keywords.value)
   issue.value = request.value ? null : 'noText'
   if (request.value) void nextTick(() => {
@@ -166,11 +231,13 @@ function review() {
   confirming.value = null
   result.value = request.value ? readChatCut(request.value, reply.value) : null
 }
-function apply(replace: boolean) {
-  if (props.busy || !result.value?.ok || !request.value) return
+function apply(replace: boolean, local = false) {
+  if (local !== !!quick.value) return
+  const ranges = local ? suggested.value : request.value && result.value?.ok ? result.value.ranges : []
+  if (props.busy || !expanded.value || !ranges.length) return
   if (replace && confirming.value !== props.ranges) return
   if (!replace && props.ranges.length) { confirming.value = props.ranges; return }
-  emit('apply', props.source, props.ranges, result.value.ranges)
+  emit('apply', props.source, props.ranges, ranges)
   expanded.value = false
   void nextTick(() => openButton.value?.focus())
 }
@@ -202,16 +269,89 @@ function undo() {
         <label for="chat-cut-seconds">{{ t.limit }}
           <input id="chat-cut-seconds" v-model.number="seconds" type="number" min="1" max="180" step="1" placeholder="1–180" required>
         </label>
-        <button id="chat-cut-prepare" type="button" class="preview-button preview-primary" :disabled="busy || !valid" @click="prepare">{{ t.prepare }}</button>
+        <div class="chat-cut-actions">
+          <button id="quick-cut-suggest" type="button" class="preview-button preview-primary" :disabled="busy || !valid" @click="suggest">{{ t.suggest }}</button>
+          <button v-if="isCourse && defaultBrief && !reply" id="quick-cut-try" type="button" class="preview-button" :disabled="busy" @click="tryTopics">{{ t.try }}</button>
+        </div>
       </div>
-      <details class="chat-cut-scope" :open="isCourse">
+      <p v-if="sample && locale === 'zh-CN' && defaultBrief">{{ t.english }}</p>
+      <p v-if="issue === 'invalid'" class="local-error" role="alert">{{ t.invalid }}</p>
+      <section v-if="quick" class="chat-cut-review quick-cut-review" aria-labelledby="quick-cut-heading">
+        <div class="chat-cut-row">
+          <h3 id="quick-cut-heading">{{ t.quick }}</h3>
+          <strong role="status">{{ t.summary(suggested.length, transcriptTime(duration, true)) }}</strong>
+        </div>
+        <p>{{ t.method }}</p>
+        <template v-for="(topic, index) in quick.topics" :key="index">
+          <div v-if="!topic.choices.length" class="quick-cut-missing">
+            <p role="alert" class="chat-cut-notice">{{ topic.text }} · {{ topic.tooShort ? t.short : t.missed }}</p>
+            <div v-if="topic.related.length" class="chat-cut-actions">
+              <p>{{ t.related }}</p>
+              <button v-for="word in topic.related" :key="word" type="button" class="preview-button"
+                :data-quick-cut-rephrase="word" :disabled="busy" @click="rephrase(index, word)">{{ word }}</button>
+            </div>
+          </div>
+        </template>
+        <ol v-if="suggested.length" class="chat-cut-short">
+          <li v-for="(range, i) in suggested" :key="range.topics[0]!.clip.evidence.id" :data-start-ms="range.start_ms" :data-end-ms="range.end_ms">
+            <button type="button" class="preview-button" :data-quick-cut-seek="i" :disabled="busy" @click="emit('seek', range.start_ms, range.end_ms)">{{ t.jump(i + 1) }}</button>
+            <div class="quick-cut-excerpt">
+              <strong>{{ transcriptTime(range.start_ms, true) }} – {{ transcriptTime(range.end_ms, true) }}</strong>
+              <span>{{ t.lines(range.first, range.last) }}</span>
+              <div v-for="{ index, clip } in range.topics" :key="index" class="quick-cut-hit">
+                <div class="chat-cut-row">
+                  <b v-if="quick.topics.length > 1 || quick.topics[index]!.text.length <= 60">{{ quick.topics[index]!.text }}</b>
+                  <button v-if="quick.topics[index]!.choices.length > 1" type="button" class="preview-button"
+                    :data-quick-cut-next="index" :disabled="busy || !!trims" @click="alternate(index)">
+                    {{ t.next }} · {{ (choices[index] ?? 0) + 1 }}/{{ quick.topics[index]!.choices.length }}
+                  </button>
+                </div>
+                <p><small>{{ t.match }} · {{ transcriptTime(clip.evidence.start_ms, true) }}</small> {{ clip.evidence.text }}</p>
+              </div>
+              <details class="quick-cut-context">
+                <summary>{{ t.context }}</summary>
+                <div class="chat-cut-actions">
+                  <button v-for="action in edgeActions" :key="action" type="button" class="preview-button"
+                    :data-quick-cut-edge="action" :disabled="!adjustedRange(i, action)" @click="trim(i, action)">{{ t[action] }}</button>
+                  <small>{{ t.edgeHint }}</small>
+                </div>
+                <div class="quick-cut-lines">
+                  <p v-for="cue in quick.cues.slice(range.first - 1, range.last)" :key="cue.id">
+                    <small>{{ transcriptTime(cue.start_ms, true) }}</small> {{ cue.text }}
+                  </p>
+                </div>
+              </details>
+            </div>
+          </li>
+        </ol>
+        <div v-if="trims" class="chat-cut-actions">
+          <p>{{ t.adjusted }}</p>
+          <button id="quick-cut-reset" class="preview-button" type="button" :disabled="busy" @click="trims = null">{{ t.resetEdges }}</button>
+        </div>
+        <div v-if="confirming" class="chat-cut-row chat-cut-notice" @keydown.esc="confirming = null">
+          <strong role="alert">{{ isCourse ? t.courseConfirm : t.confirm }}</strong>
+          <div class="chat-cut-actions">
+            <button type="button" class="preview-button" @click="confirming = null">{{ t.cancel }}</button>
+            <button id="quick-cut-replace" class="preview-button preview-primary" type="button" :disabled="busy" @click="apply(true, true)">{{ t.replace }}</button>
+          </div>
+        </div>
+        <div v-else-if="suggested.length" class="chat-cut-row">
+          <p>{{ t.verify }}</p>
+          <button id="quick-cut-apply" type="button" class="preview-button preview-primary" :disabled="busy" @click="apply(false, true)">{{ missing ? t.partial : t.apply }}</button>
+        </div>
+      </section>
+      <div class="chat-cut-row chat-cut-ai">
+        <p>{{ t.ai }}</p>
+        <button id="chat-cut-prepare" type="button" class="preview-button" :disabled="busy || !valid" @click="prepare">{{ t.prepare }}</button>
+      </div>
+      <details class="chat-cut-scope" :open="isCourse && !!request && !quick">
         <summary>{{ t.scope }}<span v-if="keywords.trim()"> · {{ keywords.trim().split('\n').filter(s => s.trim()).length }}</span></summary>
         <p id="chat-cut-scope-help">{{ t.scopeHint }}</p>
         <textarea id="chat-cut-keywords" v-model="keywords" :aria-label="t.keywords" aria-describedby="chat-cut-scope-help"
           rows="2" maxlength="600" autocomplete="off" spellcheck="false"></textarea>
       </details>
-      <p v-if="issue" class="local-error" role="alert">{{ t[issue] }}</p>
-      <template v-if="request">
+      <p v-if="issue && issue !== 'invalid'" class="local-error" role="alert">{{ t[issue] }}</p>
+      <template v-if="request && !quick">
         <div class="chat-cut-transfer">
           <div>
             <label for="chat-cut-prompt">{{ t.prompt }}</label>

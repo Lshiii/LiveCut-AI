@@ -75,24 +75,10 @@ function promptHeader(id: string, brief: string, locale: 'zh-CN' | 'en', maxSeco
   ].join('\n')
 }
 
-export function makeChatCut(
-  cues: readonly LocalCue[], durationMs: number, brief: string, locale: 'zh-CN' | 'en', maxSeconds: number, keywords = '',
-): ChatCutRequest | null {
+/** Snapshot the same playable cue positions for local selection and external chat. */
+export function prepareCutSource(cues: readonly LocalCue[], durationMs: number) {
   if (!Array.isArray(cues) || !cues.length || cues.length > maxSrtCues
-    || !Number.isSafeInteger(durationMs) || durationMs <= 0
-    || typeof brief !== 'string' || !brief.trim() || brief.trim().length > 2000
-    || (locale !== 'zh-CN' && locale !== 'en')
-    || !Number.isSafeInteger(maxSeconds) || maxSeconds < 1 || maxSeconds > 180
-    || typeof keywords !== 'string' || keywords.length > maxSrtBytes) return null
-
-  const phrases: string[] = []
-  for (const [line] of keywords.matchAll(/[^\r\n]+/g)) {
-    const phrase = line.trim()
-    if (!phrase) continue
-    if (phrases.length === 5 || phrase.length > 100) return null
-    phrases.push(phrase)
-  }
-
+    || !Number.isSafeInteger(durationMs) || durationMs <= 0) return null
   const source: LocalCue[] = []
   const seen = new Set<number>()
   let bytes = 0
@@ -106,15 +92,37 @@ export function makeChatCut(
     seen.add(cue.id)
     source.push({ id: cue.id, start_ms: cue.start_ms, end_ms: cue.end_ms, text: cue.text })
   }
+  const playable = source.filter(cue => cue.start_ms < durationMs)
+    .sort((a, b) => a.start_ms - b.start_ms || a.id - b.id)
+    .map(cue => Object.freeze({ ...cue, end_ms: Math.min(durationMs, cue.end_ms) }))
+  if (!playable.length) return null
+  return { source, playable }
+}
+
+export function makeChatCut(
+  cues: readonly LocalCue[], durationMs: number, brief: string, locale: 'zh-CN' | 'en', maxSeconds: number, keywords = '',
+): ChatCutRequest | null {
+  if (typeof brief !== 'string' || !brief.trim() || brief.trim().length > 2000
+    || (locale !== 'zh-CN' && locale !== 'en')
+    || !Number.isSafeInteger(maxSeconds) || maxSeconds < 1 || maxSeconds > 180
+    || typeof keywords !== 'string' || keywords.length > maxSrtBytes) return null
+
+  const phrases: string[] = []
+  for (const [line] of keywords.matchAll(/[^\r\n]+/g)) {
+    const phrase = line.trim()
+    if (!phrase) continue
+    if (phrases.length === 5 || phrase.length > 100) return null
+    phrases.push(phrase)
+  }
+
+  const prepared = prepareCutSource(cues, durationMs)
+  if (!prepared) return null
+  const { source, playable } = prepared
   // Include original, unclipped times and text. Equal-looking prompts from different
   // sources must not silently accept the same pasted result.
   const identity = ['chat-cut-v1', durationMs, brief, locale, maxSeconds, source]
   if (phrases.length) identity.push(keywords)
   const id = bytesToHex(sha256(encoder.encode(JSON.stringify(identity)))).slice(0, 24)
-  const playable = source.filter(cue => cue.start_ms < durationMs)
-    .sort((a, b) => a.start_ms - b.start_ms || a.id - b.id)
-    .map(cue => Object.freeze({ ...cue, end_ms: Math.min(durationMs, cue.end_ms) }))
-  if (!playable.length) return null
 
   const { sections, missingKeywords } = selectSections(playable, phrases, durationMs)
   const first = sections.findIndex(section => section > 0) + 1

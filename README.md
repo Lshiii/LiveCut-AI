@@ -2,15 +2,15 @@
 
 **用一句话从长视频找片段，沿原句核对剪辑理由，再导出成片。**
 
-[**在浏览器试剪 25 秒样片**](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short) · [试剪两小时课程](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN) · [用 AI 粗剪自己的视频](https://lshiii.github.io/LiveCut-AI/start.html#own-video-ai) · [下载当前工作台](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip) · [English](README.en.md)
+[**免安装试剪两小时课程**](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN) · [剪本机视频和字幕](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN) · [用 AI 粗剪自己的视频](https://lshiii.github.io/LiveCut-AI/start.html#own-video-ai) · [下载当前工作台](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip) · [English](README.en.md)
 
-**[用自己的 AI 试剪，无需安装](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN&sample=lesson&chat=1)**。打开样片，点 **生成提示词 → 填入示例回复 → 核对选段 → 应用到时间线**。也可以把提示词发给常用的 AI，再把它选的字幕序号贴回来。[用自己的视频和字幕](#在浏览器剪自己的视频)
+**从两小时里挑两个主题。** 打开 [CS50 课程](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN)，点 **按主题试剪这堂课 → 试试两个主题**。浏览器会从 2,350 条英文字幕中找出嵌套列表和 Sass 继承的介绍。回看命中原句，按句调整首尾，再应用或导出。无需密钥，也可以[试剪 25 秒样片](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN&sample=lesson&chat=1)。
 
 **找回被剪掉的条件**。在 [25 秒样片](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short) 里点 **00:13.500** 回看原片，选择「保留这条原句」。成片会从 **9 秒**变为 **14 秒**。
 
 [![在浏览器回看原句，将漏掉的条件加入剪辑，再下载 14 秒 MP4](docs/images/readme/browser-demo-zh.gif)](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short)
 
-**[看 55 秒成片，为什么蓝色规则写在后面，Hello 仍是红色？](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=4518980-4524510%2C4533930-4548320%2C4553270-4561670%2C4570580-4597380)** 在两小时的 CS50 课程中，用 `ID is Foo` 和 `flip these around` 把 2,350 条字幕缩小到 57 条。Codex 只读到英文要求和这 57 条字幕，选出 4 段，共 **55.120 秒**。网页回放这次的剪点，点「用自己的 AI 试剪这堂课」可换题再剪。
+**[看 55 秒成片，为什么蓝色规则写在后面，Hello 仍是红色？](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=4518980-4524510%2C4533930-4548320%2C4553270-4561670%2C4570580-4597380)** 在两小时的 CS50 课程中，用 `ID is Foo` 和 `flip these around` 把 2,350 条字幕缩小到 57 条。Codex 只读到英文要求和这 57 条字幕，选出 4 段，共 **55.120 秒**。网页回放这次的剪点。也可以[用自己的 AI 选段](#用自己的-ai-对话剪辑)。
 
 **工作台自动粗剪。** 用一句无时间戳的要求，从 **2 小时 3 分钟**的 CS50 课程里找出嵌套列表选择器和 Sass 成功提示的完整讲解。实测复用官方字幕和已有章节，发出 **两次文本模型请求**，确认后导出 **113.917 秒** MP4。
 
@@ -123,10 +123,16 @@ flowchart LR
 
 点 **选择视频和字幕**，或拖入浏览器能播放的 MP4、MOV 或 WebM，可同时添加配套的 SRT 或 WebVTT。有字幕可以按句选段。在 **按时间** 模式用播放位置设入点、出点，也可以直接输入时间码。点击 **添加区间**，就能沿成片时间轴预览多个保留片段。选段按原片顺序拼接，重叠或相邻的部分会合并。素材在本机处理。 [打开本机剪辑](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN)
 
-**用自己的 AI 对话剪辑**
+**按主题粗剪**
 
-1. 打开视频和配套字幕，点 **开始对话剪辑**，描述想保留的内容并设置时长上限。字幕很长时可填 1–5 个关键词，每行一个，包含命中句前后约 30 秒的上下文。换题时记得修改或清空关键词。
-2. 点 **生成提示词**，检查字幕范围，再复制到 AI 对话或下载 TXT。网页不会自动上传视频和字幕。主动发给外部 AI 时，对方会收到要求和提示词内的字幕。
+点 **开始粗剪**，每行填一个字幕里出现过的主题，最多 5 个，设定 1–180 秒的总上限，再点 **生成粗剪**。例如把「鱼排」和「玉米油」分两行写。浏览器按主题平分时长，按原片顺序合并重复区间，不调用模型。每个主题最多给出 3 个备选。未命中的词会单独标出，近似词由你确认后才替换。
+
+点 **查看字幕与调整剪点**，可以按句补上下文、去掉首尾闲聊。调整不能删掉命中原句、覆盖相邻片段或超过总上限。点 **应用到时间线** 后可以撤销。字幕匹配可能漏掉同义词，也不能可靠理解「跳过抽奖」等排除要求。复杂条件可以用下面的对话剪辑。
+
+#### 用自己的 AI 对话剪辑
+
+1. 打开视频和配套字幕，点 **开始粗剪**，描述想保留的内容并设置时长上限。字幕很长时可填 1–5 个关键词，每行一个，包含命中句前后约 30 秒的上下文。换题时记得修改或清空关键词。
+2. 点 **生成 AI 提示词**，检查字幕范围，再复制到 AI 对话或下载 TXT。网页不会自动上传视频和字幕。主动发给外部 AI 时，对方会收到要求和提示词内的字幕。
 3. 将 AI 输出的 JSON 贴回，点 **核对选段**，逐段回看再应用。最多保留 12 段，合计不超过 180 秒。旧提示词的回复、跨过省略字幕的选段、重叠或超时的区间都会被拒绝。
 4. 应用后可以撤销，也可继续微调入点和出点，再导出 MP4、SRT 或 OTIO。需要自动转写和自动调用模型时，请使用[完整工作台](#用-docker-处理自己的视频)。
 

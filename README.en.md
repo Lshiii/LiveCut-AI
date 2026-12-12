@@ -2,15 +2,15 @@
 
 **Find the part of a long video you want to keep, check the quoted evidence, and export the cut.**
 
-[**Edit a 25-second sample in your browser**](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short) · [Edit a two-hour lecture](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en) · [Use AI to cut your own video](https://lshiii.github.io/LiveCut-AI/start.en.html#own-video-ai) · [Download the current Workbench](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip) · [简体中文](README.md)
+[**Try a two-hour lecture in your browser**](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en) · [Edit a local video with subtitles](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) · [Use AI to cut your own video](https://lshiii.github.io/LiveCut-AI/start.en.html#own-video-ai) · [Download the current Workbench](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip) · [简体中文](README.md)
 
-**[Try a chat edit without installing anything](https://lshiii.github.io/LiveCut-AI/local.html?lang=en&sample=lesson&chat=1)**. Choose **Build prompt → Use sample reply → Review clips → Apply to timeline**. Or send the prompt to your AI chat and paste its selection back. [Use your own video and subtitles](#edit-your-own-video-in-the-browser)
+**Find two topics in two hours.** Open [the CS50 lecture](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en) and choose **Try a topic cut → Try two topics**. Your browser searches 2,350 English captions for nested lists and an introduction to Sass inheritance. Play the matches, adjust the edges by sentence, then apply or export. No API key required. [Try the 25-second sample](https://lshiii.github.io/LiveCut-AI/local.html?lang=en&sample=lesson&chat=1)
 
 **Recover a missing condition.** In the [25-second sample](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short), select **00:13.500** to check the source. Choose **Keep this sentence** to grow the cut from **9 to 14 seconds**.
 
 [![Seek to the missing prerequisite, add it to the cut, and download a 14-second MP4](docs/images/readme/browser-demo-en.gif)](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short)
 
-**[Watch the 55-second answer. Why is Hello still red when the blue rule comes last?](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en&cut=4518980-4524510%2C4533930-4548320%2C4553270-4561670%2C4570580-4597380)** Two phrases, `ID is Foo` and `flip these around`, narrowed the CS50 lecture from 2,350 cues to 57. Codex received only the English brief and those cues. It chose four clips totaling **55.120 seconds**. The page replays that selection. Choose **Cut this lecture with your AI** to try a different question.
+**[Watch the 55-second answer. Why is Hello still red when the blue rule comes last?](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en&cut=4518980-4524510%2C4533930-4548320%2C4553270-4561670%2C4570580-4597380)** Two phrases, `ID is Foo` and `flip these around`, narrowed the CS50 lecture from 2,350 cues to 57. Codex received only the English brief and those cues. It chose four clips totaling **55.120 seconds**. The page replays that selection. You can also [ask your own AI for a cut](#edit-with-your-own-ai-chat).
 
 **Automatic editing in the Workbench.** Given a brief with no timestamps, LiveCut found the nested-list selector comparison and Sass success-message example in a **2-hour, 3-minute** CS50 lecture. It reused the official subtitles and existing chapter analysis, made **two live text-model requests**, and exported a **113.917-second** MP4 after confirmation.
 
@@ -54,10 +54,16 @@ For further editing, click **Download timeline ZIP**. Extract `livecut-demo.otio
 
 Click **Choose video and subtitles** or drop an MP4, MOV, or WebM your browser can play. Add matching SRT or WebVTT at the same time to cut by subtitle. In **By time** mode, mark an in point and an out point with the source playhead or type the timecodes. Click **Add range** for each part you want to keep. The editor joins ranges in source order and merges adjacent or overlapping ranges. Your media stays in the browser. [Open the local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en)
 
-**Edit with your own AI chat**
+**Cut by topic**
 
-1. Open the video and matching subtitles, choose **Start a chat edit**, describe the cut, and set a time limit. For long transcripts, use up to five phrases, one per line, to include matches and about 30 seconds of context on either side. Change or clear those phrases when switching topics.
-2. Select **Build prompt**, check the included cues, then copy the message or download the TXT. The page never automatically uploads your video or subtitles. An external chat service sees the brief and included subtitles when you send them.
+Select **Start a rough cut**. Enter up to five topics, one per line, using words from the subtitles. Set a 1–180 second limit and select **Suggest a cut**. The browser divides time evenly, finds up to three alternatives per topic and merges overlapping clips in source order. No model runs. Unmatched topics are listed separately. You can choose to retry with a similar Chinese term.
+
+Open **Review lines and trim** to add context or remove a stray sentence. Trims keep the matched lines, avoid overlap and stay within the total limit. You can undo after applying. Matching can miss synonyms and exclusions. For more complex instructions, try the chat option below.
+
+#### Edit with your own AI chat
+
+1. Open the video and matching subtitles, choose **Start a rough cut**, describe the cut, and set a time limit. For long transcripts, use up to five phrases, one per line, to include matches and about 30 seconds of context on either side. Change or clear those phrases when switching topics.
+2. Select **Build AI prompt**, check the included cues, then copy the message or download the TXT. The page never automatically uploads your video or subtitles. An external chat service sees the brief and included subtitles when you send them.
 3. Paste the JSON reply and select **Review clips**. Play each interval before applying. LiveCut accepts up to 12 clips totaling 180 seconds. It rejects mismatched replies, overlapping clips, excess duration and selections across omitted subtitles.
 4. Undo the edit or refine the points, then export MP4, SRT or OTIO. For transcription and direct model calls, use the [full Workbench](#use-your-own-video).
 

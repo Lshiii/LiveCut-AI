@@ -26,8 +26,8 @@ const copy = {
   'zh-CN': {
     local: '本地剪辑', title: '试剪自己的视频', language: '显示语言', back: '返回演示样例',
     notices: '第三方许可', mediabunny: 'Mediabunny 源码',
-    intro: '打开视频和字幕，按句剪辑，或把剪辑要求和字幕交给你常用的 AI 选段。',
-    chatTry: '用 25 秒样片试试 AI 对话剪辑', chatReady: '样片和 5 条英文字幕已就绪。试试下面的剪辑要求，或改写成自己的想法。',
+    intro: '打开视频和字幕，输入主题生成粗剪，也可以按句选段或交给自己的 AI。',
+    chatTry: '用 25 秒样片试试按主题粗剪', chatReady: '样片和 5 条英文字幕已就绪。试试下面的剪辑要求，或改写成自己的想法。',
     privacy: '素材在此页面内处理。下载草稿可保留选段，下次重新选择原片即可恢复。',
     demoLoading: '正在载入样片和所选片段…', demoReady: '样片和所选片段已载入，可调整剪点。',
     demoFailed: '未能载入样片。可以重载本页再试，也可以选择自己的视频。',
@@ -112,8 +112,8 @@ const copy = {
   en: {
     local: 'Local editing', title: 'Cut your own video', language: 'Display language', back: 'Back to sample',
     notices: 'Third-party notices', mediabunny: 'Mediabunny source',
-    intro: 'Open a video and subtitles. Pick lines yourself or ask your preferred AI chat to suggest a cut.',
-    chatTry: 'Try AI chat editing on the 25-second sample', chatReady: 'The sample and five English subtitles are ready. Try the brief below or write your own.',
+    intro: 'Open a video and subtitles. Cut by topic, select lines or ask your preferred AI for a cut.',
+    chatTry: 'Try a topic cut on the 25-second sample', chatReady: 'The sample and five English subtitles are ready. Try the brief below or write your own.',
     privacy: 'Media stays in this tab. Download a draft to resume after reselecting the source video.',
     demoLoading: 'Loading the sample and selected ranges…', demoReady: 'Sample and selected ranges are ready to edit.',
     demoFailed: 'The sample could not be loaded. Reload to try again, or choose your own video.',

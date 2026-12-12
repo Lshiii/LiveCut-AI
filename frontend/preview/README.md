@@ -8,6 +8,28 @@
 
 点 **继续精剪这份样片**，可把当前选段直接放进本机编辑器的时间选段，微调起止时间，再导出。编辑器验证随页面发布的样片，并带入它的配套字幕。链接只包含固定样片的原句标识；自己的视频仍通过本机文件选择器打开。
 
+## 按主题粗剪 / Cut by topic
+
+打开 [CS50 课程](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN)，点 **按主题试剪这堂课 → 试试两个主题**。也可以每行输入一个英文主题，再点 **生成粗剪**。本机视频用配套 SRT 或 WebVTT，输入和字幕相同语言的词。设置 1–180 秒，最多 5 个主题。浏览器在全部可播放字幕上按词匹配，AI 提示词的关键词范围不参与。中文预填示例用对应的英文要求查英文字幕，自定义要求不会自动翻译。
+
+[Try the CS50 lecture](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en) with **Try a topic cut → Try two topics**. Or enter `flex wrap` and `grid template columns` on separate lines, set 90 seconds and choose **Suggest a cut**. Inspect the quoted lines, expand **Review lines and trim**, then apply and export. A keyword match can miss a prerequisite or a synonym. This path uses no AI or backend.
+
+The search groups overlapping cues and nearby sentence fragments. It scores windows of up to 96 groups per topic by term coverage, proximity, repetition, pauses and context. A gap over five seconds ends an automatic window. Each topic gets an equal share of the limit and up to three non-overlapping alternatives. The selected ranges merge in source order. Trims protect every displayed quote and the total budget. Use time editing for finer changes.
+
+### 复跑字幕选段检查 / Reproduce the caption checks
+
+在 `frontend` 下安装依赖后，将 [CS50 Web 2020 第 0 讲官方英文字幕](https://cdn.cs50.net/web/2020/spring/lectures/0/lang/en/lecture0.srt) 原样保存到仓库外。用 Node.js 24 执行以下命令，路径替换为下载的文件。
+
+After `npm ci` in `frontend`, save the [original SRT](https://cdn.cs50.net/web/2020/spring/lectures/0/lang/en/lecture0.srt) outside the repository. Run this command in `frontend` with Node.js 24 and the path to that file.
+
+```sh
+node --experimental-strip-types scripts/check-topic-cuts.mjs /path/to/lecture0.srt
+```
+
+首次检查通过 2/3 组，漏掉了第三列自动缩放的说明。调整评分后 3/3 组通过。这三组是已知回归样例，只检查首选区间对 8 处必看内容的完整覆盖、对 7 处无关内容的排除，以及时长和顺序。没有评估画面质量或其他视频的准确率。
+
+The first run passed two of three cases and missed the automatic width of the third column. All three passed after tuning. These are known regression cases. They check the first selection against eight required passages and seven exclusions, plus duration and order. They do not measure visual quality or accuracy on other videos.
+
 ## 用自己的 AI 对话剪辑 / Edit with your own AI chat
 
 [25 秒样片](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN&sample=lesson&chat=1)和带字幕的本机视频都可生成提示词。手动复制给常用的 AI，贴回 JSON 后核对字幕序号和实际画面，最后应用到时间线。网页不会自动向模型发送信息。示例按钮会填入已知的选段，改要求、关键词或时长后需重新询问。
@@ -42,7 +64,7 @@ npm --prefix frontend run serve:demo -- --base /LiveCut-AI/
 
 点击 **应用剪点** 后，地址栏和 **分享当前剪辑** 会保留 1–12 个区间。链接中的 `cut` 只接受原片毫秒区间，例如 [41.560 秒手动精简版](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=4807910-4823690%2C7245950-7271730)。各段须按时间顺序排列、互不重叠，总长不超过 3 分钟。无效剪点会提示并回到实测版。接收者可以恢复实测剪点，也可以带着调整后的时间线选择本机原片继续精剪。
 
-[55.120 秒 CSS 选段](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=4518980-4524510%2C4533930-4548320%2C4553270-4561670%2C4570580-4597380)来自一次英文对话剪辑实测。切到 English，点 **Cut this lecture with your AI** 才会读取[CS50 英文字幕](https://cdn.cs50.net/web/2020/spring/lectures/0/lang/en/lecture0.srt)，核验字节数和 SHA-256 后在内存解析。保留预填要求、60 秒上限和两个关键词，点 **Build prompt**。实测 Codex 仅收到这份带 57 条字幕的提示词，选中第 1441–1443、1447–1450、1453–1454、1458–1465 条。选 **Use sample reply** 可复核这次的四段，或把提示词发给自己的 AI 做独立对比。导出的 SRT 按已应用的成片时间重排。分享链接只携带语言和剪点。
+[55.120 秒 CSS 选段](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=4518980-4524510%2C4533930-4548320%2C4553270-4561670%2C4570580-4597380)来自一次英文对话剪辑实测。切到 English，点 **Try a topic cut** 才会读取[CS50 英文字幕](https://cdn.cs50.net/web/2020/spring/lectures/0/lang/en/lecture0.srt)，核验字节数和 SHA-256 后在内存解析。保留预填要求、60 秒上限和两个关键词，点 **Build AI prompt**。实测 Codex 仅收到这份带 57 条字幕的提示词，选中第 1441–1443、1447–1450、1453–1454、1458–1465 条。选 **Use sample reply** 可复核这次的四段，或把提示词发给自己的 AI 做独立对比。导出的 SRT 按已应用的成片时间重排。分享链接只携带语言和剪点。
 
 项目导览中的两张预览图来自 Brian Yu 的 CS50 Web 第 0 周课程。取帧后以 640×360 JPEG 保留在 `public/visual-proof`。蓝色网页与编辑器截图分别取自原片 **01:29:45.333** 和 **01:29:56.625**，两张图均沿用课程的 CC BY-NC-SA 4.0 许可。 [原片及字幕](https://cs50.harvard.edu/web/weeks/0/) · [课程许可](https://cs50.harvard.edu/web/license/)
 

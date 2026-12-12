@@ -25,7 +25,7 @@ const copy = {
     intro: '从 CS50 官方原片连续回放两段讲解。可以改剪点、分享和导出，无需安装或配置密钥。',
     adjustedIntro: '这是从 CS50 官方原片选出的自定义剪辑。可以直接回放、继续修改，或恢复原始实测剪点。',
     invalidLink: '链接中的剪点无效，已载入原始实测选段。',
-    chat: '用自己的 AI 试剪这堂课', chatHint: '点击读取 CS50 官方英文字幕（约 214 KiB）。可用内置的 55 秒示例，也可以自己换题。',
+    chat: '按主题试剪这堂课', chatHint: '读取 CS50 官方英文字幕（约 214 KiB），在浏览器里从两小时课程找片段。无需密钥。',
     chatCancel: '取消读取', chatError: '未能读取或核验官方字幕。可重试，也可以继续回放和手动调整。',
     inspecting: '候选片段', srt: '导出成片字幕 SRT',
     cssTitle: '为什么蓝色规则写在后面，Hello 仍是红色？',
@@ -64,7 +64,7 @@ const copy = {
     intro: 'Play two excerpts from the official CS50 lecture. Adjust the cut, share it or export it without installing anything or entering an API key.',
     adjustedIntro: 'This cut has custom in and out points. Play it, refine it or restore the original selection.',
     invalidLink: 'The link contains invalid cut points. The original recorded selection is shown.',
-    chat: 'Cut this lecture with your AI', chatHint: 'Load the official English subtitles (214 KiB). Try a 55-second example or choose a different topic.',
+    chat: 'Try a topic cut', chatHint: 'Load the official CS50 English subtitles (214 KiB) and find clips across two hours in your browser. No API key needed.',
     chatCancel: 'Cancel loading', chatError: 'Could not load or verify the official subtitles. Retry or keep playing and trimming manually.',
     inspecting: 'Candidate clip', srt: 'Export cut subtitles (SRT)',
     cssTitle: 'Why is Hello still red when the blue rule comes last?',
@@ -209,12 +209,15 @@ function changeFields(removeIndex?: number) {
   const focus = Math.min(removeIndex ?? entries.length - 1, entries.length - 1)
   void nextTick(() => editPanel.value?.querySelector<HTMLInputElement>(`#course-replay-in-${focus}`)?.focus())
 }
-function setParts(next: readonly SequencePreviewPart[]) {
+function dismissPreview() {
   stop(true)
   candidate.value = null
   status.value = 'idle'
   selectedPart.value = null
   cutMs.value = sourceMs.value = 0
+}
+function setParts(next: readonly SequencePreviewPart[]) {
+  dismissPreview()
   parts.value = next
   invalidLink.value = false
   fields.value = timeFields(next)
@@ -417,7 +420,7 @@ onBeforeUnmount(() => {
         </div>
         <LocalChatCut v-else :source="0" sample="course" :locale="locale" :duration-ms="timeline!.source.durationMs"
           :cues="cues" :ranges="parts" :busy="exportBusy" :can-undo="!!beforeChat"
-          @apply="applyChatCut" @undo="undoChatCut" @seek="inspectClip" />
+          @apply="applyChatCut" @undo="undoChatCut" @seek="inspectClip" @dismiss-preview="candidate && dismissPreview()" />
       </template>
       <p v-if="!valid" role="alert">{{ t.timelineFailed }}</p>
       <div v-else class="replay-layout">

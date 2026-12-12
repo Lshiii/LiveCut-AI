@@ -9,6 +9,7 @@ import * as demoOtio from '../../preview/demoOtio.ts'
 import { decodeLocalBrowserDraft, encodeLocalBrowserDraft, type LocalDraftEdit } from '../../preview/localBrowserDraft.ts'
 import * as localCut from '../../preview/localCut.ts'
 import * as localChatCut from '../../preview/localChatCut.ts'
+import * as quickCut from '../../preview/quickCut.ts'
 import { transcriptTime } from '../transcriptSearch.ts'
 import * as localMediaPair from '../../preview/localMediaPair.ts'
 import { localVideoMime } from '../localVideo.ts'
@@ -76,6 +77,7 @@ async function fixture(t: TestContext, locale: keyof typeof labels = 'en', timel
     h('button', { onClick: () => emit('save') }, 'Save draft by test') })
   const empty = defineComponent({ render: () => null })
   const chat = compileHostComponent(new URL('../../preview/LocalChatCut.vue', import.meta.url), {
+    './quickCut': quickCut,
     '../src/transcriptSearch': { transcriptTime }, './localChatCut': localChatCut, './local-chat-cut.css': {},
     '../src/useMp4Export': { downloadBlob: (blob: Blob, filename: string) => exports.push({ blob, filename }) },
   })
@@ -204,6 +206,45 @@ async function chatEdit(t: TestContext, locale: keyof typeof labels = 'en') {
   }
   return Object.assign(ui, { control, input, press, prepare, reply, review })
 }
+
+test('local topics share the existing timeline undo, keep a pending AI reply and fail closed on a missing subject', async t => {
+  const ui = await chatEdit(t)
+  const quick = async (action: string) => {
+    const control = ui.byId('quick-cut-' + action)
+    assert.ok(control && !control.props.disabled)
+    await control.props.onClick()
+    await flushHost()
+  }
+  await ui.existingRanges()
+  await ui.input('brief', 'Overlapping\nUnicorn')
+  await ui.input('seconds', 12)
+  await ui.review(await ui.prepare())
+  const original = ui.control('answer').value
+  assert.ok(original.includes('ranges'))
+  await quick('suggest')
+  assert.equal(ui.byId('chat-cut-answer'), undefined)
+  assert.match(hostText(ui.root), /Unicorn/)
+  assert.match(hostText(ui.byId('quick-cut-apply')!), /matched clips only/)
+  await quick('apply')
+  const stale = ui.byId('quick-cut-replace')!.props.onClick
+  await ui.press('prepare')
+  assert.equal(ui.control('answer').value, original)
+  await stale()
+  assert.deepEqual(ui.ranges(), OLD_RANGES)
+  await quick('suggest')
+  await quick('apply')
+  await quick('replace')
+  assert.deepEqual(ui.parts(), [PARTS[0]])
+  await ui.press('undo')
+  assert.deepEqual(ui.ranges(), OLD_RANGES)
+  assert.deepEqual(ui.parts(), PARTS)
+  await ui.input('brief', 'Unicorn')
+  await quick('suggest')
+  assert.equal(ui.byId('quick-cut-apply'), undefined)
+  assert.deepEqual(ui.ranges(), OLD_RANGES)
+  assert.equal(ui.exports.length, 0)
+  assert.equal(ui.renders.length, 0)
+})
 
 test('chat replies require the current prompt id and valid JSON, even after a successful review', async t => {
   const ui = await chatEdit(t)

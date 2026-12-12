@@ -10,6 +10,7 @@ import { parseLocalOtio } from '../../preview/localOtio.ts'
 import { cs50VideoSha256, cs50VideoUrl } from '../../preview/cs50RangeSource.ts'
 import * as cs50Cut from '../../preview/cs50Cut.ts'
 import * as localChatCut from '../../preview/localChatCut.ts'
+import * as quickCut from '../../preview/quickCut.ts'
 import { localSrtForParts, type LocalCue } from '../../preview/localCut.ts'
 import { readCs50Timeline } from '../../preview/localDemoTransfer.ts'
 import { allHostNodes, compileHostComponent, flushHost, hostNode, hostRenderer, hostText } from './support/vueHost.ts'
@@ -44,6 +45,7 @@ function fixture(t: TestContext, clipboard?: { writeText(url: string): Promise<v
     { id: 2, start_ms: 4500, end_ms: 6000, text: 'flip these around' },
   ])
   const chat = compileHostComponent(new URL('../../preview/LocalChatCut.vue', import.meta.url), {
+    './quickCut': quickCut,
     '../src/transcriptSearch': { transcriptTime }, './localChatCut': localChatCut, './local-chat-cut.css': {},
     '../src/useMp4Export': { downloadBlob: (blob: Blob) => downloads.push(blob) },
   })
@@ -91,6 +93,53 @@ test('course captions are opt-in, cancellable and retryable without losing the c
   assert.ok(findById('chat-cut-prepare'))
   assert.equal(new URL(location.href).searchParams.get('cut'), '0-3000')
   assert.equal(video.src, undefined)
+})
+
+test('a local topic cut can be auditioned, trimmed and undone without sending a prompt or sharing the query', async t => {
+  const { root, findById, video, emit, load, downloads } = fixture(t, undefined, '&cut=0-3000')
+  load.mock.mockImplementationOnce(async () => [
+    { id: 1, start_ms: 0, end_ms: 1000, text: 'Start.' },
+    { id: 2, start_ms: 1000, end_ms: 3000, text: 'Watercolor.' },
+    { id: 3, start_ms: 3000, end_ms: 5000, text: 'Next.' },
+    { id: 4, start_ms: 20000, end_ms: 22000, text: 'Watercolor.' },
+  ])
+  const click = async (id: string) => { await findById(id).props.onClick(); await flushHost() }
+  const data = (key: string, value: string | number) => allHostNodes(root).find(node => node.props[(key === 'start-ms' ? 'data-' : 'data-quick-cut-') + key] === value)!
+  const cut = () => new URL(location.href).searchParams.get('cut')
+  await click('course-chat-load')
+  findById('chat-cut-brief').props['onUpdate:modelValue']('Watercolor')
+  await click('quick-cut-suggest')
+  assert.equal(video.src, undefined)
+  assert.ok(!allHostNodes(root).some(node => node.props.id === 'chat-cut-prompt'))
+  assert.ok(data('start-ms', 0))
+  data('seek', 0).props.onClick()
+  video.readyState = 1
+  emit('onLoadedmetadata', 'loadedmetadata')
+  await click('quick-cut-apply')
+  const stale = findById('quick-cut-replace').props.onClick
+  data('next', 0).props.onClick()
+  await flushHost()
+  await stale()
+  assert.equal(video.src, undefined)
+  assert.equal(cut(), '0-3000')
+  assert.ok(data('start-ms', 20000))
+  data('next', 0).props.onClick()
+  await flushHost()
+  await click('quick-cut-apply')
+  data('edge', 'trimFirst').props.onClick()
+  await flushHost()
+  assert.equal(data('edge', 'trimFirst').props.disabled, true)
+  assert.equal(data('next', 0).props.disabled, true)
+  assert.ok(!allHostNodes(root).some(node => node.props.id === 'quick-cut-replace'))
+  await click('quick-cut-apply')
+  await click('quick-cut-replace')
+  assert.equal(cut(), '1000-5000')
+  assert.ok(!location.href.includes('Watercolor'))
+  assert.equal(downloads.length, 0)
+  await click('chat-cut-undo')
+  assert.equal(cut(), '0-3000')
+  await click('quick-cut-reset')
+  assert.ok(data('start-ms', 0))
 })
 
 test('course chat previews separately and applies, exports and undoes an edit preserving unsaved points', async t => {

@@ -44,6 +44,18 @@
 .chat-cut-review li span { display: inline-block; margin-inline-start: 8px; color: var(--preview-muted); font-size: 12px; }
 .chat-cut-review li p { max-height: 80px; overflow: auto; color: var(--preview-ink); }
 .chat-cut .chat-cut-notice { color: var(--preview-amber); }
+.chat-cut-ai { border-top: 1px solid var(--preview-line); margin-top: 12px; padding-top: 10px; }
+.quick-cut-missing { margin: 8px 0; background: var(--preview-paper); padding: 8px 12px; border-radius: 6px; }
+.quick-cut-review .preview-button { flex-shrink: 0; }
+.quick-cut-review ol { max-height: 440px; }
+.quick-cut-excerpt { width: 100%; min-width: 0; }
+.quick-cut-hit { margin: 6px 0; font-size: 13px; }
+.quick-cut-hit b { flex: 1 1 220px; }
+.quick-cut-excerpt small { font: 12px/1.5 var(--preview-mono); color: var(--preview-muted); }
+.quick-cut-context summary { cursor: pointer; color: var(--preview-green); width: fit-content; }
+.quick-cut-context .chat-cut-actions { margin-top: 8px; }
+.quick-cut-lines { background: var(--preview-paper); max-height: 220px; overflow-y: auto; margin-top: 6px; padding: 8px 12px; border-radius: 6px; }
+.quick-cut-review .quick-cut-context p { max-height: none; padding: 2px 0; }
 @media (max-width: 700px) {
   .chat-cut { padding: 10px 12px; }
   .chat-cut-transfer { grid-template-columns: minmax(0, 1fr); }
