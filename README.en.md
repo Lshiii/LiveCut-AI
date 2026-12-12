@@ -6,6 +6,8 @@
 
 **Find two topics in two hours.** Open [the CS50 lecture](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en) and choose **Try a topic cut → Try two topics**. Your browser searches 2,350 English captions for nested lists and an introduction to Sass inheritance. Play the matches, adjust the edges by sentence, then apply or export. No API key required. [Try the 25-second sample](https://lshiii.github.io/LiveCut-AI/local.html?lang=en&sample=lesson&chat=1)
 
+**[Recover an 11.5-second cut from two typos](https://lshiii.github.io/LiveCut-AI/local.html?lang=en&sample=lesson&proof=1)**. Choose **verison · 2 matches → Apply selected changes → Apply to timeline**. The silent sample has two deliberate misspellings of “version”. No model download is needed.
+
 **Recover a missing condition.** In the [25-second sample](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short), select **00:13.500** to check the source. Choose **Keep this sentence** to grow the cut from **9 to 14 seconds**.
 
 [![Seek to the missing prerequisite, add it to the cut, and download a 14-second MP4](docs/images/readme/browser-demo-en.gif)](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short)
@@ -65,7 +67,9 @@ Each CPU pass covers up to 30 seconds of audio and can take longer than playback
 
 **Cut by topic**
 
-Select **Start a rough cut**. Enter up to five topics, one per line, using words from the subtitles. Set a 1–180 second limit and select **Suggest a cut**. The browser divides time evenly, finds up to three alternatives per topic and merges overlapping clips in source order. No model runs. Unmatched topics are listed separately. You can choose to retry with a similar Chinese term.
+Select **Start a rough cut**. Enter up to five topics, one per line, using words from the subtitles. Set a 1–180 second limit and select **Suggest a cut**. The browser divides time evenly, finds up to three alternatives per topic and merges overlapping clips in source order. No model runs. Unmatched topics are listed separately. In the local editor, review Mandarin homophones or English spelling suggestions against the audio. Prices require the full number and any unit you specify. If a price is missing, filter the captions to lines with digits.
+
+Edit one line or preview a batch replacement. Confirming a change reruns the same topics and time limit without moving cuts already on the timeline. You can undo the last five corrections in the current session. Download the source SRT or save a draft before leaving. [Matching rules and limits](frontend/preview/README.md#proof)
 
 Open **Review lines and trim** to add context or remove a stray sentence. Trims keep the matched lines, avoid overlap and stay within the total limit. You can undo after applying. Matching can miss synonyms and exclusions. For more complex instructions, try the chat option below.
 

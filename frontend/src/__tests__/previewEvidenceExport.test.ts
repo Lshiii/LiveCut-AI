@@ -7,7 +7,9 @@ import { SequencePreview } from '../sequencePreview.ts'
 import { topicTime } from '../topics.ts'
 import * as demoFixture from '../../preview/demoFixture.ts'
 import { searchDemoScreenText } from '../../preview/demoScreenText.ts'
-import { localDemoTransferUrl, readCs50Timeline, readLocalDemoTransfer } from '../../preview/localDemoTransfer.ts'
+import { localDemoTransferUrl, practiceCues, readCs50Timeline, readLocalDemoTransfer } from '../../preview/localDemoTransfer.ts'
+import { previewText, correctSource } from '../../preview/localCorrections.ts'
+import { suggestQuickCut, selectQuickRanges } from '../../preview/quickCut.ts'
 import { previewCopy } from '../../preview/previewCopy.ts'
 import { usePreviewLocation } from '../../preview/previewLocation.ts'
 import { allHostNodes, compileHostComponent, flushHost, hostNode, hostRenderer, hostText, type HostNode } from './support/vueHost.ts'
@@ -77,7 +79,10 @@ const labels = [
 test('a handoff link only resolves exact ordered cue IDs in the bundled sample', () => {
   const base = 'https://demo.test/local.html?'
   assert.deepEqual(readLocalDemoTransfer(base + 'sample=lesson&chat=1'), [])
+  assert.deepEqual(readLocalDemoTransfer(base + 'sample=lesson&proof=1'), [])
   for (const invalid of [
+    'proof=1', 'sample=lesson&proof=0', 'sample=lesson&proof=1&chat=1', 'sample=lesson&proof=1&proof=1',
+    'sample=lesson&proof=1&keep=cache-hit', 'sample=lesson&proof=1&timeline=cs50',
     'sample=lesson&chat=0', 'sample=other&chat=1', 'chat=1', 'sample=lesson&chat=1&chat=1',
     'sample=lesson&keep=cache-hit&chat=1', 'sample=lesson&chat=1&timeline=cs50',
     'sample=other&keep=cache-hit', 'sample=lesson&keep=cache-hit,cache-hit',
@@ -87,6 +92,19 @@ test('a handoff link only resolves exact ordered cue IDs in the bundled sample',
   ]) assert.equal(readLocalDemoTransfer(base + invalid), null, invalid)
   assert.deepEqual(readLocalDemoTransfer(base + 'sample=lesson&keep=cache-hit,same-schema')?.map(cue => [cue.start_ms, cue.end_ms]),
     [[0, 4500], [13_500, 18_500]])
+})
+
+test('caption practice finds the final two lines only after the user confirms the spelling', () => {
+  for (const [locale, from, to] of [['zh-CN', '板本', '版本'], ['en', 'verison', 'version']] as const) {
+    const cues = practiceCues(locale)
+    assert.deepEqual(selectQuickRanges(suggestQuickCut(cues, 25000, to, 12)!), [])
+    const changes = previewText(cues, from, to, locale === 'en')
+    assert.deepEqual(changes.map(change => change.cue.id), [4, 5])
+    const fixed = correctSource({ filename: 'practice.srt', text: '', cues }, changes)
+    assert.deepEqual(fixed.cues.map(c => c.text), demoFixture.demoLines.map(c => c.text[locale]))
+    const ranges = selectQuickRanges(suggestQuickCut(fixed.cues, 25000, to, 12)!)
+    assert.deepEqual(ranges.map(r => [r.start_ms, r.end_ms]), [[13500, 25000]])
+  }
 })
 
 test('the CS50 handoff stages only the bundled timeline for an exact, unambiguous selector', async t => {

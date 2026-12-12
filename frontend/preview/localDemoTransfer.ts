@@ -13,7 +13,7 @@ declare const __CS50_ROUGH_CUT_OTIO__: string
 export function readCs50Timeline(href: string): File | null {
   const search = new URL(href).searchParams
   const timeline = search.getAll('timeline')
-  if (timeline.length !== 1 || timeline[0] !== 'cs50' || search.has('sample') || search.has('keep') || search.has('chat')) return null
+  if (timeline.length !== 1 || timeline[0] !== 'cs50' || search.has('sample') || search.has('keep') || search.has('chat') || search.has('proof')) return null
   if (search.has('cut')) {
     try {
       const recorded = parseLocalOtio(__CS50_ROUGH_CUT_OTIO__)
@@ -37,12 +37,16 @@ export function localDemoTransferUrl(locale: 'en' | 'zh-CN', ids: readonly DemoL
   return './local.html?' + new URLSearchParams({ lang: locale, sample: 'lesson', keep: selected.join(',') })
 }
 
-// The URL can only name the shipped lesson and a nonempty, ordered subset of its cues.
+// The URL can only name the shipped lesson, a walkthrough or an ordered subset of its cues.
 // It never supplies file paths, timestamps, subtitles, or user media.
 export function readLocalDemoTransfer(href: string): readonly LocalCue[] | null {
   const search = new URL(href).searchParams
   if (search.has('timeline') || search.has('cut')) return null
   const sample = search.getAll('sample'), keep = search.getAll('keep')
+  if (search.has('proof')) {
+    return sample.length === 1 && sample[0] === 'lesson' && !keep.length && !search.has('chat')
+      && search.getAll('proof').length === 1 && search.get('proof') === '1' ? [] : null
+  }
   // The chat walkthrough starts with the bundled lesson and an empty timeline.
   if (search.has('chat')) {
     return sample.length === 1 && sample[0] === 'lesson' && !keep.length
@@ -56,12 +60,20 @@ export function readLocalDemoTransfer(href: string): readonly LocalCue[] | null 
   return sampleCues.filter((_, index) => selected.includes(cueIds[index]!))
 }
 
+// An explicitly labeled exercise with two authored mistakes, never ASR output.
+export function practiceCues(language: 'en' | 'zh-CN'): LocalCue[] {
+  return demoLines.map((line, i) => ({
+    id: i + 1, start_ms: line.start_ms, end_ms: line.end_ms,
+    text: language === 'en' ? line.text.en.replace('version', 'verison') : line.text['zh-CN'].replace('版本', '板本'),
+  }))
+}
+
 function srtTime(ms: number): string {
   const value = new Date(ms).toISOString()
   return value.slice(11, 23).replace('.', ',')
 }
 
-export async function loadLocalDemoTransfer(signal: AbortSignal): Promise<{
+export async function loadLocalDemoTransfer(signal: AbortSignal, practice?: 'en' | 'zh-CN'): Promise<{
   file: File; subtitles: { filename: string; text: string; cues: readonly LocalCue[] }
 }> {
   signal.throwIfAborted()
@@ -73,9 +85,10 @@ export async function loadLocalDemoTransfer(signal: AbortSignal): Promise<{
   const hash = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('')
   signal.throwIfAborted()
   if (hash !== __DEMO_LESSON_SHA256__) throw new Error('The bundled lesson is not the source of this cut.')
-  const text = sampleCues.map(cue => `${cue.id}\n${srtTime(cue.start_ms)} --> ${srtTime(cue.end_ms)}\n${cue.text}`).join('\n\n') + '\n'
+  const cues = practice ? practiceCues(practice) : sampleCues
+  const text = cues.map(cue => `${cue.id}\n${srtTime(cue.start_ms)} --> ${srtTime(cue.end_ms)}\n${cue.text}`).join('\n\n') + '\n'
   return {
     file: new File([bytes], demoMediaFilename, { type: 'video/mp4' }),
-    subtitles: { filename: 'lesson.srt', text, cues: sampleCues },
+    subtitles: { filename: practice ? 'practice.srt' : 'lesson.srt', text, cues },
   }
 }

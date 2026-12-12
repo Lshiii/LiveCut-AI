@@ -98,7 +98,7 @@ function srtTimestamp(ms: number): string {
   return clock + ',' + String(millis).padStart(3, '0')
 }
 
-function srtBlock(index: number, start: number, end: number, text: string): string {
+export function srtBlock(index: number, start: number, end: number, text: string): string {
   return `${index}\n${srtTimestamp(start)} --> ${srtTimestamp(end)}\n${text}\n\n`
 }
 

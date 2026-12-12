@@ -11,6 +11,7 @@ import { cs50VideoSha256, cs50VideoUrl } from '../../preview/cs50RangeSource.ts'
 import * as cs50Cut from '../../preview/cs50Cut.ts'
 import * as localChatCut from '../../preview/localChatCut.ts'
 import * as quickCut from '../../preview/quickCut.ts'
+import * as spellingHints from '../../preview/spellingHints.ts'
 import { localSrtForParts, type LocalCue } from '../../preview/localCut.ts'
 import { readCs50Timeline } from '../../preview/localDemoTransfer.ts'
 import { allHostNodes, compileHostComponent, flushHost, hostNode, hostRenderer, hostText } from './support/vueHost.ts'
@@ -45,7 +46,7 @@ function fixture(t: TestContext, clipboard?: { writeText(url: string): Promise<v
     { id: 2, start_ms: 4500, end_ms: 6000, text: 'flip these around' },
   ])
   const chat = compileHostComponent(new URL('../../preview/LocalChatCut.vue', import.meta.url), {
-    './quickCut': quickCut,
+    './quickCut': quickCut, './spellingHints': spellingHints,
     '../src/transcriptSearch': { transcriptTime }, './localChatCut': localChatCut, './local-chat-cut.css': {},
     '../src/useMp4Export': { downloadBlob: (blob: Blob) => downloads.push(blob) },
   })

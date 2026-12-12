@@ -6,6 +6,8 @@ import { SequencePreview, type SequencePreviewPart, type SequencePreviewPlayer, 
 import { parseTopicTime, topicTime } from '../src/topics'
 import LocalDraftPanel from './LocalDraftPanel.vue'
 import LocalChatCut from './LocalChatCut.vue'
+import LocalProofPanel from './LocalProofPanel.vue'
+import type { ProofHint } from './localCorrections'
 import LocalSpeechPanel from './LocalSpeechPanel.vue'
 import LocalManualRanges from './LocalManualRanges.vue'
 import LocalOfflinePanel from './LocalOfflinePanel.vue'
@@ -29,6 +31,9 @@ const copy = {
     notices: '第三方许可', mediabunny: 'Mediabunny 源码',
     intro: '选择视频，导入字幕或在浏览器里转写原声，输入主题生成粗剪。',
     chatTry: '用 25 秒样片试试按主题粗剪', chatReady: '样片和 5 条英文字幕已就绪。试试下面的剪辑要求，或改写成自己的想法。',
+    practice: '试试改错字找回漏剪片段',
+    practiceTitle: '改两处错字，找回 11.5 秒',
+    practiceNote: '无声样片故意写错了两处字幕。点开建议词，核对并应用替换，再把找到的片段放进时间线。练习不调用语音识别。',
     privacy: '素材在此页面内处理。下载草稿可保留选段，下次重新选择原片即可恢复。',
     demoLoading: '正在载入样片和所选片段…', demoReady: '样片和所选片段已载入，可调整剪点。',
     demoFailed: '未能载入样片。可以重载本页再试，也可以选择自己的视频。',
@@ -115,6 +120,9 @@ const copy = {
     notices: 'Third-party notices', mediabunny: 'Mediabunny source',
     intro: 'Choose a video. Import subtitles or transcribe locally, then cut by topic.',
     chatTry: 'Try a topic cut on the 25-second sample', chatReady: 'The sample and five English subtitles are ready. Try the brief below or write your own.',
+    practice: 'Try fixing a missed match',
+    practiceTitle: 'Fix two typos to recover 11.5 seconds',
+    practiceNote: 'This silent sample has two deliberate spelling errors. Review the suggestion, apply the changes and add the clip to your timeline. No speech recognition runs.',
     privacy: 'Media stays in this tab. Download a draft to resume after reselecting the source video.',
     demoLoading: 'Loading the sample and selected ranges…', demoReady: 'Sample and selected ranges are ready to edit.',
     demoFailed: 'The sample could not be loaded. Reload to try again, or choose your own video.',
@@ -214,6 +222,8 @@ const media = shallowRef<Media | null>(null)
 const cs50Timeline = readCs50Timeline(location.href)
 const cs50Handoff = ref(cs50Timeline !== null)
 const demoSelection = readLocalDemoTransfer(location.href)
+const practice = demoSelection?.length === 0 && new URL(location.href).searchParams.has('proof') ? locale.value : undefined
+const practiceTopic = ref('')
 const chatLesson = shallowRef<LocalSubtitles | null>(null)
 const demoStatus = ref<'demoLoading' | 'demoReady' | 'demoFailed' | null>(null)
 let demoOwner: AbortController | null = null
@@ -323,6 +333,9 @@ const pairedOperationBlocked = computed(() => readingSrt.value || readingDraft.v
   || mp4Progress.value !== null || draftProgress.value !== null || otioProgress.value !== null)
 const chatUndo = shallowRef<{ mode: EditMode; ranges: readonly ManualCutEntry[] } | null>(null)
 const chatSource = ref(0)
+const sourceSession = ref(0)
+const proofPanel = ref<InstanceType<typeof LocalProofPanel> | null>(null)
+let correcting = false
 const subtitleParts = computed(() => localCutParts(cues.value, kept.value, durationMs.value))
 const canRefineTime = computed(() => editMode.value === 'subtitles' && ready.value
   && !pendingVideo.value && !readingSrt.value && subtitleParts.value.length > 0)
@@ -406,9 +419,15 @@ watch([mp4Feedback, pendingVideo], () => { postExportDraftActive.value = false }
 watch([media, pendingVideo, durationMs, subtitles, readingSrt, kept, manualRanges, editMode, includeAudio, otioDisabled],
   () => cancelOtio('changed'), { flush: 'sync' })
 watch([media, pendingVideo, durationMs], () => closeSourceTime(), { flush: 'sync' })
-watch([media, durationMs, subtitles], () => { chatSource.value++ }, { flush: 'sync' })
-watch(subtitles, () => { chatLesson.value = null }, { flush: 'sync' })
-watch([chatSource, manualRanges, editMode, kept], () => { chatUndo.value = null }, { flush: 'sync' })
+watch([media, durationMs, subtitles], () => {
+  chatSource.value++
+  if (!correcting) sourceSession.value++
+}, { flush: 'sync' })
+watch(subtitles, () => {
+  chatLesson.value = null
+  if (!correcting) practiceTopic.value = ''
+}, { flush: 'sync' })
+watch([sourceSession, manualRanges, editMode, kept], () => { chatUndo.value = null }, { flush: 'sync' })
 watch([media, pendingVideo, durationMs, ready, subtitles, readingSrt, kept, manualRanges, editMode], () => {
   pendingTimeRefinement.value = null
   timeRefinementComplete.value = false
@@ -585,7 +604,7 @@ async function loadSelectedDemo() {
   demoStatus.value = 'demoLoading'
   let url = ''
   try {
-    const source = await loadLocalDemoTransfer(owner.signal)
+    const source = await loadLocalDemoTransfer(owner.signal, practice)
     if (demoOwner !== owner) return
     url = URL.createObjectURL(source.file)
     const playable = await checkVideoPlayback(url, owner.signal)
@@ -704,9 +723,22 @@ function useSpeech(source: number, file: File, result: LocalSubtitles) {
   installSubtitles(result, true)
 }
 function listenToSpeech(source: number, start: number, end: number) {
-  if (source !== chatSource.value || !ready.value || subtitles.value || chatBusy.value) return
+  if (source !== chatSource.value || !ready.value || start >= durationMs.value || chatBusy.value) return
   seekSource(start)
   if (!playbackIssue.value) void playSource(Math.min(durationMs.value, end + 300))
+}
+function reviewSpelling(source: number, hint: ProofHint) {
+  if (source === chatSource.value && !chatBusy.value) proofPanel.value?.review(hint)
+}
+function correctSubtitles(source: number, before: LocalSubtitles, after: LocalSubtitles) {
+  if (source !== chatSource.value || !ready.value || chatBusy.value || subtitles.value !== before) return
+  stopPlayback()
+  srtIssue.value = null
+  exportStatus.value = null
+  // Text edits preserve all cue identities, times, existing ranges and edit undo.
+  // The revision still changes so old replies and pending confirmations expire.
+  correcting = true
+  try { subtitles.value = after } finally { correcting = false }
 }
 function installSubtitles(value: LocalSubtitles, preferSubtitles: boolean) {
   stopPlayback()
@@ -759,7 +791,8 @@ function videoMetadata(event: Event) {
     demoOwner = null
     subtitles.value = lesson.subtitles
     if (!demoSelection.length) {
-      chatLesson.value = lesson.subtitles
+      if (practice) practiceTopic.value = practice === 'en' ? 'version' : '版本'
+      else chatLesson.value = lesson.subtitles
       showSubtitles.value = true
     }
     kept.value = selected
@@ -1098,13 +1131,18 @@ onBeforeUnmount(() => {
 
     <main class="preview-main">
       <header class="preview-intro local-intro">
-        <div><h1>{{ t.title }}</h1><p class="preview-description">{{ t.intro }}</p>
-          <a v-if="!media && !demoSelection && !cs50Handoff" class="preview-link" :href="`./local.html?lang=${locale}&sample=lesson&chat=1`">{{ t.chatTry }}</a>
+        <div><h1>{{ practiceTopic ? t.practiceTitle : t.title }}</h1>
+          <p class="preview-description">{{ practiceTopic ? t.practiceNote : t.intro }}</p>
+          <div v-if="!media && !demoSelection && !cs50Handoff" class="local-ai-links">
+            <a class="preview-link" :href="`./local.html?lang=${locale}&sample=lesson&chat=1`">{{ t.chatTry }}</a>
+            <a class="preview-link" :href="`./local.html?lang=${locale}&sample=lesson&proof=1`">{{ t.practice }}</a>
+          </div>
         </div>
-        <p class="local-privacy">{{ t.privacy }}</p>
+        <a v-if="practiceTopic" class="preview-button" :href="`./local.html?lang=${locale}`">{{ t.title }}</a>
+        <p v-else class="local-privacy">{{ t.privacy }}</p>
       </header>
 
-      <aside v-if="demoStatus" id="local-demo-transfer" class="local-ai-workbench" aria-label="LiveCut Demo">
+      <aside v-if="demoStatus && !practiceTopic" id="local-demo-transfer" class="local-ai-workbench" aria-label="LiveCut Demo">
         <p :role="demoStatus === 'demoFailed' ? 'alert' : 'status'">{{ chatLesson ? t.chatReady : t[demoStatus] }}</p>
         <button v-if="demoStatus === 'demoLoading'" class="preview-button" type="button" @click="stopDemoTransfer()">{{ t.demoCancel }}</button>
         <button v-else-if="demoStatus === 'demoFailed'" class="preview-button" type="button" @click="reloadSelectedDemo">{{ t.demoReload }}</button>
@@ -1126,7 +1164,7 @@ onBeforeUnmount(() => {
         </div>
       </aside>
 
-      <section class="preview-panel local-files" :class="{ 'local-files-drag-over': pairDragOver }" :aria-label="t.files"
+      <section v-if="!practiceTopic" class="preview-panel local-files" :class="{ 'local-files-drag-over': pairDragOver }" :aria-label="t.files"
         @dragover="dragPair" @dragleave="leavePair" @drop="dropPair">
         <div class="local-file local-file-pair">
           <p id="local-paired-help" class="local-file-status">{{ t.pairHelp }} <span v-if="media">{{ t.pairReplace }}</span></p>
@@ -1172,10 +1210,14 @@ onBeforeUnmount(() => {
       <LocalSpeechPanel v-if="media && ready && !subtitles" :key="chatSource" :source="chatSource"
         :locale="locale" :file="media.file" :duration-ms="durationMs" :busy="chatBusy" :position="sourceMs"
         :playing="sourcePlaying && !sequence" @apply="useSpeech" @listen="listenToSpeech" @pause="stopPlayback" />
-      <LocalChatCut v-if="media && ready && subtitles" :key="chatSource" :source="chatSource"
+      <LocalChatCut v-if="media && ready && subtitles" :key="sourceSession" :source="chatSource"
         :locale="locale" :duration-ms="durationMs" :cues="cues" :sample="chatLesson === subtitles"
         :ranges="manualRanges" :busy="chatBusy" :can-undo="!!chatUndo"
-        @apply="applyChatCut" @undo="undoChatCut" @seek="inspectChatCut" />
+        can-correct :practice-topic="practiceTopic" @proof="reviewSpelling" @apply="applyChatCut" @undo="undoChatCut" @seek="inspectChatCut" />
+      <LocalProofPanel v-if="media && ready && subtitles" ref="proofPanel" :key="'proof-' + sourceSession"
+        :source="chatSource" :captions="subtitles" :locale="locale" :duration-ms="durationMs"
+        :busy="chatBusy" :playing="sourcePlaying && !sequence" :practice="!!practiceTopic"
+        @change="correctSubtitles" @listen="listenToSpeech" @pause="stopPlayback" />
       <LocalDraftPanel :locale="locale" :can-save="draftReady && hasDraftEdits" :ready="draftReady"
         :replacing="hasDraftEdits" :reading="readingDraft" :pending="pendingDraft" :progress="draftProgress" :feedback="draftFeedback"
         @save="saveDraft" @open="chooseSavedDraft" @restore="restoreDraft" @dismiss="dismissDraft" @cancel="cancelDraft()" />

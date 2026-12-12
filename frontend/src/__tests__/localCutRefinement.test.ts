@@ -9,6 +9,9 @@ import * as demoOtio from '../../preview/demoOtio.ts'
 import { decodeLocalBrowserDraft, encodeLocalBrowserDraft, type LocalDraftEdit } from '../../preview/localBrowserDraft.ts'
 import * as localCut from '../../preview/localCut.ts'
 import * as localChatCut from '../../preview/localChatCut.ts'
+import * as localCorrections from '../../preview/localCorrections.ts'
+import * as soundAlikes from '../../preview/soundAlikes.ts'
+import * as spellingHints from '../../preview/spellingHints.ts'
 import * as quickCut from '../../preview/quickCut.ts'
 import { transcriptTime } from '../transcriptSearch.ts'
 import * as localMediaPair from '../../preview/localMediaPair.ts'
@@ -77,8 +80,13 @@ async function fixture(t: TestContext, locale: keyof typeof labels = 'en', timel
     h('button', { onClick: () => emit('save') }, 'Save draft by test') })
   const empty = defineComponent({ render: () => null })
   const chat = compileHostComponent(new URL('../../preview/LocalChatCut.vue', import.meta.url), {
-    './quickCut': quickCut,
+    './quickCut': quickCut, './soundAlikes': soundAlikes, './spellingHints': spellingHints,
     '../src/transcriptSearch': { transcriptTime }, './localChatCut': localChatCut, './local-chat-cut.css': {},
+    '../src/useMp4Export': { downloadBlob: (blob: Blob, filename: string) => exports.push({ blob, filename }) },
+  })
+  const proof = compileHostComponent(new URL('../../preview/LocalProofPanel.vue', import.meta.url), {
+    './spellingHints': spellingHints,
+    '../src/topics': { topicTime }, './localCorrections': localCorrections, './local-proof.css': {},
     '../src/useMp4Export': { downloadBlob: (blob: Blob, filename: string) => exports.push({ blob, filename }) },
   })
   const otio = compileHostComponent(new URL('../../preview/LocalOtioPanel.vue', import.meta.url), {
@@ -90,6 +98,7 @@ async function fixture(t: TestContext, locale: keyof typeof labels = 'en', timel
     '../src/topics': { topicTime },
     './LocalDraftPanel.vue': { default: draft, __esModule: true },
     './LocalChatCut.vue': { default: chat, __esModule: true },
+    './LocalProofPanel.vue': { default: proof, __esModule: true },
     './LocalSpeechPanel.vue': { default: empty, __esModule: true },
     './LocalManualRanges.vue': { default: manual, __esModule: true },
     './LocalOfflinePanel.vue': { default: empty, __esModule: true },
@@ -380,6 +389,158 @@ for (const changed of ['duration', 'subtitles', 'media'] as const) {
     assert.equal(ui.byId('chat-cut-undo'), undefined)
   })
 }
+
+async function proofEdit(t: TestContext) {
+  const ui = await chatEdit(t)
+  function node(id: string) {
+    const element = ui.byId(id)
+    assert.ok(element, id)
+    return element
+  }
+  async function pressId(id: string) {
+    const control = node(id)
+    assert.ok(!control.props.disabled, id)
+    await control.props.onClick()
+    await flushHost()
+  }
+  async function replacement(before: string, after: string) {
+    if (!ui.byId('proof-find')) await pressId('proof-open')
+    node('proof-find').props['onUpdate:modelValue'](before)
+    node('proof-replace').props['onUpdate:modelValue'](after)
+    await flushHost()
+    await pressId('proof-preview')
+  }
+  return Object.assign(ui, { node, pressId, replacement })
+}
+
+test('a caption correction keeps the brief, selected cues and timeline but rejects obsolete AI replies', async t => {
+  const ui = await proofEdit(t)
+  await ui.existingRanges()
+  await ui.review()
+  await ui.press('apply')
+  const staleApply = ui.control('replace').props.onClick
+  await ui.replacement('First', 'Revised')
+  assert.ok(ui.byId('chat-cut-replace'))
+  await ui.pressId('proof-apply')
+  await staleApply()
+  await flushHost()
+  assert.equal(ui.byId('chat-cut-prompt'), undefined)
+  assert.equal(ui.byId('chat-cut-replace'), undefined)
+  assert.equal(ui.control('brief').value, 'Keep the last explanation.')
+  assert.deepEqual(ui.ranges(), OLD_RANGES)
+  assert.deepEqual(ui.parts(), PARTS)
+  await ui.click('Save draft by test')
+  const saved = ui.drafts.at(-1)!.edit
+  assert.deepEqual(saved.kept, [1, 2, 3])
+  assert.match(saved.subtitles!.text, /Revised/)
+  const newReply = await ui.prepare()
+  assert.notEqual(newReply, ui.reply)
+  await ui.review(ui.reply)
+  assert.match(hostText(ui.control('error')), /different prompt/)
+  await ui.pressId('proof-undo')
+  await ui.pressId('proof-download')
+  assert.equal(await ui.exports.at(-1)!.blob.text(), SRT)
+  assert.equal(ui.byId('proof-undo'), undefined)
+})
+
+test('a correct mention does not hide a second, misheard mention', async t => {
+  const ui = await proofEdit(t)
+  const text = SRT.replace('First', '银行。').replace('Overlapping', '银航。')
+  await ui.choose('local-subtitles', new File([text], 'already-matched.srt'))
+  await flushHost()
+  await ui.press('open')
+  await ui.input('brief', '银行')
+  await ui.input('seconds', 12)
+  await ui.pressId('quick-cut-suggest')
+  await flushHost()
+  assert.ok(ui.byId('quick-cut-apply'))
+  const hint = () => ui.nodes().find(n => n.props['data-proof-sound'] === '银航')
+  assert.ok(hint())
+  hint()!.props.onClick()
+  await flushHost()
+  assert.equal(ui.nodes().filter(n => n.props['data-proof-id']).length, 1)
+  await ui.pressId('proof-apply')
+  await flushHost()
+  assert.equal(hint(), undefined)
+  await ui.pressId('proof-download')
+  assert.equal(await ui.exports.at(-1)!.blob.text(), text.replace('银航', '银行') + '\n')
+  await ui.pressId('proof-undo')
+  await flushHost()
+  assert.ok(hint())
+})
+
+test('an English suggestion keeps word boundaries across preview cancellation and number filters', async t => {
+  const ui = await proofEdit(t)
+  const text = SRT.replace('First', 'verison 2').replace('Overlapping', 'verison_2')
+  await ui.choose('local-subtitles', new File([text], 'word.srt'))
+  await flushHost()
+  await ui.press('open')
+  await ui.input('brief', 'version')
+  await ui.pressId('quick-cut-suggest')
+  await flushHost()
+  ui.nodes().find(n => n.props['data-proof-sound'] === 'verison')!.props.onClick()
+  await flushHost()
+  await ui.pressId('proof-clear')
+  ui.node('proof-numbers').props['onUpdate:modelValue'](true)
+  await flushHost()
+  assert.equal(ui.nodes().filter(n => n.props['data-proof-id']).length, 1)
+  await ui.pressId('proof-preview')
+  await ui.pressId('proof-apply')
+  await ui.pressId('proof-download')
+  assert.equal(await ui.exports.at(-1)!.blob.text(), text.replace('verison 2', 'version 2') + '\n')
+})
+
+test('a homophone is a review hint only, and after confirmation the original topics run again', async t => {
+  const ui = await proofEdit(t)
+  await ui.choose('local-subtitles', new File([SRT.replace('First', '银航。').replace('Overlapping', '银航。')], 'line.srt'))
+  await flushHost()
+  await ui.press('open')
+  await ui.input('brief', '银行')
+  await ui.input('seconds', 12)
+  await ui.pressId('quick-cut-suggest')
+  await flushHost()
+  const candidate = ui.nodes().find(n => n.props['data-proof-sound'] === '银航')
+  assert.ok(candidate)
+  assert.equal(ui.byId('quick-cut-apply'), undefined)
+  candidate.props.onClick()
+  await flushHost()
+  assert.equal(ui.node('proof-find').value, '银航')
+  assert.equal(ui.node('proof-replace').value, '银行')
+  assert.equal(ui.byId('quick-cut-apply'), undefined)
+  assert.equal(ui.nodes().filter(n => n.props['data-proof-id']).length, 2)
+  await ui.pressId('proof-apply')
+  assert.equal(ui.control('brief').value, '银行')
+  assert.equal(ui.control('seconds').value, 12)
+  assert.ok(ui.byId('quick-cut-apply'))
+  assert.deepEqual(ui.ranges(), [])
+  await ui.pressId('quick-cut-apply')
+  assert.deepEqual(ui.parts(), [PARTS[0]])
+  await ui.pressId('proof-undo')
+  assert.equal(ui.byId('quick-cut-apply'), undefined)
+  assert.deepEqual(ui.parts(), [PARTS[0]])
+  await ui.pressId('chat-cut-undo')
+  assert.deepEqual(ui.ranges(), [])
+})
+
+test('preview changes expire on input and stale subtitle actions cannot edit a replacement file', async t => {
+  const ui = await proofEdit(t)
+  await ui.replacement('First', 'Updated')
+  const stale = ui.node('proof-apply').props.onClick
+  ui.node('proof-replace').props['onUpdate:modelValue']('Another')
+  await flushHost()
+  assert.equal(ui.byId('proof-apply'), undefined)
+  await stale()
+  await flushHost()
+  assert.equal(ui.byId('proof-undo'), undefined)
+  await ui.pressId('proof-preview')
+  await ui.choose('local-subtitles', new File([SRT], 'same.srt'))
+  await flushHost()
+  await stale()
+  await flushHost()
+  assert.equal(ui.byId('proof-undo'), undefined)
+  await ui.pressId('proof-download')
+  assert.equal(await ui.exports.at(-1)!.blob.text(), SRT)
+})
 
 test('a search hit opens its source page and returns to its own results page without losing the selected range', async t => {
   const ui = await fixture(t)

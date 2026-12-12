@@ -34,6 +34,23 @@
 
 The search groups overlapping cues and nearby sentence fragments. It scores windows of up to 96 groups per topic by term coverage, proximity, repetition, pauses and context. A gap over five seconds ends an automatic window. Each topic gets an equal share of the limit and up to three non-overlapping alternatives. The selected ranges merge in source order. Trims protect every displayed quote and the total budget. Use time editing for finer changes.
 
+<a id="proof"></a>
+### 校对原片字幕 / Review source captions
+
+[试改两处错字](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN&sample=lesson&proof=1) · [Try the spelling exercise](https://lshiii.github.io/LiveCut-AI/local.html?lang=en&sample=lesson&proof=1)
+
+练习在 25 秒无声样片的两条字幕里故意写错同一个词。确认修改后，「版本」或 “version” 会命中 00:13.500–00:25.000。用自己的视频时，可以在采用本机转写或导入配套 SRT、WebVTT 后点时间码回听，逐句修改或预览全文替换。预览默认勾选所有页的匹配行。不同含义的同音词要取消勾选，价格需要自己听清后改。
+
+- 输入 2–12 个连续汉字时，即使已有命中，也会按普通话拼音查同音写法，忽略声调。多音字可能误配。每个主题最多统计先出现的 1,024 种写法，显示最多 3 项。首次使用才加载拼音词典。
+- 输入 5–32 个英文字母且未命中时，检查相差一次增删、替换或相邻字母换位的完整单词。建议保留原文大小写。手动查找按原字匹配，区分大小写。
+- 改字保留时间码、手选字幕和已应用的剪点，重新计算当前主题，清除尚未应用的微调与旧 AI 回复。本页可撤销最近 5 次改字。刷新前下载原片 SRT 或保存草稿。字幕单独导出，原始文件保持不变。
+
+The 25-second silent exercise includes two intentional errors. After review, “version” matches 00:13.500–00:25.000. With your own media, click a timestamp to check the audio after accepting a local transcript or importing SRT or WebVTT. Batch previews select matching lines across all pages. Uncheck any you want to keep.
+
+- A topic of 2–12 Han characters triggers an on-demand Mandarin dictionary lookup, even if some mentions already match. Tone is ignored and ambiguous pronunciations can be wrong. The first 1,024 distinct spellings per topic are counted. Up to three are shown.
+- For a missed English word of 5–32 letters, suggestions allow a single insertion, deletion, substitution or adjacent swap. They match whole words with the source spelling. Manual search is literal and case-sensitive. The number filter helps you check prices by ear. It never changes them automatically.
+- Confirming an edit reruns the current topic search and clears pending trims and past AI replies. Timestamps, manual selections and applied cuts stay intact. Undo covers the last five edits on the page. Download a separate source SRT or save a draft before reloading. Original files are untouched.
+
 ### 复跑字幕选段检查 / Reproduce the caption checks
 
 在 `frontend` 下安装依赖后，将 [CS50 Web 2020 第 0 讲官方英文字幕](https://cdn.cs50.net/web/2020/spring/lectures/0/lang/en/lecture0.srt) 原样保存到仓库外。用 Node.js 24 执行以下命令，路径替换为下载的文件。

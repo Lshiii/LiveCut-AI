@@ -4,6 +4,8 @@ import { transcriptTime } from '../src/transcriptSearch'
 import { downloadBlob } from '../src/useMp4Export'
 import type { SequencePreviewPart } from '../src/sequencePreview'
 import type { LocalCue } from './localCut'
+import type { ProofHint } from './localCorrections'
+import { spellingHints } from './spellingHints'
 import { makeChatCut, readChatCut, type ChatCutRequest, type ChatCutResult } from './localChatCut'
 import { adjustQuickRange, edgeActions, selectQuickRanges, suggestQuickCut, type EdgeAction, type QuickCut, type QuickRange } from './quickCut'
 import './local-chat-cut.css'
@@ -17,11 +19,14 @@ const props = defineProps<{
   ranges: readonly SequencePreviewPart[]
   busy: boolean
   canUndo: boolean
+  canCorrect?: boolean
+  practiceTopic?: string
 }>()
 const emit = defineEmits<{
   seek: [startMs: number, endMs: number]
   apply: [source: number, previous: readonly SequencePreviewPart[], ranges: readonly SequencePreviewPart[]]
   undo: []
+  proof: [source: number, hint: ProofHint]
   dismissPreview: []
 }>()
 const copy = {
@@ -32,6 +37,11 @@ const copy = {
     method: '每个主题平分时长，按原片顺序合并重叠片段。请核对上下文，尤其是同义词和排除条件。',
     english: '示例使用对应的英文要求匹配英文字幕。换题请用英文。', try: '试试两个主题',
     missed: '没有找到足够匹配的字幕', short: '时限内没有合适的片段，试试增加秒数或拆分主题',
+    sound: '字幕里有读音相近的词。点开回听，确认后才能改字。', numbers: '回听带数字的字幕',
+    spelling: '字幕里有拼写相近的词，请点开核对。', practice: '点开下面的词，核对原文和替换结果。',
+    numberHint: '请核对数字和单位。如果商品和价格分开讲，可以分两行找。',
+    changed: '字幕已修改。请用新字幕生成提示词，旧回复已清除。',
+    occurrences: (count: number) => count + ' 处', checking: '正在查找同音词…',
     related: '字幕里有这些近似词，点选可换词重试', partial: '只应用已匹配的片段',
     next: '换一段', context: '查看字幕与调整剪点', match: '命中原句', ai: '需要更复杂的剪法？把提示词交给常用的 AI，再贴回回复。',
     addBefore: '前补一句', trimFirst: '去掉首句', trimLast: '去掉尾句', addAfter: '后补一句', resetEdges: '还原剪点',
@@ -67,6 +77,11 @@ const copy = {
     method: 'Topics share the time equally. Overlapping clips merge in source order. Check context, especially synonyms and exclusions.',
     english: 'This sample matches the English brief against English subtitles. Use English for new topics.', try: 'Try two topics',
     missed: 'No close subtitle match', short: 'No suitable clip fits. Allow more time or split the topic.',
+    sound: 'Similar Mandarin pronunciations found. Listen before correcting the text.', numbers: 'Check lines with numbers',
+    spelling: 'Similar spelling found. Check the source before replacing.', practice: 'Choose the word below to compare the original and revised lines.',
+    numberHint: 'Check the number and unit. Try separate lines for a product and a price mentioned apart.',
+    changed: 'The captions changed. The old reply was cleared. Build a new prompt to continue.',
+    occurrences: (count: number) => count === 1 ? '1 match' : count + ' matches', checking: 'Checking Mandarin pronunciations…',
     related: 'Similar words in the subtitles. Choose one to retry', partial: 'Apply matched clips only',
     next: 'Another clip', context: 'Review lines and trim', match: 'Matched line', ai: 'Need more control? Send the prompt to your preferred AI, then paste its reply here.',
     addBefore: 'Add before', trimFirst: 'Trim first', trimLast: 'Trim last', addAfter: 'Add after', resetEdges: 'Reset trims',
@@ -101,9 +116,9 @@ const isCourse = props.sample === 'course'
 const sampleBrief = (locale: 'zh-CN' | 'en') => isCourse ? copy[locale].course : copy[locale].sample
 const sampleSeconds = isCourse ? 60 : 20
 const sampleKeywords = isCourse ? 'ID is Foo\nflip these around' : ''
-const expanded = ref(!!props.sample)
-const brief = ref(props.sample ? sampleBrief(props.locale) : '')
-const seconds = ref<number | string>(props.sample ? sampleSeconds : 120)
+const expanded = ref(!!props.sample || !!props.practiceTopic)
+const brief = ref(props.practiceTopic || (props.sample ? sampleBrief(props.locale) : ''))
+const seconds = ref<number | string>(props.practiceTopic ? 12 : props.sample ? sampleSeconds : 120)
 const keywords = ref(sampleKeywords)
 const request = shallowRef<ChatCutRequest | null>(null)
 const issue = ref<'noText' | 'tooMany' | 'invalid' | null>(null)
@@ -126,26 +141,63 @@ const sampleReady = computed(() => !!props.sample && brief.value === sampleBrief
 const valid = computed(() => !!brief.value.trim() && typeof seconds.value === 'number' && Number.isInteger(seconds.value)
   && seconds.value >= 1 && seconds.value <= 180)
 let attempt = 0
+const changed = ref(false)
+const sounds = shallowRef<{ word: string; count: number }[][]>([])
+const englishWord = (text: string) => /^[a-z]{5,32}$/i.test(text)
+const checking = ref(false)
+watch(quick, async (cut, _, onCleanup) => {
+  sounds.value = []
+  checking.value = false
+  if (!props.canCorrect || !cut) return
+  const spellings = cut.topics.map(topic => !topic.choices.length && englishWord(topic.text)
+    ? spellingHints(cut.cues, topic.text) : [])
+  sounds.value = spellings
+  // Some occurrences may already be correct. Still surface other spellings
+  // without changing the proposed ranges or treating sound as evidence.
+  const terms = cut.topics.map(topic => /^\p{Script=Han}{2,12}$/u.test(topic.text) ? topic.text : '')
+  if (!terms.some(Boolean)) return
+  let active = true
+  onCleanup(() => { active = false })
+  checking.value = true
+  try {
+    const { soundAlikeTopicsAsync } = await import('./soundAlikes')
+    if (!active) return
+    const hints = await soundAlikeTopicsAsync(cut.cues, terms, () => active)
+    if (active && cut === quick.value) sounds.value = hints.map((items, i) => items.length ? items : spellings[i]!)
+  } catch { /* Optional spelling hints. Literal search and manual edits still work. */ }
+  finally { if (active) checking.value = false }
+}, { flush: 'sync' })
 
 watch(() => props.locale, (locale, previous) => {
   if (props.sample && brief.value === sampleBrief(previous)) brief.value = sampleBrief(locale)
 })
-watch([brief, seconds, () => props.locale, () => props.source], () => {
+watch([brief, seconds, () => props.locale], () => {
   quick.value = null
 }, { flush: 'sync' })
+// A different file remounts this panel. An in-place text correction keeps
+// the brief and budget but invalidates all replies, trims and confirmations.
+watch(() => props.source, () => {
+  changed.value = !!request.value && !quick.value
+  const refresh = !!quick.value
+  quick.value = null
+  clearReply()
+  if (refresh) suggest()
+})
 watch(quick, () => { trims.value = null }, { flush: 'sync' })
 watch([suggested, result], () => {
   confirming.value = null
   emit('dismissPreview')
 }, { flush: 'sync' })
-watch([brief, seconds, keywords, () => props.locale, () => props.source], () => {
+function clearReply() {
   attempt++
   request.value = result.value = issue.value = feedback.value = confirming.value = null
   reply.value = ''
-}, { flush: 'sync' })
+}
+watch([brief, seconds, keywords, () => props.locale], clearReply, { flush: 'sync' })
 watch(reply, () => { result.value = confirming.value = null }, { flush: 'sync' })
 watch([() => props.ranges, () => props.busy, expanded], () => { confirming.value = null }, { flush: 'sync' })
 onBeforeUnmount(() => { attempt++ })
+if (props.practiceTopic) suggest()
 
 function toggle() {
   expanded.value = !expanded.value
@@ -153,6 +205,7 @@ function toggle() {
 }
 function suggest() {
   if (props.busy || !valid.value) return
+  changed.value = false
   confirming.value = null
   choices.value = []
   const text = defaultBrief.value ? sampleBrief('en') : brief.value
@@ -184,6 +237,7 @@ function tryTopics() {
 }
 function prepare() {
   if (props.busy || !valid.value) return
+  changed.value = false
   quick.value = confirming.value = issue.value = null
   const phrases = keywords.value.split('\n').map(s => s.trim()).filter(Boolean)
   if (phrases.length > 5 || phrases.some(s => s.length > 100)) { issue.value = 'tooMany'; return }
@@ -276,16 +330,31 @@ function undo() {
       </div>
       <p v-if="sample && locale === 'zh-CN' && defaultBrief">{{ t.english }}</p>
       <p v-if="issue === 'invalid'" class="local-error" role="alert">{{ t.invalid }}</p>
+      <p v-if="changed" class="chat-cut-notice" role="status">{{ t.changed }}</p>
       <section v-if="quick" class="chat-cut-review quick-cut-review" aria-labelledby="quick-cut-heading">
         <div class="chat-cut-row">
           <h3 id="quick-cut-heading">{{ t.quick }}</h3>
           <strong role="status">{{ t.summary(suggested.length, transcriptTime(duration, true)) }}</strong>
         </div>
         <p>{{ t.method }}</p>
+        <p v-if="checking" role="status">{{ t.checking }}</p>
         <template v-for="(topic, index) in quick.topics" :key="index">
-          <div v-if="!topic.choices.length" class="quick-cut-missing">
-            <p role="alert" class="chat-cut-notice">{{ topic.text }} · {{ topic.tooShort ? t.short : t.missed }}</p>
-            <div v-if="topic.related.length" class="chat-cut-actions">
+          <div v-if="!topic.choices.length || sounds[index]?.length"
+            :class="topic.choices.length ? 'quick-cut-spelling' : 'quick-cut-missing'">
+            <p v-if="!topic.choices.length" role="alert" class="chat-cut-notice">{{ topic.text }} · {{ topic.tooShort ? t.short : t.missed }}</p>
+            <strong v-else>{{ topic.text }}</strong>
+            <div v-if="sounds[index]?.length" class="chat-cut-actions">
+              <p>{{ practiceTopic ? t.practice : englishWord(topic.text) ? t.spelling : t.sound }}</p>
+              <button v-for="item in sounds[index]" :key="item.word" type="button" class="preview-button"
+                :data-proof-sound="item.word" :disabled="busy"
+                @click="emit('proof', source, { from: item.word, to: topic.text, wholeWord: englishWord(topic.text) })">{{ item.word }} · {{ t.occurrences(item.count) }}</button>
+            </div>
+            <div v-if="canCorrect && /[0-9０-９]/.test(topic.text)" class="chat-cut-actions">
+              <p>{{ t.numberHint }}</p>
+              <button type="button" class="preview-button" :data-proof-numbers="topic.text" :disabled="busy"
+                @click="emit('proof', source, { numbers: topic.text })">{{ t.numbers }}</button>
+            </div>
+            <div v-if="topic.related.length && !checking && !sounds[index]?.length" class="chat-cut-actions">
               <p>{{ t.related }}</p>
               <button v-for="word in topic.related" :key="word" type="button" class="preview-button"
                 :data-quick-cut-rephrase="word" :disabled="busy" @click="rephrase(index, word)">{{ word }}</button>

@@ -32,25 +32,43 @@ const ignored = new Set(('a an the this that those these and or of from into by 
   + 'first original repeat narration setup result reverse last come before after '
   + '为什么 怎么 这个 什么 如何 以及 讲解 关于 一个 一下 讲清 清楚 保留 片段 剪辑 视频 原因 介绍 讲讲').split(' '))
 
-// Preserve whole Latin words (so e.g. "art" does not match "start"). Han
-// bigrams avoid requiring a dictionary or a locale-specific segmenter.
-function* tokens(text: string) {
-  for (const [word] of text.normalize('NFKC').toLowerCase().matchAll(/\p{Script=Han}+|(?:(?!\p{Script=Han})[\p{L}\p{N}])+/gu)) {
-    if (/^\p{Script=Han}/u.test(word)) {
+const numeric = (term: string) => /\d/.test(term)
+const units = new Map([['l', '升'], ['ml', '毫升'], ['g', '克'], ['kg', '千克'], ['公斤', '千克'],
+  ['块', '元'], ['块钱', '元'], ['cny', '元'], ['rmb', '元'], ['usd', '美元']])
+const words = /\p{Script=Han}+|(\d+(?:\.\d+)*)\s*(毫升|升|千克|公斤|克|斤|美元|元|块钱?|折|瓶|件|桶|箱|袋|盒|%|(?:ml|l|kg|g|gb|mb|tb|cny|rmb|usd)(?![a-z0-9]))|(?:(?!\p{Script=Han})[\p{L}\p{N}]|(?<=\d)\.(?=\d))+/gu
+
+// Preserve decimal points between digits and keep identifiers like CS50 intact.
+// A caption with a unit also satisfies a bare-number search, never the reverse.
+function* tokens(text: string, query = false) {
+  const normalized = text.normalize('NFKC').toLowerCase()
+    .replace(/(?<![\d.])\d{1,3}(?:,\d{3})+(?!\d)/g, n => n.replaceAll(',', ''))
+    .replace(/([¥$])\s*(\d+(?:\.\d+)?)/g, (_, symbol, n) => ' ' + n + (symbol === '¥' ? '元' : '美元'))
+  for (const [word, amount, unit] of normalized.matchAll(words)) {
+    if (amount && unit) {
+      yield amount + (units.get(unit) ?? unit)
+      if (!query) yield amount
+    } else if (/^\p{Script=Han}/u.test(word)) {
       const chars = Array.from(word)
       for (let i = 1; i < chars.length; i++) yield chars[i - 1]! + chars[i]!
     } else {
-      yield word.length >= 5 ? word.replace(/(?:ing|ed|(?<!s)s)$/u, '') : word
+      yield word.length >= 5 && !numeric(word) ? word.replace(/(?:ing|ed|(?<!s)s)$/u, '') : word
     }
   }
 }
 
 function queryTerms(text: string) {
-  if (/^(?:\p{Script=Han}{2,5}|[a-zA-Z0-9]+)$/u.test(text)) return [...new Set(tokens(text))]
+  text = text.normalize('NFKC')
+  if (/^(?:\p{Script=Han}{2,5}|[a-zA-Z0-9]+)$/u.test(text)) return [...new Set(tokens(text, true))]
   // Remove common editing instructions before forming bigrams, otherwise
   // "怎么剪" or "多少钱" can outrank the subject of the request.
-  const subject = text.replace(/请帮我|帮我|讲清楚|讲讲|剪辑|剪到一起|剪出|讲解|介绍|直播|保留|的部分|关于|具体|回答|开头|最后|为什么|什么|一套|几个|怎么样|怎么|如何|多少钱|多少|一起|直接|只要|有哪些|有没有|会不会|然后|配合|[的和与是把有]/gu, ' ')
-  return [...new Set(tokens(subject))].filter(word => !ignored.has(word) && !/^[a-z]$/.test(word)).slice(0, 48)
+  const subject = text
+    // Remove durations first so "2 30-second clips" also loses the clip count.
+    .replace(/(?<![a-z\d.¥$])\d+(?:\.\d+)?(?:\s*(?:[-–—~至到]|to)\s*\d+)?\s*(?:-\s*)?(?:秒钟?|分钟|(?:s|secs?|seconds?|mins?|minutes?)\b)/giu, ' ')
+    .replace(/(?<![a-z\d.¥$])\d+(?:\s*(?:[-–—~至到]|or|to)\s*\d+)?\s*(?:段|(?:个\s*)?(?:片段|镜头|视频|主题)|(?:short )?(?:clips?|cuts?|segments?)\b)/giu, ' ')
+    .replace(/请帮我|帮我|讲清楚|讲讲|剪辑|剪到一起|剪出|剪成|讲解|介绍|直播|保留|的部分|关于|具体|回答|开头|最后|为什么|什么|一套|几个|怎么样|怎么|如何|多少钱|多少|一起|直接|只要|有哪些|有没有|会不会|然后|配合|[的和与是把有]/gu, ' ')
+  const terms = [...new Set(tokens(subject, true))].filter(word => !ignored.has(word) && !/^[a-z]$/.test(word))
+  // A long brief may omit optional prose, but never silently drop a price.
+  return terms.slice(48).some(numeric) ? [] : terms.slice(0, 48)
 }
 
 interface Sentence {
@@ -122,7 +140,15 @@ function findChoices(text: string, terms: string[], groups: Sentence[], cues: re
   const total = [...weights.values()].reduce((sum, value) => sum + value, 0)
   const candidates: Candidate[] = []
   const preferred = Math.min(limit, 27_000 + Math.min(7, weights.size - 1) * 20_000)
-  const hits = groups.map(group => [...group.terms].filter(key => weights.has(key)))
+  const numbers = terms.filter(numeric)
+  const hits = groups.map(group => {
+    const keys = [...group.terms].filter(key => weights.has(key))
+    // Price, size and product must occur together in one sentence. Never
+    // assemble an apparent match out of different products across the cut.
+    if (numbers.length && keys.length !== terms.length) return []
+    return keys
+  })
+  if (numbers.length && !hits.some(keys => keys.length)) return topic
   const importance = hits.map(keys => keys.reduce((sum, key) => sum + weights.get(key)!, 0))
   // Compile the small query vocabulary once. The same sentence may occur in
   // 96 candidate windows, so avoid repeatedly hashing strings in the scan.
@@ -235,7 +261,10 @@ function findChoices(text: string, terms: string[], groups: Sentence[], cues: re
     const group = groups[candidate.anchor]!
     let evidence = cues[group.first]!, best = -1
     for (let i = group.first; i <= group.last; i++) {
-      const strength = [...new Set(tokens(cues[i]!.text))].reduce((sum, key) => sum + (weights.get(key) ?? 0), 0)
+      const present = new Set(tokens(cues[i]!.text))
+      // Keep the first requested value visible in the quoted source line.
+      if (numbers.length && !present.has(numbers[0]!)) continue
+      const strength = [...present].reduce((sum, key) => sum + (weights.get(key) ?? 0), 0)
       if (strength > best) { best = strength; evidence = cues[i]! }
     }
     const found = new Set(hits.slice(candidate.start, candidate.end + 1).flat())

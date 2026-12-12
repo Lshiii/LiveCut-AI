@@ -45,7 +45,8 @@
 .chat-cut-review li p { max-height: 80px; overflow: auto; color: var(--preview-ink); }
 .chat-cut .chat-cut-notice { color: var(--preview-amber); }
 .chat-cut-ai { border-top: 1px solid var(--preview-line); margin-top: 12px; padding-top: 10px; }
-.quick-cut-missing { margin: 8px 0; background: var(--preview-paper); padding: 8px 12px; border-radius: 6px; }
+.quick-cut-missing, .quick-cut-spelling { margin: 8px 0; background: var(--preview-paper); padding: 8px 12px; border-radius: 6px; }
+.quick-cut-spelling { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; font-size: 13px; }
 .quick-cut-review .preview-button { flex-shrink: 0; }
 .quick-cut-review ol { max-height: 440px; }
 .quick-cut-excerpt { width: 100%; min-width: 0; }
