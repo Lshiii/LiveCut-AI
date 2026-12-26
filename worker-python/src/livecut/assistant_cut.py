@@ -155,7 +155,8 @@ def _edge(rows, index, tail=False):
     return {"id": index + 1, "text": text}
 
 
-def _review(rows, selections):
+def review_cues(rows, selections):
+    """Map inclusive, non-overlapping cue IDs to original intervals and join context."""
     if not 1 <= len(selections) <= 12:
         raise SegmentationError("PART_LIMIT", "Keep between 1 and 12 selections")
     previous, total, parts, review = 0, 0, [], []
@@ -183,7 +184,7 @@ def _assemble(args, rows, source, audio, report):
     if args.max_seconds is not None:
         cap = args.max_seconds * 1000
         limit = min(limit, cap) if limit is not None else cap
-    total, parts, joins = _review(rows, args.pick)
+    total, parts, joins = review_cues(rows, args.pick)
     report.update(edit_duration_ms=total, requested_limit_ms=limit, joins=joins, parts=len(parts),
                   approved=False, selection="NEEDS_REVIEW")
     if limit is not None and total > limit:

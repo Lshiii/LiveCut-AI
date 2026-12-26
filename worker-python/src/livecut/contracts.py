@@ -16,6 +16,8 @@ from typing import Any
 
 from jsonschema import Draft202012Validator, SchemaError, validators
 
+from .bundled import CONTRACTS
+
 
 class ContractValidationError(ValueError):
     """A bundle failed validation; ``errors`` contains readable JSON paths."""
@@ -46,10 +48,9 @@ def _json_path(parts: Any) -> str:
 
 
 def _default_schema_path() -> Path:
-    for parent in Path(__file__).resolve().parents:
-        candidate = parent / "contracts" / "analysis-result.schema.json"
-        if candidate.is_file():
-            return candidate
+    candidate = CONTRACTS / "analysis-result.schema.json"
+    if candidate.is_file():
+        return candidate
     raise ContractValidationError(
         ["$: cannot locate contracts/analysis-result.schema.json; pass schema_path explicitly"]
     )
@@ -59,7 +60,7 @@ def validate_analysis_result(data: dict, schema_path: Path | None = None) -> Non
     """Validate an initial result bundle or raise :class:`ContractValidationError`.
 
     ``schema_path`` points to an explicit schema JSON file; by default the schema
-    is found in the repository's ``contracts`` directory, independent of cwd.
+    comes from the installed package or its source tree, independent of cwd.
     The input is never changed, approved, or promoted from a synthetic fixture.
     """
     path = Path(schema_path) if schema_path is not None else _default_schema_path()

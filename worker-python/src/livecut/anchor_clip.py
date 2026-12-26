@@ -12,6 +12,7 @@ from uuid import UUID
 import httpx
 from jsonschema import FormatChecker
 
+from .bundled import CONTRACTS
 from .contracts import _StrictValidator
 from .intent import _checkpoint, _InvalidOutput, _object, _rows, validate_clip_plan
 from .segmentation import (
@@ -88,7 +89,7 @@ def _uuid(value) -> bool:
 
 def _schema(name: str, value: dict) -> bool:
     try:
-        path = Path(__file__).resolve().parents[3] / "contracts" / name
+        path = CONTRACTS / name
         schema = json.loads(path.read_text(encoding="utf-8-sig"))
         return _StrictValidator(schema, format_checker=FormatChecker()).is_valid(value)
     except (OSError, ValueError):

@@ -6,10 +6,10 @@ validate the supplied answer protocol and compare only declared evidence groups.
 from __future__ import annotations
 
 from functools import lru_cache
-from pathlib import Path
 
 from .agent_evidence import is_js_blank, utf16_length
 from .agent_frames import MAX_SAFE, actual_position
+from .bundled import CONTRACTS
 from .contracts import _StrictValidator
 from .evaluation_inputs import _check_tree, load_json
 from .segmentation import _inputs
@@ -35,9 +35,7 @@ def _fail(code="INVALID_AGENT_EVIDENCE_REFERENCE"):
 @lru_cache(maxsize=1)
 def _reference_validator():
     try:
-        path = next(parent / "contracts/agent-evidence-reference.schema.json"
-                    for parent in Path(__file__).resolve().parents
-                    if (parent / "contracts/agent-evidence-reference.schema.json").is_file())
+        path = CONTRACTS / "agent-evidence-reference.schema.json"
         schema = load_json(path)
         _StrictValidator.check_schema(schema)
         return _StrictValidator(schema)

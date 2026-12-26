@@ -38,6 +38,8 @@ coverage/
 
 # Local data and generated artifacts
 livecut-draft/
+livecut-demo/
+*.whl
 livecut-render/
 livecut-frames/
 livecut-transcript/

@@ -69,10 +69,11 @@ ENV JAVA_HOME=/opt/java/openjdk \
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
 COPY worker-python/src/livecut ./worker-python/src/livecut
+COPY contracts/*.schema.json ./contracts/
+COPY frontend/preview/public/sample/lesson.mp4 frontend/preview/public/sample/lesson.srt ./frontend/preview/public/sample/
 RUN --mount=type=cache,target=/root/.cache/uv UV_LINK_MODE=copy \
     uv sync --locked --no-dev --python /usr/local/bin/python3.11
 
-COPY contracts/*.schema.json ./contracts/
 COPY --from=workbench-prebuilt /livecut-workbench.jar ./livecut-workbench.jar
 RUN install -d -m 0700 -o 10001 -g 10001 /app/data /app/data/storage /app/data/journals
 ENV HOME=/tmp

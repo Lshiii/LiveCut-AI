@@ -326,12 +326,12 @@ def validate_screen_answer(result, utterances, *, expected=None, expected_frames
     from .agent_evidence import validate_evidence_answer
     from .agent_frames import requested_times, validate_frame, visual_arguments
     from .agent_speech_lookup import validate_question
+    from .bundled import CONTRACTS
     from .contracts import _StrictValidator
     from .video_agent import _arguments
 
     try:
-        schema = next(parent / "contracts/agent-answer-evidence-screen.schema.json" for parent in Path(__file__).resolve().parents
-                      if (parent / "contracts/agent-answer-evidence-screen.schema.json").is_file())
+        schema = CONTRACTS / "agent-answer-evidence-screen.schema.json"
         _StrictValidator(json.loads(schema.read_text("utf-8-sig"))).validate(result)
         validate_question(result["question"])
         if expected and any(result.get(key) != value for key, value in expected.items()):

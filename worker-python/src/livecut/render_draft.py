@@ -13,12 +13,24 @@ from .media import MediaError, _require_aligned_timeline, export_composed_clip, 
 from .segmentation import SegmentationError
 
 
-def _render(args) -> dict:
-    draft_path, video = args.draft.expanduser(), args.video.expanduser()
+def publish_files(out: Path, items: list[Path]) -> None:
+    """Reserve the destination only after validation. Never overwrite a concurrent edit."""
+    try:
+        out.mkdir(mode=0o700)
+    except FileExistsError:
+        raise SegmentationError("OUTPUT_CONFLICT", "Output appeared during export. Choose a new --out") from None
+    for item in items:
+        destination = out / item.name
+        if os.name == "nt":
+            item.rename(destination)
+        else:
+            os.link(item, destination)
+
+
+def render(video: Path, draft_path: Path, out: Path, *, check: bool = False) -> dict:
     draft_stamp = file_stamp(draft_path) if draft_path.is_file() else None
     draft = read_browser_draft(draft_path)
-    out = args.out.expanduser().absolute()
-    if not args.check and (out.exists() or out.is_symlink()):
+    if not check and (out.exists() or out.is_symlink()):
         raise SegmentationError("OUTPUT_CONFLICT", "Keeping existing files. Choose a new directory with --out")
     if not video.is_file() or video.stat().st_size != draft.source["sizeBytes"]:
         raise SegmentationError("SOURCE_MISMATCH", "Select the original video used to create this draft")
@@ -40,7 +52,7 @@ def _render(args) -> dict:
     report = {"status": "checked", "mode": draft.mode, "source_verified": True, "parts": len(draft.parts),
               "edit_duration_ms": draft.duration_ms, "audio": draft.audio and info.audio_codec is not None,
               "captions": bool(draft.captions), "new_text_calls": 0, "initial_review": draft.review}
-    if args.check:
+    if check:
         return report
     print(f"Rendering {len(draft.parts)} ranges locally with FFmpeg…", file=sys.stderr, flush=True)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -56,24 +68,13 @@ def _render(args) -> dict:
         check_video(video, stamp)
         if not draft_path.is_file() or file_stamp(draft_path) != draft_stamp:
             raise SegmentationError("DRAFT_CHANGED", "The draft changed during export. Save and retry")
-        # Only create a new destination after encoding and validation have succeeded.
-        # Existing directories, including symlinks, cannot be used as output.
-        try:
-            out.mkdir(mode=0o700)
-        except FileExistsError:
-            raise SegmentationError("OUTPUT_CONFLICT", "Output appeared during export. Choose a new --out") from None
-        for item in ([movie, sandbox / "cut.srt"] if draft.captions else [movie]):
-            destination = out / item.name
-            if os.name == "nt":
-                item.rename(destination)
-            else:
-                os.link(item, destination)
+        publish_files(out, [movie, sandbox / "cut.srt"] if draft.captions else [movie])
     return {**report, "status": "rendered", "output_directory": str(out), "duration_ms": result.duration_ms}
 
 
 def command(args) -> dict:
     try:
-        return _render(args)
+        return render(args.video.expanduser(), args.draft.expanduser(), args.out.expanduser().absolute(), check=args.check)
     except (SegmentationError, MediaError) as exc:
         return {"status": "error", "error_code": exc.code, "message": str(exc)}
     except (OSError, ValueError, RecursionError):

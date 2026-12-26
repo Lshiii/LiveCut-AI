@@ -31,7 +31,15 @@
 
 <a id="用已有-srt-直接进入-ai-剪辑"></a><a id="local-subtitles"></a><a id="first-agent-cut"></a>
 
-安装 Git、[uv](https://docs.astral.sh/uv/) 和带 ffprobe 的 FFmpeg。先用内置素材检查环境，**不会请求模型**。
+**先剪出一条 16 秒的样片。** 装好 [uv](https://docs.astral.sh/uv/) 和带 ffprobe 的 FFmpeg，在一个空目录里运行下面这行，直接从 GitHub 主分支取代码，无需 Git 或密钥。
+
+```sh
+uvx --from https://github.com/Lshiii/LiveCut-AI/archive/refs/heads/main.zip python -I -m livecut demo
+```
+
+打开 `livecut-demo/cut.mp4`，字幕在同名 SRT 里。用的是 25 秒无声教学素材和**预设剪点**。在命令末尾加 `--pick 4-5 --out short` 就只留最后两句，成片 11.5 秒。[继续改这条样片](docs/rough-cut-cli.md#demo)
+
+**用 AI 剪自己的视频。** 安装 Git，先检查素材和环境，`--check` 不调用模型。
 
 ```sh
 git clone --depth 1 https://github.com/Lshiii/LiveCut-AI.git

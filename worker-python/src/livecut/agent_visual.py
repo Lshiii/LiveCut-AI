@@ -16,6 +16,7 @@ from .agent_frames import (
     validate_frame,
     visual_arguments,
 )
+from .bundled import CONTRACTS
 from .contracts import _StrictValidator
 from .intent import _object
 from .intent_retrieval import build_index, retrieve
@@ -143,8 +144,7 @@ def validate_visual_answer(result: dict, utterances: list[dict], *, expected: di
         return validate_evidence_answer(result, utterances, expected=expected, expected_frames=expected_frames, duration_ms=duration_ms)
     try:
         focused = result.get("schema_version") == "1.2"
-        schema_name = "contracts/agent-answer-visual-focus.schema.json" if focused else "contracts/agent-answer-visual.schema.json"
-        schema = next(parent / schema_name for parent in Path(__file__).resolve().parents if (parent / schema_name).is_file())
+        schema = CONTRACTS / ("agent-answer-visual-focus.schema.json" if focused else "agent-answer-visual.schema.json")
         _StrictValidator(json.loads(schema.read_text(encoding="utf-8-sig"))).validate(result)
         if expected:
             for key, value in expected.items():

@@ -31,6 +31,7 @@ from .ocr import observe_video_ocr, ocr_model_id
 from .ocr_cache import cached_observe_video_ocr
 from .pipeline import PipelineError, analyze_video
 from .rough_cut_cli import add_command as add_rough_cut
+from .sample_edit import add_command as add_demo
 from .segmentation import SegmentationError, discover_products
 from .topic_contracts import validate_topic_result
 from .vision import VisionError, _write_json, observe_video
@@ -52,6 +53,7 @@ def _emit(value: dict) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="livecut", description="LiveCut AI local video editing and pipeline tools")
     sub = parser.add_subparsers(dest="command", required=True)
+    add_demo(sub)
     add_rough_cut(sub)
     add_captions(sub)
     add_assistant_commands(sub)
@@ -194,6 +196,12 @@ def main(argv: list[str] | None = None) -> int:
             media.add_argument("--start-ms", type=int, required=True)
             media.add_argument("--end-ms", type=int, required=True)
     args = parser.parse_args(argv)
+    if args.command == "demo":
+        from .sample_edit import command as demo
+
+        result = demo(args)
+        _emit(result)
+        return 2 if result["status"] == "error" else 0
     if args.command == "captions":
         from .local_speech import command as captions
 

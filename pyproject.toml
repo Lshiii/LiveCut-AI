@@ -29,8 +29,26 @@ source-import = ["yt-dlp[default]==2026.10.26"]
 [dependency-groups]
 dev = ["pytest>=8.3,<10", "ruff>=0.9,<1"]
 
+[project.urls]
+Repository = "https://github.com/Lshiii/LiveCut-AI"
+Documentation = "https://github.com/Lshiii/LiveCut-AI/blob/main/docs/rough-cut-cli.md"
+
+[tool.hatch.build]
+include = [
+    "/worker-python/src/livecut/**/*.py",
+    "/contracts/*.schema.json",
+    "/frontend/preview/public/sample/lesson.mp4",
+    "/frontend/preview/public/sample/lesson.srt",
+]
+
 [tool.hatch.build.targets.wheel]
-packages = ["worker-python/src/livecut"]
+dev-mode-dirs = ["worker-python/src"]
+only-include = ["worker-python/src/livecut", "contracts", "frontend/preview/public/sample"]
+
+[tool.hatch.build.targets.wheel.sources]
+"worker-python/src" = ""
+"contracts" = "livecut/_bundled/contracts"
+"frontend/preview/public/sample" = "livecut/_bundled/sample"
 
 [tool.pytest.ini_options]
 testpaths = ["worker-python/tests"]

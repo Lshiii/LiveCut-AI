@@ -1,16 +1,16 @@
 """Topic predictions have their own contract; no synthetic product identities."""
 import json
 
+from .bundled import CONTRACTS
 from .contracts import (
     ContractValidationError,
-    _default_schema_path,
     _json_path,
     _StrictValidator,
 )
 
 
 def validate_topic_result(data: dict) -> None:
-    schema = json.loads(_default_schema_path().with_name("topic-analysis-result.schema.json").read_text(encoding="utf-8"))
+    schema = json.loads((CONTRACTS / "topic-analysis-result.schema.json").read_text(encoding="utf-8"))
     errors = [f"{_json_path(error.absolute_path)}: {error.message}"
               for error in _StrictValidator(schema).iter_errors(data)]
     if errors:

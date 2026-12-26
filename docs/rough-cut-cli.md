@@ -6,6 +6,24 @@
 
 已经在用 Codex 等能运行本机命令的助手？也可[让现有助手查字幕、核对画面和组装草稿](assistant-cut.md)，无需在项目中配置文本模型。
 
+<a id="demo"></a>
+
+## 不配密钥，先导出一条样片
+
+只有 [uv](https://docs.astral.sh/uv/) 和 FFmpeg（含 ffprobe）也能试剪。在一个空目录运行下面第一行。想试另一种剪法，再运行第二行。
+
+```sh
+uvx --from https://github.com/Lshiii/LiveCut-AI/archive/refs/heads/main.zip python -I -m livecut demo
+uvx --from https://github.com/Lshiii/LiveCut-AI/archive/refs/heads/main.zip python -I -m livecut demo --pick 4-5 --out short
+```
+
+第一行按预设保留第 2、4、5 句，25 秒剪成 16 秒。第二行手选第 4–5 句，得到 11.5 秒。输出目录必须是新目录，两次操作都不会调用模型。原片和成片都没有声音。
+
+- 先用播放器打开 `livecut-demo/cut.mp4`，配套字幕是 `cut.srt`。
+- 想改剪点，将同目录的 **lesson.mp4** 和 **livecut-browser-draft.json** 一起拖到[网页编辑器](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN)，点 **预览成片**。时间线上的接点在 4.5 秒处。可打开 `lesson.srt` 对照编号。
+- 已经有源码时，在仓库根目录运行 `uv run --locked --no-dev python -m livecut demo` 即可。使用 `uvx` 时，第一次运行会下载主分支源码和依赖，版本可能随时间变化。要固定版本，请在指定提交的源码目录用锁文件运行。若看到旧命令，可在 `uvx` 后加 `--refresh-package livecut-ai` 更新缓存。
+- Windows 若限制特定的解释器，可在 `uvx` 后加 `--python 3.14` 选择已安装且允许使用的 Python 3.14。没有可用的本机环境时，可[打开同一条素材](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN&sample=lesson&keep=same-schema%2Cnew-schema)试剪最后两句。
+
 ## 先做一次免费检查
 
 准备 [uv](https://docs.astral.sh/uv/)、Git 和带有 `ffprobe` 的 FFmpeg。使用 Python 3.11–3.14，初次运行 uv 可能下载 Python 和依赖。下面的命令在 PowerShell、bash 和 zsh 中通用。
@@ -137,6 +155,25 @@ uv run --locked --no-dev python -m livecut render-draft "lecture.mp4" "livecut-b
 ## Rough cut from a brief
 
 Already using an assistant with terminal access? [Use it to inspect cues and create a draft](assistant-cut.md#english) without configuring a second provider.
+
+<a id="demo-en"></a>
+
+### Export a sample with no API key
+
+Install [uv](https://docs.astral.sh/uv/) and FFmpeg including ffprobe. Run the first command from an empty directory. Try the second to make a different cut.
+
+```sh
+uvx --from https://github.com/Lshiii/LiveCut-AI/archive/refs/heads/main.zip python -I -m livecut demo
+uvx --from https://github.com/Lshiii/LiveCut-AI/archive/refs/heads/main.zip python -I -m livecut demo --pick 4-5 --out short
+```
+
+The preset keeps cues 2, 4 and 5 (16 seconds). The second example keeps just cues 4 and 5 (11.5 seconds). Both use silent media, create a new directory and make zero model calls.
+
+- Play `livecut-demo/cut.mp4` with `cut.srt`. To adjust the join at 4.5 seconds, drop the original **lesson.mp4** and **livecut-browser-draft.json** together into the [browser editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) and click **Preview cut**. See `lesson.srt` for source cue numbers.
+- The first run downloads the main branch archive and dependencies. Add `--refresh-package livecut-ai` after `uvx` to refresh a cached copy. For repeatability, use `uv run --locked --no-dev python -m livecut demo` from a checkout of your chosen commit.
+- On Windows, if Python 3.14 is installed and approved, add `--python 3.14` after `uvx` to select it. You can also [try the last two cues online](https://lshiii.github.io/LiveCut-AI/local.html?lang=en&sample=lesson&keep=same-schema%2Cnew-schema).
+
+### Cut with a model
 
 Start with Git, [uv](https://docs.astral.sh/uv/) and FFmpeg including ffprobe. Run from the repository root with Python 3.11–3.14. The first uv run may download Python and dependencies. No Docker, Java or database required.
 

@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .agent_evidence import JS_TRIM_WHITESPACE, SYSTEM, utf16_length
 from .agent_focus import _pairs
+from .bundled import CONTRACTS
 from .contracts import _StrictValidator
 from .intent_retrieval import build_index, retrieve
 from .segmentation import SegmentationError, _json, _save
@@ -225,8 +226,7 @@ def validate_speech_lookup(result, utterances):
 
 def validate_speech_answer(result, utterances, *, expected=None, expected_frames=None, duration_ms=None):
     try:
-        schema = next(parent / "contracts/agent-answer-evidence-speech.schema.json" for parent in Path(__file__).resolve().parents
-                      if (parent / "contracts/agent-answer-evidence-speech.schema.json").is_file())
+        schema = CONTRACTS / "agent-answer-evidence-speech.schema.json"
         _StrictValidator(json.loads(schema.read_text("utf-8-sig"))).validate(result)
         if expected and any(result.get(key) != value for key, value in expected.items()):
             raise ValueError("Speech policy ownership changed")

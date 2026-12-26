@@ -94,6 +94,31 @@ jobs:
           uv run --locked --no-dev python -m livecut render-draft "$sample" fixtures/rough-cut-draft.synthetic.json --out "$RUNNER_TEMP/first-cut"
           test -s "$RUNNER_TEMP/first-cut/cut.srt"
           ffmpeg -nostdin -xerror -v error -i "$RUNNER_TEMP/first-cut/cut.mp4" -f null -
+      - name: Try the shipped wheel outside the checkout
+        run: |
+          work=$(mktemp -d "$RUNNER_TEMP/livecut-wheel-XXXXXX")
+          uv build --out-dir "$work"
+          cd "$work"
+          wheel=( *.whl )
+          launch() { uvx --python 3.11 --from "$PWD/${wheel[0]}" python -I "$@"; }
+          launch - "$GITHUB_WORKSPACE" <<'PY'
+          import sys
+          from pathlib import Path
+          from livecut.bundled import CONTRACTS, SAMPLE
+
+          root = Path(sys.argv[1])
+          assert not CONTRACTS.is_relative_to(root)
+          for installed, sources in [
+              (CONTRACTS, list((root / "contracts").glob("*.schema.json"))),
+              (SAMPLE, [root / "frontend/preview/public/sample" / name for name in ("lesson.mp4", "lesson.srt")]),
+          ]:
+              assert {p.name: p.read_bytes() for p in installed.iterdir()} == {p.name: p.read_bytes() for p in sources}
+          PY
+          launch -m livecut validate-result "$GITHUB_WORKSPACE/contracts/analysis-result.example.json"
+          launch -m livecut demo
+          launch -m livecut render-draft livecut-demo/lesson.mp4 livecut-demo/livecut-browser-draft.json --check
+          test -s livecut-demo/cut.srt
+          ffmpeg -nostdin -xerror -v error -i livecut-demo/cut.mp4 -f null -
       - name: Check optional CPU speech runtime without downloading weights
         run: |
           set -o pipefail

@@ -16,6 +16,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator, SchemaError, validators
 
+from .bundled import CONTRACTS
 from .contracts import ContractValidationError, validate_analysis_result
 
 MAX_JSON_BYTES = 8 * 1024 * 1024
@@ -128,16 +129,12 @@ def load_json(path: str | Path, max_bytes: int = MAX_JSON_BYTES) -> dict:
 
 @lru_cache(maxsize=1)
 def _annotation_validator() -> Any:
-    for parent in Path(__file__).resolve().parents:
-        path = parent / "contracts" / "localization-annotation.schema.json"
-        if path.is_file():
-            try:
-                schema = load_json(path)
-                _StrictValidator.check_schema(schema)
-                return _StrictValidator(schema)
-            except (EvaluationInputError, SchemaError):
-                raise _invalid("ANNOTATION_SCHEMA_UNAVAILABLE") from None
-    raise _invalid("ANNOTATION_SCHEMA_UNAVAILABLE")
+    try:
+        schema = load_json(CONTRACTS / "localization-annotation.schema.json")
+        _StrictValidator.check_schema(schema)
+        return _StrictValidator(schema)
+    except (EvaluationInputError, SchemaError):
+        raise _invalid("ANNOTATION_SCHEMA_UNAVAILABLE") from None
 
 
 def validate_annotation(data: dict, *, require_annotated: bool = True) -> None:

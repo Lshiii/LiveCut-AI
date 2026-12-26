@@ -29,7 +29,15 @@ The browser editor processes local files on your device. The lecture player stre
 
 ## Cut from a brief
 
-Install Git, [uv](https://docs.astral.sh/uv/) and FFmpeg with ffprobe. Check the bundled sample first. This makes **zero model calls**.
+**Make a 16-second cut.** Install [uv](https://docs.astral.sh/uv/) and FFmpeg with ffprobe. Run this in an empty directory to try the current main branch directly from GitHub. No Git or API key required.
+
+```sh
+uvx --from https://github.com/Lshiii/LiveCut-AI/archive/refs/heads/main.zip python -I -m livecut demo
+```
+
+Play `livecut-demo/cut.mp4` with `cut.srt`. The demo uses a 25-second silent lesson and **preset cuts**. Append `--pick 4-5 --out short` to keep just the last two sentences (11.5 seconds). [Edit the result](docs/rough-cut-cli.md#demo-en)
+
+**Cut your own video with AI.** Install Git and verify your setup. The `--check` command makes no model calls.
 
 ```sh
 git clone --depth 1 https://github.com/Lshiii/LiveCut-AI.git

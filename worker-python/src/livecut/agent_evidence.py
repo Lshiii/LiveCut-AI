@@ -7,9 +7,9 @@ from __future__ import annotations
 
 import copy
 import json
-from pathlib import Path
 
 from .agent_frames import actual_position
+from .bundled import CONTRACTS
 from .contracts import _StrictValidator
 from .segmentation import SegmentationError
 from .video_agent import AgentOutputError, _text
@@ -138,8 +138,7 @@ def answer_decision(value, by_id, visible, frames, trace):
 
 def validate_evidence_answer(result, utterances, *, expected=None, expected_frames=None, duration_ms=None):
     try:
-        schema = next(parent / "contracts/agent-answer-evidence.schema.json" for parent in Path(__file__).resolve().parents
-                      if (parent / "contracts/agent-answer-evidence.schema.json").is_file())
+        schema = CONTRACTS / "agent-answer-evidence.schema.json"
         _StrictValidator(json.loads(schema.read_text(encoding="utf-8-sig"))).validate(result)
         if expected and any(result.get(key) != value for key, value in expected.items()):
             raise ValueError("Evidence answer ownership changed")
