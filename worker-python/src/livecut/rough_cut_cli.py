@@ -13,6 +13,7 @@ from pathlib import Path
 from .analysis_readiness import _configured_text_model, _key_state
 from .asr import ASRError
 from .clip_rough_cut_protocol import (
+    DEMONSTRATION_ROUGH_CUT_PROTOCOL,
     EDITORIAL_ROUGH_CUT_PROTOCOL,
     INDEXED_ROUGH_CUT_PROTOCOL,
     rough_cut_options,
@@ -94,8 +95,8 @@ def _private_run(out: Path, binding: dict, transcribe=False) -> tuple[Path, int]
         if any(p.name != ".discovery.lock" and not (transcribe and p.name == "transcript") for p in out.iterdir()):
             raise SegmentationError("OUTPUT_CONFLICT", "Use a new --out directory for the draft")
         state.mkdir(mode=0o700)
-        _save(marker, {**binding, "protocol": EDITORIAL_ROUGH_CUT_PROTOCOL})
-        return state, EDITORIAL_ROUGH_CUT_PROTOCOL
+        _save(marker, {**binding, "protocol": DEMONSTRATION_ROUGH_CUT_PROTOCOL})
+        return state, DEMONSTRATION_ROUGH_CUT_PROTOCOL
     if state.is_symlink() or not state.is_dir():
         raise SegmentationError("OUTPUT_CONFLICT", "Choose a fresh output directory")
     # Only use a run we created. Never interpret a missing ledger as a fresh request.
@@ -104,7 +105,8 @@ def _private_run(out: Path, binding: dict, transcribe=False) -> tuple[Path, int]
         if not isinstance(saved, dict):
             raise ValueError
         protocol = saved.pop("protocol", INDEXED_ROUGH_CUT_PROTOCOL)
-        if (type(protocol) is not int or protocol not in {INDEXED_ROUGH_CUT_PROTOCOL, EDITORIAL_ROUGH_CUT_PROTOCOL}
+        if (type(protocol) is not int or protocol not in {INDEXED_ROUGH_CUT_PROTOCOL, EDITORIAL_ROUGH_CUT_PROTOCOL,
+                                                         DEMONSTRATION_ROUGH_CUT_PROTOCOL}
                 or saved != binding or not (state / "intent/state.json").is_file()):
             raise ValueError
     except (OSError, ValueError):
@@ -154,6 +156,11 @@ def _plan(state, identity, source, instruction, items, hints, settings, max_call
             "INVALID_CHECKPOINT": "The recorded inputs or results no longer match",
         }
         # Never echo provider input, output, account details or URLs to the terminal.
+        if (exc.code in {"BUDGET_EXHAUSTED", "INVALID_MODEL_OUTPUT"} and calls
+                and isinstance(calls[-1], dict) and calls[-1].get("validation_rule") == "ROUGH_CUT_DURATION_LIMIT"):
+            messages[exc.code] = ("The proposed edit was too long to keep all required evidence. "
+                                  "Review the source or try one focus or a longer limit in a fresh --out. "
+                                  "Reuse local captions with --subtitles instead of transcribing again")
         raise SegmentationError(exc.code, messages.get(exc.code, "Could not validate this rough cut"),
                                 diagnostic={"recorded_calls": len(calls)}) from None
     total = len(_read_calls(state))

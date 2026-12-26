@@ -147,7 +147,7 @@ def test_previous_unversioned_run_replays_original_grammar_without_new_requests(
     invoke, requests, _, out = cli
     brief = "用两分钟讲清缓存的更新方式。"
     with monkeypatch.context() as legacy:
-        legacy.setattr("livecut.rough_cut_cli.EDITORIAL_ROUGH_CUT_PROTOCOL", 37)
+        legacy.setattr("livecut.rough_cut_cli.DEMONSTRATION_ROUGH_CUT_PROTOCOL", 37)
         assert invoke(brief=brief)["requested_limit_ms"] is None
     marker = out / ".livecut/run.json"
     receipt = json.loads(marker.read_bytes())
@@ -158,13 +158,22 @@ def test_previous_unversioned_run_replays_original_grammar_without_new_requests(
     assert result["new_text_calls"] == 0 and len(requests) == 2
 
 
-def test_rough_cut_persists_editorial_protocol_and_refuses_an_unknown_version(cli):
+def test_editorial_checkpoint_does_not_upgrade_or_repeat_requests(cli, monkeypatch):
+    invoke, requests, _, out = cli
+    with monkeypatch.context() as legacy:
+        legacy.setattr("livecut.rough_cut_cli.DEMONSTRATION_ROUGH_CUT_PROTOCOL", 39)
+        assert invoke()["new_text_calls"] == 2
+    assert invoke()["new_text_calls"] == 0 and len(requests) == 2
+    assert json.loads((out / ".livecut/run.json").read_bytes())["protocol"] == 39
+
+
+def test_rough_cut_persists_latest_protocol_and_refuses_an_unknown_version(cli):
     invoke, requests, _, out = cli
     assert invoke(brief="剪成一条 60 秒的介绍。")["requested_limit_ms"] == 60_000
     marker = out / ".livecut/run.json"
     receipt = json.loads(marker.read_bytes())
-    assert receipt["protocol"] == 39
-    marker.write_text(json.dumps({**receipt, "protocol": 40}), encoding="utf8")
+    assert receipt["protocol"] == 40
+    marker.write_text(json.dumps({**receipt, "protocol": 41}), encoding="utf8")
     assert invoke(brief="剪成一条 60 秒的介绍。", status=2)["error_code"] == "INVALID_CHECKPOINT"
     assert len(requests) == 2
 
@@ -176,6 +185,14 @@ def test_network_failure_is_recorded_without_repeating_an_uncertain_call(cli):
     repeated = invoke(status=2)
     assert repeated["error_code"] == "CALL_STATE_UNCERTAIN"
     assert len(requests) == repeated["recorded_calls"] == 2
+
+
+def test_impossible_limit_identifies_the_cause_instead_of_only_exhausted_budget(cli):
+    invoke, requests, _, out = cli
+    result = invoke(brief="Explain the cache rule in under 2 seconds.", status=2)
+    assert result["recorded_calls"] == len(requests) == 2
+    assert "too long" in result["message"] and "--subtitles" in result["message"]
+    assert not (out / "livecut-browser-draft.json").exists()
 
 
 def test_no_selection_never_produces_a_spurious_preview(cli):

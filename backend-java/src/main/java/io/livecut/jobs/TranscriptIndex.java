@@ -14,6 +14,7 @@ public final class TranscriptIndex {
     public static final int CUT_PROTOCOL = 37;
     static final int PROTOCOL = 38;
     public static final int EDITORIAL_PROTOCOL = 39;
+    public static final int DEMONSTRATION_PROTOCOL = 40;
 
     private TranscriptIndex() {}
 

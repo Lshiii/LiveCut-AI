@@ -264,8 +264,8 @@ public class ClipRequestService {
         int protocol = reviewer == null ? ClipOutputPolicy.requiredProtocol(outputPolicy,answer) : ClipIndependentReview.PROTOCOL;
         if(ClipOutputPolicy.WHOLE_VIDEO.equals(outputPolicy)&&resumedFrom!=null)protocol=transcriptRoughCutStageProtocol(resumedFrom);
         else if(ClipOutputPolicy.WHOLE_VIDEO.equals(outputPolicy)&&source.indexed()) {
-            protocol=workers.indexedCutProtocol()==ClipOutputPolicy.EDITORIAL_ROUGH_CUT_PROTOCOL
-                ? ClipOutputPolicy.EDITORIAL_ROUGH_CUT_PROTOCOL : ClipOutputPolicy.INDEXED_ROUGH_CUT_PROTOCOL;
+            int available=workers.indexedCutProtocol();
+            protocol=available==0 ? ClipOutputPolicy.INDEXED_ROUGH_CUT_PROTOCOL : available;
         }
         else if(visualModel!=null&&resumedFrom!=null)protocol=visualStageProtocol(resumedFrom);
         else if(screen!=null)protocol=ClipVisualReview.SCREEN_DURATION_PROTOCOL;

@@ -24,7 +24,8 @@ from test_worker_presence import PresenceClient, worker
                                            (10, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30),
                                            (10, *range(20, 31), 34), (10, *range(20, 31), 34, 37),
                                            (10, *range(20, 31), 34, 37, 38),
-                                           (10, *range(20, 31), 34, 37, 38, 39)])
+                                           (10, *range(20, 31), 34, 37, 38, 39),
+                                           (10, *range(20, 31), 34, 37, 38, 39, 40)])
 def test_context_bootstrap_advertises_only_exact_supported_versions(new_protocols):
     paths = []
     def receive(request):
@@ -49,6 +50,8 @@ def test_context_bootstrap_advertises_only_exact_supported_versions(new_protocol
                   "/api/clip-capabilities/whole-video-rough-cut-coverage": ("whole_video_rough_cut_coverage_supported", 34),
                   "/api/clip-capabilities/whole-video-rough-cut-indexed": ("whole_video_rough_cut_indexed_supported", 37),
                   "/api/clip-capabilities/whole-video-rough-cut-editorial": ("whole_video_rough_cut_editorial_supported", 39),
+                  "/api/clip-capabilities/whole-video-rough-cut-demonstration": (
+                      "whole_video_rough_cut_demonstration_supported", 40),
                   "/api/job-capabilities/transcript-index": ("transcript_index_supported", 38)}
         entry = routes.get(request.url.path)
         if entry and entry[1] in (2, *new_protocols):
@@ -72,6 +75,7 @@ def test_context_bootstrap_advertises_only_exact_supported_versions(new_protocol
     assert ("/api/clip-capabilities/whole-video-rough-cut-indexed" in paths) == (34 in new_protocols)
     assert ("/api/job-capabilities/transcript-index" in paths) == (37 in new_protocols)
     assert ("/api/clip-capabilities/whole-video-rough-cut-editorial" in paths) == (37 in new_protocols)
+    assert ("/api/clip-capabilities/whole-video-rough-cut-demonstration" in paths) == (39 in new_protocols)
 
 
 @pytest.mark.parametrize("status,body,accepted", [

@@ -101,6 +101,16 @@ class ClipRequestIntegrationTests {
         capacity.register(new WorkerModels.Registration(current, UUID.randomUUID().toString(),
                 List.of("SEGMENT","TIMELINE"), 1, null, List.of(1,34,37,38,39)));
         assertEquals(39, capacity.indexedCutProtocol());
+        String newest = "demonstration-worker-" + UUID.randomUUID();
+        ownWorkers.add(newest);
+        capacity.register(new WorkerModels.Registration(newest, UUID.randomUUID().toString(),
+                List.of("SEGMENT","TIMELINE"), 1, null, List.of(1,34,37,38,39,40)));
+        assertEquals(40, capacity.indexedCutProtocol());
+        var capability = send("GET", "/api/clip-capabilities/whole-video-rough-cut-demonstration", null, null, false);
+        assertEquals(JSON.valueToTree(Map.of("whole_video_rough_cut_demonstration_supported",true,"worker_protocol",40)),
+                responseJson(capability, 200));
+        jdbc.update("UPDATE worker_instance SET accepting=FALSE WHERE worker_id=?",newest);
+        assertEquals(39, capacity.indexedCutProtocol());
         jdbc.update("UPDATE worker_instance SET accepting=FALSE WHERE worker_id=?",current);
         assertEquals(job, responseJson(send("POST", path, input, key, false), 201).path("id").asText());
         config.remove("topic_strategy");

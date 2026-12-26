@@ -19,7 +19,7 @@ import static io.livecut.jobs.WorkerModels.*;
 /** Instance liveness and conservative stage capacity; not a provider-side concurrency guarantee. */
 @Service
 public class WorkerCapacityService {
-    static final int MAX_WORKER_PROTOCOL = TranscriptIndex.EDITORIAL_PROTOCOL;
+    static final int MAX_WORKER_PROTOCOL = TranscriptIndex.DEMONSTRATION_PROTOCOL;
     static final List<String> TYPES = List.of("MEDIA", "ASR", "SEGMENT", "TIMELINE", "EXPORT_CLIP", "CAPTION_PROOFREAD","ANCHOR_CLIP","AGENT_VISUAL","AGENT_VISUAL_FOCUS","AGENT_EVIDENCE","VISUAL_ROUGH_CUT");
     private static final ObjectMapper JSON = new ObjectMapper();
     private final JdbcTemplate jdbc;
@@ -191,13 +191,16 @@ public class WorkerCapacityService {
      * Previously submitted work always reuses the stage's frozen protocol. */
     public int indexedCutProtocol() {
         return jdbc.queryForObject("""
-                SELECT COALESCE(MAX(CASE WHEN JSON_CONTAINS(supported_protocol_versions, JSON_ARRAY(?))
-                    THEN ? ELSE ? END), 0) FROM worker_instance
+                SELECT COALESCE(MAX(CASE
+                    WHEN JSON_CONTAINS(supported_protocol_versions, JSON_ARRAY(?, ?)) THEN ?
+                    WHEN JSON_CONTAINS(supported_protocol_versions, JSON_ARRAY(?)) THEN ?
+                    ELSE ? END), 0) FROM worker_instance
                 WHERE accepting=TRUE AND target_job_id IS NULL
                 AND last_seen_at > TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP(6))
                 AND JSON_CONTAINS(stage_types, JSON_ARRAY('SEGMENT', 'TIMELINE'))
                 AND JSON_CONTAINS(supported_protocol_versions, JSON_ARRAY(?, ?))
-                """, Integer.class, TranscriptIndex.EDITORIAL_PROTOCOL, TranscriptIndex.EDITORIAL_PROTOCOL,
+                """, Integer.class, TranscriptIndex.EDITORIAL_PROTOCOL, TranscriptIndex.DEMONSTRATION_PROTOCOL,
+                TranscriptIndex.DEMONSTRATION_PROTOCOL, TranscriptIndex.EDITORIAL_PROTOCOL, TranscriptIndex.EDITORIAL_PROTOCOL,
                 TranscriptIndex.CUT_PROTOCOL, -timeout, TranscriptIndex.CUT_PROTOCOL, TranscriptIndex.PROTOCOL);
     }
 

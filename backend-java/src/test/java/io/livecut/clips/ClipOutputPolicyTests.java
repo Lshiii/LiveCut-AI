@@ -21,6 +21,7 @@ class ClipOutputPolicyTests {
         assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(34));
         assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(37));
         assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(39));
+        assertTrue(ClipOutputPolicy.transcriptRoughCutProtocol(40));
         for (int protocol : new int[]{1,7,9,11,19,31,32,33,35,36,38})
             assertFalse(ClipOutputPolicy.transcriptRoughCutProtocol(protocol));
         assertFalse(ClipOutputPolicy.transcriptContextProtocol(10));
@@ -38,6 +39,7 @@ class ClipOutputPolicyTests {
         assertEquals("rough-cut-clips-v5", ClipOutputPolicy.transcriptPrompt(34));
         assertEquals("rough-cut-clips-v6", ClipOutputPolicy.transcriptPrompt(37));
         assertEquals("rough-cut-clips-v7", ClipOutputPolicy.transcriptPrompt(39));
+        assertEquals("rough-cut-clips-v8", ClipOutputPolicy.transcriptPrompt(40));
     }
 
     @Test void visualDurationRevisionsRetainTheCorrectScreenScopeAndPrompt() {

@@ -113,6 +113,8 @@ uv run --locked --no-dev python -m livecut rough-cut "lecture.mp4" --subtitles "
 
 **适用范围。** 输入为时间轴对齐的 H.264 MP4，可带 AAC 音频。字幕需 UTF-8 SRT，按时间排序、无重叠、在片长内，最多 10,000 条，标准化后也需在 1 MiB 内。缺字幕可用[本机 CPU](#local-speech) 或[浏览器 Whisper](handbook.md#local-subtitles)。要处理链接导入、云端转写、画面核对或后台队列，请使用[完整工作台](workbench-guide.md)。
 
+**时长不够时。** 需要看操作步骤请在要求中写明。遇到「解释条件，再展示效果」这类要求，选段器会尝试把规则和演示一起放入总时长，提示缺失的数值条件。若超时后无法保住关键信息，检查待核对提示或命令行的具体原因。可以用 `--subtitles draft/transcript/source.srt` 另起一份要求，避免重复识别。新要求会重新调用文本模型。
+
 **诊断。** 标准输出是一行 JSON，进度走标准错误。`status=draft` 表示生成了待人工回看的草稿，`selection=NEEDS_REVIEW` 说明上下文或覆盖范围需重点检查。退出码 0 表示生成或检查成功，1 表示没有找到可用片段，2 表示错误。遇到 `OUTPUT_CONFLICT` 请先保留已有文件。工具不在 PATH 时可以指定 `LIVECUT_FFPROBE_PATH` 和 `LIVECUT_FFMPEG_PATH`。
 
 <a id="render-local"></a>
@@ -163,6 +165,8 @@ Use your H.264 MP4 with optional AAC and a matching UTF-8 SRT. The default is th
 Drop the **original video** and **livecut-draft/livecut-browser-draft.json** in the [editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en). Expand the initial review note, preview the joins, adjust ranges and save your edits. The editor checks the original file locally. Download MP4 (up to 10 minutes on supported devices), OTIO or retimed captions. The CLI's `draft.srt` and optional `preview.mp4` represent the initial cut before your edits.
 
 For cuts over three minutes the local editor encodes in chunks, up to 512 MiB. Save the draft first and keep the tab open. Memory usage depends on the browser, device and source. The online CS50 demo and local topic picker still cap their automatic selections at three minutes. You can extend the cut manually in the local editor.
+
+When requesting a rule and demonstration, say explicitly if you need every navigation step. The planner can time two passages together and flag numeric thresholds for review. If a cap is too tight, check the draft or diagnostic before trying a new brief. Reuse local subtitles to avoid transcription costs. A fresh run can make new text requests.
 
 <a id="speech-en"></a>
 

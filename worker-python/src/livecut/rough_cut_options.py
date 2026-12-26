@@ -5,7 +5,7 @@ from .segmentation import SegmentationError
 
 def expand_rough_cut_option(
     raw: dict, options: dict[str, dict], goals: list[dict], visible: dict[str, set[str]],
-    items: list[dict], order: dict[str, int], *, allow_exact_echo: bool = False,
+    items: list[dict], order: dict[str, int], *, allow_exact_echo: bool = False, allow_pair: bool = False,
 ) -> object:
     """Return untimed output rows for the ordinary clip plan validator.
 
@@ -34,7 +34,8 @@ def expand_rough_cut_option(
 
     option = options[option_id]
     ranges = option.get("ranges") if isinstance(option, dict) else None
-    if not isinstance(ranges, list) or len(ranges) != len(goal_ids):
+    paired = allow_pair and len(goal_ids) == 1 and isinstance(ranges, list) and len(ranges) == 2
+    if not isinstance(ranges, list) or (not paired and len(ranges) != len(goal_ids)):
         raise SegmentationError("ROUGH_CUT_OPTION_SOURCE", "The combination must offer one range for each goal")
     parts = {}
     for choice in ranges:
@@ -42,7 +43,7 @@ def expand_rough_cut_option(
             raise SegmentationError("ROUGH_CUT_OPTION_SOURCE", "The combination must offer an identified source range")
         gid, start, end = (choice.get(key) for key in ("goal_id", "start_utterance_id", "end_utterance_id"))
         if (any(not isinstance(value, str) for value in (gid, start, end))
-                or gid not in goal_ids or gid in parts):
+                or gid not in goal_ids or (not paired and gid in parts)):
             raise SegmentationError("ROUGH_CUT_OPTION_SOURCE", "The combination must offer one range for each goal")
         first, last = order.get(start, -1), order.get(end, -1)
         goal_visible = visible.get(gid, set())
@@ -50,9 +51,19 @@ def expand_rough_cut_option(
                 or items[first]["utterance_id"] != start or items[last]["utterance_id"] != end
                 or any(items[i]["utterance_id"] not in goal_visible for i in range(first, last + 1))):
             raise SegmentationError("ROUGH_CUT_OPTION_SOURCE", "A combination range is outside its goal's visible source")
-        parts[gid] = {"start_utterance_id": start, "end_utterance_id": end}
+        if gid in parts and first <= order[parts[gid][-1]["end_utterance_id"]] + 1:
+            raise SegmentationError("ROUGH_CUT_OPTION_SOURCE", "A paired range must follow a source gap")
+        parts.setdefault(gid, []).append({"start_utterance_id": start, "end_utterance_id": end})
 
     for row in rows:
-        if "parts" in row and row["parts"] != [parts[row["goal_id"]]]:
+        if "parts" in row and row["parts"] != parts[row["goal_id"]]:
             raise SegmentationError("ROUGH_CUT_OPTION_STRUCTURE", "Repeated parts conflict with the selected combination")
-    return [{**row, "parts": [parts[row["goal_id"]]]} for row in rows]
+        if paired:
+            refs = row.get("evidence_utterance_ids")
+            if not isinstance(refs, list) or not 2 <= len(refs) <= 200:
+                raise SegmentationError("ROUGH_CUT_OPTION_SOURCE", "Both parts need direct evidence")
+            indices = [order[uid] for uid in refs if isinstance(uid, str) and uid in order]
+            for part in parts[row["goal_id"]]:
+                if not any(order[part["start_utterance_id"]] <= i <= order[part["end_utterance_id"]] for i in indices):
+                    raise SegmentationError("ROUGH_CUT_OPTION_SOURCE", "Both parts need direct evidence")
+    return [{**row, "parts": parts[row["goal_id"]]} for row in rows]

@@ -51,6 +51,7 @@ from .rough_cut_coverage import (
     overlaps_exclusion,
     repair_citations,
 )
+from .rough_cut_demonstration import demonstration_option, demonstration_recovery
 from .rough_cut_duration_limit import rough_cut_edit_limit, rough_cut_max_duration_v2
 from .rough_cut_duration_repair import (
     DURATION_REPAIR_SYSTEM,
@@ -63,6 +64,7 @@ from .rough_cut_duration_repair import (
 from .rough_cut_openings import ROUGH_SENTENCE_END, opening_context_combination
 from .rough_cut_options import expand_rough_cut_option
 from .rough_cut_shared_ranges import shared_anchor_combinations
+from .rough_cut_thresholds import paired_choices, review_thresholds
 from .segmentation import (
     SegmentationError,
     _configured_text_endpoint,
@@ -91,6 +93,7 @@ ROUGH_CUT_SOURCE_TRIM_VERSION = "rough-cut-clips-v4"
 ROUGH_CUT_COVERAGE_VERSION = "rough-cut-clips-v5"
 ROUGH_CUT_INDEX_VERSION = "rough-cut-clips-v6"
 ROUGH_CUT_EDITORIAL_VERSION = "rough-cut-clips-v7"
+ROUGH_CUT_DEMONSTRATION_VERSION = "rough-cut-clips-v8"
 ROUGH_CUT_POLICY = "whole_video_rough_cut_v1"
 VISUAL_ROUGH_CUT_VERSION = "rough-cut-visual-v1"
 VISUAL_ROUGH_CUT_DURATION_VERSION = "rough-cut-visual-v2"
@@ -661,7 +664,7 @@ def _shorter_rough_rows(value, goals, rows, items, visible, *, compare_union=Fal
 def _bounded_rough_cut(rows, shorter, goals, items, instruction, maximum, soft_shares, *,
                        allow_visual_partial=False, prefer_shorter_union=False, join_touching_parts=False,
                        primary_citations=None, keep_cited_passages=False, protected_ids=frozenset(),
-                       review_dense_citations=False):
+                       review_dense_citations=False, pair_demonstration=False, paired_option=None):
     """Choose complete model-proposed options under the exact union budget without cutting inside them."""
     variants, omitted = [], {}
     order = {item["utterance_id"]: i for i, item in enumerate(items)}
@@ -731,8 +734,13 @@ def _bounded_rough_cut(rows, shorter, goals, items, instruction, maximum, soft_s
             primary = _montage_output(rows, items, instruction, order=order, join_touching_parts=True)
             original_ids = set(primary["evidence_utterance_ids"])
             if all(set(ids) <= original_ids for ids in primary_citations.values()):
+                paired = False
                 if review_dense_citations:
                     spans = editorial_intervals(primary, rows, goals, items, order, maximum, protected_ids)
+                    if not spans and pair_demonstration:
+                        spans = demonstration_recovery(instruction, rows, goals, items, order, maximum, protected_ids,
+                                                       offered=paired_option)
+                        paired = bool(spans)
                 else:
                     spans = compact_cited_intervals(primary, items, order, maximum)
                     if not spans:
@@ -746,6 +754,9 @@ def _bounded_rough_cut(rows, shorter, goals, items, instruction, maximum, soft_s
                         detail = "模型引用的原句过多" if review_dense_citations else "模型把选段内每条字幕都列为依据"
                         reason = (f"初稿超时。{detail}，已按句收短，去掉 {missing} 条。"
                                   "各目标均保留了片段，请逐段核对条件、结论与衔接。")
+                        if paired:
+                            reason = (f"初稿超时，已按字幕分开保留讲解和演示，移除 {missing} 条原引用。"
+                                      "请回听省略的铺垫，核对条件、两段接点和实际画面。")
                     compact = {**primary, "parts": _source_parts(spans, items), "status": "NEEDS_REVIEW",
                                "title": _rough_cut_title(rows), "evidence_utterance_ids": retained,
                                "reason": reason}
@@ -1311,6 +1322,7 @@ def validate_clip_plan(plan: dict, utterances: list[dict], *, expected: dict | N
                                                        ROUGH_CUT_DURATION_VERSION, ROUGH_CUT_CONTIGUOUS_VERSION,
                                                        ROUGH_CUT_SOURCE_TRIM_VERSION, ROUGH_CUT_COVERAGE_VERSION,
                                                        ROUGH_CUT_INDEX_VERSION, ROUGH_CUT_EDITORIAL_VERSION,
+                                                       ROUGH_CUT_DEMONSTRATION_VERSION,
                                                        VISUAL_ROUGH_CUT_VERSION, VISUAL_ROUGH_CUT_DURATION_VERSION,
                                                        "anchor-clips-v1", "anchor-clips-v2"}
                 or provenance["retrieval_mode"] not in ({"anchor_context"} if provenance["prompt_version"] in {"anchor-clips-v1", "anchor-clips-v2"} else {"bm25", "bm25_dense_rrf"})
@@ -1319,7 +1331,8 @@ def validate_clip_plan(plan: dict, utterances: list[dict], *, expected: dict | N
         version = provenance["prompt_version"]
         visual = version in {VISUAL_ROUGH_CUT_VERSION, VISUAL_ROUGH_CUT_DURATION_VERSION}
         join_touching_parts = version in {ROUGH_CUT_CONTIGUOUS_VERSION, ROUGH_CUT_SOURCE_TRIM_VERSION,
-                                          ROUGH_CUT_COVERAGE_VERSION, ROUGH_CUT_INDEX_VERSION, ROUGH_CUT_EDITORIAL_VERSION}
+                                          ROUGH_CUT_COVERAGE_VERSION, ROUGH_CUT_INDEX_VERSION, ROUGH_CUT_EDITORIAL_VERSION,
+                                          ROUGH_CUT_DEMONSTRATION_VERSION}
         compound_duration = join_touching_parts or version in {ROUGH_CUT_DURATION_VERSION, VISUAL_ROUGH_CUT_DURATION_VERSION}
         rough = visual or compound_duration or provenance["prompt_version"] == ROUGH_CUT_VERSION
         if visual != ("visual_review" in provenance):
@@ -1356,7 +1369,7 @@ def validate_clip_plan(plan: dict, utterances: list[dict], *, expected: dict | N
                 raise _InvalidOutput("ROUGH_CUT_GOAL")
             cap = checked["constraints"].get("max_duration_ms")
             read_limit = rough_cut_max_duration_v2 if compound_duration else _rough_cut_max_duration
-            if version == ROUGH_CUT_EDITORIAL_VERSION:
+            if version in {ROUGH_CUT_EDITORIAL_VERSION, ROUGH_CUT_DEMONSTRATION_VERSION}:
                 read_limit = rough_cut_edit_limit
             if (cap != read_limit(plan["instruction"])
                     or cap is None and "max_duration_ms" in plan["constraints"]):
@@ -1365,6 +1378,7 @@ def validate_clip_plan(plan: dict, utterances: list[dict], *, expected: dict | N
                 _check_rough_cut_duration(normalized[0], cap)
                 parts = normalized[0]["parts"]
                 if version in {ROUGH_CUT_COVERAGE_VERSION, ROUGH_CUT_INDEX_VERSION, ROUGH_CUT_EDITORIAL_VERSION,
+                              ROUGH_CUT_DEMONSTRATION_VERSION,
                                VISUAL_ROUGH_CUT_DURATION_VERSION}:
                     blocked = literal_exclusions(plan["instruction"], items)
                     if blocked and overlaps_exclusion(parts, blocked, items):
@@ -1445,7 +1459,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                     parse_compound_duration: bool = False, join_touching_parts: bool = False,
                     trim_duration_source: bool = False, preserve_rough_cut_coverage: bool = False,
                     visual_duration_phrases: bool = False, indexed_rough_cut: bool = False,
-                    editorial_rough_cut: bool = False) -> dict:
+                    editorial_rough_cut: bool = False, pair_demonstration: bool = False) -> dict:
     items = _inputs(utterances, duration_ms)
     if (not isinstance(instruction, str) or not 1 <= len(instruction.strip()) <= 2000
             or any(not isinstance(v, str) or not _ID.fullmatch(v) for v in (request_id, job_id, video_id, model))
@@ -1483,6 +1497,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
             or type(preserve_rough_cut_coverage) is not bool or preserve_rough_cut_coverage and not trim_duration_source
             or type(indexed_rough_cut) is not bool or indexed_rough_cut and not preserve_rough_cut_coverage
             or type(editorial_rough_cut) is not bool or editorial_rough_cut and not indexed_rough_cut
+            or type(pair_demonstration) is not bool or pair_demonstration and not editorial_rough_cut
             or type(visual_duration_phrases) is not bool or visual_duration_phrases and not (visual and focus_candidates)
             or visual_tool is not None and (not visual or not callable(visual_tool)) or visual and max_calls < 3
             or type(visual_guidance_version) is not int or visual_guidance_version not in (2, 3, 4, 5, 6, 7, 8)
@@ -1521,6 +1536,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
     version = VISUAL_ROUGH_CUT_VERSION if visual else ROUGH_CUT_VERSION if rough else MONTAGE_VERSION if montage else PROMPT_VERSION
     if visual_duration_phrases:
         version = VISUAL_ROUGH_CUT_DURATION_VERSION
+    elif pair_demonstration:
+        version = ROUGH_CUT_DEMONSTRATION_VERSION
     elif editorial_rough_cut:
         version = ROUGH_CUT_EDITORIAL_VERSION
     elif indexed_rough_cut:
@@ -1818,6 +1835,14 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                     options = {"top_k": 6, "context_before": 2, "context_after": 3, "montage_description": goal["description"]}
                 retrieval[goal["goal_id"]] = retrieve(index, goal["queries"], items, dense_embedder=dense_embedder,
                                                       max_visible_chars=evidence_limit, **options)
+            if (pair_demonstration and 0 < len(items) <= 24 and duration_ms <= 180_000
+                    and len(_json(items)) <= evidence_limit):
+                # Two overlapping search chunks can represent the whole clip.
+                # Suppressing one hit must not hide its lead-in on short sources.
+                for evidence in retrieval.values():
+                    evidence["utterances"] = list(items)
+                    evidence["context_truncated"] = False
+                    evidence["coverage"]["visible_bands"] = [0]
             if joint_duration_plan and 0 < len(items) <= 24:
                 # When a search already returned the whole short transcript, plan the user's brief as a single edit.
                 # Expanded search descriptions need not become additional content requirements.
@@ -1891,6 +1916,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
             else:
                 timing_options = {}
                 opening_context = None
+                paired_option = None
                 frozen_excluded = None
                 frozen_primary = None
                 order = {row["utterance_id"]: i for i, row in enumerate(items)}
@@ -1928,6 +1954,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                         try:
                             proposed_rows = expand_rough_cut_option(
                                 value, options, demand["goals"], option_visible, items, order,
+                                allow_pair=paired_option is not None and offered_options is None,
                                 allow_exact_echo=indexed_rough_cut and offered_options is None)
                         except SegmentationError as exc:
                             raise _InvalidOutput(exc.code) from exc
@@ -1990,6 +2017,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                                                                primary_citations=primary_citations,
                                                                keep_cited_passages=indexed_rough_cut,
                                                                review_dense_citations=editorial_rough_cut,
+                                                               pair_demonstration=pair_demonstration,
+                                                               paired_option=paired_option if offered_options is None else None,
                                                                protected_ids=frozenset().union(*prior.values())
                                                                if indexed_rough_cut else frozenset(),
                                                                join_touching_parts=join_touching_parts)
@@ -1997,6 +2026,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                             compiled = _montage_output(rows, items, instruction, join_touching_parts=join_touching_parts)
                         if rough:
                             compiled["title"] = _rough_cut_title(rows)
+                            if paired_option:
+                                compiled = review_thresholds(compiled, instruction, paired_option, items, order)
                         if component_candidates_enabled:
                             components = component_candidates(rows, demand["goals"], retrieval, items)
                         if check is not None:
@@ -2050,6 +2081,16 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                                         for part in candidate["ranges"]))
                                     by_source_ranges.setdefault(source_ranges, candidate)
                                 ordinary = list(by_source_ranges.values())[:3]
+                        if pair_demonstration and not direct_response:
+                            paired_option = demonstration_option(
+                                instruction, demand["goals"], visible_retrieval, items, order, explicit_cap, blocked_ids)
+                            if paired_option:
+                                ordinary = paired_choices(instruction, paired_option, ordinary, items, order)
+                                if opening_context not in ordinary:
+                                    opening_context = None
+                                # All source lines in this one montage request are visible
+                                # to the planner, including another goal's resulting demo.
+                                option_visible = visible
                         if duration_option_plan:
                             for candidate in ordinary:
                                 digest = hashlib.sha256(_json([fingerprint, candidate]).encode()).hexdigest()
@@ -2065,6 +2106,11 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                     plan_system += _DURATION_OPTION_SELECTION
                 if opening_context is not None and not direct_response:
                     plan_system += _OPENING_CONTEXT_SELECTION
+                if paired_option:
+                    plan_system += ("\n同一目标可以有两段。请先核对第一组中讲解与演示两段的原句，"
+                                    "检查所有数值、比较方向、边界值和条件是否与原句一致，演示是否真的给出结果。两段之间的内容不会播放。"
+                                    "若符合要求，直接选择该组并分别引用两段的关键原句。不能把两段合为一段。"
+                                    "只能依据字幕判断，不要声称已看过画面。")
                 if indexed_rough_cut and explicit_cap is not None and not direct_response:
                     plan_system += ("\n只剪用户要的内容。优先给每个目标留出一个可独立听懂的短段，"
                                     "在总时长内再补充铺垫。不能让‘第三个’‘因此’等话语失去上文，也不要为同一结论重复补一段概括。"
