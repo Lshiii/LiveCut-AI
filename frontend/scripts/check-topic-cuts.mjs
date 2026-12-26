@@ -4,7 +4,8 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync, statSync } from 'node:fs'
 import { parseLocalSrt } from '../preview/localCut.ts'
-import { courseExample } from '../preview/courseExamples.ts'
+import { courseExample, selectorBrief } from '../preview/courseExamples.ts'
+import { captionHints } from '../preview/captionHints.ts'
 import { makeChatCut, readChatCut } from '../preview/localChatCut.ts'
 import { suggestQuickCut, selectQuickRanges, parseCourseBrief, readBriefDuration, matchCutTopics } from '../preview/quickCut.ts'
 
@@ -16,6 +17,18 @@ assert.equal(createHash('sha256').update(bytes).digest('hex'), '28bfbb9b65d69f4c
 const cues = parseLocalSrt(bytes.toString('utf8'))
 assert.equal(cues.length, 2350)
 const durationMs = 7411625
+
+// Model a viewer dropping the original video and SRT into the local editor.
+// No course glossary here. A viewer explicitly chooses a caption phrase.
+const local = readBriefDuration(selectorBrief['zh-CN'])
+const miss = suggestQuickCut(cues, durationMs, local.text, local.seconds, 'Bootstrap')
+assert.equal(selectQuickRanges(miss).length, 0)
+const offered = captionHints(miss)[0]
+assert.equal(offered[0], 'CSS selectors')
+const retry = suggestQuickCut(cues, durationMs, offered[0], local.seconds, 'Bootstrap')
+assert.deepEqual(selectQuickRanges(retry).map(r => [r.start_ms, r.end_ms]), [[4614000, 4665280]])
+assert.deepEqual(retry.exclusions, miss.exclusions)
+console.log('Local caption retry:', offered[0], '51280 ms')
 
 // Paste the actual README briefs into the course entry. The glossary can
 // supply only search terms, so require the evidence in the resulting cut.

@@ -10,7 +10,7 @@ import { makeChatCut, readChatCut, type ChatCutRequest, type ChatCutResult } fro
 import { makeChatOutline, type ChatOutline } from './chatOutline'
 import ChatOutlinePicker from './ChatOutlinePicker.vue'
 import { adjustQuickRange, edgeActions, parseCourseBrief, parseCutBrief, readBriefDuration, selectQuickRanges,
-  matchCutTopics, type EdgeAction, type QuickCut, type QuickRange } from './quickCut'
+  captionHints, localTopics, matchCutTopics, type EdgeAction, type QuickCut, type QuickRange } from './quickCut'
 import './local-chat-cut.css'
 
 const props = defineProps<{
@@ -71,6 +71,10 @@ const copy = {
     changed: '字幕已修改。请用新字幕生成提示词，旧回复已清除。',
     occurrences: (count: number) => count + ' 处', checking: '正在查找同音词…',
     related: '字幕里有这些近似词，点选可换词重试', partial: '只应用已匹配的片段',
+    retryTerms: '试试字幕里出现的词。只更换检索词，保留原要求。',
+    restoreTerms: '按原要求重试', localTerms: '当前检索词',
+    separate: '分开查找', together: '按原行查找', split: '拆成多个主题', grouping: '每行一个主题',
+    tryChat: '本机匹配需要字幕原词。跨语言或换种说法时，可以用 AI 对话选段。',
     next: '换一段', context: '查看字幕与调整剪点', match: '命中原句', ai: '需要更复杂的剪法？把提示词交给常用的 AI，再贴回回复。',
     focus: '只给 AI 当前选段和前后各 30 秒的字幕', focused: '已按候选选段补入前后各 30 秒的字幕。', reopen: '返回已有 AI 回复',
     addBefore: '前补一句', trimFirst: '去掉首句', trimLast: '去掉尾句', addAfter: '后补一句', resetEdges: '还原剪点',
@@ -132,6 +136,10 @@ const copy = {
     changed: 'The captions changed. The old reply was cleared. Build a new prompt to continue.',
     occurrences: (count: number) => count === 1 ? '1 match' : count + ' matches', checking: 'Checking Mandarin pronunciations…',
     related: 'Similar words in the subtitles. Choose one to retry', partial: 'Apply matched clips only',
+    retryTerms: 'Try a phrase from the captions. Your original brief stays intact.',
+    restoreTerms: 'Retry original search', localTerms: 'Searching for',
+    separate: 'Separate topics', together: 'Use one topic per line', split: 'Split into topics', grouping: 'One topic per line',
+    tryChat: 'Local matching uses the words in the captions. Try your AI chat for translations or paraphrases.',
     next: 'Another clip', context: 'Review lines and trim', match: 'Matched line', ai: 'Need more control? Send the prompt to your preferred AI, then paste its reply here.',
     addBefore: 'Add before', trimFirst: 'Trim first', trimLast: 'Trim last', addAfter: 'Add after', resetEdges: 'Reset trims',
     edgeHint: 'Keep the matched lines, avoid overlapping clips and stay within the total limit.', adjusted: 'Trims applied. Reset trims to switch clips.',
@@ -199,6 +207,7 @@ const exclusions = ref('')
 const request = shallowRef<ChatCutRequest | null>(null)
 const issue = ref<'noText' | 'tooMany' | 'invalid' | 'invalidFilter' | 'emptyFilter' | null>(null)
 const quick = shallowRef<QuickCut | null>(null)
+const retryTerms = computed(() => !props.sample && quick.value ? captionHints(quick.value) : [])
 const skipped = computed(() => {
   const cut = quick.value
   return cut?.boundaries.filter(b => b.blocked).map(b => ({
@@ -218,6 +227,11 @@ const parsed = computed(() => {
   const raw = parseCutBrief(durationHint.value.text, exclusions.value)
   return raw && { ...raw, unresolved: [] as string[] }
 })
+const keepLines = ref(false)
+const listed = computed(() => props.sample || !parsed.value ? [] : localTopics(parsed.value.topics))
+const canSplit = computed(() => !props.sample && !!parsed.value && listed.value.length > parsed.value.topics.length)
+const searchTopics = computed(() => canSplit.value && !keepLines.value ? listed.value : parsed.value?.topics ?? [])
+const retried = computed(() => !props.sample && quick.value?.topics.some((topic, i) => topic.text !== searchTopics.value[i]))
 const unresolved = computed(() => parsed.value?.unresolved ?? [])
 const missing = computed(() => !!unresolved.value.length || quick.value?.topics.some(topic => !topic.choices.length))
 const compact = computed(() => trial && !!quick.value && !settings.value && (!missing.value || preset.value !== 'custom'))
@@ -279,6 +293,7 @@ watch(brief, text => {
 watch([brief, seconds, exclusions, () => trial ? undefined : props.locale], () => {
   quick.value = null
 }, { flush: 'sync' })
+watch(brief, () => { keepLines.value = false }, { flush: 'sync' })
 watch([brief, seconds, keywords, exclusions], () => { preset.value = 'custom' }, { flush: 'sync' })
 // A different file remounts this panel. An in-place text correction keeps
 // the brief and budget but invalidates all replies, trims and confirmations.
@@ -351,7 +366,7 @@ function backToOutline() {
   reply.value = ''
   request.value = result.value = confirming.value = issue.value = feedback.value = null
 }
-function suggest() {
+function suggest(replacement?: { index: number; text: string }) {
   if (props.busy || !valid.value || outline.value) return
   changed.value = false
   confirming.value = null
@@ -362,12 +377,29 @@ function suggest() {
     issue.value = durationHint.value.invalid || unresolved.value.length ? null : 'invalidFilter'
     return
   }
-  quick.value = plan.topics.length + plan.unresolved.length > 5 ? null
-    : matchCutTopics(props.cues, props.durationMs, plan, effectiveSeconds.value)
+  const topics = replacement && quick.value
+    ? quick.value.topics.map((item, i) => i === replacement.index ? replacement.text : item.text)
+    : searchTopics.value
+  quick.value = topics.length + plan.unresolved.length > 5 ? null
+    : matchCutTopics(props.cues, props.durationMs, { ...plan, topics }, effectiveSeconds.value)
   issue.value = quick.value ? null : 'invalid'
 }
+function toggleGrouping() {
+  if (props.busy || reply.value || trims.value || !canSplit.value) return
+  keepLines.value = !keepLines.value
+  clearReply()
+  suggest()
+}
 function rephrase(index: number, word: string) {
-  if (props.busy || !quick.value?.topics[index]?.related.includes(word)) return
+  if (props.busy || trims.value || reply.value || !quick.value) return
+  if (!props.sample) {
+    if (retryTerms.value[index]?.includes(word) || quick.value.topics[index]?.related.includes(word)) {
+      clearReply()
+      suggest({ index, text: word })
+    }
+    return
+  }
+  if (!quick.value.topics[index]?.related.includes(word)) return
   const cut = quick.value
   const limit = effectiveSeconds.value
   const topics = cut.topics.map((topic, i) => i === index ? word : topic.text)
@@ -545,11 +577,16 @@ function undo() {
             required @input="explicitLimit = true">
         </label>
         <div class="chat-cut-actions">
-          <button v-if="!chatMode" id="quick-cut-suggest" type="button" class="preview-button preview-primary" :disabled="busy || !valid || durationHint.invalid" @click="suggest">{{ t.suggest }}</button>
+          <button v-if="!chatMode" id="quick-cut-suggest" type="button" class="preview-button preview-primary" :disabled="busy || !valid || durationHint.invalid" @click="suggest()">{{ t.suggest }}</button>
           <button v-if="isCourse && defaultBrief && !reply" id="quick-cut-try" type="button" class="preview-button" :disabled="busy" @click="tryTopics()">{{ t.try }}</button>
         </div>
         <p id="chat-cut-filter-help">{{ t.excludeHint }}</p>
         <p v-if="valid && durationHint.seconds" id="chat-cut-time-limit">{{ t.fromBrief(durationHint.seconds, effectiveSeconds) }}</p>
+        <div v-if="canSplit && !chatMode && (quick || issue === 'invalid')" id="quick-cut-groups" class="chat-cut-actions">
+          <p>{{ keepLines ? t.grouping : t.separate }} · {{ searchTopics.join(' / ') }}</p>
+          <button id="quick-cut-grouping" type="button" class="preview-button" :disabled="busy || !!reply || !!trims"
+            @click="toggleGrouping">{{ keepLines ? t.split : t.together }}</button>
+        </div>
       </div>
       <p v-if="durationHint.invalid" class="local-error" role="alert">{{ t.limitError }}</p>
       <p v-if="unresolved.length && !chatMode" id="course-unresolved" class="chat-cut-notice" role="status">{{ t.unknown }} · {{ unresolved.join(' / ') }}</p>
@@ -562,8 +599,12 @@ function undo() {
           <strong role="status">{{ t.summary(suggested.length, transcriptTime(duration, true)) }}</strong>
         </div>
         <p v-if="compact && preset === 'custom'" id="course-brief-summary"><strong>{{ t.briefLabel }}</strong> · {{ brief }}</p>
-        <p v-if="!compact">{{ t.method }}</p>
+        <p v-if="!compact && suggested.length">{{ t.method }}</p>
         <p v-if="isCourse && preset === 'custom' && !defaultBrief" id="course-search-terms">{{ t.searchTerms }} · {{ quick.topics.map(topic => topic.text).join(' / ') }}</p>
+        <div v-if="retried" id="local-search-terms" class="chat-cut-actions">
+          <p>{{ t.localTerms }} · {{ quick.topics.map(topic => topic.text).join(' / ') }}</p>
+          <button id="quick-cut-restore-terms" type="button" class="preview-button" :disabled="busy || !!reply || !!trims" @click="suggest()">{{ t.restoreTerms }}</button>
+        </div>
         <div v-if="quick.exclusions.length" id="quick-cut-exclusions">
           <div class="chat-cut-actions">
             <strong>{{ t.excluded(quick.excludedCount) }}</strong>
@@ -602,11 +643,17 @@ function undo() {
               <button type="button" class="preview-button" :data-proof-numbers="topic.text" :disabled="busy"
                 @click="emit('proof', source, { numbers: topic.text })">{{ t.numbers }}</button>
             </div>
-            <div v-if="topic.related.length && !checking && !sounds[index]?.length" class="chat-cut-actions">
+            <div v-if="retryTerms[index]?.length" class="chat-cut-actions quick-cut-retry">
+              <p>{{ t.retryTerms }}</p>
+              <button v-for="word in retryTerms[index]" :key="word" type="button" class="preview-button"
+                :data-quick-cut-rephrase="word" :disabled="busy || !!reply || !!trims" @click="rephrase(index, word)">{{ word }}</button>
+            </div>
+            <div v-else-if="topic.related.length && !checking && !sounds[index]?.length" class="chat-cut-actions">
               <p>{{ t.related }}</p>
               <button v-for="word in topic.related" :key="word" type="button" class="preview-button"
-                :data-quick-cut-rephrase="word" :disabled="busy" @click="rephrase(index, word)">{{ word }}</button>
+                :data-quick-cut-rephrase="word" :disabled="busy || !!reply || !!trims" @click="rephrase(index, word)">{{ word }}</button>
             </div>
+            <p v-else-if="!sample && !checking && !sounds[index]?.length && !topic.tooShort && !topic.choices.length && !/[0-9０-９]/.test(topic.text)">{{ t.tryChat }}</p>
           </div>
         </template>
         <ol v-if="suggested.length" class="chat-cut-short">

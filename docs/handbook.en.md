@@ -80,6 +80,10 @@ Each CPU pass covers up to 30 seconds of audio and can take longer than playback
 
 Select **Start a rough cut**. Enter up to five topics, one per line, using words from the subtitles. Set a 1–180 second limit and select **Suggest a cut**. The browser divides time evenly, finds up to three alternatives per topic and merges overlapping clips in source order. No model runs. Unmatched topics are listed separately. In the local editor, review Mandarin homophones or English spelling suggestions against the audio. Prices require the full number and any unit you specify. If a price is missing, filter the captions to lines with digits.
 
+The editor can separate short lists such as “CSS selectors and Sass inheritance” and flag a missing topic. Choose **Use one topic per line** to keep the line together. Use separate lines for precise requests involving quantities, prices or comparisons and review the matched captions.
+
+If a topic has no match, look for repeated phrases from the captions. A mixed-language search for `CSS 选择器` might offer `CSS selectors` based on the shared word. Select a phrase to search again without changing your brief, time limit or exclusions. Select **Retry original search** to undo the change. This runs locally and does not translate your request.
+
 Edit one line or preview a batch replacement. Confirming a change reruns the same topics and time limit without moving cuts already on the timeline. You can undo the last five corrections in the current session. Download the source SRT or save a draft before leaving. [Matching rules and limits](../frontend/preview/README.md#proof)
 
 In **Skip sentences containing**, enter up to five phrases from the captions, one per line. You can also enter `Skip sponsor, giveaway` below your topics. Open **Review skipped lines** and select a timestamp to check the source. Exclusions match the caption wording. For instance, “price” won't catch an amount spoken without that word.

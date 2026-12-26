@@ -2,11 +2,13 @@ import type { SequencePreviewPart } from '../src/sequencePreview.ts'
 import { ignored, numeric, queryTerms, shortLabel, tokens } from './cutTerms.ts'
 import { prepareCutSource } from './localChatCut.ts'
 import { matchExclusions, parseCutBrief, sentenceBounds, validExclusions } from './cutExclusions.ts'
+import { hasQuantity } from './captionHints.ts'
 import type { LocalCue } from './localCut.ts'
 
 export { parseCutBrief } from './cutExclusions.ts'
 export { readBriefDuration } from './briefDuration.ts'
 export { parseCourseBrief } from './courseBrief.ts'
+export { captionHints } from './captionHints.ts'
 
 export interface QuickClip extends SequencePreviewPart {
   first: number
@@ -42,17 +44,18 @@ type Sentence = ReturnType<typeof sentenceBounds>[number] & {
 // A near spelling is only a suggestion. Never select it as evidence for a missing term.
 function relatedWords(text: string, cues: readonly LocalCue[]) {
   const chars = Array.from(text.normalize('NFKC'))
-  if (chars.length < 2 || chars.length > 5 || !/^\p{Script=Han}+$/u.test(text)) return []
+  if (chars.length < 2 || chars.length > 5 || !/^\p{Script=Han}+$/u.test(text) || hasQuantity(text)) return []
   const counts = new Map<string, number>()
   for (const cue of cues) {
     for (const token of tokens(cue.text)) {
       if (token !== text && (token.startsWith(chars[0]!) || token.endsWith(chars.at(-1)!))
-        && !ignored.has(token) && !/[的是在有啊我你就了那很这]/.test(token)) {
+        && !ignored.has(token) && !hasQuantity(token) && !/[的是在有啊我你就了那很这]/.test(token)) {
         counts.set(token, (counts.get(token) ?? 0) + 1)
       }
     }
   }
-  return [...counts.keys()].sort((a, b) => counts.get(b)! - counts.get(a)!).slice(0, 2)
+  const words = [...counts.keys()].sort((a, b) => counts.get(b)! - counts.get(a)!)
+  return words.slice(0, 2).filter((word, i) => i === 0 || counts.get(word)! > 1)
 }
 
 interface Candidate {
@@ -235,6 +238,30 @@ function findChoices(text: string, terms: string[], groups: Sentence[], cues: re
     })
   }
   return topic
+}
+
+// Split only short topic lists for local matching. Keep the user's wording for
+// chat, comparisons, quantities, quotations and compound questions.
+const relates = /为什么|如何|怎么|同时|之间|对比|比较|区分|区别|关系|联系|关联|共同|不同|条件|适用|先后|一起出现|原因|作用|以后|之后|如果|或者|还是|包含|不含|不要|没有|排除|跳过|再|吗|而且/u
+const qualified = /\b(?:or|not|without|skip|between|compare|difference|both|simultaneously|how|why|if|when|together|then|versus|vs)\b/iu
+const quoted = /[“”「」『』《》()（）"'‘’?!？！:：;]/u
+const lead = /^(?:请)?(?:帮我)?(?:把|将|讲清楚?|保留|介绍|讲解|剪出|留下|只要|分别介绍|分别讲解|分别保留)\s*|^(?:please )?(?:keep|include|show|explain|cover|save|select) +/iu
+const tail = /\s*(?:(?:都|也)?(?:剪辑?|拼|合并|放|接)到一起|剪在一起|合在一起|的片段|的部分|的介绍)$/u
+const boundary = /(?:[,，]?\s*以及|,?\s+and\s+|[、，,]|(?<![参给授赋赠])与|(?<![共中缓调综融温亲饱])和(?![平谐好气睦善蔼解缓声尚]))\s*/iu
+
+function splitTopicList(line: string) {
+  if (line.length > 160 || relates.test(line) || qualified.test(line) || quoted.test(line)) return [line]
+  const text = line.replace(/[。.]$/u, '').replace(lead, '').replace(tail, '')
+  // "hello, world" alone is not a list. A comma can precede a final "and".
+  if (hasQuantity(text) || !/(?:[、和与]|以及|\s+and\s+)/iu.test(text)) return [line]
+  const parts = text.split(boundary).map(s => s.trim())
+  if (parts.length < 2 || parts.some(part => !/^\p{L}[\p{L} +#.-]{1,39}$/u.test(part)
+    || /^\p{Script=Han}{9,}/u.test(part) || part.split(/\s+/u).length > 4 || !queryTerms(part).length)) return [line]
+  return parts
+}
+
+export function localTopics(lines: string[]) {
+  return [...new Set(lines.flatMap(splitTopicList))]
 }
 
 export function suggestQuickCut(cues: readonly LocalCue[], durationMs: number, brief: string, maxSeconds: number, exclusions = ''): QuickCut | null {

@@ -213,6 +213,71 @@ test('a local video keeps Chinese subjects literal and uses the same explicit du
   assert.doesNotMatch(ui.byId('chat-cut-prompt')!.props.value, /超过5秒/)
 })
 
+test('a local caption hint keeps the original brief and skips, and can be undone before applying', async t => {
+  const lines = ['CSS selectors.', 'CSS selectors again.', 'CSS sponsor.', 'CSS sponsor.', 'Sass.']
+    .map((text, i) => ({ id: i + 1, start_ms: i * 10000, end_ms: i * 10000 + 2000, text }))
+  const ui = trial(t, { sample: false, locale: 'zh-CN', cues: lines, ranges: [] })
+  const brief = '一分钟讲清 CSS 选择器，跳过 sponsor\nSass'
+  const hint = () => allHostNodes(ui.root).find(n => n.props['data-quick-cut-rephrase'] === 'CSS selectors')
+  await ui.click('chat-cut-open')
+  ui.byId('chat-cut-brief')!.props['onUpdate:modelValue'](brief)
+  await ui.click('quick-cut-suggest')
+  const original = ui.cut()
+  assert.deepEqual(original, [[40000, 42000]])
+  hint()!.props.onClick()
+  await flushHost()
+  assert.equal(ui.byId('chat-cut-brief')!.value, brief)
+  assert.equal(ui.byId('chat-cut-seconds')!.value, 60)
+  assert.match(hostText(ui.byId('local-search-terms')!), /CSS selectors \/ Sass/)
+  assert.match(hostText(ui.byId('quick-cut-exclusions')!), /sponsor/)
+  assert.ok(ui.cut().some(([start]) => start < 20000))
+  assert.ok(ui.cut().some(([start]) => start === 40000))
+  assert.ok(ui.cut().every(([start, end]) => end <= 20000 || start >= 40000))
+  assert.equal(ui.apply.mock.callCount(), 0)
+  await ui.click('quick-cut-restore-terms')
+  assert.deepEqual(ui.cut(), original)
+  hint()!.props.onClick()
+  await flushHost()
+  await ui.click('chat-cut-prepare')
+  const prompt = ui.byId('chat-cut-prompt')!.props.value
+  assert.match(prompt, /讲清 CSS 选择器/)
+  assert.match(prompt, /最多 60 秒/)
+  assert.doesNotMatch(prompt, /sponsor/)
+  assert.equal(ui.apply.mock.callCount(), 0)
+})
+
+test('a local list exposes a missed item even when there is enough evidence for the other one', async t => {
+  const lines = ['鱼排去骨。', '玉米油的烟点比较高。', '跳过广告。']
+    .map((text, i) => ({ id: i + 1, start_ms: i * 30000, end_ms: i * 30000 + 2000, text }))
+  const ui = trial(t, { sample: false, locale: 'zh-CN', cues: lines, ranges: [] })
+  await ui.click('chat-cut-open')
+  const input = (value: string) => ui.byId('chat-cut-brief')!.props['onUpdate:modelValue'](value)
+  const brief = '把玉米油和鱼柳剪到一起，跳过广告'
+  input(brief)
+  await ui.click('quick-cut-suggest')
+  assert.match(hostText(ui.byId('quick-cut-groups')!), /玉米油 \/ 鱼柳/)
+  assert.match(hostText(ui.byId('quick-cut-apply')!), /只应用已匹配/)
+  assert.deepEqual(ui.cut(), [[30000, 32000]])
+  await ui.click('quick-cut-grouping')
+  assert.match(hostText(ui.byId('quick-cut-groups')!), /每行一个主题/)
+  await ui.click('quick-cut-grouping')
+  const fish = () => allHostNodes(ui.root).find(n => n.props['data-quick-cut-rephrase'] === '鱼排')
+  const retry = fish()!.props.onClick
+  retry()
+  await flushHost()
+  assert.deepEqual(ui.cut(), [[0, 2000], [30000, 32000]])
+  assert.match(hostText(ui.byId('quick-cut-apply')!), /^应用到时间线$/)
+  assert.equal(ui.byId('chat-cut-brief')!.value, brief)
+  await ui.click('quick-cut-restore-terms')
+  input('玉米油 500ml 和鱼柳')
+  await ui.click('quick-cut-suggest')
+  retry()
+  await flushHost()
+  assert.equal(ui.byId('quick-cut-groups'), undefined)
+  assert.equal(ui.byId('quick-cut-apply'), undefined)
+  assert.equal(ui.apply.mock.callCount(), 0)
+})
+
 test('in a long local recording both chat steps are explicit, checked and safe to revisit', async t => {
   const cues = Array.from({ length: 750 }, (_, i) => ({
     id: i + 1, text: 'An example of a rule ' + i + '.', start_ms: i * 4000, end_ms: i * 4000 + 3000,
