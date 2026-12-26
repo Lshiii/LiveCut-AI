@@ -80,6 +80,8 @@
 
 网页按上述剪点播放 [CS50 官方原课](https://cs50.harvard.edu/web/weeks/0/)，展示和导出的是课程官方字幕。它的编号、文字和边界会与本机识别略有差异。参见[课程署名与许可](https://cs50.harvard.edu/web/license/)。区间配对使用[文本规则](37-按需求检索与剪辑方案.md)，实际画面在剪辑后另行核对。
 
+官方字幕与这两段共相交 18 条，其中首尾只剩 190 和 80 毫秒。网页播放和 SRT 默认保留 16 条，点「看选段原句」仍可查到全部 18 条，也可勾选保留这两条残句。补回打开文件的过程后，默认保留 19 条。视频和时间线不受字幕显示选项影响。
+
 <a id="english"></a>
 
 ## Two hours of CS50 in under two minutes
@@ -107,6 +109,8 @@ In the [local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en), *
 We supplied the lecture MP4 and [one Chinese brief](#video-only) asking for the 600 and 599 pixel thresholds and a demonstration in 60 seconds. Listen for the color at exactly 600 pixels, then watch the change at about 0:49. Playback uses the original video and CS50 captions. Caption numbering and timing differ from the local transcript in the table.
 
 Choose **Compare cuts** at 00:37.990. The current join jumps over 8.4 seconds of opening the file. **With context** includes that step and brings the cut to 68.05 seconds. **Back to cut** leaves the edit alone. **Restore footage** changes the timeline and lets you undo the change.
+
+The first and last CS50 captions overlap the cut by only 190 ms and 80 ms. The player and SRT omit those fragments by default, leaving 16 captions for the original cut and 19 after restoring the footage. Open **Read transcript** to inspect or include the fragments. This does not change the media or OTIO.
 
 SenseVoiceSmall ran locally over 477 windows, producing 2,079 cues. The planner indexed 48 passages and made two live text requests. Its selections totaled 78.06 seconds. The old fallback dropped the demonstration. We revised the timing logic and **replayed the saved replies offline**. The CLI and workbench both retained 37.99 seconds of explanation and all 21.66 seconds of the demonstration. Source times are [above](#video-only).
 

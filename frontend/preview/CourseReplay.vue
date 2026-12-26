@@ -6,13 +6,13 @@ import { parseTopicTime, topicTime } from '../src/topics'
 import { transcriptTime } from '../src/transcriptSearch'
 import { downloadBlob, useMp4Export } from '../src/useMp4Export'
 import { createCs50RangeSource, cs50VideoSha256, cs50VideoUrl } from './cs50RangeSource'
-import { courseCutOtio, courseTranscript, maxCourseParts, readCourseCut, readCourseMoment, validCourseCut } from './cs50Cut'
+import { courseCaptions, courseCutOtio, courseTranscript, maxCourseParts, readCourseCut, readCourseMoment, validCourseCut } from './cs50Cut'
 import { assistantDoc, courseExample, cssCut, quickDoc, replayPath, replayQuery, responsiveBrief, responsiveCut, sassBrief, sassDoc, selectorBrief, speechCut } from './courseExamples'
 import CourseLines from './CourseLines.vue'
 import CourseJoinCompare from './CourseJoinCompare.vue'
 import { courseJoins, type CourseJoin, type JoinPlayback } from './courseJoins'
 import { parseLocalOtio } from './localOtio'
-import { localSrtForParts, type LocalCue } from './localCut'
+import type { LocalCue } from './localCut'
 import { loadCs50Transcript } from './cs50Transcript'
 import LocalChatCut from './LocalChatCut.vue'
 import PreviewShareFeedback from './PreviewShareFeedback.vue'
@@ -38,6 +38,7 @@ const copy = {
     compareGap: '试听补回', joinA: '当前接点', joinB: '补回试听', exitJoin: '返回成片', replayJoin: '再听一次',
     compareAt: '接点', compareBoth: '对比两种剪法', skippedTime: '剪掉了',
     gapSaved: '已补回', undoGap: '撤销补回',
+    edges: (n: number) => `画面与 SRT 保留 ${n} 条不足 0.25 秒的边界残句`,
     quickTopics: 'CSS 选择器与 Sass 继承', quickRestore: '恢复这条样片',
     assistantLabel: '助手选段 · 待核对', responsiveTopics: '窗口宽度与背景色',
     speechLabel: '本机转写粗剪 · 待核对', compareSpeech: '对照本机转写的两段版', compareAssistant: '对照助手看图的三段版',
@@ -104,6 +105,7 @@ const copy = {
     compareGap: 'Preview with', joinA: 'Current join', joinB: 'With context', exitJoin: 'Back to cut', replayJoin: 'Play again',
     compareAt: 'Join at', compareBoth: 'Compare cuts', skippedTime: 'Skipped',
     gapSaved: 'Restored', undoGap: 'Undo restoration',
+    edges: (n: number) => `Include ${n} clipped caption${n === 1 ? '' : 's'} under 0.25 s in playback and SRT`,
     quickTopics: 'CSS selectors and Sass inheritance', quickRestore: 'Restore this example',
     assistantLabel: 'Assistant cut · Needs review', responsiveTopics: 'Window width and color',
     speechLabel: 'Local transcript · Needs review', compareSpeech: 'Compare two clips from local ASR', compareAssistant: 'Compare three clips with frame checks',
@@ -275,6 +277,11 @@ const submittedBrief = ref('')
 const linesOpen = ref(false)
 const linesPanel = ref<HTMLElement | null>(null)
 const transcript = computed(() => courseTranscript(cues.value ?? [], parts.value))
+const includeEdges = ref(false)
+const captions = computed(() => courseCaptions(transcript.value, includeEdges.value))
+const previewCaptions = computed(() => candidate.value
+  ? courseCaptions(courseTranscript(cues.value ?? [], candidate.value.parts), includeEdges.value)
+  : captions.value)
 const lineButton = ref<HTMLButtonElement | null>(null)
 const visibleLines = computed(() => linesOpen.value && !!cues.value && !candidate.value)
 const lineToggleLabel = computed(() => {
@@ -296,7 +303,7 @@ const beforeChat = shallowRef<ChatUndo | null>(null)
 type GapUndo = { row: CourseJoin; at: number | null; chat: ChatUndo | null; previous: GapUndo | null }
 const gapUndo = shallowRef<GapUndo | null>(null)
 watch(fields, () => { beforeChat.value = null; freshCourse.value = false }, { deep: true, flush: 'sync' })
-const srt = computed(() => cues.value ? localSrtForParts(cues.value, parts.value) : '')
+const srt = computed(() => captions.value.srt)
 const editStatus = ref<'invalidCut' | 'appliedCut' | null>(null)
 const mp4 = useMp4Export()
 const exportBusy = computed(() => mp4.progress.value !== null)
@@ -313,8 +320,8 @@ const showCover = computed(() => status.value === 'idle' || status.value === 'st
 const captionsOn = ref(true)
 const activeCaption = computed(() => {
   if (!captionsOn.value || !cues.value || (status.value !== 'playing' && status.value !== 'paused')) return ''
-  const clock = sourceMs.value
-  return cues.value.filter(c => c.start_ms <= clock && c.end_ms > clock).map(c => c.text).join(' ')
+  const clock = cutMs.value
+  return previewCaptions.value.shown.filter(c => c.editMs <= clock && c.untilMs > clock).map(c => c.text).join(' ')
 })
 const dragging = ref<number | null>(null)
 const previewPosition = computed(() => dragging.value ?? (status.value === 'idle' ? linkedMoment.value : null))
@@ -331,7 +338,8 @@ const waitingName = computed(() => candidate.value ? auditionLabel.value : names
 const waitingLine = computed(() => {
   const part = waitingPart.value, point = waitingPoint.value
   if (status.value !== 'loading' || !part || !point || !captionsOn.value || !cues.value) return ''
-  return cues.value.find(cue => cue.end_ms > point.sourceMs && cue.start_ms < part.end_ms)?.text ?? ''
+  const end = cutMs.value + part.end_ms - point.sourceMs
+  return previewCaptions.value.shown.find(cue => cue.untilMs > cutMs.value && cue.editMs < end)?.text ?? ''
 })
 const playLabel = computed(() => {
   if (status.value === 'failed') return t.value.retryHere
@@ -901,8 +909,13 @@ onBeforeUnmount(() => {
               <button type="button" @click="toggleLines">{{ t.hideLines }}</button>
             </div>
             <CourseLines :groups="transcript" :names="names" :locale="locale" :cursor="transcriptPosition"
+              :include-edges="includeEdges"
               :can-share="!pendingSelection" :can-export="deliveryReady && !!srt"
               @play="playInterval(null, null, $event)" @share="copyShareLink" @save="exportSrt">
+              <label v-if="captions.edges" class="course-caption-edges">
+                <input id="course-lines-edges" v-model="includeEdges" type="checkbox">
+                {{ t.edges(captions.edges) }}
+              </label>
               <div v-if="!pendingSelection && sharedAt !== null" class="replay-share-feedback">
                 <PreviewShareFeedback id="course-line-share-url" :url="withMoment(sharedAt)" :result="shareFeedback" :copy="shareText" @close="closeShare" />
               </div>
@@ -970,6 +983,10 @@ onBeforeUnmount(() => {
             <button type="button" :disabled="!deliveryReady" @click="exportOtio">{{ t.otio }}</button>
             <button v-if="cues" id="course-replay-srt" type="button" :disabled="!deliveryReady || !srt" @click="exportSrt">{{ t.srt }}</button>
           </div>
+          <label v-if="captions.edges" class="course-caption-edges">
+            <input id="course-editor-edges" v-model="includeEdges" type="checkbox">
+            {{ t.edges(captions.edges) }}
+          </label>
           <p v-if="editStatus" :role="editStatus === 'invalidCut' ? 'alert' : 'status'">{{ t[editStatus] }}</p>
         </form>
         <p>{{ mp4.supported ? t.mp4Hint : t.compatibility }}</p>

@@ -24,6 +24,12 @@
 
 Open the [one-minute cut](https://lshiii.github.io/LiveCut-AI/minute.en.html) and choose **Compare cuts**. Switch between three seconds on each side of the join and a continuous preview that includes the missing 8.4 seconds. **Restore footage** merges both clips into a 68.05-second interval. You can undo each restore until you leave or apply a different edit. Gaps up to 30 seconds can be compared. The player flags time over the brief and prevents restores that exceed the three-minute export limit.
 
+### 剪点旁的字幕 / Captions at cut points
+
+课程回放用官方英文字幕，和自动转写的时间可能略有差异。如果一句话被剪到不足 250 毫秒，且只剩整条字幕时长的四分之一或更少，播放器和成片 SRT 默认略去这条残句。完整短句会保留。点「看选段原句」可查标有「仅供核对」的片段，勾选列表上方的选项可让它们重新显示并写入 SRT。这个选项不会改变视频、OTIO、分享链接或本地文件。
+
+In course playback and SRT downloads, clipped captions are hidden when the remaining fragment is shorter than 250 ms and at most one quarter of the cue. Complete short lines stay visible. **Read transcript** shows every fragment and lets you include them again. The setting does not change media intervals or shared links.
+
 ## 在长视频里找原句 / Find a line in a long video
 
 在[本机剪辑页](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN)打开视频和 UTF-8 字幕。SRT 和 WebVTT 最多 10,000 条，原文件和转换后的 SRT 各不超过 1 MiB。

@@ -67,7 +67,7 @@ function fixture(t: TestContext, clipboard?: { writeText(url: string): Promise<v
     './cs50RangeSource': { createCs50RangeSource: source, cs50VideoSha256, cs50VideoUrl },
     './cs50Cut': cs50Cut, './courseExamples': courseExamples, './CourseLines.vue': { default: lines, __esModule: true },
     './courseJoins': courseJoins, './CourseJoinCompare.vue': { default: compareJoin, __esModule: true },
-    './cs50Transcript': { loadCs50Transcript: load }, './localCut': { localSrtForParts },
+    './cs50Transcript': { loadCs50Transcript: load },
     './LocalChatCut.vue': { default: chat, __esModule: true },
     './localOtio': { parseLocalOtio }, './replay.css': {}, './PreviewShareFeedback.vue': share,
   })
@@ -671,6 +671,70 @@ test('transcript clips crossing lines to each retained interval on the edit cloc
   assert.deepEqual(groups.map(g => g.lines.map(l => [l.id, l.sourceMs, l.editMs, l.untilMs, l.partial])), [
     [[1, 2, 0, 3, true], [2, 3, 1, 3, false]], [[1, 20, 3, 13, true]], [],
   ])
+})
+
+test('a small overlap never hides a complete short cue or a meaningful fraction of a caption', () => {
+  const span = { start_ms: 4000, end_ms: 8000 }
+  const cues = [
+    { id: 1, start_ms: 0, end_ms: 4190, text: 'tail' },
+    { id: 2, start_ms: 4190, end_ms: 4210, text: 'OK' },
+    { id: 3, start_ms: 7750, end_ms: 10000, text: 'exactly 250' },
+    { id: 4, start_ms: 7790, end_ms: 8200, text: 'more than a quarter' },
+    { id: 5, start_ms: 7800, end_ms: 8600, text: 'exact quarter' },
+    { id: 6, start_ms: 7920, end_ms: 11500, text: 'head' },
+  ]
+  const groups = cs50Cut.courseTranscript(cues, [span])
+  const clean = cs50Cut.courseCaptions(groups, false)
+  assert.equal(clean.edges, 3)
+  assert.deepEqual(clean.shown.map(line => line.id), [2, 3, 4])
+  assert.deepEqual(groups[0]!.lines.map(line => line.id), [1, 2, 3, 4, 5, 6])
+  assert.equal(clean.srt, localSrtForParts(cues.slice(1, 4), [span]))
+  assert.equal(cs50Cut.courseCaptions(groups, true).srt, localSrtForParts(cues, [span]))
+  const twice = cs50Cut.courseTranscript([cues[0]!], [{ start_ms: 100, end_ms: 3600 }, span])
+  assert.equal(cs50Cut.courseCaptions(twice, false).shown.length, 1)
+})
+
+test('the course video, loading message and SRT follow one edge setting while the original lines stay inspectable', async t => {
+  const { root, findById, video, emit, load, downloads } = fixture(t, undefined, '&cut=4000-8000')
+  const points = location.href
+  const cues = [
+    { id: 1700, start_ms: 0, end_ms: 4190, text: 'Before' },
+    { id: 1701, start_ms: 4190, end_ms: 7920, text: 'Inside' },
+    { id: 1702, start_ms: 7920, end_ms: 11500, text: 'After' },
+  ]
+  load.mock.mockImplementationOnce(async () => cues)
+  const click = async (id: string) => { await findById(id).props.onClick(); await flushHost() }
+  const subtitle = () => allHostNodes(root).find(node => node.props.id === 'course-replay-caption')
+  await click('course-lines-open')
+  assert.match(hostText(root), /仅供核对 · 190 msBefore/)
+  assert.match(hostText(root), /仅供核对 · 80 msAfter/)
+  await click('course-lines-srt')
+  assert.equal(await downloads[0]!.text(), '1\n00:00:00,190 --> 00:00:03,920\nInside\n\n')
+  await click('course-replay-play')
+  assert.equal(hostText(findById('course-buffer-line')), 'Inside')
+  video.readyState = 1
+  emit('onLoadedmetadata', 'loadedmetadata')
+  emit('onPlaying', 'playing')
+  await flushHost()
+  assert.equal(subtitle(), undefined)
+  video.currentTime = 4.25
+  emit('onTimeupdate', 'timeupdate')
+  await flushHost()
+  assert.equal(hostText(subtitle()!), 'Inside')
+  video.currentTime = 7.93
+  emit('onTimeupdate', 'timeupdate')
+  await flushHost()
+  assert.equal(subtitle(), undefined)
+  findById('course-lines-edges').props['onUpdate:modelValue'](true)
+  await flushHost()
+  assert.equal(hostText(subtitle()!), 'After')
+  await click('course-replay-srt')
+  assert.equal(await downloads[1]!.text(), localSrtForParts(cues, [{ start_ms: 4000, end_ms: 8000 }]))
+  findById('course-editor-edges').props['onUpdate:modelValue'](false)
+  await flushHost()
+  assert.equal(subtitle(), undefined)
+  assert.equal(location.href, points)
+  assert.equal(load.mock.callCount(), 1)
 })
 
 test('a shared moment shows both clocks before connecting and starts at the second source interval', async t => {
