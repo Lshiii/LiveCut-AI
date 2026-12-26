@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { defineComponent, h, ref, shallowRef } from 'vue'
 import * as editTimeline from '../editTimeline.ts'
+import * as cutJoins from '../../preview/cutJoins.ts'
 import { SequencePreview } from '../sequencePreview.ts'
 import { topicTime } from '../topics.ts'
 import * as localCut from '../../preview/localCut.ts'
@@ -38,6 +39,7 @@ const component = compileHostComponent(new URL('../../preview/LocalCutApp.vue', 
   './LocalProofPanel.vue': { default: emptyPanel, __esModule: true },
   './LocalSpeechPanel.vue': { default: emptyPanel, __esModule: true },
   './LocalManualRanges.vue': { default: emptyPanel, __esModule: true },
+  './LocalJoinReview.vue': { default: emptyPanel, __esModule: true }, './cutJoins': cutJoins,
   './LocalOfflinePanel.vue': { default: emptyPanel, __esModule: true },
   './LocalOtioPanel.vue': { default: emptyPanel, __esModule: true },
   './demoOtio': {},

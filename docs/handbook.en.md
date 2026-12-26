@@ -67,6 +67,8 @@ For further editing, click **Download timeline ZIP**. Extract `livecut-demo.otio
 
 Click **Choose video and subtitles** or drop an MP4, MOV, or WebM your browser can play. Add matching SRT or WebVTT at the same time to cut by subtitle. In **By time** mode, mark an in point and an out point with the source playhead or type the timecodes. Click **Add range** for each part you want to keep. The editor joins ranges in source order and merges adjacent or overlapping ranges. Your media stays in the browser. [Open the local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en)
 
+With at least two clips separated by a gap, use **Check joins** below the monitor. Compare **Play join** with **See previous lines → Hear with context**. Punctuation and pauses guide the search through up to 16 cues or 30 seconds. Overlapping captions, mid-caption starts and long passages may have no suggestion. Asterisks flag possible issues, so listen before restoring something you might have omitted deliberately. In **By time** mode, finish any manual edit, then **Add context** to change the in point. **Undo addition** is available until the next edit. [See an example](first-cut.md#english)
+
 <a id="browser-whisper"></a>
 **Start with speech if you have no captions**
 

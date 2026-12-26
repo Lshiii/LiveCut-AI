@@ -80,6 +80,7 @@ const ready = computed(() => !props.disabled && Number.isSafeInteger(props.durat
 const uid = useId()
 const start = ref(''), end = ref('')
 const editing = ref<number | null>(null)
+defineExpose({ editing: computed(() => editing.value !== null || !!start.value || !!end.value) })
 const atLimit = computed(() => editing.value === null && props.ranges.length >= maxLocalCutRanges)
 const invalid = shallowRef<{ field: Field; issue: Issue } | null>(null)
 const notice = shallowRef<Notice | null>(null)

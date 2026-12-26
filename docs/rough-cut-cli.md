@@ -116,7 +116,8 @@ uv run --locked --no-dev python -m livecut rough-cut "lecture.mp4" --subtitles "
 
 1. 将**原片**和输出目录的 **livecut-browser-draft.json** 一起拖进[编辑器](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN)。页面在本机比对文件内容，重命名过的同一份原片也可以。别用新生成的 preview.mp4 代替原片。
 2. 展开「初稿待核对」或「初稿已选段」查看原要求和生成时的提示。点保留区间回原片检查，尤其留意指代、转折和前提。点「编辑」改入点、出点，再预览成片。
-3. 下载调整后的草稿、成片 SRT 或 OTIO。浏览器支持的 MP4 成片最长 10 分钟，受设备、编解码能力限制。修改后的草稿请另存。用下面的 `render-draft` 导出调整后的版本，重新执行 `rough-cut` 只会取回原始选段。
+3. 在播放器下的「检查接点」选两段，点「听接点」回放两侧各最多 3 秒。带星号的入点从转折词开始，或落在一条字幕中间。能找到相邻前文时，点「看原片前文」→「试听补回后」。先核对多出的内容和总长，确实需要再点「确认补回」。可撤销最近一次补回。
+4. 下载调整后的草稿、成片 SRT 或 OTIO。浏览器支持的 MP4 成片最长 10 分钟，受设备、编解码能力限制。修改后的草稿请另存。用下面的 `render-draft` 导出调整后的版本，重新执行 `rough-cut` 只会取回原始选段。
 
 选段总长超过 3 分钟时，本地编辑器会分块编码，输出上限为 512 MiB。请保持页面打开，导出前建议先下载草稿。实际内存占用与设备、原片和浏览器有关。CS50 在线演示和按主题自动选段仍限 3 分钟，可在本地编辑器手动加长。
 
@@ -200,6 +201,8 @@ uv run --locked --no-dev python -m livecut rough-cut frontend/preview/public/sam
 Use your H.264 MP4 with optional AAC and a matching UTF-8 SRT. The default is the same basename. Pass `--subtitles captions.srt` for a different name. Use up to 10,000 ordered, non-overlapping cues within the source duration, at most 1 MiB including normalization. If needed, [transcribe locally](#speech-en) or [use the browser](quickstart.en.md#local-subtitles).
 
 Drop the **original video** and **livecut-draft/livecut-browser-draft.json** in the [editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en). Expand the initial review note, preview the joins, adjust ranges and save your edits. The editor checks the original file locally. Download MP4 (up to 10 minutes on supported devices), OTIO or retimed captions. The CLI's `draft.srt` and optional `preview.mp4` represent the initial cut before your edits.
+
+Under **Check joins**, select a pair and **Play join** to hear up to three seconds on each side. An asterisk marks a transition word or a start inside a caption. Where available, **See previous lines** and **Hear with context** let you compare the missing passage without changing the cut. Review the proposed length first. In **By time** mode, **Add context** moves the in point. You can undo the last addition before your next edit.
 
 For cuts over three minutes the local editor encodes in chunks, up to 512 MiB. Save the draft first and keep the tab open. Memory usage depends on the browser, device and source. The online CS50 demo and local topic picker still cap their automatic selections at three minutes. You can extend the cut manually in the local editor.
 

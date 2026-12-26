@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import test, { type TestContext } from 'node:test'
 import { defineComponent, h, ref, shallowRef } from 'vue'
 import * as editTimeline from '../editTimeline.ts'
+import * as cutJoins from '../../preview/cutJoins.ts'
 import { SequencePreview } from '../sequencePreview.ts'
 import { topicTime } from '../topics.ts'
 import * as demoOtio from '../../preview/demoOtio.ts'
@@ -80,6 +81,9 @@ async function fixture(t: TestContext, locale: keyof typeof labels = 'en', timel
   const draft = defineComponent({ emits: ['save'], setup: (_props, { emit }) => () =>
     h('button', { onClick: () => emit('save') }, 'Save draft by test') })
   const empty = defineComponent({ render: () => null })
+  const joinReview = compileHostComponent(new URL('../../preview/LocalJoinReview.vue', import.meta.url), {
+    '../src/topics': { topicTime }, './local-join-review.css': {},
+  })
   const chat = compileHostComponent(new URL('../../preview/LocalChatCut.vue', import.meta.url), {
     './quickCut': quickCut, './soundAlikes': soundAlikes, './spellingHints': spellingHints,
     '../src/transcriptSearch': { transcriptTime }, './localChatCut': localChatCut, './chatOutline': chatOutline, './ChatOutlinePicker.vue': { default: { render: () => null }, __esModule: true }, './local-chat-cut.css': {},
@@ -102,6 +106,7 @@ async function fixture(t: TestContext, locale: keyof typeof labels = 'en', timel
     './LocalProofPanel.vue': { default: proof, __esModule: true },
     './LocalSpeechPanel.vue': { default: empty, __esModule: true },
     './LocalManualRanges.vue': { default: manual, __esModule: true },
+    './LocalJoinReview.vue': { default: joinReview, __esModule: true }, './cutJoins': cutJoins,
     './LocalOfflinePanel.vue': { default: empty, __esModule: true },
     './LocalOtioPanel.vue': { default: otio, __esModule: true },
     './demoOtio': demoOtio, './localCut': localCut, './localMediaPair': localMediaPair,
@@ -217,6 +222,83 @@ async function chatEdit(t: TestContext, locale: keyof typeof labels = 'en') {
   }
   return Object.assign(ui, { control, input, press, prepare, reply, review })
 }
+
+const JOIN_LINES = '1\n00:00:02,000 --> 00:00:06,000\nA full sentence.\n\n'
+  + '2\n00:00:08,000 --> 00:00:11,000\nIf the screen is red,\n\n'
+  + '3\n00:00:11,000 --> 00:00:13,500\nwe can see the warning.\n\n'
+  + '4\n00:00:13,500 --> 00:00:20,000\nBut some people may miss it.\n'
+const JOIN_RANGES = [{ id: 41, start_ms: 2000, end_ms: 6000 }, { id: 68, start_ms: 13500, end_ms: 20000 }]
+
+test('compare a join without mutating the cut, confirm a longer in point and restore the exact edit', async t => {
+  const ui = await fixture(t)
+  await ui.choose('local-subtitles', new File([JOIN_LINES], 'context.srt'))
+  await flushHost()
+  await ui.click(ui.text.time)
+  await ui.setRanges(JOIN_RANGES)
+  await ui.click('Seek cut by test')
+  const position = () => ui.button('Seek cut by test').props['data-cut-position']
+  const join = async (id: string) => { await ui.byId('join-' + id)!.props.onClick(); await flushHost() }
+  assert.equal(position(), 4500)
+  assert.match(hostText(ui.byId('join-warning')!), /transition/)
+  await join('play')
+  assert.equal(ui.video.paused, false)
+  assert.equal(ui.video.currentTime, 3)
+  ui.video.currentTime = 6.02
+  ui.mediaEvent('timeupdate')
+  await flushHost()
+  assert.equal(ui.video.currentTime, 13.5)
+  await join('toggle')
+  assert.match(hostText(ui.byId('join-proposal')!), /If the screen is red, we can see the warning\./)
+  await join('compare')
+  ui.video.currentTime = 6.01
+  ui.mediaEvent('timeupdate')
+  await flushHost()
+  assert.equal(ui.video.currentTime, 8)
+  assert.deepEqual(ui.ranges(), JOIN_RANGES)
+  await join('compare')
+  assert.equal(ui.video.paused, true)
+  assert.equal(position(), 4500)
+  await join('add')
+  assert.equal(ui.video.currentTime, 8)
+  assert.equal(position(), 4000)
+  assert.deepEqual(ui.ranges(), [JOIN_RANGES[0], { ...JOIN_RANGES[1], start_ms: 8000 }])
+  await ui.click('Save draft by test')
+  assert.deepEqual(ui.drafts[0]!.edit.ranges, [{ start_ms: 2000, end_ms: 6000 }, { start_ms: 8000, end_ms: 20000 }])
+  await join('undo')
+  assert.equal(position(), 4500)
+  assert.deepEqual(ui.ranges(), JOIN_RANGES)
+  await join('toggle')
+  await join('add')
+  const oldUndo = ui.byId('join-undo')!.props.onClick
+  await ui.setRanges(OLD_RANGES)
+  await oldUndo()
+  await flushHost()
+  assert.deepEqual(ui.ranges(), OLD_RANGES)
+  assert.equal(ui.byId('join-undo'), undefined)
+})
+
+test('compare against the applied chat limit and preserve chat undo after undoing an addition', async t => {
+  const ui = await chatEdit(t)
+  await ui.choose('local-subtitles', new File([JOIN_LINES], 'context.srt'))
+  await flushHost()
+  if (!ui.control('open').props['aria-expanded']) await ui.press('open')
+  await ui.input('brief', 'Explain the warning in at most 12 seconds.')
+  const answer = JSON.parse(await ui.prepare())
+  await ui.review(JSON.stringify({ ...answer, ranges: [[1, 1], [4, 4]] }))
+  await ui.press('apply')
+  assert.ok(ui.byId('join-toggle'))
+  await ui.byId('join-toggle')!.props.onClick()
+  await flushHost()
+  assert.match(hostText(ui.byId('join-over')!), /4 s/)
+  await ui.byId('join-add')!.props.onClick()
+  await flushHost()
+  assert.equal(ui.byId('chat-cut-undo'), undefined)
+  await ui.byId('join-undo')!.props.onClick()
+  await flushHost()
+  assert.equal(ui.ranges()[1]!.start_ms, 13500)
+  await ui.press('undo')
+  assert.deepEqual(ui.ranges(), [])
+})
 
 test('local topics share the existing timeline undo, keep a pending AI reply and fail closed on a missing subject', async t => {
   const ui = await chatEdit(t)

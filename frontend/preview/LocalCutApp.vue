@@ -10,6 +10,8 @@ import LocalProofPanel from './LocalProofPanel.vue'
 import type { ProofHint } from './localCorrections'
 import LocalSpeechPanel from './LocalSpeechPanel.vue'
 import LocalManualRanges from './LocalManualRanges.vue'
+import LocalJoinReview from './LocalJoinReview.vue'
+import { reviewJoins, joinAudition, restoreLead, cutLimitMs, type JoinReview } from './cutJoins'
 import LocalOfflinePanel from './LocalOfflinePanel.vue'
 import LocalOtioPanel from './LocalOtioPanel.vue'
 import { localOtio } from './demoOtio'
@@ -35,6 +37,7 @@ const copy = {
     localOnly: '仅在浏览器内剪辑', tryLesson: '没有素材？', dropTitle: '拖入视频开始剪辑',
     sourceOnly: '支持 MP4、MOV、WebM，可同时添加一份字幕或剪辑草稿',
     draftFlag: '初稿待核对', draftFound: '初稿已选段', originalBrief: '初稿要求', reviewReason: '生成时的提示',
+    join: '试听当前接点', contextPreview: '试听补回前文，尚未应用', stopJoin: '停止试听',
     saveFile: '下载草稿',
     chatTry: '用 25 秒样片试试按主题粗剪', chatReady: '样片和 5 条英文字幕已就绪。试试下面的剪辑要求，或改写成自己的想法。',
     practice: '试试改错字找回漏剪片段',
@@ -138,6 +141,7 @@ const copy = {
     localOnly: 'In-browser editing', tryLesson: 'No footage handy?', dropTitle: 'Drop a video to start',
     sourceOnly: 'MP4, MOV or WebM. Optionally add a subtitle file or an edit draft.',
     draftFlag: 'Review suggested', draftFound: 'Draft ready', originalBrief: 'Original brief', reviewReason: 'Note from the initial cut',
+    join: 'Current join', contextPreview: 'Preview with context, not applied', stopJoin: 'Stop preview',
     saveFile: 'Download draft',
     chatTry: 'Try a topic cut on the 25-second sample', chatReady: 'The sample and five English subtitles are ready. Try the brief below or write your own.',
     practice: 'Try fixing a missed match',
@@ -329,6 +333,7 @@ const kept = shallowRef<ReadonlySet<number>>(new Set())
 const editMode = ref<EditMode>('manual')
 const manualRanges = shallowRef<readonly ManualCutEntry[]>([])
 const manualFormRevision = ref(0)
+const manualPanel = ref<InstanceType<typeof LocalManualRanges> | null>(null)
 const timeModeButton = ref<HTMLButtonElement | null>(null)
 const refineTimeButton = ref<HTMLButtonElement | null>(null)
 const cancelRefineButton = ref<HTMLButtonElement | null>(null)
@@ -373,8 +378,9 @@ watch(draftFeedback, feedback => {
 })
 const chatUndo = shallowRef<{
   mode: EditMode; ranges: readonly ManualCutEntry[]; review?: BrowserEdit['draft']['review']
-  sourceMs: number; cursorMs: number
+  sourceMs: number; cursorMs: number; limitMs: number | null
 } | null>(null)
+const appliedLimitMs = ref<number | null>(null)
 const chatSource = ref(0)
 const sourceSession = ref(0)
 const proofPanel = ref<InstanceType<typeof LocalProofPanel> | null>(null)
@@ -386,6 +392,13 @@ const parts = computed(() => editMode.value === 'manual' ? manualCutParts(manual
 const overRangeLimit = computed(() => parts.value.length > maxLocalCutRanges)
 const spans = computed(() => editSpans(parts.value))
 const total = computed(() => spans.value.at(-1)?.editEndMs ?? 0)
+const joins = computed(() => reviewJoins(cues.value, parts.value))
+const cutLimit = computed(() => appliedLimitMs.value ?? cutLimitMs(draftReview.value?.brief))
+const joinUndo = shallowRef<{
+  ranges: readonly ManualCutEntry[]; added: number; cursorMs: number; sourceMs: number
+  previousChat: typeof chatUndo.value
+} | null>(null)
+const activeJoin = computed(() => sequence.value?.id === 'join' || sequence.value?.id === 'context' ? sequence.value.id : null)
 const cutSrt = computed(() => !subtitles.value || !total.value ? '' : editMode.value === 'manual'
   ? localSrtForParts(cues.value, parts.value) : localCutSrt(cues.value, kept.value, durationMs.value))
 const canRenderMp4 = computed(() => mp4Supported && total.value > 0 && total.value <= maxLocalMp4Ms)
@@ -447,8 +460,15 @@ const proposedRange = computed(() => {
 })
 
 const preview = new SequencePreview((state, reason) => {
+  const listening = activeJoin.value || state?.id === 'join' || state?.id === 'context'
   sequence.value = state
   if (!state && player.value) player.value.muted = false
+  // Auditions use original media, but never move the export cursor or
+  // display a finished-cut message for a short comparison.
+  if (listening) {
+    if (reason === 'failed') playbackIssue.value = true
+    return
+  }
   if (state) positionMs.value = Math.min(total.value, editStart + state.played_ms)
   else if (reason === 'finished') {
     positionMs.value = editEnd
@@ -479,6 +499,12 @@ watch(subtitles, () => {
   if (!correcting) practiceTopic.value = ''
 }, { flush: 'sync' })
 watch([sourceSession, manualRanges, editMode, kept], () => { chatUndo.value = null }, { flush: 'sync' })
+watch([media, sourceSession], () => { appliedLimitMs.value = null }, { flush: 'sync' })
+watch(chatBusy, busy => { if (busy) stopJoin() }, { flush: 'sync' })
+watch([media, durationMs, manualRanges, editMode, kept, subtitles], () => {
+  if (activeJoin.value) stopPlayback()
+  joinUndo.value = null
+}, { flush: 'sync' })
 watch([media, pendingVideo, durationMs, ready, subtitles, readingSrt, kept, manualRanges, editMode], () => {
   pendingTimeRefinement.value = null
   timeRefinementComplete.value = false
@@ -537,15 +563,16 @@ function replaceManualParts(selected: readonly SequencePreviewPart[]) {
     chooseEditMode('manual')
   }
 }
-function applyChatCut(source: number, previous: readonly SequencePreviewPart[], ranges: readonly SequencePreviewPart[]) {
+function applyChatCut(source: number, previous: readonly SequencePreviewPart[], ranges: readonly SequencePreviewPart[], seconds: number) {
   if (!ready.value || chatBusy.value || source !== chatSource.value || previous !== manualRanges.value || !ranges.length) return
   const undo = { mode: editMode.value, ranges: manualRanges.value, review: draftReview.value,
-    sourceMs: readPlayhead(), cursorMs: positionMs.value }
+    sourceMs: readPlayhead(), cursorMs: positionMs.value, limitMs: appliedLimitMs.value }
   replaceManualParts(ranges.map(({ start_ms, end_ms }) => ({ start_ms, end_ms })))
   positionMs.value = 0
   seekSource(ranges[0]!.start_ms)
   chatUndo.value = undo
   draftReview.value = undefined
+  appliedLimitMs.value = Math.round(seconds * 1000)
 }
 function undoChatCut() {
   const previous = chatUndo.value
@@ -553,6 +580,7 @@ function undoChatCut() {
   changeManualRanges([...previous.ranges])
   chooseEditMode(previous.mode)
   draftReview.value = previous.review
+  appliedLimitMs.value = previous.limitMs
   positionMs.value = Math.min(total.value, previous.cursorMs)
   seekSource(previous.sourceMs)
 }
@@ -560,6 +588,41 @@ function inspectChatCut(ms: number) {
   if (chatBusy.value) return
   seekSource(ms)
   player.value?.scrollIntoView({ block: 'nearest' })
+}
+function stopJoin() {
+  if (activeJoin.value) stopPlayback()
+}
+function listenJoin(row: JoinReview, withLead: boolean) {
+  const video = player.value, editing = cutPlayer.value
+  if (!ready.value || !video || !editing || chatBusy.value || !joins.value.includes(row)
+    || document.hidden || (withLead && !row.lead)) return
+  const id = withLead ? 'context' : 'join'
+  if (activeJoin.value === id) { stopPlayback(); return }
+  stopPlayback()
+  monitorMode.value = withLead ? 'source' : 'cut'
+  playbackIssue.value = false
+  video.muted = !includeAudio.value
+  void preview.start(editing, { id, parkInsideEnd: true, parts: joinAudition(row, withLead) })
+  video.scrollIntoView({ block: 'nearest' })
+}
+function addJoinLead(row: JoinReview) {
+  if (editMode.value !== 'manual' || !ready.value || chatBusy.value || manualPanel.value?.editing
+    || !joins.value.includes(row) || !row.lead) return
+  const ranges = manualRanges.value, next = restoreLead(row, ranges)
+  if (!next) return
+  const previous = { ranges, added: row.lead.added, cursorMs: positionMs.value, sourceMs: readPlayhead(),
+    previousChat: chatUndo.value }
+  changeManualRanges(next)
+  seekCut(row.at)
+  joinUndo.value = previous
+}
+function undoJoinLead() {
+  const before = joinUndo.value
+  if (!before || editMode.value !== 'manual' || !ready.value || chatBusy.value || manualPanel.value?.editing) return
+  changeManualRanges([...before.ranges])
+  positionMs.value = before.cursorMs
+  seekSource(before.sourceMs)
+  chatUndo.value = before.previousChat
 }
 function applyTimeRefinement(selected: readonly SequencePreviewPart[]) {
   replaceManualParts(selected)
@@ -992,7 +1055,10 @@ function nudgeSource(offsetMs: number) {
   if (sourceSeekReady.value) seekSource(readPlayhead() + offsetMs)
 }
 function clearHiddenSourceTime() {
-  if (document.hidden) closeSourceTime()
+  if (document.hidden) {
+    closeSourceTime()
+    stopJoin()
+  }
 }
 function seekCut(ms: number) {
   const position = editToSource(parts.value, ms)
@@ -1141,6 +1207,7 @@ function restoreDraft() {
 function applyBrowserEdit({ draft: { edit, review }, cues }: BrowserEdit) {
   ++fileRead
   draftReview.value = review
+  appliedLimitMs.value = null
   srtIssue.value = null
   subtitles.value = edit.subtitles ? { ...edit.subtitles, cues } : null
   kept.value = new Set(edit.kept)
@@ -1162,6 +1229,7 @@ function applyImportedOtio() {
   return applyOtio(file, durationMs.value, timeline => {
     replaceManualParts(timeline.parts)
     draftReview.value = undefined
+    appliedLimitMs.value = null
     includeAudio.value = timeline.includeAudio
   })
 }
@@ -1201,12 +1269,14 @@ function downloadMp4() {
 }
 onMounted(() => {
   globalThis.document?.addEventListener?.('visibilitychange', clearHiddenSourceTime)
+  globalThis.window?.addEventListener?.('pagehide', stopJoin)
   if (mp4Supported) void prepareLocalMp4().catch(() => {})
   if (cs50Timeline) void openOtio(cs50Timeline)
   else void loadSelectedDemo()
 })
 onBeforeUnmount(() => {
   globalThis.document?.removeEventListener?.('visibilitychange', clearHiddenSourceTime)
+  globalThis.window?.removeEventListener?.('pagehide', stopJoin)
   stopDemoTransfer()
   cancelVideoRead()
   fileRead++
@@ -1370,7 +1440,9 @@ onBeforeUnmount(() => {
       </div>
       <div v-show="ready" class="local-workbench">
         <section class="preview-panel preview-watch" aria-labelledby="local-monitor-heading">
-          <header class="preview-panel-heading"><h2 id="local-monitor-heading">{{ t.monitor }}</h2><span class="preview-current-mode">{{ t[monitorMode] }}</span></header>
+          <header class="preview-panel-heading"><h2 id="local-monitor-heading">{{ t.monitor }}</h2>
+            <span class="preview-current-mode">{{ activeJoin ? (activeJoin === 'context' ? t.contextPreview : t.join) : t[monitorMode] }}</span>
+          </header>
           <div class="preview-monitor local-monitor">
             <video v-if="media" :key="media.url" ref="player" :src="media.url" :aria-label="t.monitor" preload="metadata" playsinline
               @loadedmetadata="videoMetadata" @error="videoFailed" @timeupdate="onMedia" @playing="onMedia"
@@ -1405,11 +1477,15 @@ onBeforeUnmount(() => {
             </p>
           </form>
           <div class="preview-transport local-transport">
-            <button type="button" class="preview-button preview-primary" :disabled="!ready || !total" @click="playCut">{{ sequence ? t.pauseCut : t.playCut }}</button>
+            <button type="button" class="preview-button preview-primary" :disabled="!ready || !total" @click="playCut">{{ activeJoin ? t.stopJoin : sequence ? t.pauseCut : t.playCut }}</button>
             <button type="button" class="preview-button" :disabled="!ready" @click="playSource()">{{ sourcePlaying && !sequence ? t.pauseSource : t.playSource }}</button>
             <label class="local-option"><input v-model="showSubtitles" type="checkbox" :disabled="!subtitles">{{ t.showSubtitles }}</label>
           </div>
           <p v-if="playbackIssue" class="local-playback-error local-error" role="alert">{{ t.failedPlayback }}</p>
+          <LocalJoinReview v-if="joins.length || joinUndo" :locale="locale" :rows="joins" :total="total"
+            :limit="cutLimit" :active="activeJoin" :busy="chatBusy" :added="joinUndo?.added ?? 0"
+            :manual="editMode === 'manual'" :editing="!!manualPanel?.editing"
+            @listen="listenJoin" @restore="addJoinLead" @undo="undoJoinLead" @stop="stopJoin" />
         </section>
 
         <section class="preview-panel preview-transcript local-transcript" :aria-label="t.editMethod">
@@ -1421,7 +1497,7 @@ onBeforeUnmount(() => {
           </div>
           <p class="local-refine-status" :class="{ 'preview-screen-reader': !timeRefinementComplete }" role="status">{{ timeRefinementComplete ? t.rangesCopied : '' }}</p>
           <LocalManualRanges v-show="editMode === 'manual'" :key="(media?.url ?? '') + ':' + manualFormRevision" id="local-manual-editor" :locale="locale" :source-ms="sourceMs"
-            :cues="cues"
+            ref="manualPanel" :cues="cues"
             :read-playhead="readPlayhead" :duration-ms="durationMs" :ranges="manualRanges" :disabled="!ready" @update:ranges="changeManualRanges" @seek="seekSource" />
           <div v-show="editMode === 'subtitles'" id="local-subtitle-editor" @keydown.esc="rangeAnchor && cancelCueRange()">
             <header class="preview-panel-heading"><h2 id="local-transcript-heading">{{ t.transcript }}</h2><span class="preview-panel-count">{{ t.count(kept.size, cues.length) }}</span></header>

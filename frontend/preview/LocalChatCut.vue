@@ -31,7 +31,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   seek: [startMs: number, endMs: number, skipped?: boolean]
-  apply: [source: number, previous: readonly SequencePreviewPart[], ranges: readonly SequencePreviewPart[]]
+  apply: [source: number, previous: readonly SequencePreviewPart[], ranges: readonly SequencePreviewPart[], seconds: number]
   undo: []
   proof: [source: number, hint: ProofHint]
   dismissPreview: []
@@ -527,7 +527,7 @@ function apply(replace: boolean, local = false) {
   if (props.busy || !expanded.value || !ranges.length) return
   if (replace && confirming.value !== props.ranges) return
   if (!replace && props.ranges.length && !(local && firstPreset.value)) { confirming.value = props.ranges; return }
-  emit('apply', props.source, props.ranges, ranges)
+  emit('apply', props.source, props.ranges, ranges, effectiveSeconds.value)
   expanded.value = false
   void nextTick(() => openButton.value?.focus())
 }

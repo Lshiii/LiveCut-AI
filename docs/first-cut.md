@@ -38,6 +38,19 @@
 
 该记录只描述这一条输入。不同模型、提示、ASR 误差和服务状态可能改变结果。两次请求是这次的实际用量，不能用来推算任意长视频的总成本。
 
+<a id="restore-context"></a>
+
+## 如果把前一句补回来呢？
+
+把上面这份初稿与同一原片拖入[本机编辑器](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN)，在播放器下点 **检查接点**。每次从原初稿开始对比。
+
+| 接点 | 提前入点 | 新总长 | 超出两分钟 |
+| --- | ---: | ---: | ---: |
+| 第 1 → 2 段 | 19.760 秒 | 02:16.750 | 16.750 秒 |
+| 第 4 → 5 段 | 4.140 秒 | 02:01.130 | 1.130 秒 |
+
+第 2 段的前提横跨 6 条字幕，只补紧邻一条会从半句话开始。第 5 段的前文短得多，仍会超时。可以点 **试听补回后** 再决定。测试时只确认补回第 5 段，下载草稿后用 `render-draft` 导出有声 MP4，编码后 121.250 秒。撤销后草稿恢复。上方在线回放仍是 116.990 秒的原草稿。
+
 ## 怎么复现
 
 - **核对固定结果**　[回放 5 个区间](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=4730610-4751050%2C4773860-4807910%2C4812280-4823690%2C7217360-7226210%2C7238090-7280330)，点 **看选段原句** 可核验 36 条字幕。网络无法访问 CS50 时，可[试剪内置的无声示例](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN&sample=lesson&keep=same-schema%2Cnew-schema)。
@@ -82,6 +95,8 @@ The player streams Brian Yu’s [CS50 Web lecture](https://cs50.harvard.edu/web/
 **What we verified.** Replaying the two saved responses through the workbench and CLI yielded the same intervals. The downloaded browser edit rendered locally to 117.084 seconds. The course player exported a 116.992-second MP4 from the official source. Both files decoded fully with H.264 video and AAC audio. Their SRT exports were byte-identical and their OTIO tracks used the same source ranges. Rerunning a model can produce a different cut. [Compare the earlier two-clip run](https://lshiii.github.io/LiveCut-AI/start.en.html#whole-course-cut).
 
 <a id="video-only-en"></a>
+
+In the [local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en), **Check joins** lets you compare the original and extended cuts. The lead-in to clip 2 spans six captions and would add 19.76 seconds. Moving only clip 5 back by 4.14 seconds brings the cut to 121.13 seconds, already over budget. We rendered that variant locally and verified undo. The linked replay keeps the original five ranges.
 
 ## From MP4 to a rule and a demonstration
 
