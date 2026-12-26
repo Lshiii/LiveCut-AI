@@ -5,13 +5,15 @@ from .segmentation import SegmentationError
 
 def expand_rough_cut_option(
     raw: dict, options: dict[str, dict], goals: list[dict], visible: dict[str, set[str]],
-    items: list[dict], order: dict[str, int],
+    items: list[dict], order: dict[str, int], *, allow_exact_echo: bool = False,
 ) -> object:
     """Return untimed output rows for the ordinary clip plan validator.
 
     The manual route preserves its original input, including errors for the
     caller to validate. In the selection route only the source ranges come from
     the offered option. Evidence, exclusions and statuses remain model output.
+    The indexed planner may repeat the exact offered IDs. A second proposed
+    edit, additional fields or a different boundary must never be discarded.
     """
     option_id = raw.get("combination_id")
     if option_id is None:
@@ -21,7 +23,7 @@ def expand_rough_cut_option(
 
     rows = raw.get("outputs")
     if (set(raw) != {"combination_id", "outputs"} or not isinstance(rows, list)
-            or any(not isinstance(row, dict) or "parts" in row for row in rows)):
+            or any(not isinstance(row, dict) or ("parts" in row and not allow_exact_echo) for row in rows)):
         raise SegmentationError("ROUGH_CUT_OPTION_STRUCTURE", "A combination selection must supply rows without parts")
 
     goal_ids = {goal["goal_id"] for goal in goals}
@@ -50,4 +52,7 @@ def expand_rough_cut_option(
             raise SegmentationError("ROUGH_CUT_OPTION_SOURCE", "A combination range is outside its goal's visible source")
         parts[gid] = {"start_utterance_id": start, "end_utterance_id": end}
 
+    for row in rows:
+        if "parts" in row and row["parts"] != [parts[row["goal_id"]]]:
+            raise SegmentationError("ROUGH_CUT_OPTION_STRUCTURE", "Repeated parts conflict with the selected combination")
     return [{**row, "parts": [parts[row["goal_id"]]]} for row in rows]

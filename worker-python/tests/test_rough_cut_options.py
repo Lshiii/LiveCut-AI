@@ -80,6 +80,31 @@ def test_selection_cannot_include_model_parts_even_when_empty(selection):
     assert failure.value.code == "ROUGH_CUT_OPTION_STRUCTURE"
 
 
+def test_indexed_plan_only_normalizes_identical_repeated_ids_by_goal(selection):
+    raw, *rest = selection
+    expected = expand_rough_cut_option(*selection)
+    raw["outputs"][0]["parts"] = deepcopy(expected[0]["parts"])
+    original = deepcopy(raw)
+    assert expand_rough_cut_option(raw, *rest, allow_exact_echo=True) == expected
+    assert raw == original
+    with pytest.raises(SegmentationError) as failure:
+        expand_rough_cut_option(raw, *rest)
+    assert failure.value.code == "ROUGH_CUT_OPTION_STRUCTURE"
+
+
+@pytest.mark.parametrize("echo", [
+    [], None, "u2", [{"start_utterance_id": "u0", "end_utterance_id": "u2"}],
+    [{"start_utterance_id": "u2", "end_utterance_id": "u3", "start_ms": 2000}],
+    [{"start_utterance_id": "u2", "end_utterance_id": "u3"}] * 2,
+])
+def test_indexed_plan_rejects_conflicting_or_noncanonical_echoes(selection, echo):
+    raw, *rest = selection
+    raw["outputs"][0]["parts"] = echo
+    with pytest.raises(SegmentationError) as failure:
+        expand_rough_cut_option(raw, *rest, allow_exact_echo=True)
+    assert failure.value.code == "ROUGH_CUT_OPTION_STRUCTURE"
+
+
 @pytest.mark.parametrize("outputs", [
     [selected_row("a", ["u2"])],
     [selected_row("a", ["u2"]), selected_row("a", ["u2"])],

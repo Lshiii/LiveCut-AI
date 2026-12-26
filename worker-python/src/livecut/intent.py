@@ -1895,7 +1895,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                     if value.get("combination_id") is not None:
                         try:
                             proposed_rows = expand_rough_cut_option(
-                                value, options, demand["goals"], option_visible, items, order)
+                                value, options, demand["goals"], option_visible, items, order,
+                                allow_exact_echo=indexed_rough_cut and offered_options is None)
                         except SegmentationError as exc:
                             raise _InvalidOutput(exc.code) from exc
                         if offered_options is not None:

@@ -5,15 +5,17 @@ import hashlib
 import json
 import threading
 
+import httpx
 import pytest
 from livecut.clip_rough_cut_protocol import rough_cut_options
 from livecut.contracts import ContractValidationError
-from livecut.intent import ROUGH_CUT_POLICY, _rough_cut_topics
+from livecut.intent import ROUGH_CUT_POLICY, _rough_cut_topics, build_clip_plan
 from livecut.rough_cut_compaction import compact_cited_intervals, trim_blanket_citations
 from livecut.topic_contracts import validate_topic_result
 from livecut.transcript_index import STRATEGY, build_transcript_index, index_segments
 from livecut.worker import AnalysisStageExecutor, Lease, LeaseGuard, StageContext, WorkerError
-from test_intent import output, run
+from test_intent import arguments, output, raw, run
+from test_rough_cut import phase_payload
 from test_rough_cut_coverage import cues, spans
 from test_worker import claim
 
@@ -107,6 +109,35 @@ def test_indexed_two_call_limit_keeps_all_citations_as_review_only_on_overrun(tm
     assert spans(row) == [(0, 1000), (2000, 3000), (4000, 5000), (6000, 7000)]
     assert row["evidence_utterance_ids"] == ["u1", "u3", "u5", "u7"]
     assert row["excluded"] == reply["outputs"][0]["excluded"] and "缩短" in row["reason"]
+
+
+def test_confirmed_range_echo_does_not_burn_a_third_call_on_the_sample(tmp_path):
+    items = cues("Introduction.", "Stale cache.", "Refresh in the background.",
+                 "Reuse only on a schema match.", "On a mismatch fetch a fresh value.")
+    calls = []
+
+    def provider(request):
+        calls.append(json.loads(request.content))
+        if len(calls) == 1:
+            return httpx.Response(200, json=raw({
+                "goals": [{"goal_id": "cache", "description": "schema match", "queries": ["schema match"]}],
+                "constraints": {"keep_explanation_complete": True, "exclude": []}}))
+        offer = phase_payload(calls[1])["duration_budget"]["compact_combinations"][0]
+        part, = offer["ranges"]
+        start, end = part["start_utterance_id"], part["end_utterance_id"]
+        return httpx.Response(200, json=raw({"combination_id": offer["combination_id"],
+                                             "outputs": [output("cache", [(start, end)], [start])]}))
+
+    with httpx.Client(transport=httpx.MockTransport(provider)) as client:
+        args = arguments(tmp_path, client=client, utterances=items, duration_ms=5000,
+                         instruction="解释 schema match，最多 3 秒。", output_policy=ROUGH_CUT_POLICY,
+                         max_calls=2, **rough_cut_options(37))
+        plan = build_clip_plan(**args)
+        assert build_clip_plan(**args) == plan
+    assert len(calls) == 2
+    row, = plan["outputs"]
+    assert row["status"] == "FOUND" and not row["enabled"]
+    assert len(row["parts"]) == 1 and row["parts"][0]["end_ms"] - row["parts"][0]["start_ms"] <= 3000
 
 
 def test_compaction_never_joins_outside_accepted_ranges_or_exceeds_the_part_limit():
