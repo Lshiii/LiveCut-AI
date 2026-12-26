@@ -60,6 +60,8 @@ const copy = {
     reasons: ['比较 ul > li 与 ul li 分别匹配哪些列表项。', '交代公共样式如何继承，以及成功提示为何是绿色。'], part: '仅回放这一段',
     original: '在 CS50 播放器回看', fallbackNote: '官方播放器链接使用向外取整的秒数，上方显示精确选段边界。', idle: '点击回放后才连接 CS50 官方原片，不需要下载整场视频。',
     loading: '正在连接或缓冲官方原片…', playing: '正在按选段顺序播放。', stopped: '已停止。可以重新播放整条或任意一段。',
+    connecting: '正在连接 CS50', buffering: '正在缓冲选段', stillWaiting: '原片加载较慢，可以先看原句或试剪短片。',
+    retryHere: '从中断处重试', previewText: '选段原句', sampleHint: '另开一页试剪 25 秒样片',
     finished: '本次选段已播放完毕。', failed: '未能播放官方原片。请重试，或使用下方 CS50 播放器链接。',
     timelineFailed: '记录的时间线未通过校验。请返回实测页查看原片链接。',
     durationNote: '原始实测选段合计 113.860 秒，当时导出的 MP4 为 113.917 秒。',
@@ -117,6 +119,8 @@ const copy = {
     reasons: ['Shows which list items ul > li and ul li match.', 'Explains how the success message inherits the shared styles and gets its green background.'], part: 'Play this interval',
     original: 'Review in the CS50 player', fallbackNote: 'Official player links use outward-rounded seconds; exact selected boundaries appear above.', idle: 'Playback connects to the official CS50 source only after your click. No full-video download is needed.',
     loading: 'Connecting to or buffering the official source…', playing: 'Playing the retained intervals in order.', stopped: 'Stopped. Replay the full cut or any interval.',
+    connecting: 'Connecting to CS50', buffering: 'Buffering clip', stillWaiting: 'The source is slow. Read the transcript or try a short edit.',
+    retryHere: 'Retry from here', previewText: 'From the transcript', sampleHint: 'Edit the 25s sample in a new tab',
     finished: 'The selected playback has finished.', failed: 'The official video could not play. Retry or use the CS50 player links below.',
     timelineFailed: 'The recorded timeline could not be validated. Return to the test page for the source links.',
     durationNote: 'The original selection totaled 113.860 seconds. The MP4 exported in that test ran for 113.917 seconds.',
@@ -145,7 +149,7 @@ const locale = ref<Locale>(requested.length === 1 && requested[0] === 'zh-CN' ? 
 const t = computed(() => copy[locale.value])
 const landing = computed(() => locale.value === 'zh-CN' ? './start.html' : './start.en.html')
 const overview = computed(() => `${landing.value}#whole-course-cut`)
-const sample = computed(() => `./?lang=${locale.value}&case=short`)
+const sample = computed(() => `./local.html?lang=${locale.value}&sample=lesson&keep=same-schema%2Cnew-schema`)
 const runRecord = computed(() => `${runDoc}#whole-course-bridge-run${locale.value === 'en' ? '-en' : ''}`)
 const player = ref<HTMLVideoElement | null>(null), sequence = shallowRef<SequencePreviewState | null>(null)
 const monitor = ref<HTMLElement | null>(null), shareButton = ref<HTMLButtonElement | null>(null)
@@ -279,7 +283,24 @@ const cursorSource = computed(() => previewPosition.value === null ? sourceMs.va
 const transcriptPosition = computed(() => previewPosition.value ?? (showCover.value ? null : cutMs.value))
 const cursorLabel = computed(() => topicTime(cursor.value) + ' / ' + topicTime(monitorTotal.value))
 const busyPlaying = computed(() => status.value === 'playing' || status.value === 'loading')
+const slow = ref(false), connecting = ref(false)
+const waitingPoint = computed(() => editToSource(monitorParts.value, cutMs.value))
+const waitingPart = computed(() => monitorParts.value[waitingPoint.value?.partIndex ?? 0])
+const waitingName = computed(() => candidate.value ? auditionLabel.value : names.value[waitingPoint.value?.partIndex ?? 0])
+const waitingLine = computed(() => {
+  const part = waitingPart.value, point = waitingPoint.value
+  if (status.value !== 'loading' || !part || !point || !captionsOn.value || !cues.value) return ''
+  return cues.value.find(cue => cue.end_ms > point.sourceMs && cue.start_ms < part.end_ms)?.text ?? ''
+})
+const playLabel = computed(() => {
+  if (status.value === 'failed') return t.value.retryHere
+  if (status.value === 'loading') return connecting.value ? t.value.connecting : t.value.buffering
+  if (candidate.value) return candidate.value.skipped ? t.value.replaySkipped : t.value.replayCandidate
+  if (linkedMoment.value !== null) return t.value.fromHere + ' ' + topicTime(linkedMoment.value)
+  return quickExample.value && showCover.value ? t.value.quickPlay : t.value.play
+})
 let attempt = 0, stopped = false, timer: ReturnType<typeof setTimeout> | undefined
+let slowTimer: ReturnType<typeof setTimeout> | undefined
 let shareAttempt = 0
 let waiting: { token: number; parts: readonly SequencePreviewPart[]; offset: number } | null = null
 let rangeBase = 0, rangeEnd = 0
@@ -289,9 +310,12 @@ const preview = new SequencePreview((value, reason) => {
     cutMs.value = rangeBase + value.played_ms
     sourceMs.value = editToSource(monitorParts.value, cutMs.value)?.sourceMs ?? sourceMs.value
   }
-  else if (reason === 'finished') { cutMs.value = rangeEnd; status.value = 'finished'; clearTimeout(timer) }
-  else if (reason === 'failed') { status.value = 'failed'; clearTimeout(timer) }
-  else if (reason === 'cancelled' && status.value !== 'failed') status.value = 'stopped'
+  else {
+    clearWait()
+    if (reason === 'finished') { cutMs.value = rangeEnd; status.value = 'finished' }
+    else if (reason === 'failed') status.value = 'failed'
+    else if (reason === 'cancelled' && status.value !== 'failed') status.value = 'stopped'
+  }
 })
 function resetShare() {
   shareAttempt++
@@ -458,20 +482,30 @@ function releaseSource() {
 }
 function stop(release = false) {
   dragging.value = null
-  attempt++; waiting = null; clearTimeout(timer); preview.cancel(); player.value?.pause()
+  attempt++; waiting = null; clearWait(); preview.cancel(); player.value?.pause()
   if (status.value !== 'failed') status.value = 'stopped'
   if (release) releaseSource()
 }
 function fail() { stop(true); status.value = 'failed' }
-function armTimeout() {
+function clearWait() {
   clearTimeout(timer)
+  clearTimeout(slowTimer)
+  slow.value = false
+  connecting.value = false
+}
+function armTimeout() {
+  clearWait()
   const token = attempt
+  slowTimer = setTimeout(() => {
+    if (!stopped && token === attempt && status.value === 'loading') slow.value = true
+  }, 4500)
   timer = setTimeout(() => { if (!stopped && token === attempt && status.value === 'loading') fail() }, 40_000)
 }
 function begin(token: number, selected: readonly SequencePreviewPart[], offset: number) {
   const video = player.value
   if (stopped || token !== attempt || document.hidden || !video) return
   waiting = null
+  connecting.value = false
   void preview.start(video, { id: `cs50-${token}`, parts: selected, startAtEditMs: offset, parkInsideEnd: true }).then(result => {
     if (!stopped && token === attempt && result === 'failed') fail()
   })
@@ -494,12 +528,17 @@ function play(partIndex: number | null = null, inspect: Audition | null = null, 
   if (quickExample.value && !cues.value && !subtitlesLoading.value && !subtitlesFailed.value) void loadSubtitles('watch')
   if (video.readyState >= 1 && video.getAttribute('src') === cs50VideoUrl) begin(token, selected, offset)
   else {
+    connecting.value = true
     waiting = { token, parts: selected, offset }
     video.preload = 'metadata'; video.src = cs50VideoUrl; video.load()
     // Prime playback inside the click's user activation. Metadata arrives before decoded media;
     // its handler seeks to the retained start before playback can show the opening of the course.
     void video.play().catch(() => { if (!stopped && token === attempt && waiting) fail() })
   }
+}
+function replayFromCursor() {
+  if (status.value !== 'paused' && status.value !== 'failed') return
+  play(selectedPart.value, candidate.value, Math.max(0, Math.min(rangeEnd - 1, cutMs.value) - rangeBase))
 }
 function togglePause() {
   if (status.value === 'playing') {
@@ -513,7 +552,7 @@ function togglePause() {
     stop()
     status.value = 'paused'
   } else if (status.value === 'paused') {
-    play(selectedPart.value, candidate.value, Math.max(0, Math.min(rangeEnd - 1, cutMs.value) - rangeBase))
+    replayFromCursor()
   }
 }
 function drag(event: Event) {
@@ -593,13 +632,13 @@ function onMedia(event: Event) {
   } else if (event.type === 'error') { if (video.getAttribute('src')) fail() }
   else if (event.type === 'playing') {
     if (!sequence.value) { video.pause(); return }
-    clearTimeout(timer); status.value = 'playing'; preview.timeUpdate(video)
+    clearWait(); status.value = 'playing'; preview.timeUpdate(video)
   } else if (event.type === 'seeking') preview.seeking(video)
   else if (event.type === 'seeked') preview.seeked(video)
   else if (event.type === 'pause') preview.pause(video)
   else if (event.type === 'ended') preview.ended(video)
   else if (event.type === 'ratechange') preview.rateChange(video)
-  else if (event.type === 'waiting' && sequence.value) { status.value = 'loading'; armTimeout() }
+  else if (event.type === 'waiting' && sequence.value && status.value !== 'loading') { status.value = 'loading'; armTimeout() }
   else preview.timeUpdate(video)
   const milliseconds = Math.floor(video.currentTime * 1000)
   if (!waiting && Number.isSafeInteger(milliseconds) && sourceToEdit(monitorParts.value, milliseconds) !== null) sourceMs.value = milliseconds
@@ -701,13 +740,23 @@ onBeforeUnmount(() => {
               <span>{{ transcriptTime(timeline!.source.durationMs, true) }} → {{ topicTime(monitorTotal) }}</span>
             </div>
             <div v-else-if="activeCaption" id="course-replay-caption" lang="en">{{ activeCaption }}</div>
+            <div v-if="status === 'loading'" id="course-buffer" class="replay-buffer">
+              <span>{{ connecting ? t.connecting : t.buffering }} · {{ transcriptTime(waitingPoint?.sourceMs ?? sourceMs, true) }}</span>
+              <strong>{{ waitingName }}</strong>
+              <p v-if="waitingLine" id="course-buffer-line" :aria-label="t.previewText" lang="en">{{ waitingLine }}</p>
+              <div v-if="slow" class="replay-slow" id="course-slow">
+                <button v-if="!candidate && cues && !visibleLines && !exportBusy" type="button" @click="toggleLines">{{ t.lines }}</button>
+                <a :href="sample" target="_blank" rel="noopener noreferrer">{{ t.sampleHint }} ↗</a>
+              </div>
+            </div>
             <div v-if="showCover && !candidate" class="replay-cover-track" aria-hidden="true">
               <span v-for="(part, i) in spans" :key="part.start_ms"
                 :style="{ flexGrow: part.editEndMs - part.editStartMs }">{{ String(i + 1).padStart(2, '0') }}</span>
             </div>
           </div>
-          <button id="course-replay-play" type="button" class="replay-primary replay-cta" @click="play(null, candidate, candidate ? 0 : linkedMoment ?? 0)">
-            <span v-if="showCover" aria-hidden="true">▶</span> {{ candidate?.skipped ? t.replaySkipped : candidate ? t.replayCandidate : linkedMoment !== null ? t.fromHere + ' ' + topicTime(linkedMoment) : quickExample && showCover ? t.quickPlay : t.play }}
+          <button id="course-replay-play" type="button" class="replay-primary replay-cta" :disabled="status === 'loading'"
+            @click="status === 'failed' ? replayFromCursor() : play(null, candidate, candidate ? 0 : linkedMoment ?? 0)">
+            <span v-if="showCover" aria-hidden="true">▶</span> {{ playLabel }}
           </button>
           <div class="replay-clocks">
             <span>{{ candidate ? auditionLabel : t.cut }} <b id="course-replay-cut-time">{{ topicTime(cursor) }}</b> / {{ topicTime(monitorTotal) }}</span>
@@ -734,10 +783,11 @@ onBeforeUnmount(() => {
             <button id="course-replay-edit" type="button" :aria-expanded="editing" aria-controls="course-replay-editor"
               @click="openEditing">{{ t.refine }}</button>
           </div>
-          <p id="course-replay-status" role="status" aria-live="polite" :data-status="status">{{ t[status] }}</p>
+          <p id="course-replay-status" role="status" aria-live="polite" :data-status="status">{{ slow ? t.stillWaiting : t[status] }}</p>
           <div v-if="status === 'failed'" class="replay-fallback">
-            <a v-if="selectedPart !== null" :href="fallback(parts[selectedPart]!)" target="_blank" rel="noopener noreferrer">{{ t.original }}</a>
-            <a :href="sample">{{ t.sample }}</a>
+            <button v-if="!candidate && !linkedMoment" id="course-replay-restart" type="button" @click="play()">{{ t.fromStart }}</button>
+            <a v-if="waitingPart" :href="fallback(waitingPart)" target="_blank" rel="noopener noreferrer">{{ t.original }}</a>
+            <a :href="sample" target="_blank" rel="noopener noreferrer">{{ t.sample }} ↗</a>
           </div>
         </section>
         <section id="course-intervals" ref="linesPanel" class="replay-intervals" tabindex="-1" aria-labelledby="replay-intervals-heading">

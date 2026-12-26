@@ -46,6 +46,10 @@ Touching or overlapping cues form a single video range. If more than 3,000 range
 
 [Open the CS50 lecture](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en) and choose **Suggest a cut** or edit the brief first. The browser fetches and verifies the official English captions and matches up to five topics locally without a model. Try “Explain flex wrap and grid template columns in 90 seconds.” The course glossary also supports common Chinese topics. Rewrite any unrecognized terms in English. Choose **Try two topics** for five presets. **Edit topics & limit** accepts a limit of 1–180 seconds. If the brief also specifies a cut duration, the shorter limit applies. Play a match, return to the candidates and trim by sentence. Choose **Apply to timeline** and **Export MP4 with audio**. A complete preset can replace the untouched default in one click with undo. Replacing a shared cut or manual edits still needs confirmation.
 
+首次播放和跨段缓冲时，播放器会标出当前片段与原片时间。开启字幕且原句已就绪时，可以先读相关字幕。等待约 4.5 秒后可另开同站短片。连续 40 秒无法播放会停止本次连接，点 **从中断处重试** 可在同一选段范围内继续。切换页签会停止播放，回到页面后需手动播放。
+
+While the course buffers, the player shows the requested clip and source time. Verified captions appear when available and enabled. After 4.5 seconds you can open the bundled short sample. An uninterrupted 40-second wait stops playback. **Retry from here** resumes the original selection without changing the cut. Hiding the tab stops playback.
+
 在播放器中拖动进度条可以从成片任一位置播放。两个时间码分别对应成片和原片，预览候选时只在该段内跳转。英文字幕随画面显示，可单独导出 SRT。网页按词检索，无法保证同义词、前置条件或排除项完整。预设不调用模型，工作台实测回放保留独立的原始剪点。
 
 Drag the playhead to seek on the cut. The two clocks show cut and source time. Candidate playback stays within the auditioned range. Toggle English captions or export a separate SRT. Keyword search can miss synonyms, prerequisites and exclusions. Presets run without a model and are independent of the recorded Workbench cut.
