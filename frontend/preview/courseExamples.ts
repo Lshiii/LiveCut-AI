@@ -1,7 +1,7 @@
 // Describe only the exact, published timelines. Edited URLs do not carry
 // user-supplied copy, model names, or source links.
 type Summary = { title: string; names: string[]; intro?: string; reasons?: string[]; review?: number[] }
-type Example = { cut: string; kind: 'model' | 'quick' | 'assistant' | 'local' | 'manual'; 'zh-CN': Summary; en: Summary }
+type Example = { cut: string; kind: 'model' | 'quick' | 'assistant' | 'speech' | 'local' | 'manual'; 'zh-CN': Summary; en: Summary }
 
 export const sassBrief = 'Show how Sass inheritance works, how the shared message style is defined, and how the success message gets a green background. Skip Bootstrap. Keep the whole edit under 1 minute 30 seconds.'
 export const sassDoc = 'https://github.com/Lshiii/LiveCut-AI/blob/main/docs/85-剪辑候选离线对照评测.md#sass-coverage'
@@ -9,10 +9,28 @@ export const cssCut = '4518980-4524510,4533930-4548320,4553270-4561670,4570580-4
 export const quickCut = '4730610-4751050,4773860-4807910,4812280-4823690,7217360-7226210,7238090-7280330'
 export const quickDoc = 'https://github.com/Lshiii/LiveCut-AI/blob/main/docs/first-cut.md'
 export const responsiveCut = '5309760-5315590,5328340-5366460,5375800-5388700'
+export const speechCut = '5328150-5366140,5374540-5396200'
 export const responsiveBrief = '用不超过 60 秒讲清网页缩窄为什么会从红色变成蓝色，保留 600 和 599 像素两个条件，再展示页面变化。'
 export const assistantDoc = 'https://github.com/Lshiii/LiveCut-AI/blob/main/docs/assistant-cut.md'
 
 const examples: Example[] = [
+  {
+    cut: speechCut, kind: 'speech',
+    'zh-CN': {
+      title: '用一分钟讲清网页为什么由红变蓝',
+      intro: '输入只有原片和要求。本机转写后，按两次文本模型的回复重新计算剪点。听完两个条件，看第 49 秒的颜色变化。回放字幕来自 CS50 官网。',
+      names: ['600 像素和 599 像素的分界', '拉窄窗口，看背景变蓝'],
+      reasons: ['听听恰好 600 像素时是哪种颜色。开头省略了部分语法介绍。', '中间跳过了打开文件的 8.4 秒。回听接点，判断是否需要补上这一步。'],
+      review: [1],
+    },
+    en: {
+      title: 'Why does the page turn blue?',
+      intro: 'The only inputs were the lecture and the brief. LiveCut transcribed locally and recomputed the cut from two saved model replies. Watch for blue at 0:49. Replay captions come from CS50.',
+      names: ['The 600 and 599 pixel thresholds', 'Resize the window to see the change'],
+      reasons: ['Which color applies at exactly 600 pixels? The cut skips some opening syntax.', 'The edit skips 8.4 seconds of opening the file. Listen across the join to decide if that step belongs.'],
+      review: [1],
+    },
+  },
   {
     cut: responsiveCut, kind: 'assistant',
     'zh-CN': {

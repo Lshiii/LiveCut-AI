@@ -44,7 +44,9 @@ Windows 如果提示应用控制策略拦截，请选用[电脑上已获准的 P
 uv run --locked --no-dev python -m livecut rough-cut "lecture.mp4" --brief "剪出两种方法各自的适用条件和对比实验，跳过开场，控制在两分钟内" --out draft --preview
 ```
 
-**只有视频？** 改用下面这条命令。首次下载约 156 MiB 的[本机转写模型](docs/rough-cut-cli.md#local-speech)，之后在 CPU 上生成字幕，可中断续跑。选段仍会调用你配置的文本模型。
+**只有视频？** [看 59 秒样片](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=5328150-5366140%2C5374540-5396200)，看完两个数字条件，再看缩小窗口时网页怎样变色。[查看转写与剪点记录](docs/first-cut.md#video-only)。
+
+对你自己的原片运行下面这条命令。首次下载约 156 MiB 的[本机转写模型](docs/rough-cut-cli.md#local-speech)，之后在 CPU 上生成字幕，可中断续跑。选段仍会调用你配置的文本模型。
 
 ```sh
 uv run --locked --no-dev --extra speech python -m livecut rough-cut "lecture.mp4" --transcribe --download-model --brief "保留实验的两个条件和结果，成片不超过两分钟" --out draft --preview

@@ -42,7 +42,9 @@ If Windows blocks the interpreter, [select an approved Python install](docs/roug
 uv run --locked --no-dev python -m livecut rough-cut "lecture.mp4" --brief "Keep the conditions for each method and the comparison. Skip the introduction. Stay under two minutes." --out draft --preview
 ```
 
-**Only have a video?** Use this command. It downloads a [local speech model](docs/rough-cut-cli.md#speech-en) once (~156 MiB), then transcribes on your CPU with checkpoints. Your configured text model still selects the cuts.
+**Only have a video?** [Watch the 59-second edit](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en&cut=5328150-5366140%2C5374540-5396200). Listen for two thresholds, then watch the page change color. [How the cut was made](docs/first-cut.md#video-only-en).
+
+Run this command on your own recording. It downloads a [local speech model](docs/rough-cut-cli.md#speech-en) once (~156 MiB), then transcribes on your CPU with checkpoints. Your configured text model still selects the cuts.
 
 ```sh
 uv run --locked --no-dev --extra speech python -m livecut rough-cut "lecture.mp4" --transcribe --download-model --brief "Explain both test conditions and show the result in under two minutes" --out draft --preview

@@ -768,6 +768,35 @@ test('the assistant edit replays the inspected color change and drops attributio
   assert.match(hostText(root), /00:56.850/)
 })
 
+test('the paired ASR replay points to the real join and can be compared to the frame-checked cut', async t => {
+  const { root, findById, load, video, emit } = fixture(t, undefined, '&cut=' + courseExamples.speechCut)
+  const hrefs = () => allHostNodes(root).map(node => node.props.href).filter(Boolean)
+  const record = courseExamples.quickDoc + '#video-only'
+  assert.ok(hrefs().includes(record))
+  assert.ok(hrefs().includes('?lang=zh-CN&cut=' + encodeURIComponent(courseExamples.responsiveCut)))
+  assert.match(hostText(root), /00:59.650/)
+  assert.match(hostText(root), /2 个选段 · 原片时间/)
+  assert.match(hostText(root), /回放字幕来自 CS50/)
+  assert.doesNotMatch(hostText(root), /Codex|Sass|5 个选段/)
+  assert.equal(video.src, undefined)
+  assert.equal(load.mock.callCount(), 0)
+  allHostNodes(root).find(node => node.props['data-review-join'] === 1)!.props.onClick()
+  video.readyState = 1
+  emit('onLoadedmetadata', 'loadedmetadata')
+  emit('onPlaying', 'playing')
+  await flushHost()
+  assert.equal(video.currentTime, 5363.14)
+  assert.equal(load.mock.callCount(), 1)
+  findById('course-replay-in-0').props['onUpdate:modelValue']('01:28:48.151')
+  allHostNodes(root).find(node => node.type === 'form')!.props.onSubmit({ preventDefault() {} })
+  await flushHost()
+  assert.ok(!hrefs().includes(record))
+  assert.doesNotMatch(hostText(root), /本机转写粗剪/)
+  findById('course-replay-reset').props.onClick()
+  await flushHost()
+  assert.ok(hrefs().includes(record))
+})
+
 test('caption failure never blocks the five-clip player or forces an automatic retry', async t => {
   const { root, findById, load, video, emit } = fixture(t, undefined, '&cut=' + courseExamples.quickCut)
   load.mock.mockImplementationOnce(async () => { throw new Error('offline') })

@@ -44,6 +44,27 @@
 - **重新让模型选**　按 [命令行指南](rough-cut-cli.md) 准备原片、同名字幕和文本模型，把上面的完整英文要求传给 `--brief`。这会产生新的模型请求，剪点可能变化。
 - **比较两次运行**　[早期两段版](https://lshiii.github.io/LiveCut-AI/start.html#whole-course-cut)复用了 14 条章节回复，选段共 113.860 秒。两次运行的检索输入不同，不能据此判断哪种配置普遍更好。另见[离线评测与失败样例](85-剪辑候选离线对照评测.md)。
 
+<a id="video-only"></a>
+
+## 只有 MP4，能把规则和画面剪到一起吗？
+
+[播放 59.65 秒样片](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=5328150-5366140%2C5374540-5396200) · [看同一要求下的助手三段版](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=5309760-5315590%2C5328340-5366460%2C5375800-5388700) · [自己试一遍](rough-cut-cli.md#local-speech)
+
+> 用不超过 60 秒讲清网页缩窄为什么会从红色变成蓝色，保留 600 和 599 像素两个条件，再展示页面变化。
+
+从同一门课的原始 MP4 开始，没有提供字幕、时间码、章节或原句编号。先听恰好 600 像素时是哪种颜色，再看第 49 秒左右的页面。试着回听第二段前 3 秒，决定要不要保留打开文件的过程。
+
+| 选段 | 原片时间 | 本机转写序号 | 成片位置 |
+| --- | --- | --- | --- |
+| 讲解最小宽度 600、最大宽度 599 | 01:28:48.150 – 01:29:26.140 | 1496–1504 | 00:00.000 |
+| 由红变蓝的窗口缩放演示 | 01:29:34.540 – 01:29:56.200 | 1508–1513 | 00:37.990 |
+
+1. 本机运行 SenseVoiceSmall。477 个音频窗口生成 2,079 条英文字幕，建立 48 个可检索段落。两次 `deepseek-flash` 文本请求分别拆解要求、选择原句。没有发送画面或音频。
+2. 模型选了 56.40 秒的讲解和 21.66 秒的演示。旧的超时处理只保留了第一段。我们修正了过渡语判断与时长组合，**用保存的两次回复离线重放**，没有重采样。新规则跳过开场的 18.41 秒，两个选段都在模型给出的范围内。模型新选的结果可能不同。
+3. 命令行和独立工作台都得到 59.65 秒的待核对草稿。抽查本机渲染的 MP4，约在第 38 秒出现红色页面、48.8 秒首次变蓝。音视频都能解码。首句直接进入举例，省略了部分语法背景，片尾还有颜色反复切换，建议回听。
+
+网页按上述剪点播放 [CS50 官方原课](https://cs50.harvard.edu/web/weeks/0/)，展示和导出的是课程官方字幕。它的编号、文字和边界会与本机识别略有差异。参见[课程署名与许可](https://cs50.harvard.edu/web/license/)。区间配对使用[文本规则](37-按需求检索与剪辑方案.md)，实际画面在剪辑后另行核对。
+
 <a id="english"></a>
 
 ## Two hours of CS50 in under two minutes
@@ -59,3 +80,15 @@ The player streams Brian Yu’s [CS50 Web lecture](https://cs50.harvard.edu/web/
 **What needed review.** The initial selection lasted 136.290 seconds. LiveCut trimmed within the selected intervals to 116.990 seconds, dropping seven cited cues. The result remains marked `NEEDS_REVIEW`. Four of the five reference intervals are present in full. The shared style definition is shorter, with the inherited properties explained later. The cut did not overlap the marked exclusions. These observations describe one run.
 
 **What we verified.** Replaying the two saved responses through the workbench and CLI yielded the same intervals. The downloaded browser edit rendered locally to 117.084 seconds. The course player exported a 116.992-second MP4 from the official source. Both files decoded fully with H.264 video and AAC audio. Their SRT exports were byte-identical and their OTIO tracks used the same source ranges. Rerunning a model can produce a different cut. [Compare the earlier two-clip run](https://lshiii.github.io/LiveCut-AI/start.en.html#whole-course-cut).
+
+<a id="video-only-en"></a>
+
+## From MP4 to a rule and a demonstration
+
+[Play the 59.65-second edit](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en&cut=5328150-5366140%2C5374540-5396200) · [Compare a three-clip edit with frame checks](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en&cut=5309760-5315590%2C5328340-5366460%2C5375800-5388700) · [Transcribe your recording](rough-cut-cli.md#speech-en)
+
+We supplied the lecture MP4 and [one Chinese brief](#video-only) asking for the 600 and 599 pixel thresholds and a demonstration in 60 seconds. Listen for the color at exactly 600 pixels, then watch the change at about 0:49. Playback uses the original video and CS50 captions. Caption numbering and timing differ from the local transcript in the table.
+
+SenseVoiceSmall ran locally over 477 windows, producing 2,079 cues. The planner indexed 48 passages and made two live text requests. Its selections totaled 78.06 seconds. The old fallback dropped the demonstration. We revised the timing logic and **replayed the saved replies offline**. The CLI and workbench both retained 37.99 seconds of explanation and all 21.66 seconds of the demonstration. Source times are [above](#video-only).
+
+The result needs review. The edit drops some syntax at the start, skips opening the file and keeps repeated changes at the end. We checked the red and blue frames in the rendered MP4 separately. The planner only saw text. A fresh model run may select different excerpts.
