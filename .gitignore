@@ -38,6 +38,8 @@ coverage/
 
 # Local data and generated artifacts
 livecut-draft/
+livecut-render/
+livecut-frames/
 .livecut/
 livecut-browser-draft.json
 draft.srt

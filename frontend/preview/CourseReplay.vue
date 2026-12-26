@@ -7,7 +7,7 @@ import { transcriptTime } from '../src/transcriptSearch'
 import { downloadBlob, useMp4Export } from '../src/useMp4Export'
 import { createCs50RangeSource, cs50VideoSha256, cs50VideoUrl } from './cs50RangeSource'
 import { courseCutOtio, courseTranscript, maxCourseParts, readCourseCut, readCourseMoment, validCourseCut } from './cs50Cut'
-import { courseExample, cssCut, quickDoc, sassBrief, sassDoc } from './courseExamples'
+import { assistantDoc, courseExample, cssCut, quickDoc, responsiveBrief, sassBrief, sassDoc } from './courseExamples'
 import CourseLines from './CourseLines.vue'
 import { parseLocalOtio } from './localOtio'
 import { localSrtForParts, type LocalCue } from './localCut'
@@ -33,6 +33,7 @@ const copy = {
     localResult: '字幕匹配示例', manualResult: '手动精简版', modelResult: 'Agent 实测',
     quickResult: 'Agent 初剪 · 待核对', quickPlay: '播放样片', quickTry: '换成我的视频', quickJoin: '从接点前 3 秒听',
     quickTopics: 'CSS 选择器与 Sass 继承', quickRestore: '恢复这条样片', quickParts: '5 个选段 · 原片时间',
+    assistantLabel: '助手选段 · 待核对', responsiveTopics: '窗口宽度与背景色', responsiveParts: '3 个选段 · 原片时间',
     quickPreview: '播放时从 CS50 官网读取原片和英文字幕，无需密钥。', quickCaptionError: '未能读取英文字幕，可继续播放，或点「看选段原句」重试。',
     sassSummary: '90 秒内讲清 Sass 公共样式的定义、继承和成功提示的绿色背景，跳过 Bootstrap。',
     lines: '看选段原句', hideLines: '返回选段', linesTitle: '成片原句', tryAgain: '重试读取字幕',
@@ -89,6 +90,7 @@ const copy = {
     localResult: 'Caption match', manualResult: 'Manual edit', modelResult: 'Agent selection',
     quickResult: 'Agent cut · Needs review', quickPlay: 'Play the cut', quickTry: 'Use my own video', quickJoin: 'Play from 3s before the join',
     quickTopics: 'CSS selectors and Sass inheritance', quickRestore: 'Restore this example', quickParts: '5 clips · Source times',
+    assistantLabel: 'Assistant cut · Needs review', responsiveTopics: 'Window width and color', responsiveParts: '3 clips · Source times',
     quickPreview: 'Play to stream video and English captions from CS50. No key needed.', quickCaptionError: 'Captions unavailable. Keep watching or open the transcript to retry.',
     sassSummary: 'Explain the shared Sass style, inheritance and the green success message in 90 seconds or less. Skip Bootstrap.',
     lines: 'Read transcript', hideLines: 'Back to clips', linesTitle: 'Cut transcript', tryAgain: 'Retry captions',
@@ -170,7 +172,8 @@ const cssExample = computed(() => cutParam.value === cssCut)
 const example = computed(() => courseExample(cutParam.value))
 const summary = computed(() => example.value?.[locale.value])
 const sassExample = computed(() => example.value?.kind === 'model')
-const quickExample = computed(() => example.value?.kind === 'quick')
+const assistantExample = computed(() => example.value?.kind === 'assistant')
+const quickExample = computed(() => example.value?.kind === 'quick' || assistantExample.value)
 const originalQuickCut = quickExample.value ? sharedParts : null
 const ownVideo = computed(() => `./local.html?lang=${locale.value}`)
 const heading = computed(() => cssExample.value ? t.value.cssTitle : summary.value?.title
@@ -182,6 +185,7 @@ const intro = computed(() => {
   return adjusted.value ? t.value.adjustedIntro : t.value.intro
 })
 const cutLabel = computed(() => {
+  if (assistantExample.value) return t.value.assistantLabel
   if (quickExample.value) return t.value.quickResult
   if (sassExample.value) return t.value.modelResult
   if (example.value) return example.value.kind === 'manual' ? t.value.manualResult : t.value.localResult
@@ -686,8 +690,11 @@ onBeforeUnmount(() => {
               @seeking="onMedia" @seeked="onMedia" @pause="onMedia" @ended="onMedia" @ratechange="onMedia" @waiting="onMedia" @error="onMedia" />
             <div v-if="showCover && quickExample && !candidate" class="quick-poster" aria-hidden="true">
               <span>CS50 WEB <i>/</i> HTML &amp; CSS</span>
-              <b>{{ t.quickTopics }}</b>
-              <div><code>ul <em>&gt;</em> li</code><code>ul li</code><code><em>@extend</em> %message</code></div>
+              <b>{{ assistantExample ? t.responsiveTopics : t.quickTopics }}</b>
+              <div v-if="assistantExample" class="responsive-rules">
+                <code>min-width: 600px</code><code>max-width: 599px</code>
+              </div>
+              <div v-else><code>ul <em>&gt;</em> li</code><code>ul li</code><code><em>@extend</em> %message</code></div>
             </div>
             <div v-else-if="showCover" class="replay-placeholder" aria-hidden="true">
               <strong>CS50 Web <small>/ Week 0</small></strong>
@@ -748,7 +755,12 @@ onBeforeUnmount(() => {
             </CourseLines>
           </template>
           <template v-else>
-            <div v-if="!adjusted || sassExample || quickExample" class="replay-brief">
+            <div v-if="assistantExample" class="replay-brief">
+              <h2>{{ t.request }}</h2>
+              <p>{{ locale === 'en' ? 'In 60 seconds, explain why narrowing the window changes the page from red to blue. Keep the 600 and 599 pixel conditions, then show the change.' : responsiveBrief }}</p>
+              <a :href="assistantDoc + (locale === 'en' ? '#english' : '')">{{ t.runDoc }}</a>
+            </div>
+            <div v-else-if="!adjusted || sassExample || quickExample" class="replay-brief">
               <h2>{{ t.request }}</h2>
               <p>{{ sassExample ? t.sassSummary : t.requestSummary }}</p>
               <details>
@@ -757,8 +769,8 @@ onBeforeUnmount(() => {
               </details>
               <a :href="quickExample ? quickDoc + (locale === 'en' ? '#english' : '') : sassExample ? sassDoc : runRecord">{{ t.runDoc }}</a>
             </div>
-            <h2 id="replay-intervals-heading">{{ quickExample ? t.quickParts : adjusted ? t.adjustedParts : t.parts }}</h2>
-            <ol :class="{ 'replay-many': parts.length > 3 }">
+            <h2 id="replay-intervals-heading">{{ assistantExample ? t.responsiveParts : quickExample ? t.quickParts : adjusted ? t.adjustedParts : t.parts }}</h2>
+            <ol :class="{ 'replay-many': quickExample || parts.length > 3 }">
               <li v-for="(part, index) in parts" :key="part.start_ms" :class="{ 'replay-selected': sequence && !candidate && (selectedPart === index || selectedPart === null && sequence.part_index === index) }">
                 <h3><span v-if="quickExample" class="quick-number">{{ String(index + 1).padStart(2, '0') }}</span>{{ names[index] }}</h3>
                 <p class="replay-timecode">{{ transcriptTime(part.start_ms, true) }}–{{ transcriptTime(part.end_ms, true) }}</p>

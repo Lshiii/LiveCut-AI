@@ -76,13 +76,16 @@ export function readBriefDuration(input: string): { text: string; seconds: numbe
       const right = scan.slice(end)
       const title = article.exec(left) && cutOf.exec(right)
       const zhTitle = cutTitle.exec(left) && description.exec(right)
-      const mark = (title ? article : zhTitle ? cutTitle : prefix).exec(left)?.[0] ?? ''
+      const shorten = /剪(?:辑)?[到至] *$/u.exec(left)?.[0]
+      const mark = shorten ?? (title ? article : zhTitle ? cutTitle : prefix).exec(left)?.[0] ?? ''
       const scope = subject.exec(left.slice(0, left.length - mark.length))?.[0] ?? ''
       const tail = title?.[0] ?? zhTitle?.[0] ?? suffix.exec(right)?.[0] ?? ''
       if (!mark && !scope && !tail) continue
       let from = first.index - mark.length - scope.length
       const context = scan.slice(0, from).split(/[,，;；。!?！？]/).at(-1)!
       if (nonEdit.test(context) || localScope.test(context)) continue
+      if (shorten && (/(?:不要|不|别|无需|不用|自|位置|时间点|秒钟?|分钟?|[0-9:：]) *$/u.test(context)
+          || /从.{0,20}(?:秒|分|时|[0-9])/u.test(context))) continue
       if (zhTitle && /(?:不要|不|别|不用|无需|他|她|说要|提到要) *$/u.test(context)) continue
       if (!scope && !mark && (/[0-9:/–—~+-] *$/u.test(context) || /\d,$/u.test(left))) continue
       if (/在 *$/u.test(context)) {

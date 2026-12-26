@@ -20,6 +20,7 @@
 | --- | --- | --- |
 | 想先试试 | [打开 25 秒无声例子](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN&sample=lesson&keep=same-schema%2Cnew-schema) | 已选好最后两句，点「预览成片」，再改剪点或导出 |
 | 本机视频 | [打开浏览器编辑器](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN) | 拖入视频与字幕，或用[本机 Whisper](docs/handbook.md#browser-whisper) 转写。按词找片段、按句剪，可[接入自己的 AI 对话](docs/handbook.md#用自己的-ai-对话剪辑) |
+| 已有 Codex 等能运行命令的助手 | [复制一句提示试剪](docs/assistant-cut.md) | 助手读字幕、按需取帧、输出草稿。[看它怎么剪出 57 秒的网页变色演示](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=5309760-5315590%2C5328340-5366460%2C5375800-5388700)，无需另配模型密钥 |
 | MP4、SRT 和文本模型 | [命令行生成初稿](#一句要求生成初稿) | 不用启动数据库，直接得到可编辑的选段和成片字幕 |
 | 视频链接或多次剪辑任务 | [本地工作台](#本地启动) | 链接导入、自动转写、Agent 粗剪、视频问答、画面核验、成片管理 |
 

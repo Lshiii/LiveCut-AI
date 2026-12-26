@@ -85,6 +85,12 @@ jobs:
           set -o pipefail
           check "讲清缓存复用的条件，控制在 20 秒内"
           check "Show when the cache is safe to reuse in under 20 seconds"
+          source_id="$(uv run --locked --no-dev python -m livecut inspect "$sample" |
+            python -c 'import json,sys; r=json.load(sys.stdin); assert r["cues"][-1]["id"]==5; print(r["source_id"])')"
+          uv run --locked --no-dev python -m livecut assemble "$sample" --source-id "$source_id" \
+            --brief "Explain the cache condition" --pick 4-5 --max-seconds 12 --out "$RUNNER_TEMP/assistant-cut"
+          uv run --locked --no-dev python -m livecut render-draft "$sample" \
+            "$RUNNER_TEMP/assistant-cut/livecut-browser-draft.json" --check
           uv run --locked --no-dev python -m livecut render-draft "$sample" fixtures/rough-cut-draft.synthetic.json --out "$RUNNER_TEMP/first-cut"
           test -s "$RUNNER_TEMP/first-cut/cut.srt"
           ffmpeg -nostdin -xerror -v error -i "$RUNNER_TEMP/first-cut/cut.mp4" -f null -

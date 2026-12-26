@@ -20,6 +20,7 @@ This run used 2,350 existing English captions and two text model calls. The firs
 | --- | --- | --- |
 | A minute to explore | [Open a 25-second silent sample](https://lshiii.github.io/LiveCut-AI/local.html?lang=en&sample=lesson&keep=same-schema%2Cnew-schema) | Preview the last two sentences, move a cut point and export |
 | A local video | [Open the browser editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) | Bring captions or [transcribe locally](docs/handbook.en.md#browser-whisper). Find lines, edit by sentence or [use your AI chat](docs/handbook.en.md#edit-with-your-own-ai-chat) |
+| Codex or another assistant with terminal access | [Try a prompt](docs/assistant-cut.md#english) | Search captions, check selected frames and draft a cut without a separate key. [Watch the 57-second result](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en&cut=5309760-5315590%2C5328340-5366460%2C5375800-5388700) |
 | An MP4, SRT and a text model | [Generate a draft](#cut-from-a-brief) | Get an editable timeline and retimed captions without running a server |
 | A public video link or recurring projects | [Run the workbench](#run-with-docker) | Import a video, transcribe, generate drafts, ask questions, check frames and manage exports |
 

@@ -641,6 +641,33 @@ test('the five-clip demo describes only its recorded ranges and reset restores t
   assert.equal(joins().length, 2)
 })
 
+test('the assistant edit replays the inspected color change and drops attribution when trimmed', async t => {
+  const { root, findById, load, video, emit } = fixture(t, undefined, '&cut=' + courseExamples.responsiveCut)
+  const record = () => allHostNodes(root).some(node => node.props.href === courseExamples.assistantDoc)
+  assert.ok(record())
+  assert.match(hostText(root), /00:56.850/)
+  assert.match(hostText(root), /600 和 599 像素/)
+  assert.doesNotMatch(hostText(root), /Make one beginner-friendly recap/)
+  assert.equal(video.src, undefined)
+  assert.equal(load.mock.callCount(), 0)
+  allHostNodes(root).find(node => node.props['data-review-join'] === 2)!.props.onClick()
+  video.readyState = 1
+  emit('onLoadedmetadata', 'loadedmetadata')
+  emit('onPlaying', 'playing')
+  await flushHost()
+  assert.equal(video.currentTime, 5363.46)
+  assert.equal(load.mock.callCount(), 1)
+  findById('course-replay-in-0').props['onUpdate:modelValue']('01:28:29.761')
+  allHostNodes(root).find(node => node.type === 'form')!.props.onSubmit({ preventDefault() {} })
+  await flushHost()
+  assert.equal(record(), false)
+  assert.doesNotMatch(hostText(root), /Codex|助手选段/)
+  findById('course-replay-reset').props.onClick()
+  await flushHost()
+  assert.ok(record())
+  assert.match(hostText(root), /00:56.850/)
+})
+
 test('caption failure never blocks the five-clip player or forces an automatic retry', async t => {
   const { root, findById, load, video, emit } = fixture(t, undefined, '&cut=' + courseExamples.quickCut)
   load.mock.mockImplementationOnce(async () => { throw new Error('offline') })

@@ -9,6 +9,8 @@ test('explicit cut durations leave the source query and exclusions intact', () =
     ['图片的替代文字，两分钟以内', 120, '图片的替代文字'],
     ['用 1 分 30 秒，保留示例', 90, '保留示例'],
     ['剪成45秒，介绍网格', 45, '介绍网格'],
+    ['剪到 15 秒以内，讲清缓存复用', 15, '讲清缓存复用'],
+    ['保留 Sass，剪辑至一分半', 90, '保留 Sass'],
     ['剪成一条 90 秒的入门教程。保留例子。', 90, '入门教程。保留例子。'],
     ['剪一条 60 秒的商品介绍。', 60, '商品介绍。'],
     ['保留 HTML，成片 30 秒，跳过广告', 30, '保留 HTML，跳过广告'],
@@ -56,6 +58,8 @@ test('ambiguous, source-relative, quoted and per-clip durations leave the entire
     'Each segment under 30 seconds', 'under 30 seconds per clip', 'take 2 30-second clips', 'under 1-2 minutes',
     'under 1 minute 90 seconds', 'under 1 minute, 30 seconds', 'under 1 minute plus 30 seconds',
     'under 90 seconds or so', 'roughly under 90 seconds', 'not under 2 minutes', 'a 60-second timer',
+    '从第5秒剪到第15秒', '从5秒剪到15秒', '00:05剪到15秒', '他提到剪到15秒', '不要剪到15秒以内',
+    '从5秒开始剪到15秒', '保留开头，结尾剪到15秒', '剪到15秒附近',
   ]) assert.deepEqual(readBriefDuration(text), { seconds: null, text, invalid: false }, text)
 })
 

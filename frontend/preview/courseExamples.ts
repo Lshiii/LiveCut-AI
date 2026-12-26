@@ -1,15 +1,35 @@
 // Describe only the exact, published timelines. Edited URLs do not carry
 // user-supplied copy, model names, or source links.
 type Summary = { title: string; names: string[]; intro?: string; reasons?: string[]; review?: number[] }
-type Example = { cut: string; kind: 'model' | 'quick' | 'local' | 'manual'; 'zh-CN': Summary; en: Summary }
+type Example = { cut: string; kind: 'model' | 'quick' | 'assistant' | 'local' | 'manual'; 'zh-CN': Summary; en: Summary }
 
 export const sassBrief = 'Show how Sass inheritance works, how the shared message style is defined, and how the success message gets a green background. Skip Bootstrap. Keep the whole edit under 1 minute 30 seconds.'
 export const sassDoc = 'https://github.com/Lshiii/LiveCut-AI/blob/main/docs/85-剪辑候选离线对照评测.md#sass-coverage'
 export const cssCut = '4518980-4524510,4533930-4548320,4553270-4561670,4570580-4597380'
 export const quickCut = '4730610-4751050,4773860-4807910,4812280-4823690,7217360-7226210,7238090-7280330'
 export const quickDoc = 'https://github.com/Lshiii/LiveCut-AI/blob/main/docs/first-cut.md'
+export const responsiveCut = '5309760-5315590,5328340-5366460,5375800-5388700'
+export const responsiveBrief = '用不超过 60 秒讲清网页缩窄为什么会从红色变成蓝色，保留 600 和 599 像素两个条件，再展示页面变化。'
+export const assistantDoc = 'https://github.com/Lshiii/LiveCut-AI/blob/main/docs/assistant-cut.md'
 
 const examples: Example[] = [
+  {
+    cut: responsiveCut, kind: 'assistant',
+    'zh-CN': {
+      title: '把窗口拉窄，网页为什么变蓝？',
+      intro: 'Codex 从 2,350 条字幕里选了 3 段，用两帧核对演示。听完两个条件，再看最后 13 秒的窗口变化。',
+      names: ['用屏幕宽度决定颜色', '600 像素及以上为红色，599 及以下为蓝色', '拖窄窗口，从红色变成蓝色'],
+      reasons: ['先交代演示目标。', '跳过语法铺垫，保留两个宽度条件。', '核对原片第 1709 句和第 1712 句对应的画面。'],
+      review: [1, 2],
+    },
+    en: {
+      title: 'Why does the page turn blue?',
+      intro: 'Codex chose three clips from 2,350 captions and checked two frames. Listen for both breakpoints, then watch the window shrink in the last 13 seconds.',
+      names: ['Color depends on screen width', 'Red at 600 px or wider, blue at 599 px or narrower', 'The page turns blue as the window shrinks'],
+      reasons: ['Set up the example.', 'Skip the syntax walkthrough and retain both rules.', 'Compare the frames for cues 1709 and 1712.'],
+      review: [1, 2],
+    },
+  },
   {
     cut: quickCut, kind: 'quick',
     'zh-CN': {

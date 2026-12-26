@@ -1,0 +1,4 @@
+interface:
+  display_name: "LiveCut AI"
+  short_description: "Cut a local video using numbered transcript cues"
+  default_prompt: "Use $livecut to turn my video and SRT into a draft I can review."

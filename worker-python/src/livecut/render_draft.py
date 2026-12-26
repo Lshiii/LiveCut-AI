@@ -7,29 +7,30 @@ import tempfile
 from pathlib import Path
 
 from .browser_draft import read_browser_draft
+from .local_draft import check_video, video_id
+from .local_draft import stamp as file_stamp
 from .media import MediaError, _require_aligned_timeline, export_composed_clip, probe_media
-from .rough_cut_cli import _check_video, _stamp, _video_id
 from .segmentation import SegmentationError
 
 
 def _render(args) -> dict:
     draft_path, video = args.draft.expanduser(), args.video.expanduser()
-    draft_stamp = _stamp(draft_path) if draft_path.is_file() else None
+    draft_stamp = file_stamp(draft_path) if draft_path.is_file() else None
     draft = read_browser_draft(draft_path)
     out = args.out.expanduser().absolute()
     if not args.check and (out.exists() or out.is_symlink()):
         raise SegmentationError("OUTPUT_CONFLICT", "Keeping existing files. Choose a new directory with --out")
     if not video.is_file() or video.stat().st_size != draft.source["sizeBytes"]:
         raise SegmentationError("SOURCE_MISMATCH", "Select the original video used to create this draft")
-    stamp = _stamp(video)
+    stamp = file_stamp(video)
     print("Checking source identity and selected intervals…", file=sys.stderr, flush=True)
-    if _video_id(video) != draft.source["sha256"]:
+    if video_id(video) != draft.source["sha256"]:
         raise SegmentationError("SOURCE_MISMATCH", "The video hash does not match the draft")
     probe = os.environ.get("LIVECUT_FFPROBE_PATH", "ffprobe")
     ffmpeg = os.environ.get("LIVECUT_FFMPEG_PATH", "ffmpeg")
     info = probe_media(video, ffprobe_path=probe)
     _require_aligned_timeline(info)
-    _check_video(video, stamp)
+    check_video(video, stamp)
     # Browser clocks floor durations. ffprobe rounds the final fraction up.
     if (abs(draft.source["durationMs"] - info.duration_ms) > 100
             or draft.parts[-1]["end_ms"] > info.duration_ms):
@@ -52,8 +53,8 @@ def _render(args) -> dict:
         )
         if draft.captions:
             (sandbox / "cut.srt").write_bytes(draft.captions.encode("utf8"))
-        _check_video(video, stamp)
-        if not draft_path.is_file() or _stamp(draft_path) != draft_stamp:
+        check_video(video, stamp)
+        if not draft_path.is_file() or file_stamp(draft_path) != draft_stamp:
             raise SegmentationError("DRAFT_CHANGED", "The draft changed during export. Save and retry")
         # Only create a new destination after encoding and validation have succeeded.
         # Existing directories, including symlinks, cannot be used as output.

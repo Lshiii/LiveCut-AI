@@ -199,7 +199,16 @@ def rough_cut_edit_limit(instruction: str) -> int | None:
     return _read_limit(instruction, editing=True)
 
 
-def _read_limit(instruction: str, *, editing: bool) -> int | None:
+_SHORTEN = re.compile(r"剪(?:辑)?[到至]\s*$")
+_SOURCE_RANGE = re.compile(r"(?:从|自|位置|时间点|第|原片|源视频|秒钟?|分钟?|小时|[0-9:：])\s*$")
+
+
+def assistant_edit_limit(instruction: str) -> int | None:
+    """Unversioned, local edits. Keep frozen provider plans on their original grammar."""
+    return _read_limit(instruction, editing=True, shorten=True)
+
+
+def _read_limit(instruction: str, *, editing: bool, shorten: bool = False) -> int | None:
     """Return the tightest supported explicit cap in integer ms, at most 30 min.
 
     Only complete marked duration runs are considered. Quotes, source locations,
@@ -220,7 +229,16 @@ def _read_limit(instruction: str, *, editing: bool) -> int | None:
     for index, run in enumerate(runs):
         before, after = text[:run.start()], text[run.end():]
         prefix, suffix = _PREFIX.search(before), _SUFFIX.match(after)
-        if prefix is None and suffix is None:
+        marker = _SHORTEN.search(before) if shorten else None
+        if marker is not None:
+            prior = _CLAUSE_BREAK.split(before[:marker.start()])[-1].strip()
+            scope = _CUT_SCOPE.match(after)
+            if (not scope or _NON_EDIT.search(prior) or _SOURCE_RANGE.search(prior)
+                    or re.search(r"从.{0,20}(?:秒|分|时|[0-9])", prior)
+                    or re.fullmatch(rf"{_AMOUNT}\s*(?:m|分)", run.group(), re.I)):
+                continue
+            first, last = marker.start(), run.end() + len(scope[1] or "")
+        elif prefix is None and suffix is None:
             mark = _edit_marker(before, after) if editing else None
             if mark is None or re.fullmatch(rf"{_AMOUNT}\s*(?:m|分)", run.group(), re.I):
                 continue

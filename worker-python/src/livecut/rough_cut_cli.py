@@ -16,9 +16,9 @@ from .clip_rough_cut_protocol import (
     INDEXED_ROUGH_CUT_PROTOCOL,
     rough_cut_options,
 )
-from .draft_subtitles import draft_edit, read_draft_srt, render_srt
 from .intent import ROUGH_CUT_POLICY, build_clip_plan
-from .media import MediaError, _require_aligned_timeline, export_composed_clip, probe_media
+from .local_draft import EDITOR, check_video, read_source, source_identity, video_id, write_draft
+from .media import MediaError, export_composed_clip
 from .rough_cut_duration_limit import rough_cut_edit_limit, rough_cut_max_duration_v2
 from .segmentation import (
     SegmentationError,
@@ -28,11 +28,8 @@ from .segmentation import (
     _save,
     _text_api_key,
 )
-from .srt_transcript import MAX_SRT_TEXT_BYTES
 from .text_resilience import _MANAGED_LOCAL_MODEL
 from .transcript_index import index_segments
-
-EDITOR = "https://lshiii.github.io/LiveCut-AI/local.html"
 
 
 def add_command(sub):
@@ -52,11 +49,6 @@ def add_command(sub):
 
 def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
-
-
-def _video_id(path: Path) -> str:
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def _say(message: str) -> None:
@@ -113,16 +105,6 @@ def _private_run(out: Path, binding: dict) -> tuple[Path, int]:
     return state, protocol
 
 
-def _write_once(path: Path, text: str):
-    data = text.encode("utf-8")
-    try:
-        with path.open("xb") as stream:
-            stream.write(data)
-    except FileExistsError:
-        if path.is_symlink() or not path.is_file() or path.stat().st_size != len(data) or path.read_bytes() != data:
-            raise SegmentationError("OUTPUT_CONFLICT", f"Keeping the existing {path.name}. Move it and rerun") from None
-
-
 def _provider() -> tuple[str, str, bool]:
     try:
         model = _configured_text_model()
@@ -170,16 +152,6 @@ def _plan(state, identity, source, instruction, items, hints, settings, max_call
     return plan["outputs"][0], {"text_calls": total, "new_text_calls": total - before}
 
 
-def _stamp(path: Path):
-    data = path.stat()
-    return data.st_dev, data.st_ino, data.st_size, data.st_mtime_ns
-
-
-def _check_video(video: Path, stamp) -> None:
-    if _stamp(video) != stamp:
-        raise SegmentationError("SOURCE_CHANGED", "The input video changed. Restore the original before resuming")
-
-
 def _preview(state, video, stamp, ranges, probe, ffmpeg) -> Path:
     movie = state.parent / "preview.mp4"
     marker = state / "preview.json"
@@ -187,15 +159,15 @@ def _preview(state, video, stamp, ranges, probe, ffmpeg) -> Path:
     conflict = SegmentationError("OUTPUT_CONFLICT", "Keeping existing preview.mp4. Move it and rerun")
     if movie.exists() or movie.is_symlink():
         if (movie.is_symlink() or not movie.is_file() or not marker.is_file()
-                or json.loads(marker.read_bytes()) != {"edit": key, "sha256": _video_id(movie)}):
+                or json.loads(marker.read_bytes()) != {"edit": key, "sha256": video_id(movie)}):
             raise conflict
         return movie
     _say("Rendering a local preview for review…")
     with tempfile.TemporaryDirectory(dir=state) as sandbox:
         rendered = Path(sandbox) / "preview.mp4"
         export_composed_clip(video, rendered, ranges, ffprobe_path=probe, ffmpeg_path=ffmpeg)
-        _check_video(video, stamp)
-        digest = _video_id(rendered)
+        check_video(video, stamp)
+        digest = video_id(rendered)
         try:
             # Publish atomically, never overwrite a file that appeared during encoding.
             if os.name == "nt":
@@ -219,16 +191,7 @@ def run(args) -> dict:
     if args.preview and not shutil.which(ffmpeg):
         raise SegmentationError("FFMPEG_REQUIRED", "Install FFmpeg, set LIVECUT_FFMPEG_PATH or omit --preview")
     video = args.video.expanduser()
-    if (video.suffix.lower() != ".mp4" or "\\" in video.name
-            or any(unicodedata.category(c) in {"Cc", "Cs"} for c in video.name)):
-        raise SegmentationError("INVALID_INPUT", "Use a browser-compatible MP4 filename")
-    stamp = _stamp(video) if video.is_file() else None
-    info = probe_media(video, ffprobe_path=probe)
-    _require_aligned_timeline(info)
-    subtitles = args.subtitles.expanduser() if args.subtitles else video.with_suffix(".srt")
-    items = read_draft_srt(subtitles, info.duration_ms)
-    if len(render_srt(items).encode("utf-8")) > MAX_SRT_TEXT_BYTES:
-        raise SegmentationError("SRT_TOO_LARGE", "Numbered browser subtitles must fit in 1 MiB")
+    stamp, info, items = read_source(video, args.subtitles, probe)
     hints = [{key: v for key, v in row.items() if key not in {"keywords", "audio_evidence_utterance_ids"}}
              for row in index_segments(items)]
     report = {"duration_ms": info.duration_ms, "subtitle_count": len(items), "passages": len(hints),
@@ -243,14 +206,13 @@ def run(args) -> dict:
     settings = _provider()
     if not settings[2]:
         raise SegmentationError("MISSING_API_KEY", "Configure a text provider or use --check for an offline check")
-    source = {"durationMs": info.duration_ms, "sizeBytes": info.size_bytes,
-              "filename": video.name, "sha256": _video_id(info.path)}
+    source = source_identity(video, info)
     binding = {"schema": 1, "source": source, "instruction_sha256": _digest(instruction.encode()),
                "model": settings[0], "endpoint_sha256": _digest(settings[1].encode()),
                "transcript_sha256": _digest(_json(items).encode()), "max_calls": args.max_calls}
     out = args.out.expanduser().absolute()
     out.mkdir(mode=0o700, parents=True, exist_ok=True)
-    _check_video(video, stamp)
+    check_video(video, stamp)
     _check_directory(out)
     with _discovery_directory_lock(out):
         state, protocol = _private_run(out, binding)
@@ -261,13 +223,8 @@ def run(args) -> dict:
         report.update(counts, output_directory=str(out), selection=output["status"], approved=False)
         if not output["parts"]:
             return {**report, "status": "no_selection", "parts": 0, "next": "Review .livecut/clip-plan.json"}
-        _check_video(video, stamp)
-        edit, srt = draft_edit(items, output, info.audio_codec is not None)
-        ranges = edit["ranges"]
-        draft = {"kind": "livecut-local-cut", "version": 2, "source": source, "edit": edit,
-                 "review": {"status": output["status"], "brief": instruction, "reason": output["reason"]}}
-        _write_once(out / "livecut-browser-draft.json", _json(draft) + "\n")
-        _write_once(out / "draft.srt", srt)
+        check_video(video, stamp)
+        ranges = write_draft(out, source, instruction, items, output, info.audio_codec is not None)
         report.update(status="draft", editor=EDITOR, parts=len(ranges),
                       edit_duration_ms=sum(p["end_ms"] - p["start_ms"] for p in ranges))
         if args.preview:

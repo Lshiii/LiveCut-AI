@@ -16,6 +16,7 @@ from .agent_evidence_evaluation_runner import (
     write_agent_evidence_reference,
 )
 from .asr import ASRError, transcribe_file
+from .assistant_cut import add_commands as add_assistant_commands
 from .contracts import ContractValidationError, validate_analysis_result
 from .evaluation import EvaluationError
 from .evaluation_inputs import EvaluationInputError, load_json, validate_annotation
@@ -51,6 +52,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="livecut", description="LiveCut AI local video editing and pipeline tools")
     sub = parser.add_subparsers(dest="command", required=True)
     add_rough_cut(sub)
+    add_assistant_commands(sub)
     render = sub.add_parser("render-draft", help="Render a local editor draft to MP4 and SRT without a model")
     render.add_argument("video", type=Path, help="Original H.264 MP4, optionally with AAC audio")
     render.add_argument("draft", type=Path, help="Downloaded livecut-browser-draft.json (v1 or v2)")
@@ -190,6 +192,12 @@ def main(argv: list[str] | None = None) -> int:
             media.add_argument("--start-ms", type=int, required=True)
             media.add_argument("--end-ms", type=int, required=True)
     args = parser.parse_args(argv)
+    if args.command in {"inspect", "assemble"}:
+        from .assistant_cut import command as assistant_cut
+
+        result = assistant_cut(args)
+        _emit(result)
+        return 2 if result["status"] == "error" else 0
     if args.command == "render-draft":
         from .render_draft import command as render_draft
 

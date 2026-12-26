@@ -4,6 +4,8 @@
 
 已经有 MP4 和对应的 SRT？用 `rough-cut` 在本机生成一份能接着改的草稿。命令复用工作台的选段器，无需启动 Docker、Java、数据库或后台 Worker。模型负责理解要求、选择原句，FFmpeg 只在选择 `--preview` 时编码。
 
+已经在用 Codex 等能运行本机命令的助手？也可[让现有助手查字幕、核对画面和组装草稿](assistant-cut.md)，无需在项目中配置文本模型。
+
 ## 先做一次免费检查
 
 准备 [uv](https://docs.astral.sh/uv/)、Git 和带有 `ffprobe` 的 FFmpeg。使用 Python 3.11–3.14，初次运行 uv 可能下载 Python 和依赖。下面的命令在 PowerShell、bash 和 zsh 中通用。
@@ -108,6 +110,8 @@ uv run --locked --no-dev python -m livecut render-draft "lecture.mp4" "livecut-b
 <a id="english"></a>
 
 ## Rough cut from a brief
+
+Already using an assistant with terminal access? [Use it to inspect cues and create a draft](assistant-cut.md#english) without configuring a second provider.
 
 Start with Git, [uv](https://docs.astral.sh/uv/) and FFmpeg including ffprobe. Run from the repository root with Python 3.11–3.14. The first uv run may download Python and dependencies. No Docker, Java or database required.
 
