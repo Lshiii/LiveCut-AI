@@ -11,7 +11,7 @@ const props = defineProps<{ source: WaitingRoughCutSource; status: string; block
 const emit = defineEmits<{ continue: [brief: WaitingRoughCutBrief]; openScheduled: [clipRequestId: string] }>()
 const store = new BrowserDraftStore(() => localStorage)
 const instruction = ref(latestWaitingRoughCutBrief(store, props.source))
-const edited = ref(false)
+const edited = ref(false), draftExpanded = ref(false)
 const maxTextCalls = ref<number | ''>(DEFERRED_ROUGH_CUT_MIN_CALLS)
 const enabled = () => props.active !== false && props.online !== false
 const { request, pending, unavailable, error, checking, reconcile, arm, cancel, refresh } = useDeferredRoughCut(props.source, enabled)
@@ -43,7 +43,7 @@ const reservationMessage = computed(() => {
       if (props.status === 'CANCELLED') return '分析已取消，正在核对预约状态。'
       if (props.status === 'FAILED') return '预约已保存。若可重试同一次分析，成功后会开始粗剪。'
       if (ready.value) return '分析已完成，等待创建粗剪请求。'
-      return '预约已保存，现在可以关闭页面。分析完成后会自动开始粗剪。'
+      return '预约已保存。素材准备好后会自动开始粗剪。可以关闭网页，请保持工作台服务和执行器运行。'
     case 'SUBMITTED': return '粗剪请求已创建。可前往按需剪辑查看进度和候选。'
     case 'CANCELLED': return '粗剪预约已取消。'
     case 'FAILED': return '预约未能创建粗剪请求。分析完成后可带入暂存的要求手动提交。'
@@ -80,12 +80,13 @@ function openScheduled() {
   const id = scheduledClipId.value
   if (id && ready.value && actionsEnabled.value) emit('openScheduled', id)
 }
-defineExpose({ canContinue, continueRoughCut, scheduledClipId, awaitingScheduledClip, openScheduled, waitingReservation })
+const reservationId = computed(() => reconcile.value || error.value ? null : request.value?.id)
+defineExpose({ reservationId, editing: edited, canContinue, continueRoughCut, scheduledClipId, awaitingScheduledClip, openScheduled, waitingReservation })
 </script>
 
 <template>
   <section v-if="showDraft || request || reconcile || error" class="waiting-rough-cut-brief" aria-labelledby="waiting-rough-cut-label">
-    <h3 id="waiting-rough-cut-label">{{ waiting ? '先写粗剪要求' : '粗剪要求' }}</h3>
+    <h3 id="waiting-rough-cut-label">{{ reservationActive ? '本次粗剪' : waiting ? '先写粗剪要求' : '粗剪要求' }}</h3>
     <div v-if="request || reconcile" class="deferred-reservation">
       <p v-if="pending" role="status">正在处理粗剪预约…</p>
       <p v-else-if="reconcile" role="status">预约结果待核对。重试将使用原要求和调用上限。</p>
@@ -104,7 +105,9 @@ defineExpose({ canContinue, continueRoughCut, scheduledClipId, awaitingScheduled
       <p role="status">{{ error }}</p>
       <button v-if="!reconcile" type="button" class="text-button" :disabled="!actionsEnabled || checking" @click="refresh">刷新预约状态</button>
     </div>
-    <template v-if="showDraft">
+    <button v-if="showDraft && reservationActive && !edited" class="text-button" type="button"
+      :aria-expanded="draftExpanded" @click="draftExpanded = !draftExpanded">{{ draftExpanded ? '收起本机草稿' : '另写一份本机草稿' }}</button>
+    <template v-if="showDraft && (!reservationActive || draftExpanded || edited)">
       <label for="waiting-rough-cut-brief" class="draft-label">本机草稿</label>
       <p id="waiting-rough-cut-help" class="help">
         {{ reservationActive ? '可继续编辑草稿，已预约的要求和次数上限保持不变。'

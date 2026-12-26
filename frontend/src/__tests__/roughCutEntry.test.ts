@@ -7,7 +7,7 @@ import { computed, h, nextTick, ref } from 'vue'
 import * as receipts from '../intentCreate.ts'
 import { answerClipBinding } from '../answerClip.ts'
 import { canPrefillClipInstruction } from '../videoAgent.ts'
-import { intentPayload } from '../intentClips.ts'
+import { intentPayload, WHOLE_VIDEO_ROUGH_CUT } from '../intentClips.ts'
 import { workbenchSampleRoughCutBrief } from '../workbenchSample.ts'
 import { WAITING_ROUGH_CUT_LIMIT } from '../waitingRoughCutBrief.ts'
 import { allHostNodes, compileHostComponent, flushHost, hostNode, hostRenderer, hostText } from './support/vueHost.ts'
@@ -22,7 +22,7 @@ const declarations = names.map(name => {
   assert.ok(declaration, name)
   return `const ${declaration.getText(ast)};`
 }).join('\n')
-const methods = ['canChangeRequest', 'readCreateReceipt', 'openComposer', 'openRoughCutComposer', 'openSampleRoughCutComposer', 'openPreparedRoughCutComposer', 'openReview', 'openNewComposer',
+const methods = ['reviseBrief', 'canChangeRequest', 'readCreateReceipt', 'openComposer', 'openRoughCutComposer', 'openSampleRoughCutComposer', 'openPreparedRoughCutComposer', 'openReview', 'openNewComposer',
   'prefillInstruction', 'prefillAnswerClip', 'bindingMatchesCurrent'].map(name => {
   const fn = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name)
   assert.ok(fn, name)
@@ -34,6 +34,7 @@ function fixture() {
   const operations: string[] = []
   const forbidden = (kind: string) => (..._args: unknown[]) => { operations.push(kind); assert.fail('Prefill must not dispatch any API request') }
   const context: Record<string, any> = {
+    document: { hidden: false }, WHOLE_VIDEO_ROUGH_CUT,
     computed, nextTick, intentPayload, ...receipts, canPrefillClipInstruction, answerClipBinding, workbenchSampleRoughCutBrief, WAITING_ROUGH_CUT_LIMIT,
     post: forbidden('POST'), api: forbidden('API'), fetch: forbidden('FETCH'),
     props: { active: true, jobId: '11111111-1111-4111-8111-111111111111', videoId: '33333333-3333-4333-8333-333333333333', videoHash: 'a'.repeat(64) }, stopped: false,
@@ -48,7 +49,7 @@ function fixture() {
   }
   let stored: string | null = null, view = 'review', focusCalls = 0
   context.submittedInstruction = computed(() => ({ instruction: context.instruction.value, issue: null }))
-  const code = ts.transpileModule(`${declarations}\n${methods}\nreturn { openComposer, openRoughCutComposer, openSampleRoughCutComposer, openPreparedRoughCutComposer, openReview, prefillInstruction, prefillAnswerClip, dirty, hasUnsubmittedInput };`,
+  const code = ts.transpileModule(`${declarations}\n${methods}\nreturn { reviseBrief, openComposer, openRoughCutComposer, openSampleRoughCutComposer, openPreparedRoughCutComposer, openReview, prefillInstruction, prefillAnswerClip, dirty, hasUnsubmittedInput };`,
     { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
   const entry = new Function(...Object.keys(context), code)(...Object.values(context))
   const content = () => JSON.stringify(Object.fromEntries(['instruction', 'maxCalls', 'wholeVideoRoughCut', 'visualRoughCut', 'visualRange', 'independentReview',
@@ -56,6 +57,37 @@ function fixture() {
   return { ...entry, context, content, operations, view: () => view, focusCalls: () => focusCalls,
     setStored: (value: string) => { stored = value }, stored: () => stored }
 }
+
+test('revising a rough cut copies the original budget and brief without submitting or replacing edits', () => {
+  const ui = fixture()
+  const { snapshot, maxCalls, instruction } = ui.context
+  snapshot.value = { instruction: '比较两种方法，保留结论。', output_policy: WHOLE_VIDEO_ROUGH_CUT, budget: { max_text_calls: 2 } }
+  ui.reviseBrief()
+  assert.equal(ui.view(), 'compose')
+  assert.equal(ui.context.wholeVideoRoughCut.value, true)
+  assert.equal(maxCalls.value, 2)
+  assert.equal(instruction.value, snapshot.value.instruction)
+  instruction.value = '我的新要求'
+  ui.reviseBrief()
+  assert.equal(instruction.value, '我的新要求')
+  assert.deepEqual(ui.operations, [])
+})
+
+test('revising a rough cut retains a different local limit and accepts an identical one', () => {
+  const ui = fixture()
+  const { snapshot, maxCalls, instruction } = ui.context
+  snapshot.value = { instruction: '保留结论。', output_policy: WHOLE_VIDEO_ROUGH_CUT, budget: { max_text_calls: 3 } }
+  maxCalls.value = 2
+  ui.reviseBrief()
+  assert.equal(ui.view(), 'review')
+  assert.equal(maxCalls.value, 2)
+  assert.equal(instruction.value, '')
+  snapshot.value.budget.max_text_calls = 2
+  ui.reviseBrief()
+  assert.equal(ui.view(), 'compose')
+  assert.equal(maxCalls.value, 2)
+  assert.deepEqual(ui.operations, [])
+})
 
 test('completed-analysis choices expose a distinct primary rough cut, ordinary search and manual route', async t => {
   const component = compileHostComponent(new URL('../EditStartPanel.vue', import.meta.url), {})

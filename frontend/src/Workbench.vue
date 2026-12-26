@@ -392,8 +392,33 @@ const toolsAvailable = computed(() => !!currentVideo.value && toolSource.value?.
 const topicToolsAvailable = computed(() => toolsAvailable.value && toolSource.value?.config?.analysis_mode === 'topics')
 const sampleRoughCutAvailable = computed(() => fullWorkbench.value && isWorkbenchSampleAnalysis(currentVideo.value, toolSource.value))
 const waitingRoughCutScope = computed(() => fullWorkbench.value ? waitingRoughCutSource(selectedJob.value, currentVideo.value) : null)
-const waitingBriefPanel = ref<{ canContinue: boolean; continueRoughCut(): void; scheduledClipId: string | null;
+const waitingBriefPanel = ref<{ reservationId?: string | null; editing: boolean; canContinue: boolean; continueRoughCut(): void; scheduledClipId: string | null;
   awaitingScheduledClip: boolean; openScheduled(): void; waitingReservation: DeferredRoughCut | null } | null>(null)
+// Follow only a freshly acknowledged submission on this screen. A history
+// visit, receipt lookup, editor change or cancelled reservation must not
+// steal focus when a delayed planner starts.
+const followCut = shallowRef<{ job: string; reservation: string; version: number; tab: number } | null>(null)
+function stopFollowingCut() { followCut.value = null }
+watch([followCut, () => waitingBriefPanel.value?.scheduledClipId, () => waitingBriefPanel.value?.reservationId,
+  topicResultsAvailable, activeTab, () => selectedJob.value?.id, () => selectedJob.value?.status,
+  () => taskStudio.value?.playing, () => waitingBriefPanel.value?.editing,
+  pending, online, editorsDirty, editorsPending], () => {
+  const target = followCut.value, panel = waitingBriefPanel.value
+  if (!target) return
+  if (stopped || document.hidden || activeTab.value !== 'task' || requestedTab !== target.tab
+    || selectionVersion !== target.version || selectedJob.value?.id !== target.job
+    || ['FAILED', 'CANCELLED'].includes(selectedJob.value.status) || !online.value
+    || taskStudio.value?.playing || panel?.editing || editorsDirty.value || editorsPending.value
+    || (panel?.reservationId && panel.reservationId !== target.reservation)) {
+    stopFollowingCut()
+    return
+  }
+  if (!pending.value && topicResultsAvailable.value && panel?.reservationId === target.reservation && panel.scheduledClipId) {
+    stopFollowingCut()
+    notice.value = ''
+    void setTab('clips', { clipRequestId: panel.scheduledClipId })
+  }
+}, { flush: 'post' })
 const recoverableReservation = computed(() => selectedJob.value?.status === 'FAILED' && selectedJob.value.actions?.can_resume_from_asr
   ? waitingBriefPanel.value?.waitingReservation ?? null : null)
 watch([() => waitingRoughCutScope.value?.jobId, () => waitingRoughCutScope.value?.videoHash], syncResumeRoughCutReceipt, { flush: 'sync' })
@@ -1238,7 +1263,7 @@ async function clearAnalysisRoughCutReceipt(video: VideoAsset, receipt: Analysis
   syncAnalysisRoughCutReceipt()
   return cleared
 }
-async function acceptAnalysisRoughCut(raw: unknown, video: VideoAsset, receipt: AnalysisRoughCutReceipt, version: number) {
+async function acceptAnalysisRoughCut(raw: unknown, video: VideoAsset, receipt: AnalysisRoughCutReceipt, version: number, follow = false) {
   if (!combinedAnalysisScope(video, version)) return
   if (!raw || typeof raw !== 'object' || !('id' in raw) || typeof raw.id !== 'string') throw new SnapshotError()
   const job = parseAnalysisSnapshot(raw, raw.id)
@@ -1254,6 +1279,9 @@ async function acceptAnalysisRoughCut(raw: unknown, video: VideoAsset, receipt: 
   try { localStorage.setItem('livecut.last-video', video.id) } catch { /* optional local preference */ }
   const url = new URL(location.href); url.searchParams.set('job', accepted.id); history.replaceState({}, '', url)
   roughCutInstruction.value = ''; roughCutBudget.value = DEFERRED_ROUGH_CUT_MIN_CALLS
+  if (follow && activeTab.value === 'task' && !document.hidden && reservation.status === 'WAITING') {
+    followCut.value = { job: accepted.id, reservation: reservation.id, version, tab: requestedTab }
+  }
   notice.value = reservation.status === 'WAITING'
     ? '分析与粗剪预约已保存。可以关闭网页，分析完成后工作台会开始粗剪。'
     : '已核对原分析与粗剪预约。可在任务详情查看当前状态。'
@@ -1307,7 +1335,7 @@ async function reserveWithAnalysis(reviewed?: AnalysisStartReview, replay = fals
     syncAnalysisRoughCutReceipt(); absentAnalysisRoughCutKey.value = ''
     if (document.hidden) return
     const raw = await post<unknown>(ANALYSIS_WITH_ROUGH_CUT, payload, { 'Idempotency-Key': frozen.key })
-    await acceptAnalysisRoughCut(raw, video, frozen, version)
+    await acceptAnalysisRoughCut(raw, video, frozen, version, !replay)
   } catch (error) {
     if (!combinedAnalysisScope(video, version)) return
     if (error instanceof ApiError && error.status === 404 && ['HTTP_404', 'RESOURCE_NOT_FOUND'].includes(error.code)) {
@@ -1603,6 +1631,7 @@ onMounted(async () => {
   void checkWorkbenchMode()
   window.addEventListener('storage', videoStorageChanged)
   document.addEventListener('visibilitychange', syncLocalWhisperProbe)
+  document.addEventListener('visibilitychange', stopFollowingCut)
   compactQuery.addEventListener('change', updateCompactLayout)
   const id = new URL(location.href).searchParams.get('job'), initialVersion = selectionVersion
   await refresh()
@@ -1613,6 +1642,7 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); localWhisperPr
   quickProbe?.abort(); quickProbe = null
   cancelSampleRead(); cancelImportedSubtitleRead(); window.removeEventListener('storage', videoStorageChanged)
   document.removeEventListener('visibilitychange', syncLocalWhisperProbe)
+  document.removeEventListener('visibilitychange', stopFollowingCut)
   compactQuery.removeEventListener('change', updateCompactLayout); detailRecovery.cancel(); selectionVersion++; window.clearInterval(timer); taskStream.dispose() })
 </script>
 

@@ -12,7 +12,7 @@ const duration = ref(0), at = ref(0), width = ref(0), height = ref(0), playing =
 function sourceDuration(id: string, url: string) {
   return props.video?.id === id && props.video.content_url === url ? duration.value : 0
 }
-defineExpose({ sourceDuration })
+defineExpose({ sourceDuration, playing })
 const rate = ref(1), volume = ref(1), error = ref(''), fullscreen = ref(false)
 const clockDraft = ref<string | null>(null), clockError = ref('')
 const rangeDraft = ref<number | null>(null)

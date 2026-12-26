@@ -54,6 +54,23 @@ function keep(key: string, image: string) {
   frames.set(key, image)
 }
 
+/** Reopen a failed decoder once. Never repeat cells already displayed or
+ * continue loading the old source after a zoom or navigation change. */
+export async function fillFilmstrip(url: string, times: readonly number[], signal: AbortSignal,
+  publish: (ms: number, image: string) => void, read = readFilmstrip) {
+  const remaining = new Set(times)
+  for (let attempt = 0; attempt < 2 && remaining.size && !signal.aborted; attempt++) {
+    try {
+      await read(url, [...remaining], signal, (ms, image) => {
+        if (!signal.aborted && remaining.delete(ms)) publish(ms, image)
+      })
+    } catch (error) {
+      // Retrying a cross-origin canvas or unsupported codec cannot help.
+      if (error instanceof DOMException && ['SecurityError', 'NotSupportedError'].includes(error.name)) return
+    }
+  }
+}
+
 /** A single muted decoder per visible strip, sequential seeks, no playback or server-side jobs. */
 export async function readFilmstrip(url: string, times: readonly number[], signal: AbortSignal,
   publish: (ms: number, image: string) => void) {

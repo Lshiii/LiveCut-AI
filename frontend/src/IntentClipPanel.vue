@@ -21,13 +21,15 @@ import DraftBackupPanel from './DraftBackupPanel.vue'
 import IntentManualReviewPanel from './IntentManualReviewPanel.vue'
 import IntentVisualReviewPanel from './IntentVisualReview.vue'
 import IntentPartTranscript from './IntentPartTranscript.vue'
-import { effectiveIntentSelection, IntentManualReviewError, manualReviewConfirmation, manualReviewFreshConfirmation, manualReviewSelectedIds, manualReviewVerified, verifyIntentManualReviewSnapshot } from './intentManualReview'
+import { effectiveIntentSelection, IntentManualReviewError, manualReviewEligible, manualReviewConfirmation, manualReviewFreshConfirmation, manualReviewSelectedIds, manualReviewVerified, verifyIntentManualReviewSnapshot } from './intentManualReview'
 import { assessIntentDraft, captureIntentDraft, parseIntentDraft, restoreIntentDraft } from './intentDraft'
 import { CaptionBatchError, prepareCaptionBatch } from './captions'
 import { newestSnapshot, parseExportSnapshot, SnapshotError } from './snapshotStream'
 import { topicTime } from './topics'
 import { hasVisualRangeDeclaration, visualRangeInputLimit, visualRangeInstruction, type VisualRangeInput, type VisualRangeIssue } from './intentVisualRange'
 import { intentPreviewParts } from './intentPreviewParts'
+import { canCueFirstFrame, reviewEntries, type RoughCutEntry } from './roughCutReview'
+import RoughCutNavigator from './RoughCutNavigator.vue'
 import EditJoinTimeline from './EditJoinTimeline.vue'
 import ProductFrameRanking from './ProductFrameRanking.vue'
 import { editJoins, editToSource, sourceToEdit } from './editTimeline'
@@ -281,13 +283,62 @@ function windowFocused() {
   if (supersedeLegacyRead) { cancelHistoryRead(); void refreshScheduler.restart() }
   else void refreshScheduler.refresh()
 }
-const primaryAction = computed(() => saveNeedsCheck.value || planRevisionConflict.value
-  ? { label: action.value === 'check-save' ? '正在核对…' : '核对保存结果', enabled: !manualReviewEditor.value?.opened && !rangePickerTarget.value && !pending.value, run: checkSavedPlan }
-  : planDirty.value
-  ? { label: action.value === 'save' ? '正在保存…' : '保存方案', enabled: !manualReviewProtected.value && !rangePickerTarget.value && !pending.value && !validation.value, run: save }
-  : confirmed.value
-    ? { label: action.value === 'export' ? '正在创建…' : '生成独立 MP4', enabled: canExport.value, run: exportPlan }
-    : { label: action.value === 'confirm' ? '正在确认…' : '确认所选目标', enabled: canConfirm.value, run: confirm })
+const singleCut = computed(() => snapshot.value?.output_policy && outputs.value.length === 1 ? outputs.value[0] : undefined)
+const playableCut = computed(() => singleCut.value && partsForPreview(singleCut.value) ? singleCut.value : undefined)
+const cutEntries = computed(() => playableCut.value && snapshot.value ? reviewEntries(playableCut.value, snapshot.value.utterances) : [])
+const needsSingleReview = computed(() => !!singleCut.value && singleCut.value.status === 'NEEDS_REVIEW')
+const hasCurrentMovie = computed(() => !!singleCut.value && confirmed.value && batches.value.some(batch =>
+  batch.approved_revision === snapshot.value?.revision && batch.clips.length === 1 && batch.clips[0]?.status === 'SUCCEEDED'))
+const canReviewSingle = computed(() => !!singleCut.value && !!snapshot.value && manualReviewEligible(singleCut.value, snapshot.value))
+const canSelectSingle = computed(() => singleCut.value?.status === 'FOUND' && !singleCut.value.enabled
+  && snapshot.value?.status === 'PLAN_READY' && !manualReviewProtected.value && !rangePickerTarget.value
+  && !saveNeedsCheck.value && !planRevisionConflict.value && !pending.value && !validation.value && !hasUnsubmittedInput.value)
+function selectSingleAndSave() {
+  const cut = singleCut.value
+  if (!cut || !canSelectSingle.value || planDirty.value || !mediaActive('review') || document.hidden) return
+  cut.enabled = true
+  void save()
+}
+const primaryAction = computed(() => {
+  if (saveNeedsCheck.value || planRevisionConflict.value)
+    return { label: action.value === 'check-save' ? '正在核对…' : '核对保存结果',
+      enabled: !manualReviewEditor.value?.opened && !rangePickerTarget.value && !pending.value, run: checkSavedPlan }
+  if (planDirty.value)
+    return { label: action.value === 'save' ? '正在保存…' : '保存方案',
+      enabled: !manualReviewProtected.value && !rangePickerTarget.value && !pending.value && !validation.value, run: save }
+  if (needsSingleReview.value && (!selectedCount.value || manualReviewEditor.value?.needsCheck))
+    return { label: manualReviewEditor.value?.needsCheck ? '核对原人工选用结果' : '人工核对与选用',
+      enabled: !pending.value && (!!manualReviewEditor.value?.needsCheck || canReviewSingle.value && !manualReviewBlocked.value), run: openManualReview }
+  if (singleCut.value?.status === 'FOUND' && !selectedCount.value)
+    return { label: '选用并保存', enabled: canSelectSingle.value, run: selectSingleAndSave }
+  if (hasCurrentMovie.value)
+    return { label: '查看成片', enabled: !pending.value && !manualReviewProtected.value && !rangePickerTarget.value, run: () => setView('deliveries') }
+  if (confirmed.value)
+    return { label: action.value === 'export' ? '正在创建…' : '生成独立 MP4', enabled: canExport.value, run: exportPlan }
+  return { label: action.value === 'confirm' ? '正在确认…' : '确认所选目标', enabled: canConfirm.value, run: confirm }
+})
+const reviewHint = computed(() => {
+  if (planRevisionConflict.value) return '草稿基于旧版本，请先核对。'
+  if (saveNeedsCheck.value) return '上次保存结果待核对。'
+  if (planDirty.value) return needsSingleReview.value ? '保存修改后，请重新人工核对。' : '本页有修改，保存后可确认所选目标。'
+  if (pendingCreate.value) return '有一笔新要求待核对。'
+  if (hasUnsubmittedInput.value) return '剪辑要求页有待处理的输入。'
+  if (manualReviewEditor.value?.needsCheck) return '请先核对原人工选用结果。'
+  if (!selectedCount.value && needsSingleReview.value) return canReviewSingle.value
+    ? '请先回看草稿，再人工核对与选用。' : '当前缺少可选用的依据，请核对原句或调整要求。'
+  if (singleCut.value?.status === 'NOT_FOUND') return '未找到可用片段。请修改要求重新查找。'
+  if (!selectedCount.value) return singleCut.value ? '保存之后还需确认，才会开放导出。' : '请勾选要导出的目标。'
+  if (hasCurrentMovie.value) return `r${snapshot.value?.revision} 成片已完成，可预览、下载或校对字幕。`
+  return confirmed.value ? `r${snapshot.value?.revision} 已确认。可继续精剪或下载 OTIO，MP4 使用已确认区间。`
+    : '确认后可生成 MP4 或下载剪辑时间线。'
+})
+function reviseBrief() {
+  const value = snapshot.value
+  if (!value || value.output_policy !== WHOLE_VIDEO_ROUGH_CUT || !mediaActive('review') || document.hidden) return
+  if (!openNewComposer(true, value.instruction, value.budget.max_text_calls)) return
+  maxCalls.value = value.budget.max_text_calls
+  notice.value = '已带入本次要求和请求上限。提交会新建一版粗剪，旧稿仍在历史请求中。'
+}
 const sequenceOptions = computed(() => new Map(outputs.value.map(output => [output.output_id, {
   all: snapshot.value ? intentPreviewParts(output, snapshot.value.utterances, snapshot.value.source.duration_ms) : null,
   parts: output.parts.map((_, index) => snapshot.value ? intentPreviewParts(output, snapshot.value.utterances, snapshot.value.source.duration_ms, index) : null),
@@ -322,10 +373,10 @@ function openReview(): boolean {
   setView('review', false)
   return true
 }
-function openNewComposer(roughCut: boolean, presetInstruction = ''): boolean {
+function openNewComposer(roughCut: boolean, presetInstruction = '', reuseBudget?: number): boolean {
   if (!aiRequestsAllowed.value) return false
   if (stopped || props.active === false || !canChangeRequest()) return false
-  if (instruction.value.length || maxCalls.value !== 6) {
+  if (instruction.value.length || (maxCalls.value !== 6 && maxCalls.value !== reuseBudget)) {
     error.value = '本页有未提交的要求或预算设置，已保留原内容。请先提交或放弃，再切换剪辑方式。'
     return false
   }
@@ -992,8 +1043,9 @@ function addPart(output: IntentOutput) {
 }
 function removePart(output: IntentOutput, index: number) { if (pending.value || manualReviewProtected.value) return; output.parts.splice(index, 1); refreshIntentEvidence(output, snapshot.value?.utterances ?? []) }
 function unexclude(output: IntentOutput, index: number) { if (!pending.value && !manualReviewProtected.value) output.excluded.splice(index, 1) }
-function sourceText(id: string) { return snapshot.value?.utterances.find(value => value.utterance_id === id)?.text ?? '原句不可用' }
-function sourceTime(id: string) { return snapshot.value?.utterances.find(value => value.utterance_id === id)?.start_ms ?? -1 }
+const sourceLines = computed(() => new Map(snapshot.value?.utterances.map(cue => [cue.utterance_id, cue])))
+function sourceText(id: string) { return sourceLines.value.get(id)?.text ?? '原句不可用' }
+function sourceTime(id: string) { return sourceLines.value.get(id)?.start_ms ?? -1 }
 function rangeSignature(output: IntentOutput) { return JSON.stringify({ id: output.output_id, status: output.status, parts: output.parts, excluded: output.excluded }) }
 function rangeContextCurrent(target: RangePickerTarget) {
   const value = snapshot.value, output = outputs.value.find(output => output.output_id === target.outputId)
@@ -1145,6 +1197,14 @@ async function previewSequence(output: IntentOutput, partIndex?: number) {
   if (!canPreviewSequence(output, partIndex) || !parts) return
   await beginAudition(output, { id: sequenceId(output, partIndex), title: output.title, partIndex, outputId: output.output_id }, parts)
 }
+function previewContext(entry: RoughCutEntry) {
+  const output = playableCut.value
+  if (!output || !entry.listen || cutEntries.value[entry.index] !== entry || !canPreviewSequence(output)) return
+  const id = `context:${entry.index}`
+  if (auditionActive(id)) { stopSequencePreview(); return }
+  // Source-only context can include explicit exclusions. It never edits the cut.
+  void beginAudition(output, { id, title: `原片前文 · 第 ${entry.index + 1} 段（未加回草稿）`, outputId: output.output_id }, [entry.listen])
+}
 function previewFromCursor(output: IntentOutput) {
   const id = cursorPreviewId(output)
   if (auditionActive(id)) { stopSequencePreview('区间预览已停止。'); return }
@@ -1187,6 +1247,7 @@ async function beginAudition(output: IntentOutput, detail: NonNullable<typeof se
   parts: SequencePreviewPart[], startAtEditMs?: number) {
   const player = sourcePlayer.value
   if (!player) return
+  leaveInitialFrame()
   stopSequencePreview(); sourceContextOpen.value = true
   const id = detail.id
   sequenceDescription.value = detail
@@ -1242,6 +1303,7 @@ function scrubTo(output: IntentOutput, editMs: number) {
   if (!player || !parts || !canPreviewSequence(output)) return
   const point = editToSource(parts, editMs)
   if (!point) return
+  leaveInitialFrame()
   stopSequencePreview()
   player.pause()
   if (!compactContext.value) sourceContextOpen.value = true
@@ -1255,7 +1317,30 @@ function scrubTo(output: IntentOutput, editMs: number) {
   }, 15000)
   applyTimelineSeek(seek)
 }
+// Offer a still on first entry. Reuse the guarded seek instead of starting
+// playback. Never move a user's cursor on a poll, save, or late metadata event.
+const initializedPlayers = new WeakSet<HTMLVideoElement>()
+const sourceAspect = ref<number | undefined>()
+const firstFrameReady = ref<HTMLVideoElement | null>(null)
+function leaveInitialFrame() {
+  if (sourcePlayer.value) initializedPlayers.add(sourcePlayer.value)
+}
+watch(sourcePlayer, () => { firstFrameReady.value = null; sourceAspect.value = undefined }, { flush: 'sync' })
+watch([firstFrameReady, playableCut, intentView, pending, sourceContextOpen, () => props.active], () => {
+  const player = firstFrameReady.value, output = playableCut.value
+  if (!player || !output || player !== sourcePlayer.value || initializedPlayers.has(player)
+    || !sourceContextOpen.value || !canPreviewSequence(output)) return
+  initializedPlayers.add(player)
+  if (!canCueFirstFrame(player) || sequenceState.value || preparedSequence || timelineSeek.value
+    || planDirty.value || saveNeedsCheck.value || planRevisionConflict.value || compactContext.value) return
+  scrubTo(output, 0)
+}, { flush: 'post' })
 function sourceMetadata(event: Event) {
+  const media = event.currentTarget as HTMLVideoElement
+  if (media === sourcePlayer.value) {
+    if (media.videoWidth && media.videoHeight) sourceAspect.value = media.videoWidth / media.videoHeight
+    firstFrameReady.value = media
+  }
   if (awaitingSeekMetadata && timelineSeek.value?.player === event.currentTarget) applyTimelineSeek(timelineSeek.value)
   readSourceClock(event)
   if (preparedSequence?.player === event.currentTarget) void startPreparedSequence(preparedSequence)
@@ -1263,6 +1348,7 @@ function sourceMetadata(event: Event) {
 function sourceSequenceTime(event: Event) { readSourceClock(event); sequence.timeUpdate(event.currentTarget as HTMLVideoElement) }
 function sourceSeeked(event: Event) { readSourceClock(event); sequence.seeked(event.currentTarget as HTMLVideoElement) }
 function sourceSequenceSeeking(event: Event) {
+  if (event.currentTarget === sourcePlayer.value) leaveInitialFrame()
   if (preparedSequence?.player === event.currentTarget) stopSequencePreview()
   sequence.seeking(event.currentTarget as HTMLVideoElement)
 }
@@ -1271,12 +1357,14 @@ function sourceSequenceError(event: Event) {
 }
 function updatePreviewVisibility() {
   previewPageVisible.value = !document.hidden
+  if (!previewPageVisible.value) leaveInitialFrame()
   if (!previewPageVisible.value && (preparedSequence || sequenceState.value || timelineSeek.value)) stopSequencePreview()
 }
 async function locate(id: string) {
   await locateTime(sourceTime(id))
 }
 async function locateTime(start: number) {
+  leaveInitialFrame()
   stopSequencePreview()
   if (!Number.isSafeInteger(start) || start < 0 || !snapshot.value || start >= snapshot.value.source.duration_ms || !mediaActive('review')) return
   const requestId = selectedId.value, version = selectionVersion, navigation = navigationVersion, generation = sequencePreparationVersion
@@ -1308,6 +1396,7 @@ function pauseMedia() { stopSequencePreview(); sourcePlayer.value?.pause(); expo
 function mediaActive(view: IntentView, allowRangePicker = false) { return props.active !== false && !stopped && !fineCutTarget.value && !manualReviewEditor.value?.opened && (allowRangePicker || !rangePickerTarget.value) && !(captionTarget.value && intentView.value === 'deliveries') && !historyOpen.value && intentView.value === view }
 function guardPlayback(event: Event) {
   const player = event.currentTarget as HTMLVideoElement
+  if (player === sourcePlayer.value) leaveInitialFrame()
   if (!(player === sourcePlayer.value && sourceContextOpen.value && mediaActive('review')) && !(player === exportPlayer.value && mediaActive('deliveries'))) player.pause()
 }
 function setView(view: IntentView, userInitiated = true) {
@@ -1385,7 +1474,7 @@ watch([() => snapshot.value?.revision, () => snapshot.value?.plan_hash], () => {
   if (timelineSeek.value || preparedSequence?.startAtEditMs !== undefined || sequenceState.value?.id.startsWith('cursor:')) stopSequencePreview()
 }, { flush: 'sync' })
 watch(pending, value => { if (value) stopSequencePreview() }, { flush: 'sync' })
-watch(() => props.active, value => { if (value === false) { focusVersion++; closeHistory(false); pauseMedia() } }, { flush: 'sync' })
+watch(() => props.active, value => { if (value === false) { focusVersion++; leaveInitialFrame(); closeHistory(false); pauseMedia() } }, { flush: 'sync' })
 watch([() => props.active, previewPageVisible, pending, () => !!captionEditor.value?.pending], syncRefreshLifecycle, { flush: 'sync' })
 watch([() => props.active, previewPageVisible, pending], ([active, visible, writing]) => {
   if (active === false || !visible || writing) {
@@ -1506,16 +1595,23 @@ onBeforeUnmount(() => { stopped = true; keepQueueReasonFor(0); historyVersion++;
           </div></SourceStudio>
         </div>
         <div v-show="intentView === 'review'" :id="`intent-page-${jobId}-review`" class="intent-review-view" role="tabpanel" :aria-labelledby="`intent-view-${jobId}-review`">
-          <div v-if="snapshot" class="intent-review-layout">
+          <div v-if="snapshot" class="intent-review-layout" :class="{ 'rough-review': singleCut }">
             <aside class="intent-context" aria-label="剪辑原视频与执行信息">
-              <h3 class="intent-reference-title">原视频回看</h3>
+              <h3 class="intent-reference-title">{{ playableCut ? '样片监看' : '原视频回看' }}
+                <span v-if="playableCut && sourceClockMs !== null">原片 {{ topicTime(sourceClockMs) }}</span>
+              </h3>
               <details class="intent-source-details" :open="sourceContextOpen" @toggle="sourceContextOpen = ($event.target as HTMLDetailsElement).open"><summary>回看原视频 <span>{{ sourceContextOpen ? '收起' : '展开' }}</span></summary>
-              <video ref="sourcePlayer" :key="`${selectedId}:${videoUrl}`" :src="videoUrl" controls preload="metadata" playsinline class="intent-source" @play="guardPlayback" @loadedmetadata="sourceMetadata" @loadeddata="readSourceClock" @timeupdate="sourceSequenceTime" @playing="sourceSequenceTime" @seeking="sourceSequenceSeeking" @seeked="sourceSeeked" @pause="sequence.pause($event.currentTarget as HTMLVideoElement)" @ended="sequence.ended($event.currentTarget as HTMLVideoElement)" @ratechange="sequence.rateChange($event.currentTarget as HTMLVideoElement)" @error="sourceSequenceError"></video>
+              <video ref="sourcePlayer" :key="`${selectedId}:${videoUrl}`" :src="videoUrl" controls preload="metadata" playsinline class="intent-source" @pointerdown="leaveInitialFrame" @keydown="leaveInitialFrame" @play="guardPlayback" @loadedmetadata="sourceMetadata" @loadeddata="readSourceClock" @timeupdate="sourceSequenceTime" @playing="sourceSequenceTime" @seeking="sourceSequenceSeeking" @seeked="sourceSeeked" @pause="sequence.pause($event.currentTarget as HTMLVideoElement)" @ended="sequence.ended($event.currentTarget as HTMLVideoElement)" @ratechange="sequence.rateChange($event.currentTarget as HTMLVideoElement)" @error="sourceSequenceError"></video>
               <div v-if="preparingSequence || sequenceState" class="intent-sequence-preview"><div class="intent-sequence-heading"><strong>{{ sequenceDescription?.title }}</strong><button class="text-button" @click="stopSequencePreview('区间预览已停止。')">停止预览</button></div><p role="status">{{ preparingSequence ? '正在准备原视频…' : sequenceDescription?.partIndex !== undefined ? `正在回看保留第 ${sequenceDescription.partIndex + 1} 段` : `正在回看第 ${(sequenceState?.part_index ?? 0) + 1} / ${sequenceState?.part_count ?? 1} 段` }}</p><template v-if="sequenceState"><progress :value="sequenceState.played_ms" :max="sequenceState.total_ms" aria-label="目标区间预览进度" :aria-valuetext="`${topicTime(sequenceState.played_ms)} / ${topicTime(sequenceState.total_ms)}`"></progress><span class="intent-sequence-time">{{ topicTime(sequenceState.played_ms) }} / {{ topicTime(sequenceState.total_ms) }} · 当前 {{ topicTime(sequenceState.start_ms) }} → {{ topicTime(sequenceState.end_ms) }}</span></template><small>浏览器按原视频区间回看，正式拼接以导出文件为准。</small></div>
               <p v-if="sequenceFeedback" class="intent-sequence-feedback" role="status">{{ sequenceFeedback }}</p>
-              <p class="help">点击候选原句可定位回看；多段内容按所列顺序拼接。</p>
+              <p class="help">{{ playableCut ? '播放器控件播放原片。点「连播样片」按草稿顺序回看。' : '点击候选原句可定位回看，多段内容按所列顺序拼接。' }}</p>
               <details v-if="!snapshot.plan || !snapshot.output_policy" class="intent-original-details"><summary>本次剪辑要求</summary><p class="intent-original">{{ snapshot.instruction }}</p></details>
               </details>
+              <RoughCutNavigator v-if="playableCut && cutEntries.length && !compactContext"
+                :entries="cutEntries" :position="timelinePosition(playableCut)" :disabled="!canPreviewSequence(playableCut)"
+                :editable="canAdjustRange(playableCut)" :audition="sequenceState?.id || preparingSequence"
+                @jump="scrubTo(playableCut, $event.offset)" @context="previewContext"
+                @adjust="(index, field, event) => openRangePicker(playableCut!, index, field, event)" />
               <details v-if="snapshot.source_answer" :key="snapshot.id" class="intent-answer-anchor intent-source-citations">
                 <summary>已绑定的回答原句 · {{ snapshot.source_answer.citations.length }} 句</summary>
                 <p>{{ snapshot.source_answer.question }}</p>
@@ -1524,7 +1620,7 @@ onBeforeUnmount(() => { stopped = true; keepQueueReasonFor(0); historyVersion++;
               </details>
             </aside>
             <div class="intent-output-list">
-              <div v-if="snapshot.plan" class="intent-subheading intent-candidate-bar"><h3 v-if="snapshot.output_policy">整片粗剪 <span>1 条成片方案</span></h3><h3 v-else>候选目标 <span>{{ outputs.length }} 个</span></h3>
+              <div v-if="snapshot.plan && (!singleCut || planDirty || saveNeedsCheck || planRevisionConflict)" class="intent-subheading intent-candidate-bar"><h3 v-if="snapshot.output_policy">整片粗剪 <span>1 条成片方案</span></h3><h3 v-else>候选目标 <span>{{ outputs.length }} 个</span></h3>
                 <div class="intent-candidate-tools">
                   <select v-if="outputs.length > 1" :key="snapshot.id" aria-label="跳到剪辑目标" @change="jumpToOutput">
                     <option value="">跳到目标…</option><option v-for="(output, i) in outputs" :key="output.output_id" :value="output.output_id">{{ i + 1 }} · {{ output.title.trim() || goal(output) }}</option>
@@ -1557,12 +1653,12 @@ onBeforeUnmount(() => { stopped = true; keepQueueReasonFor(0); historyVersion++;
                 </div>
               </section>
               <template v-else>
-          <p v-if="unresolved" class="intent-warning">{{ reviewableCount }} 个目标待人工核对，{{ unresolved - reviewableCount }} 个未找到可用片段。</p>
+          <p v-if="unresolved && !singleCut" class="intent-warning">{{ reviewableCount }} 个目标待人工核对，{{ unresolved - reviewableCount }} 个未找到可用片段。</p>
           <p v-if="independentReport" class="intent-review-models">
             <b>{{ snapshot.revision || planDirty ? '初始候选的双模型复核' : '双模型复核' }}</b>
             <span>候选 {{ snapshot.plan.provenance.text_model_id }} · 复核 {{ independentReport.model_id }}</span>
           </p>
-          <div v-if="reviewableCount || snapshot.manual_review || manualReviewEditor?.needsCheck" class="intent-recovery-actions"><button class="secondary" :disabled="manualReviewBlocked && !manualReviewEditor?.needsCheck || pending" @click="openManualReview">{{ manualReviewEditor?.needsCheck ? '核对原人工选用结果' : '批量人工核对与选用' }}</button><p v-if="snapshot.manual_review" class="help">r{{ snapshot.revision }} 已人工选用 {{ snapshot.manual_review.outputs.length }} 个待复核目标。</p><p v-if="manualReviewEditor?.needsCheck" class="intent-warning" role="status">人工选用的保存结果待核对，核对后可继续确认或导出。</p><p v-else-if="snapshot.manual_review && planDirty" class="intent-warning" role="status">本页方案已修改，保存后需重新人工核对。</p></div>
+          <div v-if="(!singleCut && reviewableCount) || snapshot.manual_review || (manualReviewEditor?.needsCheck && !needsSingleReview)" class="intent-recovery-actions"><button class="secondary" :disabled="manualReviewBlocked && !manualReviewEditor?.needsCheck || pending" @click="openManualReview">{{ manualReviewEditor?.needsCheck ? '核对原人工选用结果' : '批量人工核对与选用' }}</button><p v-if="snapshot.manual_review" class="help">r{{ snapshot.revision }} 已人工选用 {{ snapshot.manual_review.outputs.length }} 个待复核目标。</p><p v-if="manualReviewEditor?.needsCheck" class="intent-warning" role="status">人工选用的保存结果待核对，核对后可继续确认或导出。</p><p v-else-if="snapshot.manual_review && planDirty" class="intent-warning" role="status">本页方案已修改，保存后需重新人工核对。</p></div>
           <article v-for="(output, index) in outputs" :id="`intent-output-${jobId}-${output.output_id}`" :key="output.output_id" class="intent-output" tabindex="-1" :aria-label="`目标 ${index + 1}，${output.title.trim() || goal(output)}`">
             <div class="intent-output-heading"><label><input v-if="output.status === 'FOUND'" v-model="output.enabled" type="checkbox" :disabled="pending || manualReviewProtected" :aria-label="`选择剪辑目标 ${output.title.trim() || goal(output)}`">{{ output.title.trim() || goal(output) }}</label>
               <span class="intent-output-status" :data-status="output.status">{{ names[output.status] }}</span>
@@ -1571,6 +1667,16 @@ onBeforeUnmount(() => { stopped = true; keepQueueReasonFor(0); historyVersion++;
               <template v-if="output.parts.length">{{ output.parts.length }} 段 · {{ duration(output) === null ? '时长待核对' : `预计 ${topicTime(duration(output)!)}` }}<span v-if="manuallySelected.has(output.output_id)"> · 人工已选用</span></template>
               <span v-if="snapshot.plan.constraints.max_duration_ms">{{ output.parts.length ? ' · ' : '' }}初稿时长上限 {{ topicTime(snapshot.plan.constraints.max_duration_ms) }}</span>
             </p>
+            <div v-if="output.parts.length || snapshot.output_policy === WHOLE_VIDEO_ROUGH_CUT" class="intent-edit-tools">
+              <button v-if="snapshot.output_policy && output.parts.length" type="button" class="primary"
+                :disabled="!canPreviewSequence(output)" @click="previewSequence(output)"><svg width="15" height="15" viewBox="0 0 18 18" aria-hidden="true" fill="currentColor"><path :d="sequenceSelected(output) ? 'M4 4h10v10H4z' : 'M4 2l12 7-12 7z'"/></svg>{{ sequenceSelected(output) ? '停止预览' : '连播样片' }}</button>
+              <button v-if="output.status === 'FOUND'" class="secondary" :class="{ 'intent-edit-main': !snapshot.output_policy }" :disabled="pending || manualReviewProtected || saveNeedsCheck || planRevisionConflict" @click="openPaperCut(output, $event)">逐句粗剪</button>
+              <button v-if="aiRequestsAllowed && snapshot.output_policy === WHOLE_VIDEO_ROUGH_CUT"
+                type="button" class="secondary" :disabled="pending || dirty || manualReviewProtected || !!rangePickerTarget"
+                @click="reviseBrief">修改要求再剪</button>
+              <button v-if="!snapshot.output_policy" class="secondary" :disabled="!canPreviewSequence(output)" :aria-label="`${sequenceSelected(output) ? '停止预览' : '预览'}目标 ${index + 1} 全部区间`" @click="previewSequence(output)">{{ sequenceSelected(output) ? '停止预览' : '预览全部区间' }}</button>
+            </div>
+            <p v-if="playableCut && output.status === 'NEEDS_REVIEW'" class="intent-warning cut-review-warning" role="status">{{ output.reason }}</p>
             <template v-for="verdict in [verdictByOutput.get(output.output_id)]" :key="output.output_id">
               <details v-if="verdict" class="intent-independent-verdict" :data-verdict="verdict.status">
                 <summary>{{ reviewNames[verdict.status] }}<small v-if="snapshot.revision || planDirty"> · 初始候选</small></summary>
@@ -1580,36 +1686,36 @@ onBeforeUnmount(() => { stopped = true; keepQueueReasonFor(0); historyVersion++;
                 </div>
               </details>
             </template>
-            <details class="intent-reason-details" :open="!!snapshot.output_policy || output.status !== 'FOUND'">
-              <summary>{{ snapshot.output_policy ? '剪辑要求与选段说明' : output.title.trim() !== goal(output) ? '完整要求与选段说明' : '选段说明' }}</summary>
-              <p v-if="snapshot.output_policy || output.title.trim() !== goal(output)" class="intent-original">{{ snapshot.output_policy ? snapshot.instruction : goal(output) }}</p>
-              <div v-if="snapshot.output_policy && snapshot.plan.constraints.exclude.length" class="intent-exclusion-requirements">
-                <strong>方案识别的排除要求</strong>
-                <ul><li v-for="item in snapshot.plan.constraints.exclude" :key="item">{{ item }}</li></ul>
-              </div>
-              <p class="intent-reason">{{ output.reason }}</p>
-            </details>
-            <details v-if="output.evidence_utterance_ids.length" class="intent-evidence"><summary>依据原句 {{ output.evidence_utterance_ids.length }} 条</summary><button v-for="id in output.evidence_utterance_ids" :key="id" @click="locate(id)"><span>{{ topicTime(sourceTime(id)) }}</span>{{ sourceText(id) }}</button></details>
-            <details v-if="output.excluded.length" class="intent-excluded"><summary>已标记排除的原句 {{ output.excluded.length }} 条</summary><div v-for="(excluded, excludeIndex) in output.excluded" :key="excluded.utterance_id"><button class="text-button" @click="locate(excluded.utterance_id)">{{ topicTime(sourceTime(excluded.utterance_id)) }} {{ sourceText(excluded.utterance_id) }}</button><small>{{ excluded.reason }}</small><button class="text-button" :disabled="pending || manualReviewProtected" @click="unexclude(output, excludeIndex)">取消排除</button></div></details>
-            <p v-else-if="snapshot.output_policy && snapshot.plan.constraints.exclude.length && output.parts.length" class="help">方案没有标记排除的原句。请核对保留区间是否符合排除要求。</p>
-            <div v-if="output.parts.length" class="intent-edit-tools">
-              <button v-if="snapshot.output_policy" type="button" class="primary"
-                :disabled="!canPreviewSequence(output)" @click="previewSequence(output)">{{ sequenceSelected(output) ? '停止预览' : output.status === 'NEEDS_REVIEW' ? '回看待核对候选' : '预览粗剪样片' }}</button>
-              <button v-if="output.status === 'FOUND'" class="secondary" :class="{ 'intent-edit-main': !snapshot.output_policy }" :disabled="pending || manualReviewProtected || saveNeedsCheck || planRevisionConflict" @click="openPaperCut(output, $event)">逐句粗剪</button>
-              <button v-if="!snapshot.output_policy" class="secondary" :disabled="!canPreviewSequence(output)" :aria-label="`${sequenceSelected(output) ? '停止预览' : '预览'}目标 ${index + 1} 全部区间`" @click="previewSequence(output)">{{ sequenceSelected(output) ? '停止预览' : '预览全部区间' }}</button>
-            </div>
             <div v-if="snapshot.plan.provenance.visual_review" class="intent-search-meta"><span>模型请求已预留 <b>{{ snapshot.budget.text_calls_reserved }} / {{ snapshot.budget.max_text_calls }}</b></span></div>
             <IntentVisualReviewPanel v-if="snapshot.plan.provenance.visual_review" :key="snapshot.id"
               :review="snapshot.plan.provenance.visual_review" :request-id="snapshot.id"
               :comparison="snapshot.plan.provenance.visual_comparison"
               :active="mediaActive('review') && !pending" @locate="locateTime" />
             <EditJoinTimeline :key="`${snapshot.id}:${snapshot.revision}:${output.output_id}`" :parts="partsForPreview(output) ?? []"
+              :filmstrip="!!playableCut && mediaActive('review')" :source-aspect="sourceAspect"
               :video-url="videoUrl" :disabled="!canPreviewSequence(output)" :active-join="activeJoin(output)" :can-adjust="canAdjustRange(output)"
               :position-ms="timelinePosition(output)" :show-frame="compactContext && timelineSeek?.outputId === output.output_id"
               :cursor-playing="auditionActive(cursorPreviewId(output))" @play-cursor="previewFromCursor(output)"
               :frame="timelineSeek?.outputId === output.output_id ? scrubFrame : null" @scrub="scrubTo(output, $event)"
               @adjust-boundary="(index, field, event) => openRangePicker(output, index, field, event)"
               @audition="previewJoin(output, $event)" @stop="stopSequencePreview()" @seek="locateTime" />
+            <RoughCutNavigator v-if="compactContext && playableCut && cutEntries.length"
+              :entries="cutEntries" :position="timelinePosition(output)" :disabled="!canPreviewSequence(output)"
+              :editable="canAdjustRange(output)" :audition="sequenceState?.id || preparingSequence"
+              @jump="scrubTo(output, $event.offset)" @context="previewContext"
+              @adjust="(index, field, event) => openRangePicker(output, index, field, event)" />
+            <details class="intent-reason-details" :open="!playableCut && output.status !== 'FOUND'">
+              <summary>{{ snapshot.output_policy ? '剪辑要求与选段说明' : output.title.trim() !== goal(output) ? '完整要求与选段说明' : '选段说明' }}</summary>
+              <p v-if="snapshot.output_policy || output.title.trim() !== goal(output)" class="intent-original">{{ snapshot.output_policy ? snapshot.instruction : goal(output) }}</p>
+              <div v-if="snapshot.output_policy && snapshot.plan.constraints.exclude.length" class="intent-exclusion-requirements">
+                <strong>方案识别的排除要求</strong>
+                <ul><li v-for="item in snapshot.plan.constraints.exclude" :key="item">{{ item }}</li></ul>
+              </div>
+              <p v-if="!playableCut || output.status !== 'NEEDS_REVIEW'" class="intent-reason">{{ output.reason }}</p>
+            </details>
+            <details v-if="output.evidence_utterance_ids.length" class="intent-evidence"><summary>依据原句 {{ output.evidence_utterance_ids.length }} 条</summary><button v-for="id in output.evidence_utterance_ids" :key="id" @click="locate(id)"><span>{{ topicTime(sourceTime(id)) }}</span>{{ sourceText(id) }}</button></details>
+            <details v-if="output.excluded.length" class="intent-excluded"><summary>已标记排除的原句 {{ output.excluded.length }} 条</summary><div v-for="(excluded, excludeIndex) in output.excluded" :key="excluded.utterance_id"><button class="text-button" @click="locate(excluded.utterance_id)">{{ topicTime(sourceTime(excluded.utterance_id)) }} {{ sourceText(excluded.utterance_id) }}</button><small>{{ excluded.reason }}</small><button class="text-button" :disabled="pending || manualReviewProtected" @click="unexclude(output, excludeIndex)">取消排除</button></div></details>
+            <p v-else-if="snapshot.output_policy && snapshot.plan.constraints.exclude.length && output.parts.length" class="help">方案没有标记排除的原句。请核对保留区间是否符合排除要求。</p>
             <div v-if="confirmedTimelines.has(output.output_id)" class="intent-fine-delivery">
               <strong>已确认版本 r{{ snapshot.revision }}</strong>
               <div class="intent-edit-tools"><button class="secondary intent-edit-main" @click="openFineCut(output, $event)">人工精剪</button>
@@ -1679,15 +1785,16 @@ onBeforeUnmount(() => { stopped = true; keepQueueReasonFor(0); historyVersion++;
         <p v-if="validation" class="intent-validation" role="status">{{ validation }}</p>
         <p v-if="intentView === 'review' && overInitialDurationLimit !== null" class="intent-warning intent-duration-warning" role="status">当前区间比初稿时长上限长 {{ topicTime(overInitialDurationLimit) }}。确认前请核对成片要求。</p>
         <div class="intent-save-controls"><div class="intent-selection-summary">
-          <strong>已选 {{ selectedCount }} / {{ outputs.length }} 个目标<span v-if="selectedCount"> · {{ selectedDuration === null ? '时长待核对' : `合计 ${topicTime(selectedDuration)}` }}</span></strong>
-          <small>{{ planRevisionConflict ? '草稿基于旧版本，请先核对。' : saveNeedsCheck ? '上次保存结果待核对。' : planDirty ? '本页有修改，保存后可确认所选目标。' : pendingCreate ? '有一笔新要求待核对。' : hasUnsubmittedInput ? '剪辑要求页有待处理的输入。' : manualReviewEditor?.needsCheck ? '请先核对原人工选用结果。' : !selectedCount ? '请勾选要导出的目标。' : confirmed ? `r${snapshot.revision} 已确认。人工精剪可微调剪点并交付 OTIO，MP4 使用已确认区间。` : '确认后可生成 MP4 或下载剪辑时间线。' }}</small>
+          <strong v-if="singleCut && !selectedCount">{{ singleCut.status === 'NOT_FOUND' ? '缺少片段' : needsSingleReview ? '草稿待核对' : '草稿待选用' }}</strong>
+          <strong v-else>已选 {{ selectedCount }} / {{ outputs.length }} 个目标<span v-if="selectedCount"> · {{ selectedDuration === null ? '时长待核对' : `合计 ${topicTime(selectedDuration)}` }}</span></strong>
+          <small>{{ reviewHint }}</small>
         </div><div class="actions">
           <button v-if="!planDirty && hasUnsubmittedInput" class="text-button" :disabled="pending" @click="setView('compose')">处理剪辑要求</button>
           <select v-if="confirmedOutputs.length > 1" :value="fineCutOutput?.output_id" aria-label="选择要精剪的目标" @change="fineCutChoice = ($event.target as HTMLSelectElement).value">
             <option v-for="output in confirmedOutputs" :key="output.output_id" :value="output.output_id">{{ output.title || goal(output) }}</option>
           </select>
           <button v-if="fineCutOutput" class="secondary" @click="openFineCut(fineCutOutput, $event)">精剪所选目标</button>
-          <button v-if="intentView === 'review'" class="primary" :disabled="!primaryAction.enabled" @click="primaryAction.run">{{ primaryAction.label }}</button>
+          <button v-if="intentView === 'review' && singleCut?.status !== 'NOT_FOUND'" class="primary" :disabled="!primaryAction.enabled" @click="primaryAction.run">{{ primaryAction.label }}</button>
         </div></div>
       </footer>
     </div>

@@ -1,6 +1,31 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { cachedFilmstripFrame, filmstripCellCount, filmstripReadOrder, filmstripTimes, readFilmstrip, thumbnailSize } from '../filmstrip.ts'
+import { cachedFilmstripFrame, filmstripCellCount, filmstripReadOrder, filmstripTimes, fillFilmstrip, readFilmstrip, thumbnailSize } from '../filmstrip.ts'
+
+test('retry only missing frames in a new decoder, once per visible range', async () => {
+  const received: number[] = [], requested: number[][] = []
+  await fillFilmstrip('/film', [100, 200, 300], new AbortController().signal, ms => received.push(ms),
+    async (_url, times, _signal, publish) => {
+      requested.push([...times])
+      publish(times[0]!, 'image')
+      throw new Error('temporarily unavailable')
+    })
+  assert.deepEqual(requested, [[100, 200, 300], [200, 300]])
+  assert.deepEqual(received, [100, 200])
+})
+
+test('do not retry or publish stale filmstrip frames after a source change', async () => {
+  const controller = new AbortController()
+  let attempts = 0
+  const publish = () => assert.fail('stale frame')
+  await fillFilmstrip('/film', [100, 200], controller.signal, publish,
+    async (_url, _times, _signal, onFrame) => {
+      attempts++
+      controller.abort()
+      onFrame(100, 'late')
+    })
+  assert.equal(attempts, 1)
+})
 
 const parts = [{ start_ms: 125, end_ms: 1125 }, { start_ms: 4301, end_ms: 5301 }]
 

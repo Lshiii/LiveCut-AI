@@ -6,7 +6,7 @@ import { inspectJoinBlackFrames, type JoinSample } from './joinBlackFrames'
 import { topicTime } from './topics'
 import type { SequencePreviewPart } from './sequencePreview'
 
-const props = defineProps<{ parts: SequencePreviewPart[]; videoUrl: string; activeJoin?: number; disabled: boolean; canAdjust?: boolean;
+const props = defineProps<{ parts: SequencePreviewPart[]; videoUrl: string; sourceAspect?: number; filmstrip?: boolean; activeJoin?: number; disabled: boolean; canAdjust?: boolean;
   positionMs?: number | null; cursorPlaying?: boolean; showFrame?: boolean; frame?: { player: HTMLVideoElement; sourceMs: number } | null }>()
 const emit = defineEmits<{ audition: [index: number]; stop: []; seek: [sourceMs: number];
   'scrub': [editMs: number]; 'play-cursor': []; 'adjust-boundary': [partIndex: number, field: 'start' | 'end', event: Event] }>()
@@ -75,7 +75,7 @@ function select(index: number) {
 <template>
   <section v-if="parts.length" class="cut-timeline" aria-label="成片时间线">
     <header><strong>成片时间线</strong><span>{{ parts.length }} 段 · {{ topicTime(total) }}</span></header>
-    <CutScrubber :parts="parts" :position-ms="positionMs ?? null" :disabled="disabled" @seek="emit('scrub', $event)" />
+    <CutScrubber :video-url="filmstrip ? videoUrl : undefined" :source-aspect="sourceAspect" :parts="parts" :position-ms="positionMs ?? null" :disabled="disabled" @seek="emit('scrub', $event)" />
     <div class="cut-controls">
       <button type="button" class="secondary" :disabled="!cursorPlaying && !canPlayCursor"
         @click="emit('play-cursor')">{{ cursorPlaying ? '停止游标预览' : '从游标播放' }}</button>

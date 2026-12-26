@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { cachedFilmstripFrame, filmstripCellCount, filmstripReadOrder, filmstripTimes, readFilmstrip } from './filmstrip'
+import { cachedFilmstripFrame, filmstripCellCount, filmstripReadOrder, filmstripTimes, fillFilmstrip } from './filmstrip'
 import type { SequencePreviewPart } from './sequencePreview'
 
 const props = defineProps<{ url: string; parts: readonly SequencePreviewPart[]; fromMs: number; toMs: number; sourceAspect: number }>()
@@ -32,7 +32,7 @@ watch([() => props.url, () => times.value.join(','), visible, pageVisible], ([ur
   if (!pending.length) return
   const abort = new AbortController()
   const timer = window.setTimeout(() => {
-    void readFilmstrip(url, pending, abort.signal, (ms, image) => {
+    void fillFilmstrip(url, pending, abort.signal, (ms, image) => {
       if (abort.signal.aborted) return
       images.value.set(ms, image)
       if (ms === first) emit('cover', url, image)
