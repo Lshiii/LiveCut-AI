@@ -2,6 +2,7 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { maxSrtBytes, maxSrtCues, type LocalCue } from './localCut.ts'
 import { matchExclusions, validExclusions } from './cutExclusions.ts'
+import type { Passage } from './chatOutline.ts'
 
 export interface ChatCutRequest {
   readonly id: string
@@ -148,6 +149,7 @@ export function prepareCutSource(cues: readonly LocalCue[], durationMs: number) 
 export function makeChatCut(
   cues: readonly LocalCue[], durationMs: number, brief: string, locale: 'zh-CN' | 'en', maxSeconds: number, keywords = '',
   exclusions: readonly string[] = [], focusRanges?: readonly CueRange[],
+  outline?: { id: string; passages: readonly Passage[] },
 ): ChatCutRequest | null {
   if (typeof brief !== 'string' || !brief.trim() || brief.trim().length > 2000
     || (locale !== 'zh-CN' && locale !== 'en')
@@ -167,12 +169,17 @@ export function makeChatCut(
   const { source, playable } = prepared
   const { blocked, rules } = matchExclusions(playable, exclusions)
   if (focusRanges !== undefined && phrases.length) return null
+  // An overview passage can have excluded lines in its interior. Use its
+  // source endpoints for the context window, then split at every exclusion.
+  if (outline && (focusRanges !== undefined || phrases.length || !/^[a-f0-9]{24}$/.test(outline.id)
+    || !Array.isArray(outline.passages) || outline.passages.length > 3)) return null
   const focus = focusRanges === undefined ? undefined : focusAnchors(playable, focusRanges, blocked)
-  if (focus === null) return null
-  const { sections, missingKeywords } = selectSections(playable, phrases, durationMs, blocked, focus)
+  const chosen = outline ? focusAnchors(playable, outline.passages, []) : undefined
+  if (focus === null || chosen === null) return null
+  const { sections, missingKeywords } = selectSections(playable, phrases, durationMs, blocked, focus ?? chosen)
   // Split each context window at withheld positions, preserving source numbers.
   let excludedCount = 0
-  if (exclusions.length || focus) {
+  if (exclusions.length || focus || chosen) {
     let previous = 0, section = 0
     for (const [index, window] of sections.entries()) {
       if (blocked[index]) excludedCount++
@@ -190,14 +197,18 @@ export function makeChatCut(
   if (phrases.length) identity.push(keywords)
   const positions = focus?.map(({ first, last }) => [first, last])
   if (positions) identity.push({ focusRanges: positions })
+  if (outline) identity.push({ overview: outline.id, passages: outline.passages.map(p => p.number), sections })
   if (exclusions.length) identity.push({ exclusions, sections })
   const id = bytesToHex(sha256(encoder.encode(JSON.stringify(identity)))).slice(0, 24)
 
   const lines = [promptHeader(id, brief, locale, maxSeconds, first)]
-  const scoped = phrases.length > 0 || exclusions.length > 0 || !!positions
+  const scoped = phrases.length > 0 || exclusions.length > 0 || !!positions || !!chosen
   if (scoped) {
     const zh = locale === 'zh-CN'
     const scope = []
+    if (chosen) scope.push(zh
+      ? '以下是选中的目录章节和前后各 30 秒的原句。只使用这次的字幕序号和 id。检查前提、数字边界和结论，按总时长取舍。仅依据字幕，不能声称已看过画面。'
+      : 'These are the selected passages with up to 30 seconds on each side. Use only this id and these cue numbers. Check conditions, numeric thresholds and conclusions within the total budget. You only have text, not frames.')
     if (positions) {
       const selected = JSON.stringify(positions)
       scope.push(zh

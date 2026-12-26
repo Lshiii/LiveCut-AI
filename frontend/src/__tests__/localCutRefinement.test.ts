@@ -9,6 +9,7 @@ import * as demoOtio from '../../preview/demoOtio.ts'
 import { decodeLocalBrowserDraft, encodeLocalBrowserDraft, type LocalDraftEdit } from '../../preview/localBrowserDraft.ts'
 import * as localCut from '../../preview/localCut.ts'
 import * as localChatCut from '../../preview/localChatCut.ts'
+import * as chatOutline from '../../preview/chatOutline.ts'
 import * as localCorrections from '../../preview/localCorrections.ts'
 import * as soundAlikes from '../../preview/soundAlikes.ts'
 import * as spellingHints from '../../preview/spellingHints.ts'
@@ -81,7 +82,7 @@ async function fixture(t: TestContext, locale: keyof typeof labels = 'en', timel
   const empty = defineComponent({ render: () => null })
   const chat = compileHostComponent(new URL('../../preview/LocalChatCut.vue', import.meta.url), {
     './quickCut': quickCut, './soundAlikes': soundAlikes, './spellingHints': spellingHints,
-    '../src/transcriptSearch': { transcriptTime }, './localChatCut': localChatCut, './local-chat-cut.css': {},
+    '../src/transcriptSearch': { transcriptTime }, './localChatCut': localChatCut, './chatOutline': chatOutline, './ChatOutlinePicker.vue': { default: { render: () => null }, __esModule: true }, './local-chat-cut.css': {},
     '../src/useMp4Export': { downloadBlob: (blob: Blob, filename: string) => exports.push({ blob, filename }) },
   })
   const proof = compileHostComponent(new URL('../../preview/LocalProofPanel.vue', import.meta.url), {
@@ -278,6 +279,16 @@ test('chat replies require the current prompt id and valid JSON, even after a su
   assert.equal(ui.isSubtitleMode(), true)
   assert.deepEqual(ui.ranges(), [])
   assert.deepEqual(ui.parts(), PARTS)
+})
+
+test('applying a chat cut cues its opening and undo returns to the previous source position', async t => {
+  const ui = await chatEdit(t)
+  ui.video.currentTime = 9.25
+  await ui.review()
+  await ui.press('apply')
+  assert.equal(ui.video.currentTime, 13.5)
+  await ui.press('undo')
+  assert.equal(ui.video.currentTime, 9.25)
 })
 
 test('chat suggests and previews the clipped source range without editing until explicit apply', async t => {

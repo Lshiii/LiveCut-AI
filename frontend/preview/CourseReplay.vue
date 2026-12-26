@@ -35,6 +35,7 @@ const copy = {
     quickTopics: 'CSS 选择器与 Sass 继承', quickRestore: '恢复这条样片',
     assistantLabel: '助手选段 · 待核对', responsiveTopics: '窗口宽度与背景色',
     speechLabel: '本机转写粗剪 · 待核对', compareSpeech: '对照本机转写的两段版', compareAssistant: '对照助手看图的三段版',
+    outline: '从目录自己试剪', colorBrief: responsiveBrief,
     sourceParts: (n: number) => `${n} 个选段 · 原片时间`,
     quickPreview: '播放时从 CS50 官网读取原片和英文字幕，无需密钥。', quickCaptionError: '未能读取英文字幕，可继续播放，或点「看选段原句」重试。',
     sassSummary: '90 秒内讲清 Sass 公共样式的定义、继承和成功提示的绿色背景，跳过 Bootstrap。',
@@ -96,6 +97,7 @@ const copy = {
     quickTopics: 'CSS selectors and Sass inheritance', quickRestore: 'Restore this example',
     assistantLabel: 'Assistant cut · Needs review', responsiveTopics: 'Window width and color',
     speechLabel: 'Local transcript · Needs review', compareSpeech: 'Compare two clips from local ASR', compareAssistant: 'Compare three clips with frame checks',
+    outline: 'Try the outline', colorBrief: 'In 60 seconds, explain why narrowing the window changes the page from red to blue. Keep the 600 and 599 pixel conditions, then show the change.',
     sourceParts: (n: number) => `${n} clips · Source times`,
     quickPreview: 'Play to stream video and English captions from CS50. No key needed.', quickCaptionError: 'Captions unavailable. Keep watching or open the transcript to retry.',
     sassSummary: 'Explain the shared Sass style, inheritance and the green success message in 90 seconds or less. Skip Bootstrap.',
@@ -234,7 +236,7 @@ const fields = ref(timeFields(parts.value))
 const cues = shallowRef<readonly LocalCue[] | null>(null)
 const subtitlesLoading = shallowRef<AbortController | null>(null)
 const subtitlesFailed = ref(false)
-type CaptionUse = 'trial' | 'chat' | 'lines' | 'brief' | 'watch'
+type CaptionUse = 'trial' | 'chat' | 'lines' | 'brief' | 'watch' | 'outline'
 const readingFor = ref<CaptionUse | null>(null)
 const chatMode = ref<Exclude<CaptionUse, 'lines' | 'watch'> | null>(null)
 const inputBrief = ref<string | null>(null)
@@ -422,6 +424,7 @@ async function loadSubtitles(mode: CaptionUse) {
     if (!text || text.length > 2000) return
     submittedBrief.value = text
   }
+  if (mode === 'outline') submittedBrief.value = colorExample.value ? t.value.colorBrief : t.value.briefExample
   readingFor.value = mode
   const controller = new AbortController()
   const focus = document.activeElement
@@ -440,7 +443,7 @@ async function loadSubtitles(mode: CaptionUse) {
       } else {
         linesOpen.value = false
         chatMode.value = mode
-        if (reveal && (mode === 'trial' || mode === 'brief')) void nextTick(showCandidates)
+        if (reveal && (mode === 'trial' || mode === 'brief' || mode === 'outline')) void nextTick(showCandidates)
       }
     }
   } catch {
@@ -691,7 +694,9 @@ onBeforeUnmount(() => {
           </form>
           <button v-if="!cssExample && !quickExample" id="course-topic-start" type="button" :class="{ 'replay-primary': adjusted || linkedMoment !== null }"
             :disabled="exportBusy" :aria-disabled="!!subtitlesLoading" @click="!subtitlesLoading && loadSubtitles('trial')">{{ t.trial }}</button>
-          <button id="course-chat-load" type="button" :disabled="exportBusy || (!!subtitlesLoading && (readingFor === 'lines' || readingFor === 'brief' || readingFor === 'watch'))" @click="loadSubtitles('chat')">{{ subtitlesLoading && (readingFor === 'chat' || readingFor === 'trial') ? t.chatCancel : t.chat }}</button>
+          <button v-if="quickExample" id="course-outline" type="button" :disabled="exportBusy || (!!subtitlesLoading && readingFor !== 'outline')"
+            @click="loadSubtitles('outline')">{{ subtitlesLoading && readingFor === 'outline' ? t.chatCancel : t.outline }}</button>
+          <button id="course-chat-load" type="button" :disabled="exportBusy || (!!subtitlesLoading && readingFor !== 'trial' && readingFor !== 'chat')" @click="loadSubtitles('chat')">{{ subtitlesLoading && (readingFor === 'chat' || readingFor === 'trial') ? t.chatCancel : t.chat }}</button>
           <button id="course-lines-open" ref="lineButton" type="button" aria-controls="course-intervals" :aria-expanded="visibleLines"
             :disabled="exportBusy || (!!subtitlesLoading && readingFor !== 'lines')" @click="toggleLines">{{ lineToggleLabel }}</button>
           <p v-if="subtitlesFailed" role="alert">{{ readingFor === 'watch' ? t.quickCaptionError : t.chatError }}</p>
@@ -699,7 +704,8 @@ onBeforeUnmount(() => {
         </div>
         <LocalChatCut v-else-if="cues" :source="0" sample="course" :locale="locale" :duration-ms="timeline!.source.durationMs"
           :cues="cues" :ranges="parts" :busy="exportBusy" :can-undo="!!beforeChat"
-          :initial-brief="chatMode === 'brief' ? submittedBrief : undefined" :start-with-topics="chatMode !== 'chat'" :fresh-course="freshCourse"
+          :initial-brief="chatMode === 'brief' || chatMode === 'outline' ? submittedBrief : undefined"
+          :start-with-topics="chatMode === 'trial' || chatMode === 'brief'" :start-with-outline="chatMode === 'outline'" :fresh-course="freshCourse"
           @pending-selection="pendingSelection = $event"
           @apply="applyChatCut" @undo="undoChatCut" @seek="inspectClip" @dismiss-preview="candidate && dismissPreview()" />
       </div>
@@ -817,7 +823,7 @@ onBeforeUnmount(() => {
           <template v-else>
             <div v-if="colorExample" class="replay-brief">
               <h2>{{ t.request }}</h2>
-              <p>{{ locale === 'en' ? 'In 60 seconds, explain why narrowing the window changes the page from red to blue. Keep the 600 and 599 pixel conditions, then show the change.' : responsiveBrief }}</p>
+              <p>{{ t.colorBrief }}</p>
               <div class="color-links">
                 <a :href="colorRecord">{{ t.runDoc }}</a>
                 <a :href="comparison">{{ speechExample ? t.compareAssistant : t.compareSpeech }}</a>

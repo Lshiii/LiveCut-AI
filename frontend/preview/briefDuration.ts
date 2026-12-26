@@ -84,6 +84,7 @@ export function readBriefDuration(input: string): { text: string; seconds: numbe
       let from = first.index - mark.length - scope.length
       const context = scan.slice(0, from).split(/[,，;；。!?！？]/).at(-1)!
       if (nonEdit.test(context) || localScope.test(context)) continue
+      if (/^ *请?用 *$/u.test(context) && /^(?:不(?:要)?超过|不得超过|最多|至多|最长)/u.test(mark)) from -= context.length
       if (shorten && (/(?:不要|不|别|无需|不用|自|位置|时间点|秒钟?|分钟?|[0-9:：]) *$/u.test(context)
           || /从.{0,20}(?:秒|分|时|[0-9])/u.test(context))) continue
       if (zhTitle && /(?:不要|不|别|不用|无需|他|她|说要|提到要) *$/u.test(context)) continue

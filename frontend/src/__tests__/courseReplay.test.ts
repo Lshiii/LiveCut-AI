@@ -11,6 +11,7 @@ import { cs50VideoSha256, cs50VideoUrl } from '../../preview/cs50RangeSource.ts'
 import * as cs50Cut from '../../preview/cs50Cut.ts'
 import * as courseExamples from '../../preview/courseExamples.ts'
 import * as localChatCut from '../../preview/localChatCut.ts'
+import * as chatOutline from '../../preview/chatOutline.ts'
 import * as quickCut from '../../preview/quickCut.ts'
 import * as spellingHints from '../../preview/spellingHints.ts'
 import { localSrtForParts, type LocalCue } from '../../preview/localCut.ts'
@@ -51,7 +52,7 @@ function fixture(t: TestContext, clipboard?: { writeText(url: string): Promise<v
   ])
   const chat = compileHostComponent(new URL('../../preview/LocalChatCut.vue', import.meta.url), {
     './quickCut': quickCut, './spellingHints': spellingHints,
-    '../src/transcriptSearch': { transcriptTime }, './localChatCut': localChatCut, './local-chat-cut.css': {},
+    '../src/transcriptSearch': { transcriptTime }, './localChatCut': localChatCut, './chatOutline': chatOutline, './ChatOutlinePicker.vue': { default: { render: () => null }, __esModule: true }, './local-chat-cut.css': {},
     '../src/useMp4Export': { downloadBlob: (blob: Blob) => downloads.push(blob) },
   })
   const component = compileHostComponent(new URL('../../preview/CourseReplay.vue', import.meta.url), {

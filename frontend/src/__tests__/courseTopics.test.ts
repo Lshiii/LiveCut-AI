@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { h } from 'vue'
 import * as localChatCut from '../../preview/localChatCut.ts'
+import * as chatOutline from '../../preview/chatOutline.ts'
 import * as quickCut from '../../preview/quickCut.ts'
 import * as spellingHints from '../../preview/spellingHints.ts'
 import { transcriptTime } from '../transcriptSearch.ts'
@@ -19,8 +20,12 @@ for (const [key, value] of Object.entries(globals)) {
   })
 }
 
+const picker = compileHostComponent(new URL('../../preview/ChatOutlinePicker.vue', import.meta.url), {
+  './chatOutline': chatOutline, '../src/transcriptSearch': { transcriptTime },
+})
 const component = compileHostComponent(new URL('../../preview/LocalChatCut.vue', import.meta.url), {
   './quickCut': quickCut, './spellingHints': spellingHints, './localChatCut': localChatCut,
+  './chatOutline': chatOutline, './ChatOutlinePicker.vue': { default: picker, __esModule: true },
   '../src/transcriptSearch': { transcriptTime }, './local-chat-cut.css': {}, '../src/useMp4Export': {},
 })
 const cues = ['Nested lists.', 'Sass inheritance.', 'Alternative text.', 'Flex wrap.', 'Grid template columns.',
@@ -206,6 +211,56 @@ test('a local video keeps Chinese subjects literal and uses the same explicit du
   await ui.click('chat-cut-prepare')
   assert.match(ui.byId('chat-cut-prompt')!.props.value, /最多 5 秒/)
   assert.doesNotMatch(ui.byId('chat-cut-prompt')!.props.value, /超过5秒/)
+})
+
+test('in a long local recording both chat steps are explicit, checked and safe to revisit', async t => {
+  const cues = Array.from({ length: 750 }, (_, i) => ({
+    id: i + 1, text: 'An example of a rule ' + i + '.', start_ms: i * 4000, end_ms: i * 4000 + 3000,
+  }))
+  const ui = trial(t, { sample: false, startWithTopics: false, durationMs: 3_000_000, ranges: [], cues })
+  const input = async (id: string, value: string) => {
+    ui.byId(id)!.props['onUpdate:modelValue'](value)
+    await flushHost()
+  }
+  const token = (id: string) => JSON.parse(ui.byId(id)!.props.value.split('\n').find((s: string) => s.startsWith('{'))).id
+  await ui.click('chat-mode')
+  await input('chat-cut-brief', 'Explain the rule in 45 seconds.')
+  assert.equal(ui.byId('chat-cut-seconds')!.value, 45)
+  await ui.click('chat-outline')
+  const id = token('outline-prompt')
+  assert.equal(ui.byId('chat-cut-apply'), undefined)
+  await input('outline-reply', JSON.stringify({ id, sections: [100] }))
+  await ui.click('outline-review')
+  assert.ok(ui.byId('outline-inspect')!.props.disabled)
+  await input('outline-reply', JSON.stringify({ id, sections: [1] }))
+  await ui.click('outline-review')
+  assert.equal(ui.byId('chat-cut-prompt'), undefined)
+  assert.equal(ui.apply.mock.callCount(), 0)
+  await ui.click('outline-inspect')
+  assert.notEqual(token('chat-cut-prompt'), id)
+  await ui.click('chat-outline-back')
+  assert.match(hostText(ui.byId('outline-selected')!), /Selected 1/)
+  await ui.click('outline-inspect')
+  await input('chat-cut-answer', JSON.stringify({ id, ranges: [[1, 2]] }))
+  await ui.click('chat-cut-review')
+  assert.equal(ui.byId('chat-cut-apply'), undefined)
+  assert.match(hostText(ui.byId('chat-outline-back')!), /Clear clip reply/)
+  await ui.click('chat-outline-back')
+  assert.match(hostText(ui.byId('outline-selected')!), /Selected 1/)
+  await ui.click('outline-inspect')
+  assert.equal(ui.byId('chat-cut-answer')!.value, '')
+  assert.equal(ui.byId('chat-cut-apply'), undefined)
+  await input('chat-cut-answer', JSON.stringify({ id: token('chat-cut-prompt'), ranges: [[1, 2]] }))
+  await ui.click('chat-cut-review')
+  assert.ok(ui.byId('chat-cut-apply'))
+  assert.equal(ui.apply.mock.callCount(), 0)
+  const apply = ui.byId('chat-cut-apply')!.props.onClick
+  ui.update({ source: 1, cues: [...cues] })
+  await flushHost()
+  await apply()
+  assert.equal(ui.apply.mock.callCount(), 0)
+  assert.equal(ui.byId('outline-prompt'), undefined)
+  assert.equal(ui.byId('chat-cut-prompt'), undefined)
 })
 
 test('local sample and normal course paths do not activate the preset trial', t => {

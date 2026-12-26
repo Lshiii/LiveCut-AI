@@ -7,6 +7,8 @@ import type { LocalCue } from './localCut'
 import type { ProofHint } from './localCorrections'
 import { spellingHints } from './spellingHints'
 import { makeChatCut, readChatCut, type ChatCutRequest, type ChatCutResult } from './localChatCut'
+import { makeChatOutline, type ChatOutline } from './chatOutline'
+import ChatOutlinePicker from './ChatOutlinePicker.vue'
 import { adjustQuickRange, edgeActions, parseCourseBrief, parseCutBrief, readBriefDuration, selectQuickRanges,
   matchCutTopics, type EdgeAction, type QuickCut, type QuickRange } from './quickCut'
 import './local-chat-cut.css'
@@ -24,6 +26,7 @@ const props = defineProps<{
   practiceTopic?: string
   startWithTopics?: boolean
   initialBrief?: string
+  startWithOutline?: boolean
   freshCourse?: boolean
 }>()
 const emit = defineEmits<{
@@ -37,6 +40,12 @@ const emit = defineEmits<{
 const copy = {
   'zh-CN': {
     title: '按主题粗剪', intro: '用字幕里的词找片段，每行一个主题，最多 5 个。浏览器本地匹配，不调用模型。',
+    withChat: '用 AI 对话剪', withWords: '本机匹配', longPrompt: '先选章节', more: '重新选章节',
+    discard: '清除选段回复，重新选章节',
+    guide: '写下剪辑要求。复制提示词到常用的 AI 对话，再把回复贴回来。网页不会自动发送素材。',
+    longGuide: '先从目录选章节，只把相关原句交给 AI。也可以直接生成完整提示词。',
+    taskExample: '一分钟讲清适用条件，再给一个实际例子，跳过开场。',
+    inspect: '已准备好原句和前后文。复制新提示词给 AI，再把选段回复贴回来。',
     open: '开始粗剪', close: '收起', applied: '已应用到时间线。可以预览成片或按时间微调。', undo: '撤销本次应用',
     suggest: '生成粗剪', invalid: '请填写 1–5 个主题，并检查字幕时间。', quick: '字幕匹配结果',
     method: '保留的主题平分时长，按原片顺序合并重叠片段。请回看核对上下文。',
@@ -53,7 +62,7 @@ const copy = {
     captionCount: (n: number, limit: number | string) => n.toLocaleString('zh-CN') + ' 条 · 上限 ' + limit + ' 秒',
     courseHint: '输入英文关键词或常见中文课程主题，最多 5 个。浏览器用课程词表匹配英文字幕。',
     unknown: '课程词表未识别，请改用英文或换个说法', limitError: '请在要求中只写一个 1–180 秒的成片上限。',
-    fromBrief: (n: number, used: number) => '要求中指定 ' + n + ' 秒，本次上限 ' + used + ' 秒。',
+    fromBrief: (n: number, used: number) => n === used ? '已按剪辑要求设为 ' + used + ' 秒。' : '要求中指定 ' + n + ' 秒，本次上限 ' + used + ' 秒。',
     searchTerms: '检索词', briefLabel: '本次要求',
     missed: '没有找到足够匹配的字幕', short: '时限内没有合适的片段，试试增加秒数或拆分主题',
     sound: '字幕里有读音相近的词。点开回听，确认后才能改字。', numbers: '回听带数字的字幕',
@@ -92,6 +101,12 @@ const copy = {
   },
   en: {
     title: 'Cut by topic', intro: 'Use words from the subtitles. Enter up to five topics, one per line. Matching runs in your browser without a model.',
+    withChat: 'Use your AI chat', withWords: 'Match locally', longPrompt: 'Choose sections', more: 'Change sections',
+    discard: 'Clear clip reply and change sections',
+    guide: 'Describe your cut. Copy the prompt into your AI chat, then paste its reply here. Nothing is sent automatically.',
+    longGuide: 'Use the outline to share relevant captions with AI or prepare a full prompt directly.',
+    taskExample: 'Explain the conditions with one real example in a minute. Skip the introduction.',
+    inspect: 'The original lines and context are ready. Copy this new prompt into your chat and bring the clip selection back.',
     open: 'Start a rough cut', close: 'Collapse', applied: 'Applied to the timeline. Preview the cut or refine it by time.', undo: 'Undo this edit',
     suggest: 'Suggest a cut', invalid: 'Enter 1–5 topics and check subtitle timing.', quick: 'Subtitle matches',
     method: 'Kept topics share the time equally. Overlapping clips merge in source order. Play them to check context.',
@@ -108,7 +123,7 @@ const copy = {
     captionCount: (n: number, limit: number | string) => n.toLocaleString('en') + ' cues · ' + limit + ' s limit',
     courseHint: 'Use up to five English keywords or common Chinese lecture topics. This browser uses a course glossary.',
     unknown: 'Not in the lecture glossary. Try English or rephrase', limitError: 'Use one cut limit of 1–180 whole seconds in the brief.',
-    fromBrief: (n: number, used: number) => 'Your brief specifies ' + n + ' s. This cut is limited to ' + used + ' s.',
+    fromBrief: (n: number, used: number) => n === used ? 'Set to ' + used + ' s from your brief.' : 'Your brief specifies ' + n + ' s. This cut is limited to ' + used + ' s.',
     searchTerms: 'Search terms', briefLabel: 'Your brief',
     missed: 'No close subtitle match', short: 'No suitable clip fits. Allow more time or split the topic.',
     sound: 'Similar Mandarin pronunciations found. Listen before correcting the text.', numbers: 'Check lines with numbers',
@@ -167,7 +182,11 @@ const sampleBrief = (locale: 'zh-CN' | 'en') => isCourse ? copy[locale].course :
 const sampleSeconds = isCourse ? 60 : 20
 const sampleKeywords = isCourse ? 'ID is Foo\nflip these around' : ''
 const expanded = ref(!!props.sample || !!props.practiceTopic)
-const initial = trial ? props.initialBrief?.trim() : ''
+const chatMode = ref(false)
+const canChat = computed(() => (!props.sample || !!props.startWithOutline) && !props.practiceTopic)
+const longRecording = computed(() => canChat.value && props.cues.length >= 120)
+const outline = shallowRef<ChatOutline | null>(null)
+const initial = trial || props.startWithOutline ? props.initialBrief?.trim() : ''
 const brief = ref(initial || props.practiceTopic || (props.sample ? sampleBrief(props.locale) : ''))
 const seconds = ref<number | string>(initial ? readBriefDuration(initial).seconds ?? 120
   : props.practiceTopic ? 12 : props.sample ? sampleSeconds : 120)
@@ -211,7 +230,7 @@ const feedback = ref<'copied' | 'manual' | 'fileError' | null>(null)
 const promptBox = ref<HTMLTextAreaElement | null>(null)
 const briefBox = ref<HTMLTextAreaElement | null>(null)
 const openButton = ref<HTMLButtonElement | null>(null)
-const sampleReady = computed(() => defaultBrief.value
+const sampleReady = computed(() => !props.startWithOutline && defaultBrief.value
   && seconds.value === sampleSeconds && keywords.value.trim() === sampleKeywords && !exclusions.value.trim())
 const canFocus = computed(() => !!suggested.value.length && !missing.value
   && !keywords.value.trim() && !sampleReady.value && !reply.value)
@@ -250,7 +269,7 @@ watch(() => props.locale, (locale, previous) => {
 })
 // The CSS exercise has an exact prompt. Never reuse its source filter for a new task.
 watch(brief, text => {
-  if (isCourse && !explicitLimit.value && !defaultBrief.value) {
+  if ((isCourse || canChat.value) && !explicitLimit.value && !defaultBrief.value) {
     seconds.value = readBriefDuration(text).seconds ?? 120
   }
   if (!automaticKeywords.value || text === sampleBrief('en') || text === sampleBrief('zh-CN')) return
@@ -264,7 +283,7 @@ watch([brief, seconds, keywords, exclusions], () => { preset.value = 'custom' },
 // A different file remounts this panel. An in-place text correction keeps
 // the brief and budget but invalidates all replies, trims and confirmations.
 watch(() => props.source, () => {
-  changed.value = !!request.value && !quick.value
+  changed.value = !!(request.value || outline.value) && !quick.value
   const refresh = !!quick.value
   quick.value = null
   clearReply()
@@ -285,6 +304,7 @@ if (isCourse) {
 function clearReply() {
   attempt++
   focused.value = false
+  outline.value = null
   request.value = result.value = issue.value = feedback.value = confirming.value = null
   reply.value = ''
 }
@@ -292,7 +312,8 @@ watch([brief, seconds, keywords, exclusions, () => props.locale], clearReply, { 
 watch(reply, () => { result.value = confirming.value = null }, { flush: 'sync' })
 watch([() => props.ranges, () => props.busy, expanded], () => { confirming.value = null }, { flush: 'sync' })
 onBeforeUnmount(() => { attempt++ })
-if (initial) suggest()
+if (initial && props.startWithOutline && longRecording.value) openOutline()
+else if (initial && !props.startWithOutline) suggest()
 else if (trial) tryTopics()
 else if (props.practiceTopic) suggest()
 
@@ -300,8 +321,38 @@ function toggle() {
   expanded.value = !expanded.value
   if (expanded.value && !compact.value) void nextTick(() => briefBox.value?.focus())
 }
+function useChatMode(chat: boolean) {
+  if (props.busy || !canChat.value || outline.value) return
+  chatMode.value = chat
+  expanded.value = true
+  if (chat) quick.value = null
+  void nextTick(() => briefBox.value?.focus())
+}
+function openOutline() {
+  if (props.busy || !longRecording.value || !valid.value || durationHint.value.invalid || keywords.value.trim() || reply.value) return
+  const plan = parsed.value
+  if (!plan) { issue.value = 'invalidFilter'; return }
+  const next = makeChatOutline(props.cues, props.durationMs, plan.brief, props.locale, effectiveSeconds.value, plan.exclusions)
+  if (!next) { issue.value = plan.exclusions.length ? 'emptyFilter' : 'noText'; return }
+  clearReply()
+  quick.value = null
+  changed.value = false
+  chatMode.value = true
+  outline.value = next
+}
+function inspectPassages(previous: ChatOutline, selection: ChatCutRequest) {
+  if (props.busy || previous !== outline.value || request.value || reply.value) return
+  request.value = selection
+  focusPromptBox()
+}
+function backToOutline() {
+  if (props.busy || !outline.value || !request.value) return
+  attempt++
+  reply.value = ''
+  request.value = result.value = confirming.value = issue.value = feedback.value = null
+}
 function suggest() {
-  if (props.busy || !valid.value) return
+  if (props.busy || !valid.value || outline.value) return
   changed.value = false
   confirming.value = null
   choices.value = []
@@ -377,7 +428,7 @@ function selectPreset(event: Event) {
   } else tryTopics(id)
 }
 function prepare() {
-  if (props.busy || !valid.value || durationHint.value.invalid) return
+  if (props.busy || !valid.value || durationHint.value.invalid || outline.value) return
   changed.value = false
   const focus = canFocus.value && focusPrompt.value ? suggested.value : undefined
   // A fresh suggestion can have different choices or trims. Keep an existing
@@ -394,7 +445,10 @@ function prepare() {
   request.value = makeChatCut(props.cues, props.durationMs, task, props.locale, effectiveSeconds.value, keywords.value, plan.exclusions, focus)
   focused.value = !!focus && !!request.value
   issue.value = request.value ? null : plan.exclusions.length ? 'emptyFilter' : 'noText'
-  if (request.value) void nextTick(() => {
+  if (request.value) focusPromptBox()
+}
+function focusPromptBox() {
+  void nextTick(() => {
     promptBox.value?.focus()
     promptBox.value?.setSelectionRange?.(0, 0)
     if (promptBox.value) promptBox.value.scrollTop = 0
@@ -456,13 +510,15 @@ function undo() {
   <section class="preview-panel chat-cut" :class="{ 'course-trial': trial, 'course-compact': compact && expanded }" aria-labelledby="chat-cut-title">
     <header class="chat-cut-row">
       <div>
-        <h2 id="chat-cut-title">{{ compact && expanded ? t.localMatch : t.title }}</h2>
-        <p v-if="!compact || !expanded" role="status">{{ canUndo ? t.applied : trial ? t.courseHint : t.intro }}</p>
+        <h2 id="chat-cut-title">{{ chatMode && expanded ? t.withChat : compact && expanded ? t.localMatch : t.title }}</h2>
+        <p v-if="!compact || !expanded" role="status">{{ canUndo && !expanded ? t.applied : chatMode ? t.guide : trial ? t.courseHint : t.intro }}</p>
       </div>
       <div class="chat-cut-actions">
         <button v-if="canUndo" id="chat-cut-undo" type="button" class="preview-button" :disabled="busy" @click="undo">{{ t.undo }}</button>
+        <button v-if="canChat && !outline" id="chat-mode" type="button" class="preview-button" :disabled="busy"
+          aria-controls="chat-cut-body" @click="useChatMode(!chatMode)">{{ chatMode ? t.withWords : t.withChat }}</button>
         <button id="chat-cut-open" ref="openButton" type="button" class="preview-button" :class="{ 'preview-primary': !expanded && !canUndo }"
-          :aria-expanded="expanded" aria-controls="chat-cut-body" @click="toggle">{{ expanded ? t.close : t.open }}</button>
+          :aria-expanded="expanded" aria-controls="chat-cut-body" @click="toggle">{{ expanded ? t.close : chatMode ? t.withChat : t.open }}</button>
       </div>
     </header>
     <div v-show="expanded" id="chat-cut-body">
@@ -478,7 +534,7 @@ function undo() {
       </div>
       <div v-show="!compact" :id="trial ? 'course-topic-options' : undefined" class="chat-cut-row chat-cut-brief">
         <label for="chat-cut-brief">{{ t.brief }}
-          <textarea id="chat-cut-brief" ref="briefBox" v-model="brief" :rows="isCourse ? 3 : 2" maxlength="2000" autocomplete="off" spellcheck="false" :placeholder="isCourse ? presets[0]!.topics : t.placeholder"></textarea>
+          <textarea id="chat-cut-brief" ref="briefBox" v-model="brief" :rows="isCourse ? 3 : 2" maxlength="2000" autocomplete="off" spellcheck="false" :placeholder="isCourse ? presets[0]!.topics : chatMode ? t.taskExample : t.placeholder"></textarea>
         </label>
         <label for="chat-cut-exclude">{{ t.exclude }} <span>{{ t.optional }}</span>
           <textarea id="chat-cut-exclude" v-model="exclusions" :rows="isCourse ? 3 : 2" maxlength="600" autocomplete="off" spellcheck="false"
@@ -489,14 +545,14 @@ function undo() {
             required @input="explicitLimit = true">
         </label>
         <div class="chat-cut-actions">
-          <button id="quick-cut-suggest" type="button" class="preview-button preview-primary" :disabled="busy || !valid || durationHint.invalid" @click="suggest">{{ t.suggest }}</button>
+          <button v-if="!chatMode" id="quick-cut-suggest" type="button" class="preview-button preview-primary" :disabled="busy || !valid || durationHint.invalid" @click="suggest">{{ t.suggest }}</button>
           <button v-if="isCourse && defaultBrief && !reply" id="quick-cut-try" type="button" class="preview-button" :disabled="busy" @click="tryTopics()">{{ t.try }}</button>
         </div>
         <p id="chat-cut-filter-help">{{ t.excludeHint }}</p>
         <p v-if="valid && durationHint.seconds" id="chat-cut-time-limit">{{ t.fromBrief(durationHint.seconds, effectiveSeconds) }}</p>
       </div>
       <p v-if="durationHint.invalid" class="local-error" role="alert">{{ t.limitError }}</p>
-      <p v-if="unresolved.length" id="course-unresolved" class="chat-cut-notice" role="status">{{ t.unknown }} · {{ unresolved.join(' / ') }}</p>
+      <p v-if="unresolved.length && !chatMode" id="course-unresolved" class="chat-cut-notice" role="status">{{ t.unknown }} · {{ unresolved.join(' / ') }}</p>
       <p v-if="sample && locale === 'zh-CN' && defaultBrief">{{ t.english }}</p>
       <p v-if="issue" class="local-error" role="alert">{{ t[issue] }}</p>
       <p v-if="changed" class="chat-cut-notice" role="status">{{ t.changed }}</p>
@@ -602,14 +658,26 @@ function undo() {
           <button id="quick-cut-apply" type="button" class="preview-button preview-primary" :disabled="busy" @click="apply(false, true)">{{ missing ? t.partial : t.apply }}</button>
         </div>
       </section>
-      <div class="chat-cut-row chat-cut-ai">
+      <ChatOutlinePicker v-if="outline" v-show="!request" :outline="outline" :locale="locale" :busy="busy"
+        @inspect="inspectPassages" @cancel="clearReply" />
+      <div v-if="outline && request" class="chat-cut-row chat-cut-ai">
+        <p role="status">{{ t.inspect }}</p>
+        <button id="chat-outline-back" type="button" class="preview-button" :disabled="busy" @click="backToOutline">{{ reply ? t.discard : t.more }}</button>
+      </div>
+      <div v-if="!outline" class="chat-cut-row chat-cut-ai">
         <label v-if="canFocus" class="chat-cut-focus">
           <input id="chat-cut-focus" v-model="focusPrompt" type="checkbox"> {{ t.focus }}
         </label>
-        <p v-else>{{ t.ai }}</p>
-        <button id="chat-cut-prepare" type="button" class="preview-button" :disabled="busy || !valid || durationHint.invalid" @click="prepare">{{ reply ? t.reopen : t.prepare }}</button>
+        <p v-else-if="longRecording && !keywords.trim()">{{ t.longGuide }}</p>
+        <p v-else-if="!chatMode">{{ t.ai }}</p>
+        <div class="chat-cut-actions">
+          <button v-if="longRecording && !keywords.trim() && !reply" id="chat-outline" type="button"
+            class="preview-button" :class="{ 'preview-primary': chatMode }"
+            :disabled="busy || !valid || durationHint.invalid" @click="openOutline">{{ t.longPrompt }}</button>
+          <button id="chat-cut-prepare" type="button" class="preview-button" :class="{ 'preview-primary': chatMode && (!longRecording || !!keywords.trim()) }" :disabled="busy || !valid || durationHint.invalid" @click="prepare">{{ reply ? t.reopen : t.prepare }}</button>
+        </div>
       </div>
-      <details class="chat-cut-scope" :open="isCourse && !!request && !quick">
+      <details v-if="!outline" class="chat-cut-scope" :open="isCourse && !!request && !quick">
         <summary>{{ t.scope }}<span v-if="keywords.trim()"> · {{ keywords.trim().split('\n').filter(s => s.trim()).length }}</span></summary>
         <p id="chat-cut-scope-help">{{ focused && !quick ? t.focused : canFocus && focusPrompt ? t.focus : t.scopeHint }}</p>
         <textarea id="chat-cut-keywords" v-model="keywords" :aria-label="t.keywords" aria-describedby="chat-cut-scope-help"

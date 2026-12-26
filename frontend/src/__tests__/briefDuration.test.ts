@@ -22,6 +22,8 @@ test('explicit cut durations leave the source query and exclusions intact', () =
     ['成片半分钟，讲清 149.9 元和 500 ml', 30, '讲清 149.9 元和 500 ml'],
     ['CSS，成片不超过一分半', 90, 'CSS'],
     ['用一分三十秒讲清 CSS', 90, '讲清 CSS'],
+    ['用不超过 60 秒讲清 600 和 599 像素的区别', 60, '讲清 600 和 599 像素的区别'],
+    ['请用最多一分钟介绍 CSS', 60, '介绍 CSS'],
     ['CSS, keep it under 1m30s', 90, 'CSS'],
     ['CSS within one and a half minutes', 90, 'CSS'],
     ['CSS under one minute thirty seconds', 90, 'CSS'],

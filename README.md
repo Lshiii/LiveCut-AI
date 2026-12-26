@@ -19,7 +19,8 @@
 | 手头有什么 | 第一步 | 能做什么 |
 | --- | --- | --- |
 | 想先试试 | [打开 25 秒无声例子](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN&sample=lesson&keep=same-schema%2Cnew-schema) | 已选好最后两句，点「预览成片」，再改剪点或导出 |
-| 本机视频 | [打开浏览器编辑器](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN) | 拖入视频与字幕，或用[本机 Whisper](docs/handbook.md#browser-whisper) 转写。按词找片段、按句剪，可[接入自己的 AI 对话](docs/handbook.md#用自己的-ai-对话剪辑) |
+| 常用的 AI 对话 | [用 CS50 试剪](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=5328150-5366140%2C5374540-5396200) | 点「从目录自己试剪」，选章节，再让 AI 读相关原句。只需[手动复制两轮消息](docs/handbook.md#用自己的-ai-对话剪辑)，无需 API 密钥 |
+| 本机视频 | [打开浏览器编辑器](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN) | 拖入视频与字幕，或用[本机 Whisper](docs/handbook.md#browser-whisper) 转写。按词找片段、按句剪、导出成片 |
 | 已有 Codex 等能运行命令的助手 | [复制一句提示试剪](docs/assistant-cut.md) | 助手读字幕、按需取帧、输出草稿。[看它怎么剪出 57 秒的网页变色演示](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=5309760-5315590%2C5328340-5366460%2C5375800-5388700)，无需另配模型密钥 |
 | MP4 和文本模型 | [命令行生成初稿](#一句要求生成初稿) | 不用启动数据库，直接得到可编辑的选段和成片字幕 |
 | 视频链接或多次剪辑任务 | [本地工作台](#本地启动) | 链接导入、自动转写、Agent 粗剪、视频问答、画面核验、成片管理 |
@@ -80,7 +81,7 @@ uv run --locked --no-dev --extra speech python -m livecut rough-cut "lecture.mp4
 
 ## 常见问题与能力边界
 
-- 网页试剪使用已保存的剪点或本机匹配。要让模型为新视频选段，请用 CLI 或工作台。
+- 网页支持本机匹配和手动粘贴 AI 回复。想让模型自动选段，请用 CLI 或工作台。
 - 本地编辑器在浏览器内导出 MP4 最长 10 分钟，取决于本机编解码能力。更长的编辑可用 [render-draft](docs/rough-cut-cli.md#render-local) 或 OTIO。
 - 字幕错误、远距离铺垫和画面外信息可能影响选段。实际用自己的片子试过，欢迎[带着要求和漏剪的时间点反馈](https://github.com/Lshiii/LiveCut-AI/issues/new/choose)。请勿上传敏感素材或密钥。
 

@@ -30,7 +30,7 @@ const copy = {
   'zh-CN': {
     local: '本地剪辑', title: '试剪自己的视频', language: '显示语言', back: '返回演示样例',
     notices: '第三方许可', mediabunny: 'Mediabunny 源码',
-    intro: '按字幕选段，或拖动剪点。视频留在你的设备上。',
+    intro: '先导入字幕或转写，再按主题选段，或用你常用的 AI 对话剪辑。视频留在本机。',
     openMore: '分开导入素材、草稿或 OTIO', mediaTools: '素材与草稿', closeTools: '收起素材',
     localOnly: '仅在浏览器内剪辑', tryLesson: '没有素材？', dropTitle: '拖入视频开始剪辑',
     sourceOnly: '支持 MP4、MOV、WebM，可同时添加一份字幕或剪辑草稿',
@@ -133,7 +133,7 @@ const copy = {
   en: {
     local: 'Local editing', title: 'Cut your own video', language: 'Display language', back: 'Back to sample',
     notices: 'Third-party notices', mediabunny: 'Mediabunny source',
-    intro: 'Select lines or adjust cut points. Your video stays on your device.',
+    intro: 'Bring captions or transcribe locally. Match topics or use your own AI chat. Video stays on your device.',
     openMore: 'Import files separately, open a draft or OTIO', mediaTools: 'Media & drafts', closeTools: 'Close media',
     localOnly: 'In-browser editing', tryLesson: 'No footage handy?', dropTitle: 'Drop a video to start',
     sourceOnly: 'MP4, MOV or WebM. Optionally add a subtitle file or an edit draft.',
@@ -371,7 +371,10 @@ watch([videoIssue, srtIssue], ([video, srt]) => {
 watch(draftFeedback, feedback => {
   if (!postExportDraftActive.value && (feedback === 'hashFailed' || feedback === 'saveFailed')) expandedFiles.value = true
 })
-const chatUndo = shallowRef<{ mode: EditMode; ranges: readonly ManualCutEntry[]; review?: BrowserEdit['draft']['review'] } | null>(null)
+const chatUndo = shallowRef<{
+  mode: EditMode; ranges: readonly ManualCutEntry[]; review?: BrowserEdit['draft']['review']
+  sourceMs: number; cursorMs: number
+} | null>(null)
 const chatSource = ref(0)
 const sourceSession = ref(0)
 const proofPanel = ref<InstanceType<typeof LocalProofPanel> | null>(null)
@@ -535,11 +538,13 @@ function replaceManualParts(selected: readonly SequencePreviewPart[]) {
   }
 }
 function applyChatCut(source: number, previous: readonly SequencePreviewPart[], ranges: readonly SequencePreviewPart[]) {
-  if (!ready.value || chatBusy.value || source !== chatSource.value || previous !== manualRanges.value) return
-  const mode = editMode.value, original = manualRanges.value
+  if (!ready.value || chatBusy.value || source !== chatSource.value || previous !== manualRanges.value || !ranges.length) return
+  const undo = { mode: editMode.value, ranges: manualRanges.value, review: draftReview.value,
+    sourceMs: readPlayhead(), cursorMs: positionMs.value }
   replaceManualParts(ranges.map(({ start_ms, end_ms }) => ({ start_ms, end_ms })))
   positionMs.value = 0
-  chatUndo.value = { mode, ranges: original, review: draftReview.value }
+  seekSource(ranges[0]!.start_ms)
+  chatUndo.value = undo
   draftReview.value = undefined
 }
 function undoChatCut() {
@@ -548,6 +553,8 @@ function undoChatCut() {
   changeManualRanges([...previous.ranges])
   chooseEditMode(previous.mode)
   draftReview.value = previous.review
+  positionMs.value = Math.min(total.value, previous.cursorMs)
+  seekSource(previous.sourceMs)
 }
 function inspectChatCut(ms: number) {
   if (chatBusy.value) return
