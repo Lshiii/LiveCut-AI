@@ -8,6 +8,14 @@
 
 点 **继续精剪这份样片**，可把当前选段直接放进本机编辑器的时间选段，微调起止时间，再导出。编辑器验证随页面发布的样片，并带入它的配套字幕。链接只包含固定样片的原句标识；自己的视频仍通过本机文件选择器打开。
 
+## 分享课程剪辑 / Share a course cut
+
+[CSS 和 Sass 五段版](https://lshiii.github.io/LiveCut-AI/course.html) · [讲解加演示](https://lshiii.github.io/LiveCut-AI/minute.html) · [Five clips](https://lshiii.github.io/LiveCut-AI/course.en.html) · [Rule and demo](https://lshiii.github.io/LiveCut-AI/minute.en.html)
+
+点 **分享当前剪辑**，收件人可继续改剪点。分享某句保留成片内的毫秒位置，例如[从 49 秒看页面变蓝](https://lshiii.github.io/LiveCut-AI/minute.html?at=49000)。页面不会自动播放。旧链接仍能打开。剪点改变后，链接会携带原片区间，不含剪辑要求或原片地址。自定义剪辑使用通用封面。
+
+**Share this cut** keeps the applied intervals. A [timestamped link](https://lshiii.github.io/LiveCut-AI/minute.en.html?at=49000) also keeps the position within the edit. Your brief and video URL stay out of the link. Only exact published ranges use the named pages and their covers. Anyone with the link can play and adjust the cut.
+
 ## 在长视频里找原句 / Find a line in a long video
 
 在[本机剪辑页](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN)打开视频和 UTF-8 字幕。SRT 和 WebVTT 最多 10,000 条，原文件和转换后的 SRT 各不超过 1 MiB。
@@ -187,3 +195,5 @@ python scripts/make-browser-preview-media.py
 ```
 
 修改课程时间或台词时，同步更新 [demoFixture.ts](demoFixture.ts) 和[素材生成脚本](../../scripts/make-browser-preview-media.py)。
+
+**CS50 分享卡片**　构建时，[静态页面](../scripts/replayPages.ts)沿用同一个播放器模块和安全策略。更改[固定剪点](courseExamples.ts)后，在已安装 Node 24、Playwright 和 Chromium 的环境从仓库根目录执行 `node frontend/scripts/replayCards.mjs`，检查中英文 PNG 和时长。生产构建直接使用已提交的卡片，不需要 Playwright。

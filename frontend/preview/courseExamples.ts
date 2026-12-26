@@ -14,6 +14,33 @@ export const responsiveBrief = '用不超过 60 秒讲清网页缩窄为什么�
 export const assistantDoc = 'https://github.com/Lshiii/LiveCut-AI/blob/main/docs/assistant-cut.md'
 export const selectorBrief = { 'zh-CN': '一分钟讲清 CSS 选择器', en: 'Explain CSS selectors in one minute' }
 
+// Every short link has its own static preview. Unknown edits stay portable:
+// the URL carries only validated time intervals, never a draft or a brief.
+export const featuredCuts = [
+  { slug: 'course', cut: quickCut },
+  { slug: 'minute', cut: speechCut },
+] as const
+
+export function replayQuery(href: string) {
+  const url = new URL(href)
+  const name = url.pathname.split('/').at(-1) ?? ''
+  const page = featuredCuts.find(({ slug }) => name === slug + '.html' || name === slug + '.en.html')
+  const query = url.searchParams
+  if (page) {
+    if (!query.has('lang')) query.set('lang', name.endsWith('.en.html') ? 'en' : 'zh-CN')
+    if (!query.has('cut')) query.set('cut', page.cut)
+  }
+  return query
+}
+
+export function replayPath(cut: string, lang: 'zh-CN' | 'en') {
+  const featured = featuredCuts.find(item => item.cut === cut)
+  if (featured) return './' + featured.slug + (lang === 'en' ? '.en.html' : '.html')
+  const query = new URLSearchParams({ lang })
+  if (cut) query.set('cut', cut)
+  return './replay.html?' + query
+}
+
 const examples: Example[] = [
   {
     cut: speechCut, kind: 'speech',

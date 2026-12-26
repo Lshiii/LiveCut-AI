@@ -1,6 +1,6 @@
 # 从 2 小时的 CS50 课程剪出 1 分 57 秒
 
-[播放并修改样片](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=4730610-4751050%2C4773860-4807910%2C4812280-4823690%2C7217360-7226210%2C7238090-7280330) · [English](#english) · [返回项目](../README.md)
+[播放并修改样片](https://lshiii.github.io/LiveCut-AI/course.html) · [English](#english) · [返回项目](../README.md)
 
 这是一次真实的选段记录。点播放时，浏览器从 CS50 读取课程视频与英文字幕，按 5 个时间区间连播。页面不发起模型请求。没有密钥也可以回听接点、改剪点、下载成片字幕和 OTIO。在支持 WebCodecs 和相应编码器的浏览器里，还可以导出有声 MP4。
 
@@ -53,7 +53,7 @@
 
 ## 怎么复现
 
-- **核对固定结果**　[回放 5 个区间](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=4730610-4751050%2C4773860-4807910%2C4812280-4823690%2C7217360-7226210%2C7238090-7280330)，点 **看选段原句** 可核验 36 条字幕。网络无法访问 CS50 时，可[试剪内置的无声示例](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN&sample=lesson&keep=same-schema%2Cnew-schema)。
+- **核对固定结果**　[回放 5 个区间](https://lshiii.github.io/LiveCut-AI/course.html)，点 **看选段原句** 可核验 36 条字幕。网络无法访问 CS50 时，可[试剪内置的无声示例](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN&sample=lesson&keep=same-schema%2Cnew-schema)。
 - **重新让模型选**　按 [命令行指南](rough-cut-cli.md) 准备原片、同名字幕和文本模型，把上面的完整英文要求传给 `--brief`。这会产生新的模型请求，剪点可能变化。
 - **比较两次运行**　[早期两段版](https://lshiii.github.io/LiveCut-AI/start.html#whole-course-cut)复用了 14 条章节回复，选段共 113.860 秒。两次运行的检索输入不同，不能据此判断哪种配置普遍更好。另见[离线评测与失败样例](85-剪辑候选离线对照评测.md)。
 
@@ -61,7 +61,7 @@
 
 ## 只有 MP4，能把规则和画面剪到一起吗？
 
-[播放 59.65 秒样片](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=5328150-5366140%2C5374540-5396200) · [看同一要求下的助手三段版](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=5309760-5315590%2C5328340-5366460%2C5375800-5388700) · [自己试一遍](rough-cut-cli.md#local-speech)
+[播放 59.65 秒样片](https://lshiii.github.io/LiveCut-AI/minute.html) · [看同一要求下的助手三段版](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=5309760-5315590%2C5328340-5366460%2C5375800-5388700) · [自己试一遍](rough-cut-cli.md#local-speech)
 
 > 用不超过 60 秒讲清网页缩窄为什么会从红色变成蓝色，保留 600 和 599 像素两个条件，再展示页面变化。
 
@@ -82,7 +82,7 @@
 
 ## Two hours of CS50 in under two minutes
 
-[Play the five clips](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en&cut=4730610-4751050%2C4773860-4807910%2C4812280-4823690%2C7217360-7226210%2C7238090-7280330) · [Run the CLI](rough-cut-cli.md#english) · [Back to the project](../README.en.md)
+[Play the five clips](https://lshiii.github.io/LiveCut-AI/course.en.html) · [Run the CLI](rough-cut-cli.md#english) · [Back to the project](../README.en.md)
 
 The player streams Brian Yu’s [CS50 Web lecture](https://cs50.harvard.edu/web/weeks/0/) and English captions from the official source after you press play. The edit retains five intervals from the lecture, in order. See the [course license](https://cs50.harvard.edu/web/license/) for attribution and sharing terms. Opening the replay makes no model calls.
 
@@ -100,7 +100,7 @@ In the [local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en), *
 
 ## From MP4 to a rule and a demonstration
 
-[Play the 59.65-second edit](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en&cut=5328150-5366140%2C5374540-5396200) · [Compare a three-clip edit with frame checks](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en&cut=5309760-5315590%2C5328340-5366460%2C5375800-5388700) · [Transcribe your recording](rough-cut-cli.md#speech-en)
+[Play the 59.65-second edit](https://lshiii.github.io/LiveCut-AI/minute.en.html) · [Compare a three-clip edit with frame checks](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en&cut=5309760-5315590%2C5328340-5366460%2C5375800-5388700) · [Transcribe your recording](rough-cut-cli.md#speech-en)
 
 We supplied the lecture MP4 and [one Chinese brief](#video-only) asking for the 600 and 599 pixel thresholds and a demonstration in 60 seconds. Listen for the color at exactly 600 pixels, then watch the change at about 0:49. Playback uses the original video and CS50 captions. Caption numbering and timing differ from the local transcript in the table.
 

@@ -2,11 +2,11 @@
 
 **用一句话把长视频剪成可以接着改的样片。** 给 Agent 一场课程、访谈或直播，告诉它想保留什么、要多长。它按原句选段，你回听接点、删改片段，最后导出有声 MP4、字幕或可交给剪辑师的 OTIO 时间线。
 
-[**播放真实样片**](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=4730610-4751050%2C4773860-4807910%2C4812280-4823690%2C7217360-7226210%2C7238090-7280330) · [剪自己的视频](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN) · [命令行](docs/rough-cut-cli.md) · [下载工作台](#本地启动) · [English](README.en.md)
+[**播放真实样片**](https://lshiii.github.io/LiveCut-AI/course.html) · [剪自己的视频](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN) · [命令行](docs/rough-cut-cli.md) · [下载工作台](#本地启动) · [English](README.en.md)
 
 > **示例要求**　用两分钟讲清嵌套列表的选择器和 Sass 成功提示，跳过 Bootstrap。
 
-[![点图回放。CS50 原课 2 小时 3 分 31 秒，保留 3 段 CSS 与 2 段 Sass，共 1 分 56.990 秒。](docs/images/readme/quick-cut.svg)](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=4730610-4751050%2C4773860-4807910%2C4812280-4823690%2C7217360-7226210%2C7238090-7280330)
+[![点图回放。CS50 原课 2 小时 3 分 31 秒，保留 3 段 CSS 与 2 段 Sass，共 1 分 56.990 秒。](docs/images/readme/quick-cut.svg)](https://lshiii.github.io/LiveCut-AI/course.html)
 
 **先听第 2、5 段的开头。** 这两个地方都从转折开始。点「从接点前 3 秒听」，觉得上下文不够，就把入点往前挪一点，再回听。整个过程可以在网页完成，无需注册或密钥。
 
@@ -21,7 +21,7 @@
 | 手头有什么 | 第一步 | 能做什么 |
 | --- | --- | --- |
 | 想先试试 | [打开 25 秒无声例子](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN&sample=lesson&keep=same-schema%2Cnew-schema) | 已选好最后两句，点「预览成片」，再改剪点或导出 |
-| 常用的 AI 对话 | [用 CS50 试剪](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=5328150-5366140%2C5374540-5396200) | 点「从目录自己试剪」，选章节，再让 AI 读相关原句。只需[手动复制两轮消息](docs/handbook.md#用自己的-ai-对话剪辑)，无需 API 密钥 |
+| 常用的 AI 对话 | [用 CS50 试剪](https://lshiii.github.io/LiveCut-AI/minute.html) | 点「从目录自己试剪」，选章节，再让 AI 读相关原句。只需[手动复制两轮消息](docs/handbook.md#用自己的-ai-对话剪辑)，无需 API 密钥 |
 | 本机视频 | [打开浏览器编辑器](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN) | 拖入视频与字幕，或用[本机 Whisper](docs/handbook.md#browser-whisper) 转写。按词找片段、按句剪、导出成片 |
 | 已有 Codex 等能运行命令的助手 | [复制一句提示试剪](docs/assistant-cut.md) | 助手读字幕、按需取帧、输出草稿。[看它怎么剪出 57 秒的网页变色演示](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=5309760-5315590%2C5328340-5366460%2C5375800-5388700)，无需另配模型密钥 |
 | MP4 和文本模型 | [命令行生成初稿](#一句要求生成初稿) | 不用启动数据库，直接得到可编辑的选段和成片字幕 |
@@ -55,7 +55,7 @@ Windows 如果提示应用控制策略拦截，请选用[电脑上已获准的 P
 uv run --locked --no-dev python -m livecut rough-cut "lecture.mp4" --brief "剪出两种方法各自的适用条件和对比实验，跳过开场，控制在两分钟内" --out draft --preview
 ```
 
-**只有视频？** [看 59 秒样片](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=5328150-5366140%2C5374540-5396200)，看完两个数字条件，再看缩小窗口时网页怎样变色。[查看转写与剪点记录](docs/first-cut.md#video-only)。
+**只有视频？** [看 59 秒样片](https://lshiii.github.io/LiveCut-AI/minute.html)，看完两个数字条件，再看缩小窗口时网页怎样变色。[查看转写与剪点记录](docs/first-cut.md#video-only)。
 
 对你自己的原片运行下面这条命令。首次下载约 156 MiB 的[本机转写模型](docs/rough-cut-cli.md#local-speech)，之后在 CPU 上生成字幕，可中断续跑。选段仍会调用你配置的文本模型。
 

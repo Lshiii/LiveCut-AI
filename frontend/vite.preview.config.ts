@@ -3,9 +3,30 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { defineConfig, type Plugin } from 'vite'
+import { replayPages } from './scripts/replayPages'
 
 const lesson = readFileSync(new URL('./preview/public/sample/lesson.mp4', import.meta.url))
 const speechWorkerName = /^local\.html\.speech\.worker-[\w-]+\.js$/
+
+function featuredPlayers(): Plugin {
+  return {
+    name: 'livecut-featured-players',
+    configureServer(server) {
+      server.middlewares.use((req, _res, next) => {
+        if (req.url) req.url = req.url.replace(/^\/(?:course|minute)(?:\.en)?\.html(?=\?|$)/, '/replay.html')
+        next()
+      })
+    },
+    generateBundle: {
+      order: 'post',
+      handler(_options, bundle) {
+        const replay = bundle['replay.html']
+        if (replay?.type !== 'asset' || typeof replay.source !== 'string') throw new Error('Missing course player.')
+        for (const entry of replayPages(replay.source)) this.emitFile({ type: 'asset', ...entry })
+      },
+    },
+  }
+}
 
 function localOfflineWorker(): Plugin {
   return {
@@ -68,7 +89,7 @@ export default defineConfig({
   root: fileURLToPath(new URL('./preview/', import.meta.url)),
   input: ['index.html', 'local.html', 'replay.html', 'start.html', 'start.en.html'],
   base: './',
-  plugins: [vue(), localOfflineWorker()],
+  plugins: [vue(), featuredPlayers(), localOfflineWorker()],
   // The initial fetch of a dedicated worker is scoped by its own URL. Keep
   // it within the local.html prefix without taking control of other pages.
   worker: { rolldownOptions: { output: {

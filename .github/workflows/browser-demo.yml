@@ -439,7 +439,10 @@ jobs:
               quick_cut = "4730610-4751050,4773860-4807910,4812280-4823690,7217360-7226210,7238090-7280330"
               assert f"export const quickCut = '{quick_cut}'" in Path("preview/courseExamples.ts").read_text(encoding="utf-8")
               assert sum(int(b) - int(a) for a,b in (pair.split("-") for pair in quick_cut.split(","))) == 116990
-              hero_replay = f"./replay.html?lang={lang}&cut=" + quick_cut.replace(",", "%2C")
+              suffix = ".en" if lang == "en" else ""
+              hero_replay = f"./course{suffix}.html"
+              assert page.links.count(f"./minute{suffix}.html") == 2, (name, "Link both video-only examples to the published cut")
+              assert f'https://lshiii.github.io/LiveCut-AI/course{suffix}.png' in html
               assert page.hero_primary_links == [hero_replay], (name, "Play the published five-clip edit in the visitor's language")
               assert page.hero_replay_links == [hero_replay], (name, "Keep the card and primary action on the same cut")
               assert "1:56.990" in html, (name, "Keep the displayed duration in sync with the published cut")
@@ -512,11 +515,13 @@ jobs:
 
           root = Path("preview/dist")
           worker = "local-offline-worker.js"
-          replay_card = "cs50-replay-card.png"
+          replay_card = "replay-share.png"
+          featured = {"course": "1:56.990", "minute": "0:59.650"}
           required = {"index.html", "local.html", "replay.html", replay_card, "start.html", "start.en.html", "docker-demo.compose.json", "livecut-workbench.zip", "livecut-workbench.sha256",
                       "livecut-workbench-fast.zip", "livecut-workbench-fast.sha256",
                       "sitemap.xml", worker, "THIRD-PARTY-NOTICES.md", "sample/lesson.mp4", "sample/lesson.srt", "social-preview.jpg", local_cut, whole_course_otio,
-                      *proof_image_digests}
+                      "cs50-replay-card.png", *proof_image_digests}
+          required.update(f"{slug}{lang}.{ext}" for slug in featured for lang in ("", ".en") for ext in ("html", "png"))
           for name in required:
               assert (root / name).is_file() and (root / name).stat().st_size, name
           fixture = ast.parse((Path("..") / "scripts/tests/local-text-model-smoke.py").read_text(encoding="utf-8"))
@@ -659,7 +664,8 @@ jobs:
               fields = replay.meta.get("og:" + key, [])
               assert len(fields) == 1 and fields[0]
               assert replay.meta.get("twitter:" + key) == fields
-          assert all(text in replay.meta["og:image:alt"][0] for text in ("CS50", "2:03:31.625", "1:53.860", "Sass"))
+          assert all(text in replay.meta["og:image:alt"][0] for text in ("CS50", "2:03:31", "OTIO"))
+          assert "1:53.860" not in replay.meta["og:image:alt"][0], "Custom edits vary in duration"
           with (root / replay_card).open("rb") as card:
               header = card.read(24)
           assert header[:8] == b"\x89PNG\r\n\x1a\n" and header[12:16] == b"IHDR"
@@ -675,6 +681,23 @@ jobs:
           assert replay_policy["connect-src"] == [course_video, "https://cdn.cs50.net/web/2020/spring/lectures/0/lang/en/lecture0.srt"]
           assert replay_policy["script-src"] == ["'self'"] and replay_policy["media-src"] == [course_video]
           assert replay.canonical[0] in (root / "sitemap.xml").read_text(encoding="utf-8")
+
+          for slug, clock in featured.items():
+              for suffix, locale in (("", "zh_CN"), (".en", "en_US")):
+                  stem = slug + suffix
+                  page = ReplayPage()
+                  page.feed((root / (stem + ".html")).read_text(encoding="utf-8"))
+                  assert page.modules == replay.modules and page.policies == replay.policies and page.app_mounts == 1
+                  canonical = f"https://lshiii.github.io/LiveCut-AI/{stem}.html"
+                  assert page.canonical == page.meta.get("og:url") == [canonical]
+                  assert canonical in (root / "sitemap.xml").read_text(encoding="utf-8")
+                  assert page.meta.get("og:locale") == [locale] and page.fallback_heading
+                  assert page.meta.get("og:image") == [f"https://lshiii.github.io/LiveCut-AI/{stem}.png"]
+                  assert clock in page.meta["og:image:alt"][0]
+                  for key in ("title", "description", "image", "image:alt"):
+                      assert page.meta["og:" + key] == page.meta["twitter:" + key]
+                  data = (root / (stem + ".png")).read_bytes()
+                  assert data[:8] == b"\x89PNG\r\n\x1a\n" and data[16:24] == header[16:24]
 
           allowed = required | {"sample/lesson.jpg"}
           speech = [p.name for p in root.glob("local.html.speech.worker-*.js")]
@@ -870,7 +893,7 @@ jobs:
             if curl --fail --silent --show-error --compressed --max-time 8 "${base}?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/demo.html" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}local.html?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/local.html" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}replay.html?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/replay.html" &&
-               curl --fail --silent --show-error --max-time 8 "${base}cs50-replay-card.png?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/cs50-replay-card.png" &&
+               curl --fail --silent --show-error --max-time 8 "${base}replay-share.png?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/replay-share.png" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}start.html?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/start.html" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}start.en.html?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/start.en.html" &&
                curl --fail --silent --show-error --compressed --max-time 8 "${base}docker-demo.compose.json?revision=${GITHUB_SHA}" -o "$RUNNER_TEMP/docker-demo.compose.json" &&
@@ -892,7 +915,7 @@ jobs:
                printf '%s  livecut-workbench.zip\n' "$WORKBENCH_SHA256" | cmp --silent - "$RUNNER_TEMP/livecut-workbench.sha256" &&
                printf '%s  livecut-workbench-fast.zip\n' "$WORKBENCH_FAST_SHA256" | cmp --silent - "$RUNNER_TEMP/livecut-workbench-fast.sha256" &&
                printf '%s  %s\n' "$HTML_SHA256" "$RUNNER_TEMP/demo.html" "$LOCAL_HTML_SHA256" "$RUNNER_TEMP/local.html" \
-                 "$REPLAY_HTML_SHA256" "$RUNNER_TEMP/replay.html" "$REPLAY_CARD_SHA256" "$RUNNER_TEMP/cs50-replay-card.png" \
+                 "$REPLAY_HTML_SHA256" "$RUNNER_TEMP/replay.html" "$REPLAY_CARD_SHA256" "$RUNNER_TEMP/replay-share.png" \
                  "$START_HTML_SHA256" "$RUNNER_TEMP/start.html" "$START_EN_HTML_SHA256" "$RUNNER_TEMP/start.en.html" \
                  "$COMPOSE_SHA256" "$RUNNER_TEMP/docker-demo.compose.json" "$WORKBENCH_SHA256" "$RUNNER_TEMP/livecut-workbench.zip" \
                  "$WORKBENCH_FAST_SHA256" "$RUNNER_TEMP/livecut-workbench-fast.zip" \

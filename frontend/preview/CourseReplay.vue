@@ -7,7 +7,7 @@ import { transcriptTime } from '../src/transcriptSearch'
 import { downloadBlob, useMp4Export } from '../src/useMp4Export'
 import { createCs50RangeSource, cs50VideoSha256, cs50VideoUrl } from './cs50RangeSource'
 import { courseCutOtio, courseTranscript, maxCourseParts, readCourseCut, readCourseMoment, validCourseCut } from './cs50Cut'
-import { assistantDoc, courseExample, cssCut, quickDoc, responsiveBrief, responsiveCut, sassBrief, sassDoc, selectorBrief, speechCut } from './courseExamples'
+import { assistantDoc, courseExample, cssCut, quickDoc, replayPath, replayQuery, responsiveBrief, responsiveCut, sassBrief, sassDoc, selectorBrief, speechCut } from './courseExamples'
 import CourseLines from './CourseLines.vue'
 import { parseLocalOtio } from './localOtio'
 import { localSrtForParts, type LocalCue } from './localCut'
@@ -151,7 +151,7 @@ const copy = {
 }
 type Locale = keyof typeof copy
 type Status = 'idle' | 'loading' | 'playing' | 'paused' | 'stopped' | 'finished' | 'failed'
-const search = new URL(location.href).searchParams
+const search = replayQuery(location.href)
 const requested = search.getAll('lang')
 const locale = ref<Locale>(requested.length === 1 && requested[0] === 'zh-CN' ? 'zh-CN' : 'en')
 const t = computed(() => copy[locale.value])
@@ -186,7 +186,7 @@ const summary = computed(() => example.value?.[locale.value])
 const sassExample = computed(() => example.value?.kind === 'model')
 const speechExample = computed(() => example.value?.kind === 'speech')
 const colorExample = computed(() => example.value?.kind === 'assistant' || speechExample.value)
-const comparison = computed(() => '?' + new URLSearchParams({ lang: locale.value, cut: speechExample.value ? responsiveCut : speechCut }))
+const comparison = computed(() => replayPath(speechExample.value ? responsiveCut : speechCut, locale.value))
 const colorRecord = computed(() => speechExample.value
   ? quickDoc + (locale.value === 'en' ? '#video-only-en' : '#video-only')
   : assistantDoc + (locale.value === 'en' ? '#english' : ''))
@@ -214,14 +214,12 @@ const names = computed(() => summary.value?.names ?? (cssExample.value ? t.value
 const reasons = computed(() => summary.value?.reasons ?? (adjusted.value ? [] : t.value.reasons))
 const linkedMoment = ref(invalidLink.value ? null : readCourseMoment(search, total.value))
 const invalidMoment = ref(!invalidLink.value && search.has('at') && linkedMoment.value === null)
-const shareUrl = computed(() => {
-  const url = new URL(location.href)
-  url.search = new URLSearchParams({ lang: locale.value }).toString()
-  if (cutParam.value) url.searchParams.set('cut', cutParam.value)
-  url.hash = ''
+const shareUrl = computed(() => new URL(replayPath(cutParam.value, locale.value), location.href).href)
+function withMoment(at: number | null) {
+  const url = new URL(shareUrl.value)
+  if (at !== null) url.searchParams.set('at', String(at))
   return url.href
-})
-const withMoment = (at: number | null) => at === null ? shareUrl.value : shareUrl.value + '&at=' + at
+}
 const address = computed(() => withMoment(linkedMoment.value))
 const sharedAt = ref<number | null>(null)
 const shareText = computed(() => sharedAt.value === null ? t.value : {

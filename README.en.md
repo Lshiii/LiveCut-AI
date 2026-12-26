@@ -2,11 +2,11 @@
 
 **Turn a long recording into a rough cut you can edit.** Describe what to keep from a lecture, interview or stream. The agent picks clips linked to the original words. Listen across the joins, adjust the cut and export an MP4 with audio, subtitles or an OpenTimelineIO timeline.
 
-[**Play the cut**](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en&cut=4730610-4751050%2C4773860-4807910%2C4812280-4823690%2C7217360-7226210%2C7238090-7280330) · [Cut your video](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) · [CLI](docs/rough-cut-cli.md#english) · [Get the workbench](#run-with-docker) · [简体中文](README.md)
+[**Play the cut**](https://lshiii.github.io/LiveCut-AI/course.en.html) · [Cut your video](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) · [CLI](docs/rough-cut-cli.md#english) · [Get the workbench](#run-with-docker) · [简体中文](README.md)
 
 > **Sample brief** · Explain the nested list selectors and the Sass success message in two minutes. Skip Bootstrap.
 
-[![Play the CS50 edit. Three CSS clips and two Sass clips from a 2h 03m lecture, totaling 1m 56.990s.](docs/images/readme/quick-cut.svg)](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en&cut=4730610-4751050%2C4773860-4807910%2C4812280-4823690%2C7217360-7226210%2C7238090-7280330)
+[![Play the CS50 edit. Three CSS clips and two Sass clips from a 2h 03m lecture, totaling 1m 56.990s.](docs/images/readme/quick-cut.svg)](https://lshiii.github.io/LiveCut-AI/course.en.html)
 
 **Listen to the joins before clips 2 and 5.** Both start with “But”. Play from three seconds before each join. If the speaker seems to skip a step, move the in point earlier and play it again. No account or API key needed.
 
@@ -21,7 +21,7 @@ Try a different edit. [Explain CSS selectors in one minute](https://lshiii.githu
 | What you have | Start here | What to try |
 | --- | --- | --- |
 | A minute to explore | [Open a 25-second silent sample](https://lshiii.github.io/LiveCut-AI/local.html?lang=en&sample=lesson&keep=same-schema%2Cnew-schema) | Preview the last two sentences, move a cut point and export |
-| An AI chat you already use | [Try cutting CS50](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en&cut=5328150-5366140%2C5374540-5396200) | Choose **Try the outline**. Share the outline first, then only the lines you need. [Two chat messages](docs/handbook.en.md#edit-with-your-own-ai-chat), no API key |
+| An AI chat you already use | [Try cutting CS50](https://lshiii.github.io/LiveCut-AI/minute.en.html) | Choose **Try the outline**. Share the outline first, then only the lines you need. [Two chat messages](docs/handbook.en.md#edit-with-your-own-ai-chat), no API key |
 | A local video | [Open the browser editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) | Bring captions or [transcribe locally](docs/handbook.en.md#browser-whisper). Find lines, edit by sentence and export |
 | Codex or another assistant with terminal access | [Try a prompt](docs/assistant-cut.md#english) | Search captions, check selected frames and draft a cut without a separate key. [Watch the 57-second result](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en&cut=5309760-5315590%2C5328340-5366460%2C5375800-5388700) |
 | An MP4 and a text model | [Generate a draft](#cut-from-a-brief) | Get an editable timeline and retimed captions without running a server |
@@ -53,7 +53,7 @@ If Windows blocks the interpreter, [select an approved Python install](docs/roug
 uv run --locked --no-dev python -m livecut rough-cut "lecture.mp4" --brief "Keep the conditions for each method and the comparison. Skip the introduction. Stay under two minutes." --out draft --preview
 ```
 
-**Only have a video?** [Watch the 59-second edit](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en&cut=5328150-5366140%2C5374540-5396200). Listen for two thresholds, then watch the page change color. [How the cut was made](docs/first-cut.md#video-only-en).
+**Only have a video?** [Watch the 59-second edit](https://lshiii.github.io/LiveCut-AI/minute.en.html). Listen for two thresholds, then watch the page change color. [How the cut was made](docs/first-cut.md#video-only-en).
 
 Run this command on your own recording. It downloads a [local speech model](docs/rough-cut-cli.md#speech-en) once (~156 MiB), then transcribes on your CPU with checkpoints. Your configured text model still selects the cuts.
 

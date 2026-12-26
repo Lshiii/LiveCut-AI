@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { parseCourseBrief, matchCutTopics, readBriefDuration, selectQuickRanges } from '../../preview/quickCut.ts'
-import { quickCut, responsiveCut, selectorBrief, speechCut } from '../../preview/courseExamples.ts'
+import { quickCut, replayPath, replayQuery, responsiveCut, selectorBrief, speechCut } from '../../preview/courseExamples.ts'
+import { replayPages } from '../../scripts/replayPages.ts'
 
 test('the landing page gives the same actionable one-minute example in both languages', () => {
   for (const lang of ['zh-CN', 'en'] as const) {
@@ -13,7 +14,9 @@ test('the landing page gives the same actionable one-minute example in both lang
     assert.ok(html.indexOf('id="try-course"') < html.indexOf('id="own-video-ai"'))
     assert.ok(html.indexOf('id="own-video-ai"') < html.indexOf('id="whole-course-cut"'))
     for (const cut of [responsiveCut, speechCut]) {
-      assert.ok(html.includes('./replay.html?lang=' + lang + '&amp;cut=' + encodeURIComponent(cut)))
+      const path = replayPath(cut, lang)
+      assert.ok(html.includes('href="' + path.replaceAll('&', '&amp;') + '"'))
+      assert.equal(replayQuery(new URL(path, 'https://test.invalid/LiveCut-AI/').href).get('cut'), cut)
     }
     const brief = readBriefDuration(selectorBrief[lang])
     assert.equal(brief.seconds, 60)
@@ -33,12 +36,40 @@ test('both READMEs, the playback guide and landing pages open the same measured 
   })
   assert.equal(lengths.reduce((a, b) => a + b, 0), 116990)
   assert.deepEqual(Array.from(chart.matchAll(/>(\d+\.\d+)s<\/text>/g), m => Math.round(Number(m[1]) * 1000)), lengths)
-  for (const [lang, suffix] of [['zh-CN', ''], ['en', '.en']]) {
-    const url = 'replay.html?lang=' + lang + '&cut=' + encodeURIComponent(quickCut)
+  for (const [lang, suffix] of [['zh-CN', ''], ['en', '.en']] as const) {
+    const url = 'course' + suffix + '.html'
+    assert.equal(replayPath(quickCut, lang), './' + url)
+    assert.equal(replayQuery('https://test.invalid/LiveCut-AI/' + url).get('cut'), quickCut)
     const readme = read('README' + suffix + '.md')
     assert.ok(readme.includes('docs/images/readme/quick-cut.svg)](https://lshiii.github.io/LiveCut-AI/' + url + ')'))
     assert.ok(guide.includes(url))
-    assert.ok(read('frontend/preview/start' + suffix + '.html').includes(url.replace('&', '&amp;')))
+    assert.ok(read('frontend/preview/start' + suffix + '.html').includes('href="./' + url + '"'))
+    assert.ok(readme.includes('https://lshiii.github.io/LiveCut-AI/minute' + suffix + '.html'))
+  }
+})
+
+test('static cards and language variants agree with the actual intervals, not the default replay', () => {
+  const template = readFileSync(new URL('../../preview/replay.html', import.meta.url), 'utf8')
+  const pages = replayPages(template)
+  assert.equal(new Set(pages.map(p => p.fileName)).size, 4)
+  for (const { fileName, source } of pages) {
+    const url = 'https://lshiii.github.io/LiveCut-AI/' + fileName
+    const params = replayQuery(url)
+    const cut = params.get('cut')!
+    const lang = params.get('lang')!
+    assert.ok(cut === quickCut || cut === speechCut)
+    const total = cut.split(',').reduce((sum, range) => {
+      const [start, end] = range.split('-').map(Number)
+      return sum + (end! - start!)
+    }, 0)
+    const duration = Math.floor(total / 60000) + ':' + ((total % 60000) / 1000).toFixed(3).padStart(6, '0')
+    assert.ok(source.includes('<html lang="' + lang + '">'))
+    assert.ok(source.includes('property="og:url" content="' + url + '"'))
+    assert.ok(source.includes('property="og:image" content="' + url.replace('.html', '.png') + '"'))
+    assert.ok(source.match(/property="og:image:alt" content="([^"]*)"/)?.[1]?.includes(duration))
+    assert.ok(!source.includes('replay-share.png'))
+    assert.equal(source.match(/http-equiv="Content-Security-Policy".*/)?.[0],
+      template.match(/http-equiv="Content-Security-Policy".*/)?.[0])
   }
 })
 

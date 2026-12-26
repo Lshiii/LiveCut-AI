@@ -94,7 +94,7 @@ Open **Review lines and trim** to add context or remove a stray sentence. Trims 
 
 #### Edit with your own AI chat
 
-**No footage handy?** [Open the 59-second CS50 cut](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en&cut=5328150-5366140%2C5374540-5396200), click **Try the outline**, search for `599`, check section 35 and choose **Prepare lines**. This section explains why the background turns from red to blue at 599 pixels. Continue from step 3.
+**No footage handy?** [Open the 59-second CS50 cut](https://lshiii.github.io/LiveCut-AI/minute.en.html), click **Try the outline**, search for `599`, check section 35 and choose **Prepare lines**. This section explains why the background turns from red to blue at 599 pixels. Continue from step 3.
 
 1. Open a video and its captions, choose **Use your AI chat**, and describe the cut and time limit. If you know the wording, enter up to five phrases, one per line. Choose **Build AI prompt** and skip to step 3. This includes matches and about 30 seconds on either side. Leave the phrases blank to use the whole transcript.
 2. With at least 120 cues and no search phrases, you can **Choose sections**. LiveCut builds up to 48 sections in order, each with up to three excerpts. Pick 1–3 sections yourself or **Copy outline** into your chat. Paste the reply with `id` and `sections` and select **Mark suggested sections**. Caption search filters the list but leaves the copied outline intact. Excerpts may miss conditions, so include neighboring sections if needed. **Prepare lines** adds up to 30 seconds of context on each side.

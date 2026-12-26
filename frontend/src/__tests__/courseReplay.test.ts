@@ -21,13 +21,13 @@ import { allHostNodes, compileHostComponent, flushHost, hostNode, hostRenderer, 
 const officialVideo = 'https://cdn.cs50.net/web/2020/spring/lectures/0/lecture0-360p.mp4'
 const bundledTimeline = readFileSync(new URL('../../preview/public/sample/cs50-rough-cut.otio', import.meta.url), 'utf8')
 
-function fixture(t: TestContext, clipboard?: { writeText(url: string): Promise<void> }, extra = '') {
+function fixture(t: TestContext, clipboard?: { writeText(url: string): Promise<void> }, extra = '', page = 'replay.html?lang=zh-CN&src=https://test.invalid/injected.mp4') {
   const downloads: Blob[] = []
   const start = t.mock.fn()
   const source = t.mock.fn(() => ({}))
   class TestDocument extends EventTarget {}
   const document = Object.assign(new TestDocument(), { documentElement: { lang: '' }, title: '', hidden: false, activeElement: null })
-  const location = { href: 'https://test.invalid/replay.html?lang=zh-CN&src=https://test.invalid/injected.mp4' + extra + '#fragment' }
+  const location = { href: 'https://test.invalid/' + page + extra + '#fragment' }
   const globals = { document, Document: TestDocument, location,
     history: { replaceState(_: unknown, _title: string, url: string) { location.href = url } },
     __CS50_ROUGH_CUT_OTIO__: bundledTimeline, window: { innerHeight: 800 }, navigator: { clipboard } }
@@ -140,7 +140,7 @@ test('the named landing example fills in a localized brief without fetching or s
 test('a new brief over the published edit stays local and undo restores all five clips', async t => {
   const { root, findById, video, load } = fixture(t, undefined, '&cut=' + courseExamples.quickCut)
   const click = async (id: string) => { await findById(id).props.onClick(); await flushHost() }
-  const cut = () => new URL(location.href).searchParams.get('cut')
+  const cut = () => courseExamples.replayQuery(location.href).get('cut')
   assert.ok(!allHostNodes(root).some(node => node.props.id === 'course-brief'))
   await click('course-remix')
   const field = findById('course-brief')
@@ -759,10 +759,48 @@ test('a bad playback position preserves the valid cut and caption failure leaves
   assert.equal(findById('course-lines-open').props['aria-expanded'], true)
 })
 
+for (const [page, cut, lang, seconds] of [
+  ['course.html', courseExamples.quickCut, 'zh-CN', '01:56.990'],
+  ['course.en.html', courseExamples.quickCut, 'en', '01:56.990'],
+  ['minute.html', courseExamples.speechCut, 'zh-CN', '00:59.650'],
+  ['minute.en.html', courseExamples.speechCut, 'en', '00:59.650'],
+] as const) {
+  test(page + ' shares only the published cut, preserves the playback offset and strips unrelated fields', async t => {
+    const links: string[] = []
+    const target = 'https://test.invalid/' + page
+    const { root, document, findById, load, video } = fixture(t,
+      { async writeText(text) { links.push(text) } }, '?at=900&src=private&brief=private', page)
+    assert.equal(document.documentElement.lang, lang)
+    assert.ok(hostText(root).includes(seconds))
+    assert.equal(location.href, target + '?at=900')
+    assert.equal(video.src, undefined)
+    assert.equal(load.mock.callCount(), 0)
+    await findById('course-replay-share').props.onClick()
+    assert.equal(links[0], target)
+    const editor = allHostNodes(root).find(node => node.props.href?.includes('&timeline=cs50'))!
+    assert.equal(new URL(editor.props.href, location.href).searchParams.get('cut'), cut)
+    const other = lang === 'zh-CN' ? 'en' : 'zh-CN'
+    allHostNodes(root).find(node => node.props.lang === other)!.props.onClick()
+    await flushHost()
+    assert.equal(location.href, new URL(courseExamples.replayPath(cut, other) + '?at=900', target).href)
+  })
+}
+
+test('custom edits and older links round-trip through the same validated player', async t => {
+  const { root, findById } = fixture(t, undefined, '?cut=1200-4200&at=50', 'minute.html')
+  assert.equal(location.href, 'https://test.invalid/replay.html?lang=zh-CN&cut=1200-4200&at=50')
+  assert.match(hostText(root), /00:03.000/)
+  assert.doesNotMatch(hostText(root), /本机转写粗剪/)
+  findById('course-replay-reset').props.onClick()
+  await flushHost()
+  assert.equal(location.href, 'https://test.invalid/replay.html?lang=zh-CN')
+})
+
 test('the five-clip demo describes only its recorded ranges and reset restores these ranges after editing', async t => {
   const { root, findById, document, load, video, emit } = fixture(t, undefined, '&cut=' + courseExamples.quickCut)
   const joins = () => allHostNodes(root).filter(node => node.props['data-review-join'] !== undefined)
   assert.match(document.title, /两小时/)
+  assert.equal(location.href, 'https://test.invalid/course.html')
   assert.match(hostText(root), /01:56.990/)
   assert.match(hostText(root), /Make one beginner-friendly recap/)
   assert.ok(allHostNodes(root).some(node => node.props.href === courseExamples.quickDoc))
@@ -786,12 +824,14 @@ test('the five-clip demo describes only its recorded ranges and reset restores t
   allHostNodes(root).find(node => node.type === 'form')!.props.onSubmit({ preventDefault() {} })
   await flushHost()
   assert.doesNotMatch(hostText(root), /Make one beginner-friendly recap|Agent 初剪/)
+  assert.ok(location.href.startsWith('https://test.invalid/replay.html?lang=zh-CN&cut=4730611-'))
   assert.equal(joins().length, 0)
   assert.equal(allHostNodes(root).some(node => node.props.href === courseExamples.quickDoc), false)
   findById('course-replay-reset').props.onClick()
   await flushHost()
   assert.match(hostText(root), /01:56.990/)
   assert.equal(joins().length, 2)
+  assert.equal(location.href, 'https://test.invalid/course.html')
 })
 
 test('the assistant edit replays the inspected color change and drops attribution when trimmed', async t => {
@@ -826,7 +866,7 @@ test('the paired ASR replay points to the real join and can be compared to the f
   const hrefs = () => allHostNodes(root).map(node => node.props.href).filter(Boolean)
   const record = courseExamples.quickDoc + '#video-only'
   assert.ok(hrefs().includes(record))
-  assert.ok(hrefs().includes('?lang=zh-CN&cut=' + encodeURIComponent(courseExamples.responsiveCut)))
+  assert.ok(hrefs().includes('./replay.html?lang=zh-CN&cut=' + encodeURIComponent(courseExamples.responsiveCut)))
   assert.match(hostText(root), /00:59.650/)
   assert.match(hostText(root), /2 个选段 · 原片时间/)
   assert.match(hostText(root), /回放字幕来自 CS50/)
