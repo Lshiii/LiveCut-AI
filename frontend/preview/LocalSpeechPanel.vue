@@ -6,6 +6,8 @@ import type { LocalCue } from './localCut'
 import type { LocalSubtitles } from './localMediaPair'
 import { appendSpeech, speechModel, speechSubtitles, speechWindows, type SpeechLanguage } from './speechTranscript'
 import { runSpeech } from './localSpeech'
+import { useSpeechBackup } from './useSpeechBackup'
+import SpeechBackupRow from './SpeechBackupRow.vue'
 import './local-speech.css'
 
 const props = defineProps<{
@@ -26,16 +28,16 @@ const copy = {
     setup: '首次使用请从 Hugging Face 下载模型，再选择下载的文件。已有模型可以直接选用。网页会核对文件，模型不会写入草稿。',
     languageAuto: '自动检测', zh: '中文', en: '英语', from: '开始时间', to: '结束时间', here: '从播放位置开始',
     range: '请输入 分:秒 或 时:分:秒，结束时间不能超过原片，每次最多 150 分钟。',
-    note: '按最多 30 秒一段处理。CPU 转写可能比原片更久，建议先试转。进度只在当前页面保留，关闭或换片前请下载字幕。',
+    note: '每段最多 30 秒。CPU 转写可能比播放更久，建议先试转。', needModel: '已找回进度。重新选择同一模型文件，即可继续转写。',
     elapsed: '本轮已用', pause: '暂停回听',
     start: '开始转写', sample: '先试转一段（最多 30 秒）', resume: '继续转写', stop: '停止并保留进度', reset: '重新设置',
-    confirm: '重新设置会丢弃当前转写和校对。', discard: '丢弃并重设', cancel: '取消',
+    confirm: '重新设置会丢弃本页的转写和校对。已存进度会保留。', discard: '丢弃并重设', cancel: '取消',
     load: '正在核验并加载模型', decode: '正在读取原声', listen: '正在转写', paused: '已停止，可继续', done: '转写完成',
     stats: (n: number, all: number, count: number) => `已完成 ${n} / ${all} 段 · ${count} 条字幕`,
     review: '核对字幕', listenAt: '从原片回听', line: '编辑第', unit: '条字幕', previous: '上一页', next: '下一页',
     risk: '识别可能有误，尤其是数字和专有名词。点击时间回听，直接改字。清空一行可跳过该句。',
     number: '含数字', srt: '下载原片 SRT', partial: '下载已完成部分', apply: '使用这些字幕', applyPartial: '仅使用已完成部分',
-    partialHint: '应用后只能检索已转写的内容，不能继续这次转写。下载 SRT 可保留当前进度并继续。',
+    partialHint: '应用后只能检索已转写的部分，并结束本轮转写。下载 SRT 不影响继续转写。',
     busy: '请先完成正在进行的文件操作或导出。', empty: '这段未识别出语音。可调整时间或语言后重试。',
     invalid: '请至少保留一条有效字幕，不要输入时间码行。字幕总量最多 1 MiB、10,000 条。',
     MODEL: '模型文件未通过校验。请使用上方链接下载完整的 ggml-base-q5_1.bin。',
@@ -53,10 +55,11 @@ const copy = {
     setup: 'Download the model from Hugging Face once, then choose the downloaded file. The editor verifies it and keeps it out of your drafts.',
     languageAuto: 'Auto-detect', zh: 'Chinese', en: 'English', from: 'Start time', to: 'End time', here: 'Start at playhead',
     range: 'Enter mm:ss or hh:mm:ss within the video. Select up to 150 minutes at a time.',
-    note: 'Audio runs in chunks of up to 30 seconds. CPU transcription may take longer than playback. Try a sample first. Download the SRT before closing this tab or switching videos.',
+    note: 'Chunks last up to 30 seconds. CPU transcription may take longer than playback. Try a sample first.',
+    needModel: 'Progress restored. Choose the same model file again to resume.',
     elapsed: 'Elapsed', pause: 'Pause playback',
     start: 'Start transcription', sample: 'Try up to 30 seconds', resume: 'Continue', stop: 'Stop and keep progress', reset: 'Change settings',
-    confirm: 'Discard the current transcript and corrections?', discard: 'Discard and reset', cancel: 'Cancel',
+    confirm: 'Discard this session’s transcript and corrections? Saved progress stays in this browser.', discard: 'Discard and reset', cancel: 'Cancel',
     load: 'Verifying and loading model', decode: 'Reading audio', listen: 'Transcribing', paused: 'Stopped, ready to resume', done: 'Transcription complete',
     stats: (n: number, all: number, count: number) => `${n} / ${all} chunks done · ${count} subtitles`,
     review: 'Check the transcript', listenAt: 'Listen from', line: 'Edit subtitle ', unit: '', previous: 'Previous', next: 'Next',
@@ -85,10 +88,27 @@ const windows = computed(() => speechWindows({
 }, props.durationMs))
 const lines = shallowRef<LocalCue[]>([])
 const completed = ref(0)
+const backup = useSpeechBackup(props.file, props.durationMs, () => ({
+  startMs: windows.value[0]?.startMs ?? 0, endMs: windows.value.at(-1)?.endMs ?? 0,
+  language: language.value, completed: completed.value, lines: lines.value,
+}))
+const { state: backupState, checking, percent, saved } = backup
+function restore() {
+  if (props.busy || running.value || completed.value) return
+  const record = backup.restore()
+  if (!record) return
+  from.value = topicTime(record.startMs)
+  to.value = topicTime(record.endMs)
+  language.value = record.language
+  lines.value = record.lines
+  completed.value = record.completed
+  page.value = 0
+  issue.value = model.value && model.value.size !== speechModel.bytes ? 'MODEL' : null
+}
 const finished = computed(() => completed.value > 0 && completed.value === windows.value.length)
 const controller = shallowRef<AbortController | null>(null)
 const running = computed(() => !!controller.value)
-const locked = computed(() => running.value || completed.value > 0)
+const locked = computed(() => running.value || completed.value > 0 || checking.value)
 const stage = ref<'load' | 'decode' | 'listen'>('load')
 const stopped = ref(false)
 const confirming = ref(false)
@@ -98,7 +118,8 @@ const page = ref(0)
 const size = 8
 const lastPage = computed(() => Math.max(0, Math.ceil(lines.value.length / size) - 1))
 const shown = computed(() => lines.value.slice(page.value * size, (page.value + 1) * size))
-const canStart = computed(() => model.value?.size === speechModel.bytes && windows.value.length > 0 && !running.value && !props.busy && !finished.value && !confirming.value)
+const canStart = computed(() => model.value?.size === speechModel.bytes && windows.value.length > 0 && !running.value
+  && !checking.value && !props.busy && !finished.value && !confirming.value && backupState.value !== 'found')
 const elapsed = ref(0)
 watch(controller, (task, _, cleanup) => {
   if (!task) return
@@ -108,7 +129,7 @@ watch(controller, (task, _, cleanup) => {
   cleanup(() => clearInterval(timer))
 }, { flush: 'sync' })
 function pick(event: Event) {
-  if (locked.value) return
+  if (running.value || confirming.value || finished.value) return
   const input = event.currentTarget as HTMLInputElement
   const file = input.files?.item(0)
   if (!file) return
@@ -122,10 +143,14 @@ function stop() {
   controller.value = null
   stopped.value = true
 }
-watch(() => props.busy, busy => { if (busy && running.value) stop() }, { flush: 'sync' })
+watch(() => props.busy, busy => {
+  if (busy && running.value) stop()
+  if (busy) backup.cancel()
+}, { flush: 'sync' })
 onBeforeUnmount(stop)
 function reset() {
-  if (!confirming.value || running.value) return
+  if (!confirming.value || running.value || checking.value || backupState.value === 'saving') return
+  backup.disconnect()
   lines.value = []
   completed.value = page.value = 0
   confirming.value = stopped.value = false
@@ -146,6 +171,7 @@ async function start(sample: boolean) {
         if (controller.value !== task) return
         lines.value = appendSpeech(lines.value, additions, props.durationMs)
         completed.value++
+        void backup.save()
       })
   } catch (error) {
     if (task.signal.aborted) return
@@ -156,13 +182,15 @@ async function start(sample: boolean) {
   }
 }
 function correct(cue: LocalCue, event: Event) {
-  if (running.value || !lines.value.includes(cue)) return
+  if (running.value || checking.value || !lines.value.includes(cue)) return
   cue.text = (event.target as HTMLInputElement).value
   lines.value = lines.value.slice()
+  void backup.save()
   if (issue.value === 'invalid') issue.value = null
 }
 function useResult(download: boolean) {
-  if (props.busy || running.value || !lines.value.length || confirming.value) return
+  if (props.busy || running.value || checking.value || (!download && backupState.value === 'saving')
+    || !lines.value.length || confirming.value) return
   let result: LocalSubtitles
   try { result = speechSubtitles(lines.value, props.durationMs) }
   catch { issue.value = 'invalid'; return }
@@ -178,7 +206,7 @@ function useResult(download: boolean) {
     <header class="speech-row">
       <div><h2 id="speech-title">{{ t.title }}</h2><p>{{ t.intro }}</p></div>
       <button id="speech-open" class="preview-button" :aria-expanded="expanded" aria-controls="speech-body"
-        :disabled="running" @click="expanded = !expanded">{{ expanded ? t.close : t.open }}</button>
+        :disabled="running || checking" @click="expanded = !expanded">{{ expanded ? t.close : t.open }}</button>
     </header>
     <div v-if="expanded" id="speech-body">
       <div class="speech-row speech-model">
@@ -188,7 +216,7 @@ function useResult(download: boolean) {
         </div>
         <div class="local-picker">
           <span class="preview-button" aria-hidden="true">{{ t.pick }}</span>
-          <input id="speech-model-file" class="local-file-input" type="file" accept=".bin" :aria-label="t.pick" :disabled="locked" @change="pick">
+          <input id="speech-model-file" class="local-file-input" type="file" accept=".bin" :aria-label="t.pick" :disabled="running || finished || confirming" @change="pick">
         </div>
       </div>
       <p v-if="model" class="speech-name">{{ model.name }}</p>
@@ -204,12 +232,16 @@ function useResult(download: boolean) {
       </div>
       <p v-if="!windows.length" class="local-error" role="alert">{{ t.range }}</p>
       <p v-else>{{ t.note }}</p>
+      <SpeechBackupRow v-if="!confirming" :locale="locale" :state="backupState" :progress="saved" :percent="percent"
+        :busy="busy" :running="running" :completed="completed" @check="backup.check" @restore="restore"
+        @remove="backup.remove" @disconnect="backup.disconnect" />
+      <p v-if="!model && completed && !finished">{{ t.needModel }}</p>
       <div class="speech-row speech-actions">
         <button v-if="running" id="speech-stop" class="preview-button" @click="stop">{{ t.stop }}</button>
         <template v-else-if="!confirming">
           <button v-if="!finished" id="speech-start" class="preview-button preview-primary" :disabled="!canStart" @click="start(false)">{{ completed ? t.resume : t.start }}</button>
           <button v-if="!completed && windows.length > 1" id="speech-sample" class="preview-button" :disabled="!canStart" @click="start(true)">{{ t.sample }}</button>
-          <button v-if="completed" class="preview-button" @click="confirming = true">{{ t.reset }}</button>
+          <button v-if="completed" class="preview-button" :disabled="checking || backupState === 'saving'" @click="confirming = true">{{ t.reset }}</button>
         </template>
         <template v-else>
           <strong role="alert">{{ t.confirm }}</strong>
@@ -241,13 +273,13 @@ function useResult(download: boolean) {
         <div v-for="cue in shown" :key="cue.id" class="speech-line">
           <button class="preview-button" :data-speech-seek="cue.id" :aria-label="t.listenAt + ' ' + topicTime(cue.start_ms)"
             :disabled="busy" @click="emit('listen', source, cue.start_ms, cue.end_ms)">{{ topicTime(cue.start_ms) }}</button>
-          <input :data-speech-line="cue.id" :value="cue.text" :aria-label="t.line + cue.id + t.unit" maxlength="1000" @input="correct(cue, $event)">
+          <input :data-speech-line="cue.id" :value="cue.text" :aria-label="t.line + cue.id + t.unit" maxlength="1000" :readonly="checking" @input="correct(cue, $event)">
           <small v-if="/[0-9０-９]/.test(cue.text)">{{ t.number }}</small>
         </div>
         <p v-if="!finished">{{ t.partialHint }}</p>
         <div class="speech-row speech-actions">
-          <button id="speech-apply" class="preview-button preview-primary" :disabled="busy" @click="useResult(false)">{{ finished ? t.apply : t.applyPartial }}</button>
-          <button id="speech-download" class="preview-button" :disabled="busy" @click="useResult(true)">{{ finished ? t.srt : t.partial }}</button>
+          <button id="speech-apply" class="preview-button preview-primary" :disabled="busy || checking || backupState === 'saving'" @click="useResult(false)">{{ finished ? t.apply : t.applyPartial }}</button>
+          <button id="speech-download" class="preview-button" :disabled="busy || checking" @click="useResult(true)">{{ finished ? t.srt : t.partial }}</button>
         </div>
       </div>
     </div>

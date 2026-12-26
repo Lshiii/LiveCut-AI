@@ -74,7 +74,7 @@ Click **Choose video and subtitles** or drop an MP4, MOV, or WebM your browser c
 2. Set the language and time range. For long videos, select **Try up to 30 seconds**. Click a timestamp to listen, correct names, numbers and split sentences, or clear a line to omit it. Select **Continue** for the rest.
 3. Select **Download source SRT** to save a copy, then **Use these subtitles → Start a rough cut**. The exported cut SRT follows the new timeline.
 
-Each CPU pass covers up to 30 seconds of audio and can take longer than playback. If you stop or a chunk fails, you can resume from the first unfinished chunk in the same tab. Reloading or changing videos clears progress. Select up to 150 minutes per run, with a limit of 10,000 cues and 1 MiB. Use a desktop browser that can decode your audio. [Offline setup and model verification](../frontend/preview/README.md)
+Each CPU pass covers up to 30 seconds of audio and can take longer than playback. If you stop or a chunk fails, you can resume from the first unfinished chunk in the same tab. By default a reload clears progress. To resume later, select **Save or find progress** and wait for confirmation. Open the same video, use that button again, restore the transcript and reselect the model. This stores captions and corrections in this browser. Avoid shared devices and download important SRTs separately. Select up to 150 minutes per run, with a limit of 10,000 cues and 1 MiB. Use a desktop browser that can decode your audio. [Offline setup and model verification](../frontend/preview/README.md)
 
 **Cut by topic**
 

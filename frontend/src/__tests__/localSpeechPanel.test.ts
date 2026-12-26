@@ -5,6 +5,8 @@ import { parseLocalSrt, type LocalCue } from '../../preview/localCut.ts'
 import type { LocalSubtitles } from '../../preview/localMediaPair.ts'
 import type { runSpeech } from '../../preview/localSpeech.ts'
 import * as transcript from '../../preview/speechTranscript.ts'
+import { useSpeechBackup } from '../../preview/useSpeechBackup.ts'
+import type { accessSpeechBackup } from '../../preview/speechBackup.ts'
 import { parseTopicTime, topicTime } from '../topics.ts'
 import { allHostNodes, compileHostComponent, flushHost, hostNode, hostRenderer, hostText } from './support/vueHost.ts'
 
@@ -12,7 +14,7 @@ function cue(id: number, start_ms: number, text: string): LocalCue {
   return { id, start_ms, end_ms: start_ms + 1250, text }
 }
 
-async function mount(t: TestContext) {
+async function mount(t: TestContext, access?: typeof accessSpeechBackup) {
   const root = hostNode('root')
   const file = new File(['video'], 'example.mp4')
   const model = { name: transcript.speechModel.name, size: transcript.speechModel.bytes } as File
@@ -26,11 +28,17 @@ async function mount(t: TestContext) {
     runs.push({ args, result })
     return result.promise
   }
+  const row = compileHostComponent(new URL('../../preview/SpeechBackupRow.vue', import.meta.url), {
+    vue, '../src/topics': { topicTime }, './speechTranscript': transcript,
+  })
   const component = compileHostComponent(new URL('../../preview/LocalSpeechPanel.vue', import.meta.url), {
     vue: { ...vue, vModelSelect: {}, vModelText: {} },
     '../src/topics': { parseTopicTime, topicTime },
     '../src/useMp4Export': { downloadBlob: (blob: Blob, filename: string) => downloads.push({ blob, filename }) },
     './speechTranscript': transcript, './localSpeech': { runSpeech: simulate }, './local-speech.css': {},
+    './SpeechBackupRow.vue': row,
+    './useSpeechBackup': { useSpeechBackup: (...args: Parameters<typeof useSpeechBackup>) =>
+      useSpeechBackup(args[0], args[1], args[2], access) },
   })
   const props = { source: 7, file, durationMs: 73470, locale: 'en', position: 0, busy: false, playing: false,
     onApply: (source: number, video: File, result: LocalSubtitles) => applied.push([source, video, result]),
@@ -69,7 +77,7 @@ async function mount(t: TestContext) {
   find('model-file')!.props.onChange({ currentTarget: { files: { item: () => model }, value: model.name } })
   await flushHost()
   const completed = () => find('status')!.props['data-completed']
-  return { file, applied, listened, pause, downloads, nodes, render, find, line, edit, click, start, completed }
+  return { file, model, applied, listened, pause, downloads, nodes, render, find, line, edit, click, start, completed }
 }
 
 test('a trial keeps source times and edits when continuing through the remaining windows', async t => {
@@ -247,4 +255,183 @@ test('changing settings needs confirmation and only discard clears corrections a
   assert.equal(ui.completed(), 0)
   assert.equal(ui.find('apply'), undefined)
   assert.equal(ui.find('start')!.props.disabled, true)
+})
+
+function memoryStore() {
+  const saved = new Map<string, string>()
+  const access: typeof accessSpeechBackup = async (key, change) => {
+    if (change) {
+      if (change.expected !== saved.get(key)) throw new Error('CONFLICT')
+      if (change.next === undefined) saved.delete(key)
+      else saved.set(key, change.next)
+    }
+    return saved.get(key)
+  }
+  return { saved, access }
+}
+
+async function settle() {
+  await new Promise<void>(resolve => setImmediate(resolve))
+  await flushHost()
+}
+
+test('saving is opt-in and recovery keeps the same window boundaries, silent chunks, edits and cleared rows', async t => {
+  const { access, saved } = memoryStore()
+  const ui = await mount(t, access)
+  ui.find('from')!.props['onUpdate:modelValue']('00:08')
+  ui.find('language')!.props['onUpdate:modelValue']('zh')
+  const first = await ui.start()
+  first.commit([cue(1, 8300, 'wrong'), cue(2, 11000, 'clear')])
+  first.commit([])
+  await ui.click('stop')
+  assert.equal(saved.size, 0)
+  await ui.click('backup')
+  await settle()
+  await ui.edit(1, 'Reranker 50')
+  await ui.edit(2, '')
+  await settle()
+  assert.equal(saved.size, 1)
+  assert.doesNotMatch(Array.from(saved.values())[0]!, /example.mp4|wrong/)
+  const fresh = await mount(t, access)
+  await fresh.click('backup')
+  await settle()
+  assert.equal(fresh.completed(), 0)
+  assert.equal(fresh.find('start')!.props.disabled, true)
+  await fresh.click('restore')
+  assert.equal(fresh.completed(), 2)
+  assert.equal(fresh.line(1).props.value, 'Reranker 50')
+  assert.equal(fresh.line(2).props.value, '')
+  const rest = await fresh.start()
+  assert.equal(rest.language, 'zh')
+  assert.equal(rest.offset, 2)
+  assert.deepEqual(rest.windows, [{ startMs: 68000, endMs: 73470 }])
+  rest.commit([cue(3, 68800, 'end')])
+  rest.resolve()
+  await settle()
+  await fresh.click('remove')
+  await fresh.click('Cancel')
+  assert.equal(saved.size, 1)
+  await fresh.click('remove')
+  await fresh.click('delete')
+  assert.equal(saved.size, 0)
+  assert.equal(fresh.completed(), 3)
+  await fresh.click('apply')
+  assert.deepEqual(fresh.applied[0]![2].cues, [cue(1, 8300, 'Reranker 50'), cue(2, 68800, 'end')])
+})
+
+test('a stale tab cannot replace or delete a newer transcript, even on reset or retry', async t => {
+  const { access, saved } = memoryStore()
+  const first = await mount(t, access), second = await mount(t, access)
+  await first.click('backup')
+  await second.click('backup')
+  await settle()
+  const start = await first.start('sample')
+  start.commit([cue(1, 1200, 'original')])
+  start.resolve()
+  await settle()
+  const late = await second.start('sample')
+  late.commit([cue(1, 2000, 'stale')])
+  late.resolve()
+  await settle()
+  assert.equal(second.find('backup-state')!.props['data-state'], 'conflict')
+  assert.equal(second.line(1).props.value, 'stale')
+  await second.click('backup')
+  await settle()
+  assert.equal(second.find('restore'), undefined)
+  await second.click('remove')
+  await first.edit(1, 'current')
+  await settle()
+  await second.click('delete')
+  assert.equal(second.find('backup-state')!.props['data-state'], 'conflict')
+  await second.click('Change settings')
+  await second.click('discard')
+  assert.match([...saved.values()][0]!, /current/)
+})
+
+test('storage failure does not block transcription, SRT backup or applying the current lines', async t => {
+  const ui = await mount(t, async (_, change) => {
+    if (change) throw new Error('storage full')
+    return undefined
+  })
+  await ui.click('backup')
+  await settle()
+  const run = await ui.start()
+  run.commit([cue(1, 1300, 'keep')])
+  run.commit([])
+  run.commit([])
+  run.resolve()
+  await settle()
+  assert.equal(ui.find('backup-state')!.props['data-state'], 'failed')
+  await ui.click('download')
+  assert.equal(ui.downloads.length, 1)
+  await ui.click('apply')
+  assert.equal(ui.applied[0]![2].cues[0]!.text, 'keep')
+})
+
+test('stopping a slow lookup or switching videos ignores late reads', async t => {
+  const pending = Promise.withResolvers<string | undefined>()
+  const ui = await mount(t, () => pending.promise)
+  await ui.click('backup')
+  await settle()
+  assert.equal(ui.find('start')!.props.disabled, true)
+  await ui.click('Cancel')
+  assert.equal(ui.find('start')!.props.disabled, false)
+  await ui.click('backup')
+  await settle()
+  await ui.render({ source: 9, file: new File(['another'], 'example.mp4') })
+  pending.resolve('corrupt')
+  await ui.click('open')
+  await settle()
+  assert.equal(ui.find('backup-state')!.props['data-state'], 'off')
+  assert.equal(ui.completed(), 0)
+})
+
+test('corrections arriving during a write are saved before reporting success', async t => {
+  const wait = Promise.withResolvers<void>(), { access, saved } = memoryStore()
+  const ui = await mount(t, async (key, change) => {
+    if (change) await wait.promise
+    return access(key, change)
+  })
+  await ui.click('backup')
+  await settle()
+  const run = await ui.start('sample')
+  run.commit([cue(1, 1250, 'first')])
+  run.resolve()
+  await settle()
+  await ui.edit(1, 'interim')
+  await ui.edit(1, 'last write')
+  assert.equal(ui.find('backup-state')!.props['data-state'], 'saving')
+  wait.resolve()
+  await settle()
+  assert.equal(ui.find('backup-state')!.props['data-state'], 'saved')
+  assert.match([...saved.values()][0]!, /last write/)
+})
+
+test('retry saves the new edits after a transient error and reset never overwrites another session', async t => {
+  let fail = false
+  const { access, saved } = memoryStore()
+  const ui = await mount(t, async (key, change) => {
+    if (change && fail) throw new Error('storage full')
+    return access(key, change)
+  })
+  await ui.click('backup')
+  await settle()
+  const run = await ui.start('sample')
+  run.commit([cue(1, 1100, 'first')])
+  run.resolve()
+  await settle()
+  fail = true
+  await ui.edit(1, 'corrected')
+  assert.equal(ui.find('backup-state')!.props['data-state'], 'failed')
+  fail = false
+  await ui.click('backup')
+  await settle()
+  assert.equal(ui.find('backup-state')!.props['data-state'], 'saved')
+  assert.match([...saved.values()][0]!, /corrected/)
+  await ui.click('Change settings')
+  await ui.click('discard')
+  await ui.click('backup')
+  await settle()
+  assert.equal(ui.find('backup-state')!.props['data-state'], 'found')
+  assert.ok(ui.find('restore'))
 })
