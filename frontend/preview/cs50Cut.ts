@@ -1,11 +1,12 @@
 import { editSpans } from '../src/editTimeline.ts'
-import { maxLocalMp4Ms } from '../src/localMp4.ts'
 import type { SequencePreviewPart } from '../src/sequencePreview.ts'
 import { localOtio } from './demoOtio.ts'
 import type { LocalOtioTimeline } from './localOtio.ts'
 import type { LocalCue } from './localCut.ts'
 
 export const maxCourseParts = 12
+// The official source is remote and has a separate transfer budget.
+const maxCourseMs = 180_000
 
 // A link can point into the applied edit. It never alters its boundaries.
 export function readCourseMoment(search: URLSearchParams, totalMs: number): number | null {
@@ -32,7 +33,7 @@ export function courseTranscript(cues: readonly LocalCue[], parts: readonly Sequ
 export function validCourseCut(parts: readonly SequencePreviewPart[], durationMs: number): boolean {
   if (!parts.length || parts.length > maxCourseParts) return false
   const last = editSpans(parts).at(-1)
-  return !!last && last.end_ms <= durationMs && last.editEndMs <= maxLocalMp4Ms
+  return !!last && last.end_ms <= durationMs && last.editEndMs <= maxCourseMs
 }
 
 /** A shared cut can specify source intervals in milliseconds, never a video URL. */

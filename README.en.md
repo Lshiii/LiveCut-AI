@@ -68,7 +68,7 @@ The [tagged preview](https://github.com/Lshiii/LiveCut-AI/releases/tag/v0.1.0-pr
 ## Limits and feedback
 
 - The online demo uses saved selections and local matching. Use the CLI or workbench to run the agent on new material.
-- In-browser MP4 export requires compatible codecs and supports edits up to three minutes. Use [render-draft](docs/rough-cut-cli.md#render-draft) or OTIO for longer edits.
+- The local editor’s MP4 export requires compatible codecs and supports edits up to ten minutes. Use [render-draft](docs/rough-cut-cli.md#render-draft) or OTIO for longer edits.
 - Transcript errors and distant context can change the result. [Report a missed clip](https://github.com/Lshiii/LiveCut-AI/issues/new/choose) with a brief and timestamps. Keep private media, transcripts and credentials out of public reports.
 
 [Full handbook](docs/handbook.en.md) · [Development and testing](CONTRIBUTING.md) · [Contribute a reproducible example](CONTRIBUTING.md#browser-demo)

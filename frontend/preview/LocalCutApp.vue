@@ -17,7 +17,7 @@ import { indexLocalCaptions, localCaptionTimeMs, localCutParts, localCutSrt, loc
 import { readLocalSubtitles, readPairedDraft, selectLocalMediaPair, type BrowserEdit, type LocalMediaPair,
   type LocalSubtitleIssue, type LocalSubtitles } from './localMediaPair'
 import { loadLocalDemoTransfer, localDemoDurationMs, readCs50Timeline, readLocalDemoTransfer } from './localDemoTransfer'
-import { maxLocalMp4Ms, prepareLocalMp4 } from '../src/localMp4'
+import { bufferedLimitMs, maxLocalMp4Ms, prepareLocalMp4 } from '../src/localMp4'
 import { localVideoMime } from '../src/localVideo'
 import { manualCutParts, type ManualCutEntry } from './manualCut'
 import { useLocalBrowserDraft } from './useLocalBrowserDraft'
@@ -104,6 +104,8 @@ const copy = {
     audio: '保留音频', download: '下载 OTIO', defaultTimeline: '本地剪辑时间线',
     renderMp4: '生成 MP4', cancelMp4: '取消导出', mp4Progress: 'MP4 导出进度',
     mp4Hint: (minutes: number) => `在浏览器内生成最长 ${minutes} 分钟的成片。`,
+    mp4Long: '较长的成片将分块编码，上限 512 MiB。导出时请保持本页打开。',
+    mp4Alternative: '设备内存不足时，可下载草稿，用原始 MP4 在本机导出。',
     mp4TooLong: '成片超过浏览器的时长上限。可下载时间线，保留全部选段。',
     renderLocal: '本机导出指南', saveForRender: '下载草稿到本机导出',
     renderTip: '把草稿和原始 MP4 放进同一目录。用 LiveCut 命令行和 FFmpeg 生成视频及独立字幕，无需再调用模型。',
@@ -207,6 +209,8 @@ const copy = {
     audio: 'Keep audio', download: 'Download OTIO', defaultTimeline: 'Local cut timeline',
     renderMp4: 'Render MP4', cancelMp4: 'Cancel export', mp4Progress: 'MP4 export progress',
     mp4Hint: (minutes: number) => `Render up to ${minutes} minutes of selected footage in this browser.`,
+    mp4Long: 'Longer cuts are encoded in chunks, up to 512 MiB. Keep this tab open until the file is ready.',
+    mp4Alternative: 'Low on memory? Download a draft and render it locally with the original MP4.',
     mp4TooLong: 'This cut exceeds the browser limit. Download the timeline to keep all your selections.',
     renderLocal: 'Local render guide', saveForRender: 'Download draft for local rendering',
     renderTip: 'Place the draft next to the original MP4. The LiveCut CLI and FFmpeg render video and a separate subtitle file without a model.',
@@ -382,8 +386,9 @@ const total = computed(() => spans.value.at(-1)?.editEndMs ?? 0)
 const cutSrt = computed(() => !subtitles.value || !total.value ? '' : editMode.value === 'manual'
   ? localSrtForParts(cues.value, parts.value) : localCutSrt(cues.value, kept.value, durationMs.value))
 const canRenderMp4 = computed(() => mp4Supported && total.value > 0 && total.value <= maxLocalMp4Ms)
+const longBrowserCut = computed(() => canRenderMp4.value && total.value > bufferedLimitMs)
 const offerLocalRender = computed(() => total.value > 0 && !!media.value?.file.name.toLowerCase().endsWith('.mp4')
-  && parts.value.length <= 12 && (!canRenderMp4.value || mp4Feedback.value?.error))
+  && parts.value.length <= 12 && (!canRenderMp4.value || longBrowserCut.value || mp4Feedback.value?.error))
 const outsideCount = computed(() => ready.value ? cues.value.filter(cue => cue.start_ms >= durationMs.value).length : 0)
 const clippedCount = computed(() => ready.value
   ? cues.value.filter(cue => cue.start_ms < durationMs.value && cue.end_ms > durationMs.value).length : 0)
@@ -1504,8 +1509,9 @@ onBeforeUnmount(() => {
               <p id="local-mp4-hint">{{ t.mp4Hint(mp4Minutes) }}</p>
               <p v-if="!mp4Supported" class="local-transcript-notice">{{ t.mp4Unavailable }}</p>
               <p v-else-if="total > maxLocalMp4Ms" class="local-transcript-notice">{{ t.mp4TooLong }}</p>
+              <p v-else-if="longBrowserCut" class="local-transcript-notice">{{ t.mp4Long }}</p>
               <div v-if="offerLocalRender" class="local-render-guide">
-                <p>{{ t.renderTip }}</p>
+                <p>{{ longBrowserCut && !mp4Feedback?.error ? t.mp4Alternative : t.renderTip }}</p>
                 <a class="preview-link" target="_blank" rel="noopener noreferrer"
                   :href="'https://github.com/Lshiii/LiveCut-AI/blob/main/docs/rough-cut-cli.md#' + (locale === 'en' ? 'render-draft' : 'render-local')">{{ t.renderLocal }} ↗</a>
                 <p v-if="draftFeedback === 'saved' && !postExportDraftActive" role="status">{{ t.postExportDraftSaved }}</p>

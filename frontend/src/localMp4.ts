@@ -2,8 +2,10 @@ import type { CanvasSink, MetadataTags, Output, VideoSample, VideoSampleSource }
 import { editSpans, type EditSpan } from './editTimeline.ts'
 import type { SequencePreviewPart } from './sequencePreview'
 import { webmTailContainsEnd } from './localVideo.ts'
+import { mp4Parts } from './mp4Parts.ts'
 
-export const maxLocalMp4Ms = 180_000
+export const maxLocalMp4Ms = 600_000
+export const bufferedLimitMs = 180_000
 
 const framesPerSecond = 30
 const videoBitrate = 4_000_000
@@ -102,12 +104,13 @@ export async function renderLocalMp4(
   let stop: (() => Promise<void>) | undefined
   let abort: (() => void) | undefined
   let producers: Promise<void>[] = []
+  let chunks: ReturnType<typeof mp4Parts> | undefined
   try {
     signal.throwIfAborted()
     const spans = editSpans(parts)
     const last = spans.at(-1)
     if (!last || last.editEndMs > maxLocalMp4Ms) {
-      throw new LocalMp4Error('MP4_INVALID_CUT', 'Choose between one millisecond and three minutes of retained video.')
+      throw new LocalMp4Error('MP4_INVALID_CUT', 'Choose between one millisecond and ten minutes of retained video.')
     }
     if (!localMp4Available()) {
       throw new LocalMp4Error('MP4_UNSUPPORTED_VIDEO', 'This browser does not provide the required video codecs.')
@@ -171,7 +174,10 @@ export async function renderLocalMp4(
     }
     signal.throwIfAborted()
 
-    const target = new media.BufferTarget()
+    if (last.editEndMs > bufferedLimitMs) chunks = mp4Parts(signal)
+    const target = chunks
+      ? new media.StreamTarget(chunks.stream, { chunked: true, chunkSize: 2 * 1024 * 1024 })
+      : new media.BufferTarget()
     output = new media.Output({ format: new media.Mp4OutputFormat({ fastStart: false }), target })
     if (metadata) output.setMetadataTags(metadata)
     const video = new media.VideoSampleSource({ codec: 'avc', bitrate: videoBitrate })
@@ -202,15 +208,19 @@ export async function renderLocalMp4(
     signal.throwIfAborted()
     await output.finalize()
     signal.throwIfAborted()
-    if (!target.buffer?.byteLength) throw new Error('The rendered MP4 is empty.')
+    const result = target instanceof media.BufferTarget
+      ? new Blob(target.buffer ? [target.buffer] : [], { type: 'video/mp4' })
+      : chunks!.finish()
+    if (!result.size) throw new Error('The rendered MP4 is empty.')
     onProgress?.(100)
     signal.throwIfAborted()
-    return new Blob([target.buffer], { type: 'video/mp4' })
+    return result
   } catch (error) {
     if (signal.aborted) throw new DOMException('MP4 rendering was canceled.', 'AbortError')
     throw error
   } finally {
     if (abort) signal.removeEventListener('abort', abort)
     await Promise.allSettled([stop?.(), ...producers])
+    chunks?.discard()
   }
 }

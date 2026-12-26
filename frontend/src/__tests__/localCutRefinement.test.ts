@@ -112,7 +112,7 @@ async function fixture(t: TestContext, locale: keyof typeof labels = 'en', timel
       },
       readLocalDemoTransfer: () => null,
     },
-    '../src/localMp4': { maxLocalMp4Ms: 180_000, prepareLocalMp4: async () => {} },
+    '../src/localMp4': { bufferedLimitMs: 180_000, maxLocalMp4Ms: 600_000, prepareLocalMp4: async () => {} },
     './useLocalOtioImport': { useLocalOtioImport },
     './useLocalBrowserDraft': { useLocalBrowserDraft: () => ({
       pending: shallowRef(null), reading: ref(false), feedback: shallowRef(null), progress: ref(null), cancel: () => {},
@@ -655,6 +655,32 @@ test('locating an empty result ignores captions beyond the video and can return 
   await ui.click('返回搜索结果')
   assert.match(hostText(ui.root), /没有匹配的字幕/)
   assert.deepEqual(ui.parts(), [])
+})
+
+test('browser export counts retained time across joins and keeps larger drafts editable', async t => {
+  const ui = await fixture(t)
+  ui.video.duration = 7200
+  ui.mediaEvent('loadedmetadata')
+  await flushHost()
+  await ui.click(ui.text.time)
+  const select = async (ms: number) => ui.setRanges([
+    { id: 1, start_ms: 30_000, end_ms: 60_000 },
+    { id: 2, start_ms: 900_000, end_ms: 900_000 + ms - 30_000 },
+  ])
+  await select(180_000)
+  assert.doesNotMatch(hostText(ui.root), /encoded in chunks/)
+  for (const duration of [180_001, 600_000]) {
+    await select(duration)
+    assert.match(hostText(ui.root), /encoded in chunks/)
+    assert.match(hostText(ui.root), /Local render guide/)
+    await ui.click('Render MP4')
+    assert.deepEqual(ui.renders.at(-1)!.parts, ui.parts())
+  }
+  await select(600_001)
+  assert.doesNotMatch(hostText(ui.root), /Render MP4|encoded in chunks/)
+  await ui.click('Download draft for local rendering')
+  assert.equal(ui.drafts.at(-1)!.edit.ranges[1]!.end_ms, 1_470_001)
+  assert.equal(ui.renders.length, 2)
 })
 
 test('10,000 contiguous subtitle selections refine and export as one playable interval', async t => {

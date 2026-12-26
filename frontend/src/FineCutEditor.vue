@@ -37,7 +37,7 @@ const mp4Message: Record<Mp4Feedback['key'], string> = {
   mp4DraftChanged: '剪点已变更，请重新导出。',
   mp4VideoError: '浏览器无法编解码这条原片。可以下载精剪时间线。',
   mp4AudioError: '浏览器无法导出原声。可以取消勾选「保留原声」后重试。',
-  mp4CutError: '浏览器导出最多保留 3 分钟，或选段超出了原片。',
+  mp4CutError: `浏览器最多导出 ${maxLocalMp4Ms / 60_000} 分钟，请检查时长与选段边界。`,
   mp4SourceError: '无法核对确认版本或按区间读取原片。请刷新后重试。',
   mp4Failed: '精剪 MP4 生成失败。可重试或下载精剪时间线。',
 }
@@ -333,7 +333,7 @@ onBeforeUnmount(() => {
     <footer><div><strong>精剪时长 {{ topicTime(total) }}</strong> <span>· 已缩短 {{ topicTime(originalMs - total) }}</span>
       <p>{{ saved }}</p><p v-if="status" role="status">{{ status }}</p>
       <p v-if="!mp4.supported">当前浏览器不支持 MP4 编码，可下载精剪时间线。</p>
-      <p v-else-if="total > maxLocalMp4Ms">精剪 MP4 最长 3 分钟。更长的剪辑可下载时间线。</p>
+      <p v-else-if="total > maxLocalMp4Ms">精剪 MP4 最长 {{ maxLocalMp4Ms / 60_000 }} 分钟。更长的剪辑可下载时间线。</p>
       <p v-if="feedback" :role="feedback.error ? 'alert' : 'status'">{{ mp4Message[feedback.key] }}</p>
       <label v-if="progress !== null && !stopping" class="fine-progress">
         {{ loadingSource ? '核对确认版本' : '生成精剪 MP4' }}

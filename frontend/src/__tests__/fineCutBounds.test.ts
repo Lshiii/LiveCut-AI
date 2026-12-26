@@ -41,7 +41,7 @@ const bounds = compileHostComponent(new URL('../FineCutBounds.vue', import.meta.
 const editor = compileHostComponent(new URL('../FineCutEditor.vue', import.meta.url), {
   './FineCutBounds.vue':bounds, './CutScrubber.vue':{render:()=>null}, './editTimeline':timeline, './fineCutDraft':draft,
   './fineCutProject':project, './sequencePreview':preview, './topics':topics,
-  './fineCutMedia': { fineCutMedia: () => ({}) }, './localMp4': { maxLocalMp4Ms: 180_000 },
+  './fineCutMedia': { fineCutMedia: () => ({}) }, './localMp4': { maxLocalMp4Ms: 600_000 },
   './useMp4Export': { downloadBlob() {}, useMp4Export: () => ({ supported: true, progress: ref(null), loadingSource: ref(false),
     stopping: ref(false), feedback: ref(null), start() {}, cancel() {} }) },
 })

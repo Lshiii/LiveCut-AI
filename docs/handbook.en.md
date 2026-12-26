@@ -50,7 +50,7 @@ In a **2-hour, 3-minute** CS50 lecture, transcript retrieval found no eligible c
 | Turn one brief into a rough cut of a long video | Choose whole-video rough cut to retrieve original passages and propose one cut for review and MP4 export. Enable on-demand vision to let the agent check a frame-dependent detail or compare two short candidates. If transcript retrieval yields no candidate in a supplied time range, the agent can consider shorter intervals from that range. Each evidence window is at most 15 seconds. One vision request sends up to four source screenshots linked to their original timestamps. [Whole-video rough cut](37-按需求检索与剪辑方案.md#整片粗剪) |
 | Pull a specific explanation out of an hour-long recording | Describe what to keep or exclude. Review the candidate's source sentences and elapsed time. An optional second model can flag missing context. |
 | Find when something was said or shown | Search the transcript or ask the video assistant. On-demand vision can check specific frames. Whole-video rough cut can also reuse published OCR from the same analysis to locate on-screen text before checking the actual frame. [Screen-text rough cut](37-按需求检索与剪辑方案.md#用画面文字定位粗剪候选) |
-| Finish the cut with a human in control | Keep or remove passages by sentence, audition joins, and adjust the cut points. In **人工精剪** (fine cut), export the current trims as an MP4 up to three minutes, or hand off an editable OpenTimelineIO timeline. |
+| Finish the cut with a human in control | Keep or remove passages by sentence, audition joins, and adjust the cut points. In **人工精剪** (fine cut), export the current trims as an MP4 up to ten minutes, or hand off an editable OpenTimelineIO timeline. |
 | Diagnose a long-running job | See how many chapter-analysis windows have passed validation, then inspect model request limits and recovery state. Saved drafts and export revisions stay tied to their source. |
 
 </details>
@@ -107,7 +107,7 @@ To resume later, click **Download draft** or select **Save an editable draft** b
 
 For offline use, open the local editor while online and click **Prepare offline use** at the bottom of the page. When the editor is ready, you can close it and reopen the same address offline in the same browser. Choose your source video and draft again to resume.
 
-Click **Render MP4** to export up to three minutes of selected footage in a browser that supports H.264 encoding. Keeping the original audio requires AAC encoding support. Uncheck **Keep audio** to export a silent video. **Download cut SRT** trims subtitles to the kept ranges and retimes them for playback alongside the MP4.
+Click **Render MP4** to export up to ten minutes of selected footage in a browser that supports H.264 encoding. Keeping the original audio requires AAC encoding support. Uncheck **Keep audio** to export a silent video. **Download cut SRT** trims subtitles to the kept ranges and retimes them for playback alongside the MP4.
 
 To pick up a cut from the workbench or browser editor, choose **Open OTIO** in the local editor and select a single-source LiveCut timeline and its original video. Review the ranges, duration, and audio, then click **Apply timeline**. Timelines with a source SHA-256 can verify a renamed copy of the same video. Timelines carrying a filename and duration are checked against those two values. The editor shows when applying a timeline will replace existing time ranges.
 

@@ -72,7 +72,7 @@ uv run --locked --no-dev python -m livecut rough-cut "lecture.mp4" --brief "剪�
 ## 常见问题与能力边界
 
 - 网页试剪使用已保存的剪点或本机匹配。要让模型为新视频选段，请用 CLI 或工作台。
-- 浏览器直接导出 MP4 最长 3 分钟，并依赖本机编解码能力。更长的编辑可用 [render-draft](docs/rough-cut-cli.md#render-local) 或 OTIO。
+- 本地编辑器在浏览器内导出 MP4 最长 10 分钟，取决于本机编解码能力。更长的编辑可用 [render-draft](docs/rough-cut-cli.md#render-local) 或 OTIO。
 - 字幕错误、远距离铺垫和画面外信息可能影响选段。实际用自己的片子试过，欢迎[带着要求和漏剪的时间点反馈](https://github.com/Lshiii/LiveCut-AI/issues/new/choose)。请勿上传敏感素材或密钥。
 
 <a id="图文使用指南"></a>

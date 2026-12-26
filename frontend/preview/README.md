@@ -14,27 +14,27 @@
 
 字幕超过一页时，拖动原片进度条，再点 **定位到播放处** 查看当前原句。两句之间会定位到下一句，片尾会定位到最后一句。已选内容不变，点 **返回搜索结果** 可回到原来的搜索页。
 
-相接或重叠的字幕会合并为一个视频区间。合并后若超过 3,000 个区间，仍可下载草稿和成片 SRT。要按时间微调或导出 OTIO，请先减少区间数。浏览器生成 MP4 的成片仍限 3 分钟。
+相接或重叠的字幕会合并为一个视频区间。合并后若超过 3,000 个区间，仍可下载草稿和成片 SRT。要按时间微调或导出 OTIO，请先减少区间数。浏览器生成 MP4 的成片限 10 分钟。
 
 Open a video with UTF-8 SRT or WebVTT captions in the [local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en). It accepts up to 10,000 cues. Both the source file and the converted SRT must fit within 1 MiB each.
 
 For subtitles spanning multiple pages, scrub the source video and click **Find playhead** to see the current line, the next one in a gap, or the last one at the end. Your selection stays intact. **Back to search results** restores your previous results page.
 
-Touching or overlapping cues form a single video range. If more than 3,000 ranges remain, you can still save your draft and cut SRT. Reduce the range count before refining by time or exporting OTIO. Browser MP4 exports are limited to three minutes.
+Touching or overlapping cues form a single video range. If more than 3,000 ranges remain, you can still save your draft and cut SRT. Reduce the range count before refining by time or exporting OTIO. Browser MP4 exports are limited to ten minutes.
 
 ## 无字幕视频本机转写 / Transcribe a video in your browser
 
 1. 打开[本机剪辑页](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN)，只选择有声 MP4、MOV 或 WebM，点 **本机转写**。已有 SRT 或 WebVTT 可以直接导入，跳过转写。
 2. 首次使用点 **下载 Whisper Base 模型（57 MiB）**，从 Hugging Face 保存下方指定的文件，再点 **选择模型文件**。浏览器核对字节数和 SHA-256。请用支持 WebAssembly 和原片音频解码的桌面浏览器。视频和音频留在本机，单线程 CPU 转写可能比原片播放更耗时。
 3. 选中文、英语或自动检测，设置原片起止时间，每次最多 150 分钟。点 **开始转写**，长视频也可 **先试转一段（最多 30 秒）**。点时间码回听原声，核对人名、数字和分段处的语句。可以直接改字，清空一行会跳过该句。试转后点 **继续转写** 处理余下部分。
-4. 点 **下载原片 SRT** 保存原片时间码，再点 **使用这些字幕 → 开始粗剪**。输入主题，点 **生成粗剪**，核对后 **应用到时间线 → 预览成片**。可分别生成 MP4（最长 3 分钟）、下载成片 SRT 和 OTIO。成片 SRT 按剪辑后的时间排列。
+4. 点 **下载原片 SRT** 保存原片时间码，再点 **使用这些字幕 → 开始粗剪**。输入主题，点 **生成粗剪**，核对后 **应用到时间线 → 预览成片**。可分别生成 MP4（最长 10 分钟）、下载成片 SRT 和 OTIO。成片 SRT 按剪辑后的时间排列。
 
 **续转与离线。** 每段最多 30 秒，完成一段就保存进度。分段后若末段不足 5 秒，会从前一段划出少量原声补足 5 秒，两段不重叠。点 **停止并保留进度** 或某段失败后，在当前页继续会从首个未完成段开始。**下载已完成部分** 后仍可继续，**仅使用已完成部分** 会结束这次转写。刷新、关闭、重设或换片前请先下载字幕。SRT 最多 10,000 条、1 MiB，超限时缩短范围。要断网使用，先联网下载模型，再点 **准备离线使用** 并等待就绪。离线包包含转写程序，模型文件需单独保留并重新选择。
 
 1. [Open the local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) with an MP4, MOV or WebM containing speech. Choose **Transcribe locally**. If you already have SRT or WebVTT captions, import them and skip transcription.
 2. Use **Download Whisper Base (57 MiB)** to save the file below from Hugging Face, then **Choose model file**. The browser checks the size and SHA-256. Use a desktop browser with WebAssembly and support for the source audio codec. Media stays on your device. Transcription uses one CPU thread and may take longer than playback.
 3. Choose Chinese, English or auto-detection and a source interval of up to 150 minutes. Select **Start transcription** or **Try up to 30 seconds** for a sample. Click a timestamp to listen. Check names, numbers and lines near chunk boundaries. Edit the text or clear a line to omit it. After a sample, choose **Continue** to process the rest.
-4. **Download source SRT** to keep the original timestamps. Select **Use these subtitles → Start a rough cut**, enter a topic and choose **Suggest a cut**. Review the result, then **Apply to timeline → Preview cut**. Export MP4 (up to three minutes), cut SRT and OTIO separately. Cut SRT uses the edited timeline.
+4. **Download source SRT** to keep the original timestamps. Select **Use these subtitles → Start a rough cut**, enter a topic and choose **Suggest a cut**. Review the result, then **Apply to timeline → Preview cut**. Export MP4 (up to ten minutes), cut SRT and OTIO separately. Cut SRT uses the edited timeline.
 
 **Resume and offline use.** Progress stays in this tab after each chunk of up to 30 seconds. If the final chunk would be shorter than five seconds, it borrows time from the previous chunk to reach five seconds without overlap. After **Stop and keep progress** or a failure, resume from the first unfinished chunk. **Download partial SRT** preserves the option to continue. **Use completed part only** ends the run. Save captions before reloading, closing, resetting or changing videos. Shorten the range if the SRT exceeds 10,000 cues or 1 MiB. While online, download the model and select **Prepare offline use**. Once ready, the editor includes the speech runtime. Keep the model separately and select it again when reopening offline.
 
@@ -158,7 +158,9 @@ python scripts/make-public-workbench.py --revision <commit-sha> --output fronten
 
 **下载草稿** 把选段、当前模式、已导入的字幕文本、播放位置和预览选项写入 JSON。原片单独保留。**打开草稿** 可先核对选段数量，点击 **恢复草稿** 后会分块计算当前所选视频的 SHA-256。内容一致、选段在可播放时长内才会应用。草稿文件最多 16 MiB，最多包含 3,000 个手动区间。
 
-**生成 MP4** 在浏览器内解码保留的片段，并以 H.264 重编码，最长保留 3 分钟。可保留单声道或双声道原声并编码为 AAC。视频与成片 SRT 分开下载。浏览器缺少所需编解码器时仍可下载 OTIO 与成片 SRT。
+**生成 MP4** 在浏览器内解码保留的片段，并以 H.264 重编码，最长保留 10 分钟。可保留单声道或双声道原声并编码为 AAC。视频与成片 SRT 分开下载。浏览器缺少所需编解码器时仍可下载 OTIO 与成片 SRT。
+
+超过 3 分钟的本地选段通过分块编码导出，成片上限 512 MiB。文件完整生成后才发起下载，中途取消可以直接重试。设备内存不足时，可使用[命令行导出](../../docs/rough-cut-cli.md#render-local)。在线课程剪点链接仍限 3 分钟。
 
 **准备离线使用** 会安装本机剪辑页的静态依赖、编码组件和 Whisper 转写程序，安装前逐项核对 SHA-256。断网后可以重新打开剪辑页，再选择原片和草稿或模型文件。更新准备好后，关闭本机剪辑的标签页，再打开地址即可切到新版本。清除浏览器网站数据后，可以联网重新准备离线资源。
 
