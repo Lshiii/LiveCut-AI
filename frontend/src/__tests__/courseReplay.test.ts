@@ -10,6 +10,7 @@ import { parseLocalOtio } from '../../preview/localOtio.ts'
 import { cs50VideoSha256, cs50VideoUrl } from '../../preview/cs50RangeSource.ts'
 import * as cs50Cut from '../../preview/cs50Cut.ts'
 import * as courseExamples from '../../preview/courseExamples.ts'
+import * as courseJoins from '../../preview/courseJoins.ts'
 import * as localChatCut from '../../preview/localChatCut.ts'
 import * as chatOutline from '../../preview/chatOutline.ts'
 import * as quickCut from '../../preview/quickCut.ts'
@@ -43,6 +44,9 @@ function fixture(t: TestContext, clipboard?: { writeText(url: string): Promise<v
     }
   })
   const share = compileHostComponent(new URL('../../preview/PreviewShareFeedback.vue', import.meta.url), {})
+  const compareJoin = compileHostComponent(new URL('../../preview/CourseJoinCompare.vue', import.meta.url), {
+    '../src/topics': { topicTime },
+  })
   const lines = compileHostComponent(new URL('../../preview/CourseLines.vue', import.meta.url), {
     '../src/topics': { topicTime }, '../src/transcriptSearch': { transcriptTime },
   })
@@ -62,6 +66,7 @@ function fixture(t: TestContext, clipboard?: { writeText(url: string): Promise<v
       useMp4Export: () => ({ supported: true, progress: ref(null), stopping: ref(false), feedback: ref(null), cancel() {}, start }) },
     './cs50RangeSource': { createCs50RangeSource: source, cs50VideoSha256, cs50VideoUrl },
     './cs50Cut': cs50Cut, './courseExamples': courseExamples, './CourseLines.vue': { default: lines, __esModule: true },
+    './courseJoins': courseJoins, './CourseJoinCompare.vue': { default: compareJoin, __esModule: true },
     './cs50Transcript': { loadCs50Transcript: load }, './localCut': { localSrtForParts },
     './LocalChatCut.vue': { default: chat, __esModule: true },
     './localOtio': { parseLocalOtio }, './replay.css': {}, './PreviewShareFeedback.vue': share,
@@ -888,6 +893,161 @@ test('the paired ASR replay points to the real join and can be compared to the f
   findById('course-replay-reset').props.onClick()
   await flushHost()
   assert.ok(hrefs().includes(record))
+})
+
+test('restoring a gap previews both clocks, exports only the applied interval and undoes the shared moment', async t => {
+  const { root, findById, video, emit, start, downloads, load } = fixture(t, undefined, '', 'minute.html?at=49000')
+  const click = async (id: string) => { await findById(id).props.onClick(); await flushHost() }
+  const present = (id: string) => allHostNodes(root).some(node => node.props.id === id)
+  const progress = () => findById('course-replay-seek').props.max
+  const original = location.href
+  const exportOld = findById('course-replay-mp4').props.onClick
+  assert.equal(load.mock.callCount(), 0)
+  assert.equal(video.src, undefined)
+  assert.match(hostText(root), /00:37\.990 · 剪掉了 8\.4 s/)
+  await click('course-join-start')
+  assert.equal(video.src, officialVideo)
+  assert.equal(present('course-replay-share'), false)
+  assert.equal(present('course-replay-mp4'), false)
+  assert.match(hostText(findById('course-join-impact')), /01:08\.050.*8\.05 s/)
+  assert.equal(location.href, original)
+  exportOld()
+  assert.equal(start.mock.callCount(), 0)
+  video.readyState = 1
+  emit('onLoadedmetadata', 'loadedmetadata')
+  emit('onPlaying', 'playing')
+  await flushHost()
+  assert.equal(video.currentTime, 5363.14)
+  assert.equal(progress(), 14400)
+  video.currentTime = 5368.24
+  emit('onTimeupdate', 'timeupdate')
+  await flushHost()
+  assert.equal(hostText(findById('course-replay-cut-time')), '00:05.100')
+  await click('course-join-current')
+  assert.equal(progress(), 6000)
+  assert.equal(video.currentTime, 5363.14)
+  assert.equal(findById('course-join-current').props['aria-pressed'], true)
+  video.currentTime = 5366.15
+  emit('onTimeupdate', 'timeupdate')
+  await flushHost()
+  assert.equal(video.currentTime, 5374.54)
+  assert.equal(location.href, original)
+  await click('course-join-with')
+  assert.equal(progress(), 14400)
+  await click('course-join-apply')
+  assert.equal(video.src, undefined)
+  assert.equal(progress(), 68050)
+  assert.deepEqual([...new URL(location.href).searchParams], [['lang', 'zh-CN'], ['cut', '5328150-5396200']])
+  assert.ok(!present('course-join-compare'))
+  assert.ok(!present('course-replay-in-1'))
+  assert.doesNotMatch(hostText(root), /本机转写粗剪/)
+  await click('course-replay-mp4')
+  const expected = [{ start_ms: 5328150, end_ms: 5396200 }]
+  assert.deepEqual((start.mock.calls[0]!.arguments as unknown as [{ parts: unknown }])[0].parts, expected)
+  const otio = allHostNodes(findById('course-replay-editor')).find(node => node.type === 'button' && hostText(node) === '导出当前 OTIO')!
+  otio.props.onClick()
+  assert.deepEqual(parseLocalOtio(await downloads[0]!.text()).parts, expected)
+  await click('course-join-undo')
+  assert.equal(progress(), 59650)
+  assert.equal(location.href, original)
+  assert.equal(hostText(findById('course-replay-cut-time')), '00:49.000')
+  assert.match(hostText(root), /本机转写粗剪/)
+})
+
+test('restoring a join cannot overwrite dirty time fields, and closing or retrying has no edit side effects', async t => {
+  const { root, findById, emit, video } = fixture(t, undefined, '', 'course.en.html')
+  const original = location.href
+  const click = async (id: string) => { await findById(id).props.onClick(); await flushHost() }
+  findById('course-replay-in-0').props['onUpdate:modelValue']('01:18:50.611')
+  const join = allHostNodes(root).find(node => node.props['data-compare-gap'] === 4)!
+  join.props.onClick()
+  await flushHost()
+  assert.equal(findById('course-join-apply').props.disabled, true)
+  assert.match(hostText(root), /02:08\.870.*8\.87 s/)
+  await click('course-join-apply')
+  assert.equal(location.href, original)
+  assert.equal(findById('course-replay-in-0').value, '01:18:50.611')
+  video.readyState = 1
+  emit('onLoadedmetadata', 'loadedmetadata')
+  emit('onPlaying', 'playing')
+  video.currentTime = 7228.01
+  emit('onTimeupdate', 'timeupdate')
+  emit('onError', 'error')
+  await flushHost()
+  assert.equal(findById('course-replay-status').props['data-status'], 'failed')
+  await click('course-replay-play')
+  emit('onLoadedmetadata', 'loadedmetadata')
+  await flushHost()
+  assert.equal(video.currentTime, 7228.01)
+  await click('course-join-back')
+  assert.equal(location.href, original)
+  assert.equal(findById('course-replay-in-0').value, '01:18:50.611')
+  assert.equal(findById('course-replay-seek').props.max, 116990)
+  assert.equal(video.src, undefined)
+  assert.equal(allHostNodes(root).some(node => node.props.id === 'course-join-undo'), false)
+})
+
+test('an applied topic cut can compare its join, undo the restored gap and still undo the topic cut', async t => {
+  const { root, findById, load } = fixture(t)
+  const original = location.href
+  const click = async (id: string) => { await findById(id).props.onClick(); await flushHost() }
+  const option = () => allHostNodes(root).find(n => n.props['data-compare-gap'] === 1)
+  load.mock.mockImplementationOnce(async () => trialCaptions())
+  await click('course-topic-start')
+  assert.equal(option(), undefined)
+  await click('quick-cut-apply')
+  const saved = location.href
+  option()!.props.onClick()
+  await flushHost()
+  await click('course-join-apply')
+  assert.equal(new URL(location.href).searchParams.get('cut'), '1200-26000')
+  await click('course-join-undo')
+  assert.equal(location.href, saved)
+  await click('chat-cut-undo')
+  assert.equal(location.href, original)
+})
+
+test('successive restores keep the original budget and undo in reverse order', async t => {
+  const { root, findById } = fixture(t, undefined, '', 'course.html')
+  const click = async (id: string) => { await findById(id).props.onClick(); await flushHost() }
+  const compare = async (index: number) => {
+    allHostNodes(root).find(node => node.props['data-compare-gap'] === index)!.props.onClick()
+    await flushHost()
+  }
+  const original = location.href
+  await compare(4)
+  await click('course-join-apply')
+  const first = location.href
+  await compare(1)
+  assert.match(hostText(findById('course-join-impact')), /02:31\.680.*31\.68 s/)
+  await click('course-join-apply')
+  assert.equal(findById('course-replay-seek').props.max, 151680)
+  await click('course-join-undo')
+  assert.equal(location.href, first)
+  await click('course-join-undo')
+  assert.equal(location.href, original)
+  await compare(1)
+  await click('course-join-apply')
+  await click('course-replay-reset')
+  assert.ok(!allHostNodes(root).some(node => node.props.id === 'course-join-undo'))
+})
+
+test('course join options use exact gap boundaries and never let review bypass the remote delivery cap', () => {
+  const span = (start_ms: number, end_ms: number) => ({ start_ms, end_ms })
+  const rows = (parts: ReturnType<typeof span>[]) => courseJoins.courseJoins(parts, 250_000, 60000)
+  const current = [span(35, 99), span(30099, 31000)]
+  const row = rows(current).get(1)!
+  assert.deepEqual(row.current, current)
+  assert.deepEqual(row.restored, [span(35, 31000)])
+  assert.equal(row.total, 30965)
+  assert.equal(row.over, 0)
+  assert.equal(row.canApply, true)
+  assert.equal(rows([span(0, 1000), span(31001, 32000)]).size, 0)
+  assert.equal(rows([span(0, 1000), span(1000, 32000)]).size, 0)
+  assert.equal(rows([span(0, 1000), span(999, 32000)]).size, 0)
+  assert.equal(rows([span(0, 0), span(1000, 1200)]).size, 0)
+  assert.equal(rows([span(0, 50000), span(51000, 180001)]).get(1)!.canApply, false)
+  assert.equal(rows([span(0, 50000), span(51000, 180000)]).get(1)!.canApply, true)
 })
 
 test('caption failure never blocks the five-clip player or forces an automatic retry', async t => {

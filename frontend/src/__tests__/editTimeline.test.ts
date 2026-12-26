@@ -17,6 +17,12 @@ test('a join between tiny touching ranges clips both handles to retained media',
   assert.deepEqual(editJoins([]), [])
 })
 
+test('a three-second comparison can never extend beyond each neighboring clip', () => {
+  const parts = [{ start_ms: 100, end_ms: 5900 }, { start_ms: 8400, end_ms: 9320 }]
+  assert.deepEqual(editJoins(parts, 3000)[0]!.audition, [{ start_ms: 2900, end_ms: 5900 }, parts[1]])
+  for (const handle of [-1, 0, 1.5, NaN, Infinity]) assert.deepEqual(editJoins(parts, handle), [])
+})
+
 test('the stitched cursor skips source gaps, enters the later part at a join, and seeks playable media at the endpoint', () => {
   const parts = [{ start_ms: 10, end_ms: 12 }, { start_ms: 19, end_ms: 20 }, { start_ms: 20, end_ms: 24 }]
   for (const [edit, expectedSource, expectedPart] of [[0,10,0],[1,11,0],[2,19,1],[3,20,2],[6,23,2]] as const) {

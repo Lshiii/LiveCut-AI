@@ -16,6 +16,14 @@
 
 **Share this cut** keeps the applied intervals. A [timestamped link](https://lshiii.github.io/LiveCut-AI/minute.en.html?at=49000) also keeps the position within the edit. Your brief and video URL stay out of the link. Only exact published ranges use the named pages and their covers. Anyone with the link can play and adjust the cut.
 
+## 接点对比 / Compare cuts
+
+打开[一分钟样片](https://lshiii.github.io/LiveCut-AI/minute.html)，点「对比两种剪法」。当前接点前后各播 3 秒，补回版会连续播放中间略掉的 8.4 秒。对比时不会改动分享链接，退出后仍然使用已应用的剪点。「确认补回」会把相邻两段连成一段，总长从 59.65 秒变成 68.05 秒。可逐次撤销，也可以单独微调。
+
+只有 30 秒以内的间隔提供整段补回。超过剪辑要求会显示差额，超过网页的 3 分钟上限只能试听。有尚未应用的手动剪点时先处理该修改。刷新后按链接打开最后应用的时间线，不保留撤销记录。
+
+Open the [one-minute cut](https://lshiii.github.io/LiveCut-AI/minute.en.html) and choose **Compare cuts**. Switch between three seconds on each side of the join and a continuous preview that includes the missing 8.4 seconds. **Restore footage** merges both clips into a 68.05-second interval. You can undo each restore until you leave or apply a different edit. Gaps up to 30 seconds can be compared. The player flags time over the brief and prevents restores that exceed the three-minute export limit.
+
 ## 在长视频里找原句 / Find a line in a long video
 
 在[本机剪辑页](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN)打开视频和 UTF-8 字幕。SRT 和 WebVTT 最多 10,000 条，原文件和转换后的 SRT 各不超过 1 MiB。

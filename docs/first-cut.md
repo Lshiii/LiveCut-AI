@@ -65,7 +65,9 @@
 
 > 用不超过 60 秒讲清网页缩窄为什么会从红色变成蓝色，保留 600 和 599 像素两个条件，再展示页面变化。
 
-从同一门课的原始 MP4 开始，没有提供字幕、时间码、章节或原句编号。先听恰好 600 像素时是哪种颜色，再看第 49 秒左右的页面。试着回听第二段前 3 秒，决定要不要保留打开文件的过程。
+从同一门课的原始 MP4 开始，没有提供字幕、时间码、章节或原句编号。先听恰好 600 像素时是哪种颜色，再看第 49 秒左右的页面。
+
+点 **对比两种剪法**，听听第 37.99 秒的接点。**听当前接点** 从前 3 秒跳到后 3 秒，**听补回后** 会多播 8.4 秒打开文件的过程。补回后全片 68.05 秒，超过要求 8.05 秒。可点 **返回成片** 保持原样，或 **确认补回** 后再微调。补回和撤销只改本页时间线。
 
 | 选段 | 原片时间 | 本机转写序号 | 成片位置 |
 | --- | --- | --- | --- |
@@ -103,6 +105,8 @@ In the [local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en), *
 [Play the 59.65-second edit](https://lshiii.github.io/LiveCut-AI/minute.en.html) · [Compare a three-clip edit with frame checks](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en&cut=5309760-5315590%2C5328340-5366460%2C5375800-5388700) · [Transcribe your recording](rough-cut-cli.md#speech-en)
 
 We supplied the lecture MP4 and [one Chinese brief](#video-only) asking for the 600 and 599 pixel thresholds and a demonstration in 60 seconds. Listen for the color at exactly 600 pixels, then watch the change at about 0:49. Playback uses the original video and CS50 captions. Caption numbering and timing differ from the local transcript in the table.
+
+Choose **Compare cuts** at 00:37.990. The current join jumps over 8.4 seconds of opening the file. **With context** includes that step and brings the cut to 68.05 seconds. **Back to cut** leaves the edit alone. **Restore footage** changes the timeline and lets you undo the change.
 
 SenseVoiceSmall ran locally over 477 windows, producing 2,079 cues. The planner indexed 48 passages and made two live text requests. Its selections totaled 78.06 seconds. The old fallback dropped the demonstration. We revised the timing logic and **replayed the saved replies offline**. The CLI and workbench both retained 37.99 seconds of explanation and all 21.66 seconds of the demonstration. Source times are [above](#video-only).
 

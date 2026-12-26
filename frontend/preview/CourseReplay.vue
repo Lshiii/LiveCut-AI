@@ -9,6 +9,8 @@ import { createCs50RangeSource, cs50VideoSha256, cs50VideoUrl } from './cs50Rang
 import { courseCutOtio, courseTranscript, maxCourseParts, readCourseCut, readCourseMoment, validCourseCut } from './cs50Cut'
 import { assistantDoc, courseExample, cssCut, quickDoc, replayPath, replayQuery, responsiveBrief, responsiveCut, sassBrief, sassDoc, selectorBrief, speechCut } from './courseExamples'
 import CourseLines from './CourseLines.vue'
+import CourseJoinCompare from './CourseJoinCompare.vue'
+import { courseJoins, type CourseJoin, type JoinPlayback } from './courseJoins'
 import { parseLocalOtio } from './localOtio'
 import { localSrtForParts, type LocalCue } from './localCut'
 import { loadCs50Transcript } from './cs50Transcript'
@@ -33,6 +35,9 @@ const copy = {
     localIntro: '这组剪点与浏览器按英文字幕匹配的示例一致。点「看选段原句」可以逐句回看。',
     localResult: '字幕匹配示例', manualResult: '手动精简版', modelResult: 'Agent 实测',
     quickResult: 'Agent 初剪 · 待核对', quickPlay: '播放样片', quickTry: '换成我的视频', quickJoin: '从接点前 3 秒听',
+    compareGap: '试听补回', joinA: '当前接点', joinB: '补回试听', exitJoin: '返回成片', replayJoin: '再听一次',
+    compareAt: '接点', compareBoth: '对比两种剪法', skippedTime: '剪掉了',
+    gapSaved: '已补回', undoGap: '撤销补回',
     quickTopics: 'CSS 选择器与 Sass 继承', quickRestore: '恢复这条样片',
     assistantLabel: '助手选段 · 待核对', responsiveTopics: '窗口宽度与背景色',
     speechLabel: '本机转写粗剪 · 待核对', compareSpeech: '对照本机转写的两段版', compareAssistant: '对照助手看图的三段版',
@@ -96,6 +101,9 @@ const copy = {
     localIntro: 'These clips match a preset cut made by searching the English captions in the browser. Open the transcript to play any line.',
     localResult: 'Caption match', manualResult: 'Manual edit', modelResult: 'Agent selection',
     quickResult: 'Agent cut · Needs review', quickPlay: 'Play the cut', quickTry: 'Use my own video', quickJoin: 'Play from 3s before the join',
+    compareGap: 'Preview with', joinA: 'Current join', joinB: 'With context', exitJoin: 'Back to cut', replayJoin: 'Play again',
+    compareAt: 'Join at', compareBoth: 'Compare cuts', skippedTime: 'Skipped',
+    gapSaved: 'Restored', undoGap: 'Undo restoration',
     quickTopics: 'CSS selectors and Sass inheritance', quickRestore: 'Restore this example',
     assistantLabel: 'Assistant cut · Needs review', responsiveTopics: 'Window width and color',
     speechLabel: 'Local transcript · Needs review', compareSpeech: 'Compare two clips from local ASR', compareAssistant: 'Compare three clips with frame checks',
@@ -172,10 +180,13 @@ const invalidLink = ref(search.has('cut') && !sharedParts)
 const parts = shallowRef<readonly SequencePreviewPart[]>(sharedParts ?? recordedParts)
 const spans = computed(() => editSpans(parts.value))
 const total = computed(() => spans.value.at(-1)?.editEndMs ?? 0)
-type Audition = SequencePreviewPart & { skipped?: boolean }
+type Audition = { parts: readonly SequencePreviewPart[]; skipped?: boolean; compare?: JoinPlayback }
 const candidate = shallowRef<Audition | null>(null)
-const auditionLabel = computed(() => candidate.value?.skipped ? t.value.skipped : t.value.inspecting)
-const monitorTotal = computed(() => candidate.value ? candidate.value.end_ms - candidate.value.start_ms : total.value)
+const comparisonPlay = computed(() => candidate.value?.compare)
+const auditionLabel = computed(() => comparisonPlay.value ? (comparisonPlay.value.restored ? t.value.joinB : t.value.joinA)
+  : candidate.value?.skipped ? t.value.skipped : t.value.inspecting)
+const monitorParts = computed(() => candidate.value?.parts ?? parts.value)
+const monitorTotal = computed(() => candidate.value ? editSpans(monitorParts.value).at(-1)!.editEndMs : total.value)
 const adjusted = computed(() => parts.value.length !== recordedParts.length || parts.value.some((part, index) =>
   part.start_ms !== recordedParts[index]?.start_ms || part.end_ms !== recordedParts[index]?.end_ms))
 const cutParam = computed(() => adjusted.value
@@ -192,6 +203,13 @@ const colorRecord = computed(() => speechExample.value
   : assistantDoc + (locale.value === 'en' ? '#english' : ''))
 const quickExample = computed(() => example.value?.kind === 'quick' || colorExample.value)
 const originalQuickCut = quickExample.value ? sharedParts : null
+const exampleLimit = computed(() => colorExample.value ? 60_000 : quickExample.value ? 120_000 : sassExample.value ? 90_000 : null)
+const limitMs = ref(exampleLimit.value)
+const gapOptions = computed(() => courseJoins(parts.value, timeline?.source.durationMs ?? 0, limitMs.value))
+const featuredGap = computed(() => {
+  const index = summary.value?.review?.find(i => gapOptions.value.has(i))
+  return index === undefined ? null : gapOptions.value.get(index)
+})
 const ownVideo = computed(() => `./local.html?lang=${locale.value}`)
 const heading = computed(() => cssExample.value ? t.value.cssTitle : summary.value?.title
   ?? (adjusted.value ? t.value.customTitle : t.value.title))
@@ -273,7 +291,10 @@ const chatPanel = ref<HTMLElement | null>(null)
 const freshCourse = ref(!search.has('cut'))
 const pendingFields = computed(() => fields.value.length !== parts.value.length || fields.value.some((field, i) =>
   parseTopicTime(field.start) !== parts.value[i]!.start_ms || parseTopicTime(field.end) !== parts.value[i]!.end_ms))
-const beforeChat = shallowRef<{ parts: readonly SequencePreviewPart[]; draft: ReturnType<typeof timeFields> } | null>(null)
+type ChatUndo = { parts: readonly SequencePreviewPart[]; draft: ReturnType<typeof timeFields>; limit: number | null; at: number | null }
+const beforeChat = shallowRef<ChatUndo | null>(null)
+type GapUndo = { row: CourseJoin; at: number | null; chat: ChatUndo | null; previous: GapUndo | null }
+const gapUndo = shallowRef<GapUndo | null>(null)
 watch(fields, () => { beforeChat.value = null; freshCourse.value = false }, { deep: true, flush: 'sync' })
 const srt = computed(() => cues.value ? localSrtForParts(cues.value, parts.value) : '')
 const editStatus = ref<'invalidCut' | 'appliedCut' | null>(null)
@@ -295,7 +316,6 @@ const activeCaption = computed(() => {
   const clock = sourceMs.value
   return cues.value.filter(c => c.start_ms <= clock && c.end_ms > clock).map(c => c.text).join(' ')
 })
-const monitorParts = computed(() => candidate.value ? [candidate.value] : parts.value)
 const dragging = ref<number | null>(null)
 const previewPosition = computed(() => dragging.value ?? (status.value === 'idle' ? linkedMoment.value : null))
 const cursor = computed(() => previewPosition.value ?? cutMs.value)
@@ -316,6 +336,7 @@ const waitingLine = computed(() => {
 const playLabel = computed(() => {
   if (status.value === 'failed') return t.value.retryHere
   if (status.value === 'loading') return connecting.value ? t.value.connecting : t.value.buffering
+  if (comparisonPlay.value) return t.value.replayJoin
   if (candidate.value) return candidate.value.skipped ? t.value.replaySkipped : t.value.replayCandidate
   if (linkedMoment.value !== null) return t.value.fromHere + ' ' + topicTime(linkedMoment.value)
   return quickExample.value && showCover.value ? t.value.quickPlay : t.value.play
@@ -350,6 +371,9 @@ watch(address, url => {
   history.replaceState(null, '', url)
 }, { immediate: true })
 watch([candidate, pendingSelection, linesOpen], resetShare)
+watch(pendingSelection, pending => {
+  if (pending && comparisonPlay.value) dismissPreview()
+})
 function fallback(part: SequencePreviewPart) {
   return `https://video.cs50.io/zFZrkCIc2Oc?screen=HbCJtscq-U8&start=${Math.floor(part.start_ms / 1000)}&end=${Math.ceil(part.end_ms / 1000)}`
 }
@@ -386,6 +410,7 @@ function dismissPreview() {
 }
 function setParts(next: readonly SequencePreviewPart[]) {
   dismissPreview()
+  gapUndo.value = null
   linkedMoment.value = null
   invalidMoment.value = false
   parts.value = next
@@ -406,7 +431,11 @@ function applyCut() {
   }
   setParts(next)
 }
-function resetCut() { if (!exportBusy.value) setParts(originalQuickCut ?? recordedParts) }
+function resetCut() {
+  if (exportBusy.value) return
+  setParts(originalQuickCut ?? recordedParts)
+  limitMs.value = exampleLimit.value
+}
 function showCandidates() {
   chatPanel.value?.focus({ preventScroll: true })
   chatPanel.value?.scrollIntoView({ block: 'start' })
@@ -449,6 +478,7 @@ async function loadSubtitles(mode: CaptionUse) {
       const reveal = !document.hidden && document.activeElement === focus && selection === parts.value
       cues.value = verified
       if (mode === 'watch') return
+      if (comparisonPlay.value) dismissPreview()
       if (mode === 'lines') {
         linesOpen.value = true
         if (reveal) void nextTick(revealLines)
@@ -464,11 +494,12 @@ async function loadSubtitles(mode: CaptionUse) {
     if (subtitlesLoading.value === controller) subtitlesLoading.value = null
   }
 }
-function applyChatCut(_source: number, previous: readonly SequencePreviewPart[], next: readonly SequencePreviewPart[]) {
+function applyChatCut(_source: number, previous: readonly SequencePreviewPart[], next: readonly SequencePreviewPart[], seconds: number) {
   if (!timeline || !cues.value || previous !== parts.value || exportBusy.value || !validCourseCut(next, timeline.source.durationMs)) return
-  const draft = fields.value
+  const undo = { parts: previous, draft: fields.value, limit: limitMs.value, at: linkedMoment.value }
   setParts(next.map(({ start_ms, end_ms }) => ({ start_ms, end_ms })))
-  beforeChat.value = { parts: previous, draft }
+  limitMs.value = seconds * 1000
+  beforeChat.value = undo
   editing.value = true
   if (chatMode.value === 'trial' || chatMode.value === 'brief') void nextTick(() => {
     if (beforeChat.value && !document.hidden) chatPanel.value?.scrollIntoView({ block: 'start' })
@@ -479,6 +510,8 @@ function undoChatCut() {
   if (!previous || exportBusy.value) return
   setParts(previous.parts)
   fields.value = previous.draft
+  limitMs.value = previous.limit
+  linkedMoment.value = previous.at
   editStatus.value = null
 }
 function exportSrt() {
@@ -538,7 +571,7 @@ function begin(token: number, selected: readonly SequencePreviewPart[], offset: 
 function play(partIndex: number | null = null, inspect: Audition | null = null, offset = 0) {
   const video = player.value
   if (!valid || stopped || document.hidden || !video || partIndex !== null && !spans.value[partIndex]) return
-  const selected = inspect ? [inspect] : partIndex === null ? parts.value : [parts.value[partIndex]!]
+  const selected = inspect ? inspect.parts : partIndex === null ? parts.value : [parts.value[partIndex]!]
   const target = editToSource(selected, offset)
   if (!target || offset >= editSpans(selected).at(-1)!.editEndMs) return
   stop()
@@ -602,7 +635,34 @@ function showPlayer() {
   monitor.value?.scrollIntoView({ block: 'start' })
 }
 function inspectClip(start_ms: number, end_ms: number, skipped = false) {
-  playInterval(null, skipped ? { start_ms, end_ms, skipped } : { start_ms, end_ms })
+  playInterval(null, { parts: [{ start_ms, end_ms }], skipped })
+}
+function listenGap(index: number, restored = true) {
+  const row = gapOptions.value.get(index)
+  if (!row || exportBusy.value || pendingSelection.value) return
+  playInterval(null, { parts: restored ? row.restored : row.current, compare: { join: row, restored } })
+  void nextTick(() => {
+    if (comparisonPlay.value?.join !== row || document.hidden) return
+    const panel = monitor.value
+    if (panel && panel.getBoundingClientRect().top < 0) panel.scrollIntoView({ block: 'start' })
+  })
+}
+function restoreGap(row: CourseJoin) {
+  if (stopped || comparisonPlay.value?.join !== row || row.base !== parts.value || !row.canApply
+    || pendingFields.value || pendingSelection.value || exportBusy.value) return
+  const previous = { row, at: linkedMoment.value, chat: beforeChat.value, previous: gapUndo.value }
+  setParts(row.next)
+  gapUndo.value = previous
+  void nextTick(() => monitor.value?.focus({ preventScroll: true }))
+}
+function undoGap() {
+  const undo = gapUndo.value
+  if (!undo || undo.row.next !== parts.value || pendingFields.value || pendingSelection.value || exportBusy.value) return
+  setParts(undo.row.base)
+  gapUndo.value = undo.previous
+  beforeChat.value = undo.chat
+  linkedMoment.value = undo.at
+  void nextTick(() => monitor.value?.focus({ preventScroll: true }))
 }
 function playInterval(index: number | null, inspect: Audition | null = null, offset = 0) {
   if (!valid || document.hidden || stopped || !player.value) return
@@ -683,7 +743,7 @@ onBeforeUnmount(() => {
       <a class="replay-brand" :href="landing">LiveCut AI</a>
       <div class="replay-header-actions">
         <a v-if="quickExample" class="replay-own" :href="ownVideo">{{ t.quickTry }}</a>
-        <a class="replay-github" href="https://github.com/Lshiii/LiveCut-AI">{{ t.repository }}</a>
+        <a class="replay-github" href="https://github.com/Lshiii/LiveCut-AI" :aria-label="t.repository">GitHub</a>
         <div class="replay-languages" role="group" :aria-label="t.language">
           <button type="button" lang="zh-CN" :aria-pressed="locale === 'zh-CN'" @click="locale = 'zh-CN'">中文</button>
           <button type="button" lang="en" :aria-pressed="locale === 'en'" @click="locale = 'en'">English</button>
@@ -722,7 +782,7 @@ onBeforeUnmount(() => {
           :initial-brief="chatMode === 'brief' || chatMode === 'outline' ? submittedBrief : undefined"
           :start-with-topics="chatMode === 'trial' || chatMode === 'brief'" :start-with-outline="chatMode === 'outline'" :fresh-course="freshCourse"
           @pending-selection="pendingSelection = $event"
-          @apply="applyChatCut" @undo="undoChatCut" @seek="inspectClip" @dismiss-preview="candidate && dismissPreview()" />
+          @apply="applyChatCut" @undo="undoChatCut" @seek="inspectClip" @dismiss-preview="candidate && !comparisonPlay && dismissPreview()" />
       </div>
       <p v-if="!valid" role="alert">{{ t.timelineFailed }}</p>
       <div v-else class="replay-layout">
@@ -730,7 +790,8 @@ onBeforeUnmount(() => {
           <div class="replay-delivery">
             <div v-if="candidate" class="replay-delivery-row">
               <strong>{{ auditionLabel }} · {{ topicTime(monitorTotal) }}</strong>
-              <button id="course-replay-back" type="button" @click="returnToCandidates">{{ t.candidateCut }}</button>
+              <button v-if="comparisonPlay" id="course-join-back" type="button" @click="dismissPreview">{{ t.exitJoin }}</button>
+              <button v-else id="course-replay-back" type="button" @click="returnToCandidates">{{ t.candidateCut }}</button>
             </div>
             <div v-else class="replay-delivery-row">
               <strong>{{ cutLabel }} · {{ topicTime(total) }}</strong>
@@ -741,9 +802,16 @@ onBeforeUnmount(() => {
                 <button v-else type="button" class="replay-primary" :disabled="!deliveryReady" @click="exportOtio">{{ t.otio }}</button>
               </div>
             </div>
-            <p v-if="candidate">{{ candidate.skipped ? t.skippedHint : t.playingClip }}</p>
+            <CourseJoinCompare v-if="comparisonPlay" :playback="comparisonPlay" :locale="locale"
+              :busy="exportBusy || pendingSelection" :dirty="pendingFields"
+              @listen="listenGap($event.index, $event.restored)" @confirm="restoreGap" />
+            <p v-else-if="candidate">{{ candidate.skipped ? t.skippedHint : t.playingClip }}</p>
             <p v-else-if="pendingSelection" id="course-replay-pending">{{ t.appliedOnly }}</p>
             <p v-else-if="pendingFields">{{ t.dirty }}</p>
+            <div v-else-if="gapUndo" class="course-gap-undo" role="status">
+              <span>{{ t.gapSaved }} {{ gapUndo.row.added / 1000 }} s</span>
+              <button id="course-join-undo" type="button" :disabled="exportBusy" @click="undoGap">{{ t.undoGap }}</button>
+            </div>
             <div v-if="exportBusy" class="replay-delivery-row replay-export-progress">
               <progress max="100" :value="mp4.progress.value ?? 0" :aria-label="t.mp4Working"></progress>
               <b>{{ mp4.progress.value }}%</b>
@@ -815,6 +883,11 @@ onBeforeUnmount(() => {
               @click="openEditing">{{ t.refine }}</button>
           </div>
           <p id="course-replay-status" role="status" aria-live="polite" :data-status="status">{{ slow ? t.stillWaiting : t[status] }}</p>
+          <div v-if="featuredGap && !candidate && !pendingSelection" class="course-featured-gap">
+            <span>{{ t.compareAt }} {{ topicTime(featuredGap.at) }} · {{ t.skippedTime }} {{ featuredGap.added / 1000 }} s</span>
+            <button id="course-join-start" type="button" aria-controls="course-replay-video" :disabled="exportBusy"
+              @click="listenGap(featuredGap.index)">{{ t.compareBoth }}</button>
+          </div>
           <div v-if="status === 'failed'" class="replay-fallback">
             <button v-if="!candidate && !linkedMoment" id="course-replay-restart" type="button" @click="play()">{{ t.fromStart }}</button>
             <a v-if="waitingPart" :href="fallback(waitingPart)" target="_blank" rel="noopener noreferrer">{{ t.original }}</a>
@@ -862,6 +935,9 @@ onBeforeUnmount(() => {
                 <button v-if="summary?.review?.includes(index)" type="button" class="quick-join"
                   aria-controls="course-replay-video" :data-review-join="index"
                   @click="playInterval(null, null, Math.max(0, spans[index]!.editStartMs - 3000))">{{ t.quickJoin }}</button>
+                <button v-if="!pendingSelection && gapOptions.has(index)" class="course-compare-gap" type="button"
+                  :data-compare-gap="index" aria-controls="course-replay-video" :disabled="exportBusy || pendingSelection"
+                  @click="listenGap(index)">{{ t.compareGap }} {{ gapOptions.get(index)!.added / 1000 }} s</button>
                 <button type="button" aria-controls="course-replay-video" :data-replay-part="index" :aria-pressed="selectedPart === index && !!sequence" @click="playInterval(index)">{{ t.part }}</button>
                 <a :href="fallback(part)" target="_blank" rel="noopener noreferrer">{{ t.original }}</a>
               </li>

@@ -8,7 +8,7 @@
 
 [![Play the CS50 edit. Three CSS clips and two Sass clips from a 2h 03m lecture, totaling 1m 56.990s.](docs/images/readme/quick-cut.svg)](https://lshiii.github.io/LiveCut-AI/course.en.html)
 
-**Listen to the joins before clips 2 and 5.** Both start with “But”. Play from three seconds before each join. If the speaker seems to skip a step, move the in point earlier and play it again. No account or API key needed.
+**Listen to the joins before clips 2 and 5.** Both start with “But”. Choose **Compare cuts** to hear the cut with and without the missing footage. Check the new length before you restore it. You can undo the change. No account or API key needed.
 
 This run used 2,350 existing English captions and two text model calls. The first selection lasted 136.290 seconds. LiveCut trimmed it to **116.990 seconds** at caption boundaries and marked it for review. The sentence above summarizes the longer prompt used in the run. [Exact prompt, source times and export checks](docs/first-cut.md#english) · [Compare the earlier two-clip run](https://lshiii.github.io/LiveCut-AI/start.en.html#whole-course-cut)
 
