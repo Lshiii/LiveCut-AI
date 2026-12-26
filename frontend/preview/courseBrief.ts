@@ -22,6 +22,7 @@ const vocabulary: [RegExp, string][] = [
   [/响应式(?:布局|设计)/u, 'responsive design'],
   [/媒体查询/u, 'media query'],
   [/(?:CSS\s*)?(?:选择器|样式)(?:的)?优先级/iu, 'CSS specificity'],
+  [/(?:CSS\s*(?:的\s*)?)?选择器|\bCSS\s+selectors?\b/iu, 'CSS selectors'],
   [/字体(?:系列|设置|样式)?/u, 'font family'],
   [/网格布局/u, 'CSS grid'],
   [/弹性布局/u, 'flexbox'],

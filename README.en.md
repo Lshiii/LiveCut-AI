@@ -12,6 +12,8 @@
 
 This run used 2,350 existing English captions and two text model calls. The first selection lasted 136.290 seconds. LiveCut trimmed it to **116.990 seconds** at caption boundaries and marked it for review. The sentence above summarizes the longer prompt used in the run. [Exact prompt, source times and export checks](docs/first-cut.md#english) · [Compare the earlier two-clip run](https://lshiii.github.io/LiveCut-AI/start.en.html#whole-course-cut)
 
+Try a different edit. [Explain CSS selectors in one minute](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en&try=selectors) opens an editable brief. The browser matches course terms against the captions locally, without a model.
+
 ## Get started
 
 <a id="browser-whisper"></a><a id="edit-with-your-own-ai-chat"></a>

@@ -80,7 +80,10 @@ export function readBriefDuration(input: string): { text: string; seconds: numbe
       const mark = shorten ?? (title ? article : zhTitle ? cutTitle : prefix).exec(left)?.[0] ?? ''
       const scope = subject.exec(left.slice(0, left.length - mark.length))?.[0] ?? ''
       const tail = title?.[0] ?? zhTitle?.[0] ?? suffix.exec(right)?.[0] ?? ''
-      if (!mark && !scope && !tail) continue
+      // A leading "一分钟讲清…" is an editing goal. Leave bare timestamps,
+      // durations in quotes and phrases such as "第一分钟讲清…" alone.
+      const headline = !left.trim() && /^ *讲清/u.test(right)
+      if (!mark && !scope && !tail && !headline) continue
       let from = first.index - mark.length - scope.length
       const context = scan.slice(0, from).split(/[,，;；。!?！？]/).at(-1)!
       if (nonEdit.test(context) || localScope.test(context)) continue

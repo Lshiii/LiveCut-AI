@@ -12,6 +12,8 @@
 
 这次用了 2,350 条现成英文字幕、2 次文本模型请求。模型最初选了 136.290 秒，程序按字幕边界收短到 **116.990 秒**，保留「待核对」提示。上方是简写，实测用了更完整的英文要求。[查看实际输入、原片时间和导出结果](docs/first-cut.md) · [对照较早的两段版](https://lshiii.github.io/LiveCut-AI/start.html#whole-course-cut)
 
+想换个要求？[试剪「一分钟讲清 CSS 选择器」](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&try=selectors)。可以直接改这句话。网页按课程词表匹配英文字幕，试剪不调用模型。
+
 ## 从哪里开始
 
 <a id="免模型密钥演示"></a><a id="在线试剪"></a><a id="browser-whisper"></a><a id="用自己的-ai-对话剪辑"></a>

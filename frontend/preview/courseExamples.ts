@@ -12,6 +12,7 @@ export const responsiveCut = '5309760-5315590,5328340-5366460,5375800-5388700'
 export const speechCut = '5328150-5366140,5374540-5396200'
 export const responsiveBrief = '用不超过 60 秒讲清网页缩窄为什么会从红色变成蓝色，保留 600 和 599 像素两个条件，再展示页面变化。'
 export const assistantDoc = 'https://github.com/Lshiii/LiveCut-AI/blob/main/docs/assistant-cut.md'
+export const selectorBrief = { 'zh-CN': '一分钟讲清 CSS 选择器', en: 'Explain CSS selectors in one minute' }
 
 const examples: Example[] = [
   {

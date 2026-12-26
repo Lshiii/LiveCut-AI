@@ -2,7 +2,26 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { parseCourseBrief, matchCutTopics, readBriefDuration, selectQuickRanges } from '../../preview/quickCut.ts'
-import { quickCut } from '../../preview/courseExamples.ts'
+import { quickCut, responsiveCut, selectorBrief, speechCut } from '../../preview/courseExamples.ts'
+
+test('the landing page gives the same actionable one-minute example in both languages', () => {
+  for (const lang of ['zh-CN', 'en'] as const) {
+    const file = lang === 'zh-CN' ? 'start.html' : 'start.en.html'
+    const html = readFileSync(new URL('../../preview/' + file, import.meta.url), 'utf8')
+    assert.ok(html.includes(selectorBrief[lang]))
+    assert.ok(html.includes('./replay.html?lang=' + lang + '&amp;try=selectors'))
+    assert.ok(html.indexOf('id="try-course"') < html.indexOf('id="own-video-ai"'))
+    assert.ok(html.indexOf('id="own-video-ai"') < html.indexOf('id="whole-course-cut"'))
+    for (const cut of [responsiveCut, speechCut]) {
+      assert.ok(html.includes('./replay.html?lang=' + lang + '&amp;cut=' + encodeURIComponent(cut)))
+    }
+    const brief = readBriefDuration(selectorBrief[lang])
+    assert.equal(brief.seconds, 60)
+    const plan = parseCourseBrief(brief.text)!
+    assert.deepEqual(plan.topics, ['CSS selectors'])
+    assert.deepEqual(plan.unresolved, [])
+  }
+})
 
 test('both READMEs, the playback guide and landing pages open the same measured example', () => {
   const read = (name: string) => readFileSync(new URL('../../../' + name, import.meta.url), 'utf8')
@@ -50,6 +69,9 @@ test('the lecture glossary distinguishes similar contexts and shows otherwise un
     ['用一分钟解释为什么要给图片写替代文字', ['alternative text']],
     ['讲讲标题、无序列表和超链接', ['largest heading', 'unordered list', 'anchor tag']],
     ['请保留媒体查询和 Sass 变量', ['media query', 'Sass variables']],
+    ['请解释 CSS 选择器优先级', ['CSS specificity']],
+    ['讲清列表选择器', ['ul li descendant selector']],
+    ['解释 CSS 选择器和量子计算', ['CSS selectors']],
     ['Flex 换行与网格列宽', ['flex wrap', 'grid template columns']],
     ['嵌套列表和 Sass 继承', ['nested lists', 'Sass inheritance']],
     ['为什么蓝色规则写在后面，Hello 仍然是红色？', ['why Hello still red blue rule last']],

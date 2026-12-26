@@ -7,7 +7,7 @@ import { transcriptTime } from '../src/transcriptSearch'
 import { downloadBlob, useMp4Export } from '../src/useMp4Export'
 import { createCs50RangeSource, cs50VideoSha256, cs50VideoUrl } from './cs50RangeSource'
 import { courseCutOtio, courseTranscript, maxCourseParts, readCourseCut, readCourseMoment, validCourseCut } from './cs50Cut'
-import { assistantDoc, courseExample, cssCut, quickDoc, responsiveBrief, responsiveCut, sassBrief, sassDoc, speechCut } from './courseExamples'
+import { assistantDoc, courseExample, cssCut, quickDoc, responsiveBrief, responsiveCut, sassBrief, sassDoc, selectorBrief, speechCut } from './courseExamples'
 import CourseLines from './CourseLines.vue'
 import { parseLocalOtio } from './localOtio'
 import { localSrtForParts, type LocalCue } from './localCut'
@@ -26,6 +26,7 @@ const copy = {
     language: '显示语言', back: '返回长视频实测', title: '试剪两小时的 CS50 课程',
     intro: '写下想保留的内容，或直接回放下方 Agent 选出的两段。课程词表支持常见中文主题和英文关键词。',
     briefLabel: '想从这堂课剪出什么？', suggest: '按要求试剪',
+    remix: '换个要求试剪', hideBrief: '收起要求', localHint: '按课程词表匹配英文字幕，无需模型。确认替换后才会改变选段。',
     briefExample: '用两分钟讲清嵌套列表的选择器和 Sass 成功提示，跳过 Bootstrap。',
     adjustedIntro: '播放已选片段，或点「看选段原句」核对英文字幕。你可以继续调整剪点。',
     customTitle: 'CS50 课程选段', manualIntro: '这份手动精简版保留了选择器对比和成功提示的实现。',
@@ -88,6 +89,7 @@ const copy = {
     language: 'Display language', back: 'Back to the long-video test', title: 'Cut a two-hour CS50 lecture',
     intro: 'Describe what to keep or play the two clips the Agent picked below. The lecture glossary supports English and common Chinese topics.',
     briefLabel: 'What should the cut cover?', suggest: 'Suggest a cut',
+    remix: 'Try a new brief', hideBrief: 'Hide brief', localHint: 'Match course terms in the English captions locally, without a model. Review before replacing the current cut.',
     briefExample: 'Explain the nested list selectors and the Sass success message in two minutes. Skip Bootstrap.',
     adjustedIntro: 'Play these excerpts, read the English transcript or adjust the cut points.',
     customTitle: 'CS50 lecture excerpts', manualIntro: 'This shorter manual cut keeps the selector comparison and the success message.',
@@ -239,9 +241,18 @@ const subtitlesFailed = ref(false)
 type CaptionUse = 'trial' | 'chat' | 'lines' | 'brief' | 'watch' | 'outline'
 const readingFor = ref<CaptionUse | null>(null)
 const chatMode = ref<Exclude<CaptionUse, 'lines' | 'watch'> | null>(null)
+const remix = ref(false)
+const briefBox = ref<HTMLTextAreaElement | null>(null)
+function toggleRemix() {
+  if (exportBusy.value || subtitlesLoading.value) return
+  remix.value = !remix.value
+  if (remix.value) void nextTick(() => briefBox.value?.focus({ preventScroll: true }))
+}
 const inputBrief = ref<string | null>(null)
+// Only accept a named, local example. Free-form input stays off the URL.
+const selectorTrial = !search.has('cut') && !search.has('at') && search.getAll('try').length === 1 && search.get('try') === 'selectors'
 const typedBrief = computed({
-  get: () => inputBrief.value ?? t.value.briefExample,
+  get: () => inputBrief.value ?? (selectorTrial || quickExample.value ? selectorBrief[locale.value] : t.value.briefExample),
   set: (text: string) => { inputBrief.value = text },
 })
 const submittedBrief = ref('')
@@ -424,7 +435,10 @@ async function loadSubtitles(mode: CaptionUse) {
     if (!text || text.length > 2000) return
     submittedBrief.value = text
   }
-  if (mode === 'outline') submittedBrief.value = colorExample.value ? t.value.colorBrief : t.value.briefExample
+  if (mode === 'outline') {
+    const current = remix.value && quickExample.value ? typedBrief.value.trim() : ''
+    submittedBrief.value = current || (colorExample.value ? t.value.colorBrief : t.value.briefExample)
+  }
   readingFor.value = mode
   const controller = new AbortController()
   const focus = document.activeElement
@@ -668,7 +682,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="course-replay" :class="{ 'quick-replay': quickExample }">
     <header class="replay-header">
-      <a class="replay-brand" :href="overview">LiveCut AI</a>
+      <a class="replay-brand" :href="landing">LiveCut AI</a>
       <div class="replay-header-actions">
         <a v-if="quickExample" class="replay-own" :href="ownVideo">{{ t.quickTry }}</a>
         <a class="replay-github" href="https://github.com/Lshiii/LiveCut-AI">{{ t.repository }}</a>
@@ -684,8 +698,8 @@ onBeforeUnmount(() => {
       <p v-else-if="valid && invalidMoment" role="alert">{{ t.invalidMoment }}</p>
       <div v-if="valid" ref="chatPanel" class="course-topic-panel" tabindex="-1">
         <div v-if="!chatMode" class="course-chat-intro">
-          <form v-if="!adjusted && linkedMoment === null" class="course-brief" @submit.prevent="loadSubtitles('brief')">
-            <textarea id="course-brief" v-model="typedBrief" :aria-label="t.briefLabel" :placeholder="t.briefExample"
+          <form v-if="(!adjusted && linkedMoment === null) || (quickExample && remix)" class="course-brief" @submit.prevent="loadSubtitles('brief')">
+            <textarea id="course-brief" ref="briefBox" v-model="typedBrief" :aria-label="t.briefLabel" :placeholder="t.briefExample"
               rows="2" maxlength="2000" required autocomplete="off" spellcheck="false" :readonly="!!subtitlesLoading"
               @keydown.ctrl.enter.prevent="!subtitlesLoading && loadSubtitles('brief')"
               @keydown.meta.enter.prevent="!subtitlesLoading && loadSubtitles('brief')"></textarea>
@@ -694,12 +708,15 @@ onBeforeUnmount(() => {
           </form>
           <button v-if="!cssExample && !quickExample" id="course-topic-start" type="button" :class="{ 'replay-primary': adjusted || linkedMoment !== null }"
             :disabled="exportBusy" :aria-disabled="!!subtitlesLoading" @click="!subtitlesLoading && loadSubtitles('trial')">{{ t.trial }}</button>
+          <button v-if="quickExample" id="course-remix" type="button" :aria-expanded="remix"
+            :disabled="exportBusy || !!subtitlesLoading" @click="toggleRemix">{{ remix ? t.hideBrief : t.remix }}</button>
           <button v-if="quickExample" id="course-outline" type="button" :disabled="exportBusy || (!!subtitlesLoading && readingFor !== 'outline')"
             @click="loadSubtitles('outline')">{{ subtitlesLoading && readingFor === 'outline' ? t.chatCancel : t.outline }}</button>
-          <button id="course-chat-load" type="button" :disabled="exportBusy || (!!subtitlesLoading && readingFor !== 'trial' && readingFor !== 'chat')" @click="loadSubtitles('chat')">{{ subtitlesLoading && (readingFor === 'chat' || readingFor === 'trial') ? t.chatCancel : t.chat }}</button>
+          <button v-else id="course-chat-load" type="button" :disabled="exportBusy || (!!subtitlesLoading && readingFor !== 'trial' && readingFor !== 'chat')" @click="loadSubtitles('chat')">{{ subtitlesLoading && (readingFor === 'chat' || readingFor === 'trial') ? t.chatCancel : t.chat }}</button>
           <button id="course-lines-open" ref="lineButton" type="button" aria-controls="course-intervals" :aria-expanded="visibleLines"
             :disabled="exportBusy || (!!subtitlesLoading && readingFor !== 'lines')" @click="toggleLines">{{ lineToggleLabel }}</button>
           <p v-if="subtitlesFailed" role="alert">{{ readingFor === 'watch' ? t.quickCaptionError : t.chatError }}</p>
+          <p v-else-if="quickExample && remix && !subtitlesLoading" role="status">{{ t.localHint }}</p>
           <p v-else-if="!cues" role="status">{{ subtitlesLoading ? t.reading : quickExample ? t.quickPreview : t.chatHint }}</p>
         </div>
         <LocalChatCut v-else-if="cues" :source="0" sample="course" :locale="locale" :duration-ms="timeline!.source.durationMs"

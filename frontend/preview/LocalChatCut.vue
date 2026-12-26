@@ -183,7 +183,7 @@ const sampleSeconds = isCourse ? 60 : 20
 const sampleKeywords = isCourse ? 'ID is Foo\nflip these around' : ''
 const expanded = ref(!!props.sample || !!props.practiceTopic)
 const chatMode = ref(false)
-const canChat = computed(() => (!props.sample || !!props.startWithOutline) && !props.practiceTopic)
+const canChat = computed(() => (!props.sample || !!props.startWithOutline || (trial && !!props.initialBrief)) && !props.practiceTopic)
 const longRecording = computed(() => canChat.value && props.cues.length >= 120)
 const outline = shallowRef<ChatOutline | null>(null)
 const initial = trial || props.startWithOutline ? props.initialBrief?.trim() : ''
@@ -522,7 +522,7 @@ function undo() {
       </div>
     </header>
     <div v-show="expanded" id="chat-cut-body">
-      <div v-if="trial" class="course-presets">
+      <div v-if="trial && !chatMode" class="course-presets">
         <select id="course-topic-preset" :value="sampleReady ? 'css' : preset" :aria-label="t.preset"
           :disabled="busy || !!reply" @change="selectPreset">
           <option v-for="item in presets" :key="item.id" :value="item.id">{{ item[locale] }}</option>
