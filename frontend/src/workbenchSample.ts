@@ -13,6 +13,11 @@ export function isWorkbenchSampleVideo(video: Pick<VideoAsset, 'content_hash' | 
   return video?.content_hash === videoHash && video.size_bytes === videoBytes
 }
 
+export function sampleBriefForUpload(video: Pick<VideoAsset, 'content_hash' | 'size_bytes'> | undefined,
+  source: string, subtitle: { sha256: string } | null): string | undefined {
+  if (source === 'srt' && isWorkbenchSampleVideo(video) && subtitle?.sha256 === subtitleHash) return workbenchSampleRoughCutBrief
+}
+
 export function isWorkbenchSampleAnalysis(video: Pick<VideoAsset, 'id' | 'content_hash' | 'size_bytes'> | undefined,
   job: Pick<AnalysisJob, 'video_id' | 'status' | 'config'> | null | undefined): boolean {
   return !!video && isWorkbenchSampleVideo(video) && job?.video_id === video.id && job.status === 'REVIEW_READY'

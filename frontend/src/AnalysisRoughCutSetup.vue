@@ -10,6 +10,7 @@ const props = defineProps<{
   checking?: boolean
   chapterBudget: number
   source: 'asr' | 'local' | 'srt'
+  sampleBrief?: string
   needsSubtitle: boolean
   split: boolean
   submitting: boolean
@@ -42,7 +43,11 @@ function fill(text: string) {
       <textarea id="analysis-rough-cut-instruction" ref="input" v-model="instruction" :disabled="disabled"
         :maxlength="WAITING_ROUGH_CUT_LIMIT" rows="4" aria-describedby="analysis-rough-cut-help"
         placeholder="保留哪些内容，跳过什么，想剪多长？&#10;例如，讲清方法和一个完整示例，跳过开场，90 秒以内。"></textarea>
-      <div v-if="!instruction.trim()" class="brief-examples">
+      <div v-if="!instruction.trim() && sampleBrief" class="brief-examples">
+        <button id="analysis-sample-brief" type="button" :disabled="disabled" @click="fill(sampleBrief)">用样片要求试跑</button>
+        <span>填入要求，核对后再提交</span>
+      </div>
+      <div v-else-if="!instruction.trim()" class="brief-examples">
         <span>试填要求</span>
         <button v-for="example in examples" :key="example.title" type="button" :disabled="disabled" @click="fill(example.text)">{{ example.title }}</button>
       </div>

@@ -23,6 +23,19 @@ uv run --locked --no-dev python -m livecut rough-cut frontend/preview/public/sam
 - [lesson.mp4](../frontend/preview/public/sample/lesson.mp4)
 - [rough-cut-draft.synthetic.json](../fixtures/rough-cut-draft.synthetic.json)
 
+<a id="windows-python"></a>
+
+### Windows 选择 Python
+
+仓库默认使用 Python 3.11。若 Windows 报错 4551，先核对报错里的解释器路径。已安装并允许使用 Python 3.14 时，可在同一个 PowerShell 窗口中指定版本。下面用单独的虚拟环境，保留原来的开发环境。
+
+```powershell
+$env:UV_PROJECT_ENVIRONMENT = '.venv314'
+uv run --locked --python 3.14 --no-dev python -m livecut rough-cut frontend/preview/public/sample/lesson.mp4 --brief "讲清缓存复用的条件，控制在 20 秒内" --check
+```
+
+后续命令也在 `uv run` 后加上 `--python 3.14`。若电脑仍限制执行，请使用获准的开发环境或[浏览器编辑器](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN)。无需更改系统安全设置。
+
 ## 选择一个文本服务
 
 使用当前终端的环境变量。命令不自动读取工作台的 `.env.workbench`。密钥只交给自己信任的服务。请勿把密钥写进仓库、命令参数或截图。
@@ -119,6 +132,19 @@ uv run --locked --no-dev python -m livecut rough-cut frontend/preview/public/sam
 Use your H.264 MP4 with optional AAC and a matching UTF-8 SRT. The default is the same basename. Pass `--subtitles captions.srt` for a different name. Use up to 10,000 ordered, non-overlapping cues within the source duration, at most 1 MiB including normalization. [Transcribe first](quickstart.en.md#local-subtitles) if needed.
 
 Drop the **original video** and **livecut-draft/livecut-browser-draft.json** in the [editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en). Expand the initial review note, preview the joins, adjust ranges and save your edits. The editor checks the original file locally. Download MP4 (up to 3 minutes on supported devices), OTIO or retimed captions. The CLI's `draft.srt` and optional `preview.mp4` represent the initial cut before your edits.
+
+<a id="windows-install"></a>
+
+### Windows interpreter selection
+
+The repository defaults to Python 3.11. If Windows reports error 4551, check which interpreter it blocked. If an approved Python 3.14 installation is available, use it in its own environment in PowerShell.
+
+```powershell
+$env:UV_PROJECT_ENVIRONMENT = '.venv314'
+uv run --locked --python 3.14 --no-dev python -m livecut rough-cut frontend/preview/public/sample/lesson.mp4 --brief "Show when the cache is safe to reuse in under 20 seconds" --check
+```
+
+Keep `--python 3.14` on subsequent `uv run` commands in that session. If your device still restricts execution, use an approved development environment or the [browser editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en).
 
 <a id="render-draft"></a>
 

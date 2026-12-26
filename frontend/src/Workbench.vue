@@ -39,7 +39,7 @@ import { continuationForVideo, workbenchTasks, type TaskListScope } from './work
 import { parseSrtAnalysisReceipt, readAnalysisSrt, srtAnalysisResponseMatches, srtAnalysisStorageKey, SRT_TRANSCRIPT_SOURCE,
   supportsSrtAnalysis, type AnalysisSrt, type SrtAnalysisReceipt } from './srtAnalysis'
 import { parseImportedSubtitle, readImportedSubtitle, type ImportedSubtitle } from './importedSubtitle'
-import { isWorkbenchSampleAnalysis, isWorkbenchSampleVideo, loadWorkbenchSample, workbenchSampleSubtitle, workbenchSampleSubtitleIdentity } from './workbenchSample'
+import { isWorkbenchSampleAnalysis, isWorkbenchSampleVideo, loadWorkbenchSample, sampleBriefForUpload, workbenchSampleSubtitle, workbenchSampleSubtitleIdentity } from './workbenchSample'
 import { BrowserDraftStore } from './browserDrafts'
 import { latestWaitingRoughCutBrief, waitingRoughCutSource, waitingRoughCutText, type WaitingRoughCutBrief,
   type WaitingRoughCutSource } from './waitingRoughCutBrief'
@@ -1853,6 +1853,7 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); localWhisperPr
                 </div>
                 <AnalysisRoughCutSetup v-if="editingSetup && setupMode === 'cut'" :key="selectedVideoId"
                   v-model:instruction="roughCutInstruction" v-model:budget="roughCutBudget" :disabled="!!pending"
+                  :sample-brief="srtReading ? undefined : sampleBriefForUpload(selectedSourceVideo, transcriptMode, selectedSrt)"
                   :submitting="pending === 'rough-cut-create'" :quick="quickStart" :chapter-budget="maxTextCalls"
                   :source="transcriptMode" :needs-subtitle="transcriptMode === 'srt' && !selectedSrt" :split="splitAsr"
                   :checking="!quickChecked" :submit-disabled="!canCreateAnalysis || !quickChecked" @submit="reserveWithAnalysis()" @subtitle="srtFileInput?.click()" />

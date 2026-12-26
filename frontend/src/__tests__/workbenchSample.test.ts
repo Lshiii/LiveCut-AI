@@ -4,8 +4,11 @@ import { readFileSync } from 'node:fs'
 import test, { type TestContext } from 'node:test'
 import { parse } from '@vue/compiler-sfc'
 import * as ts from 'typescript'
-import { computed, effectScope, nextTick, ref, watch } from 'vue'
-import { isWorkbenchSampleAnalysis, isWorkbenchSampleVideo, loadWorkbenchSample, workbenchSampleRoughCutBrief,
+import { computed, effectScope, h, nextTick, ref, watch } from 'vue'
+import * as deferredRoughCut from '../deferredRoughCut.ts'
+import * as waitingRoughCutBrief from '../waitingRoughCutBrief.ts'
+import { allHostNodes, compileHostComponent, hostNode, hostRenderer } from './support/vueHost.ts'
+import { isWorkbenchSampleAnalysis, isWorkbenchSampleVideo, loadWorkbenchSample, sampleBriefForUpload, workbenchSampleRoughCutBrief,
   workbenchSampleSubtitle, workbenchSampleSubtitleIdentity } from '../workbenchSample.ts'
 import { readAnalysisSrt, SRT_TRANSCRIPT_SOURCE } from '../srtAnalysis.ts'
 import { continuationForVideo } from '../workbenchTasks.ts'
@@ -20,6 +23,52 @@ function deferred<T>() { let resolve!: (value: T) => void; const promise = new P
 const sampleAnalysis = () => ({ video_id: sample.id, status: 'REVIEW_READY', config: {
   analysis_mode: 'topics', transcript_source: SRT_TRANSCRIPT_SOURCE, subtitle_sha256: workbenchSampleSubtitleIdentity.sha256,
 } })
+
+test('offer the first cut before chapter analysis only for the exact lesson and selected SRT', () => {
+  const identity = workbenchSampleSubtitleIdentity
+  assert.equal(sampleBriefForUpload(sample, 'srt', identity), workbenchSampleRoughCutBrief)
+  assert.equal(sampleBriefForUpload(undefined, 'srt', identity), undefined)
+  assert.equal(sampleBriefForUpload({ ...sample, content_hash: '0'.repeat(64) }, 'srt', identity), undefined)
+  assert.equal(sampleBriefForUpload({ ...sample, size_bytes: video.length - 1 }, 'srt', identity), undefined)
+  assert.equal(sampleBriefForUpload(sample, 'srt', null), undefined)
+  assert.equal(sampleBriefForUpload(sample, 'srt', { sha256: '0'.repeat(64) }), undefined)
+  assert.equal(sampleBriefForUpload(sample, 'local', identity), undefined)
+  assert.equal(sampleBriefForUpload(sample, 'asr', identity), undefined)
+})
+
+test('the sample helper only fills an empty request and never submits or changes the call limit', async t => {
+  for (const name of ['Document', 'ShadowRoot']) {
+    if (name in globalThis) continue
+    Object.defineProperty(globalThis, name, { value: class {}, configurable: true })
+    t.after(() => { Reflect.deleteProperty(globalThis, name) })
+  }
+  const component = compileHostComponent(new URL('../AnalysisRoughCutSetup.vue', import.meta.url), {
+    './deferredRoughCut': deferredRoughCut, './waitingRoughCutBrief': waitingRoughCutBrief,
+  })
+  const root = hostNode('root'), updates: string[] = []
+  const submit = t.mock.fn(), budget = t.mock.fn()
+  const render = (instruction: string, disabled = false) => hostRenderer.render(h(component, {
+    instruction, budget: 2, source: 'srt', sampleBrief: workbenchSampleRoughCutBrief, quick: true,
+    checking: false, needsSubtitle: false, split: false, chapterBudget: 12, submitting: false, disabled,
+    'onUpdate:instruction': (text: string) => updates.push(text), 'onUpdate:budget': budget, onSubmit: submit,
+  }), root)
+  t.after(() => hostRenderer.render(null, root))
+  const button = () => allHostNodes(root).find(node => node.props.id === 'analysis-sample-brief')
+  render('', true)
+  button()!.props.onClick()
+  assert.deepEqual(updates, [])
+  render('')
+  const fill = button()!.props.onClick
+  fill()
+  await nextTick()
+  assert.deepEqual(updates, [workbenchSampleRoughCutBrief])
+  render('自己写的要求')
+  assert.equal(button(), undefined)
+  fill()
+  assert.deepEqual(updates, [workbenchSampleRoughCutBrief])
+  assert.equal(submit.mock.callCount(), 0)
+  assert.equal(budget.mock.callCount(), 0)
+})
 
 test('the explicit sample brief belongs only to the exact completed MP4 and companion subtitle analysis', () => {
   assert.equal(isWorkbenchSampleAnalysis(sample, sampleAnalysis()), true)

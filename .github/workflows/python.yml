@@ -75,6 +75,19 @@ jobs:
       - name: Install FFmpeg
         timeout-minutes: 5
         run: bash .github/scripts/install-ffmpeg.sh
+      - name: Try the README without a model or development dependencies
+        run: |
+          sample=frontend/preview/public/sample/lesson.mp4
+          check() {
+            uv run --locked --no-dev python -m livecut rough-cut "$sample" --brief "$1" --check |
+              python -c 'import json, sys; r = json.load(sys.stdin); assert r["status"] == "checked" and r["new_text_calls"] == 0 and r["subtitle_count"] == 5 and r["requested_limit_ms"] == 20000'
+          }
+          set -o pipefail
+          check "讲清缓存复用的条件，控制在 20 秒内"
+          check "Show when the cache is safe to reuse in under 20 seconds"
+          uv run --locked --no-dev python -m livecut render-draft "$sample" fixtures/rough-cut-draft.synthetic.json --out "$RUNNER_TEMP/first-cut"
+          test -s "$RUNNER_TEMP/first-cut/cut.srt"
+          ffmpeg -nostdin -xerror -v error -i "$RUNNER_TEMP/first-cut/cut.mp4" -f null -
       - name: Install locked dependencies including video imports
         run: uv sync --locked --dev --extra source-import --python 3.11
       - name: Install pinned caption font

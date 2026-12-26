@@ -2,6 +2,26 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { parseCourseBrief, matchCutTopics, readBriefDuration, selectQuickRanges } from '../../preview/quickCut.ts'
+import { quickCut } from '../../preview/courseExamples.ts'
+
+test('both READMEs, the playback guide and landing pages open the same measured example', () => {
+  const read = (name: string) => readFileSync(new URL('../../../' + name, import.meta.url), 'utf8')
+  const guide = read('docs/first-cut.md')
+  const chart = read('docs/images/readme/quick-cut.svg')
+  const lengths = quickCut.split(',').map(pair => {
+    const [start, end] = pair.split('-').map(Number)
+    return end! - start!
+  })
+  assert.equal(lengths.reduce((a, b) => a + b, 0), 116990)
+  assert.deepEqual(Array.from(chart.matchAll(/>(\d+\.\d+)s<\/text>/g), m => Math.round(Number(m[1]) * 1000)), lengths)
+  for (const [lang, suffix] of [['zh-CN', ''], ['en', '.en']]) {
+    const url = 'replay.html?lang=' + lang + '&cut=' + encodeURIComponent(quickCut)
+    const readme = read('README' + suffix + '.md')
+    assert.ok(readme.includes('docs/images/readme/quick-cut.svg)](https://lshiii.github.io/LiveCut-AI/' + url + ')'))
+    assert.ok(guide.includes(url))
+    assert.ok(read('frontend/preview/start' + suffix + '.html').includes(url.replace('&', '&amp;')))
+  }
+})
 
 test('both README requests split into two search topics without importing a timeline', () => {
   for (const name of ['README.md', 'README.en.md']) {
