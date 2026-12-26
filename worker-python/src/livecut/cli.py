@@ -51,6 +51,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="livecut", description="LiveCut AI local video editing and pipeline tools")
     sub = parser.add_subparsers(dest="command", required=True)
     add_rough_cut(sub)
+    render = sub.add_parser("render-draft", help="Render a local editor draft to MP4 and SRT without a model")
+    render.add_argument("video", type=Path, help="Original H.264 MP4, optionally with AAC audio")
+    render.add_argument("draft", type=Path, help="Downloaded livecut-browser-draft.json (v1 or v2)")
+    render.add_argument("--out", type=Path, default=Path("livecut-render"),
+                        help="New directory for cut.mp4 and optional cut.srt (default: livecut-render)")
+    render.add_argument("--check", action="store_true", help="Verify source and edit offline, without writing files")
     validate = sub.add_parser("validate-result", help="Validate automatic prediction and references")
     validate.add_argument("path", type=Path)
     validate.add_argument("--schema", type=Path)
@@ -184,6 +190,12 @@ def main(argv: list[str] | None = None) -> int:
             media.add_argument("--start-ms", type=int, required=True)
             media.add_argument("--end-ms", type=int, required=True)
     args = parser.parse_args(argv)
+    if args.command == "render-draft":
+        from .render_draft import command as render_draft
+
+        result = render_draft(args)
+        _emit(result)
+        return 2 if result["status"] == "error" else 0
     if args.command == "rough-cut":
         from .rough_cut_cli import command as rough_cut
 

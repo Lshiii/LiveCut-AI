@@ -60,7 +60,7 @@ uv run --locked --no-dev python -m livecut rough-cut "lecture.mp4" --subtitles "
 
 1. 将**原片**和输出目录的 **livecut-browser-draft.json** 一起拖进[编辑器](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN)。页面在本机比对文件内容，重命名过的同一份原片也可以。别用新生成的 preview.mp4 代替原片。
 2. 展开「初稿待核对」或「初稿已选段」查看原要求和生成时的提示。点保留区间回原片检查，尤其留意指代、转折和前提。点「编辑」改入点、出点，再预览成片。
-3. 下载调整后的草稿、成片 SRT 或 OTIO。浏览器支持的 MP4 成片最长 3 分钟，受设备、编解码能力限制。修改后的草稿要另存，命令行重跑不会读取网页改动。
+3. 下载调整后的草稿、成片 SRT 或 OTIO。浏览器支持的 MP4 成片最长 3 分钟，受设备、编解码能力限制。修改后的草稿请另存。用下面的 `render-draft` 导出调整后的版本，重新执行 `rough-cut` 只会取回原始选段。
 
 | 输出 | 用途 |
 | --- | --- |
@@ -74,6 +74,21 @@ uv run --locked --no-dev python -m livecut rough-cut "lecture.mp4" --subtitles "
 **适用范围。** 输入为时间轴对齐的 H.264 MP4，可带 AAC 音频。字幕需 UTF-8 SRT，按时间排序、无重叠、在片长内，最多 10,000 条，标准化后也需在 1 MiB 内。缺字幕可[先在本机转写](../README.md#local-subtitles)。要处理链接导入、自动转写、画面核对或后台队列，请使用[完整工作台](workbench-guide.md)。
 
 **诊断。** 标准输出是一行 JSON，进度走标准错误。`status=draft` 表示生成了待人工回看的草稿，`selection=NEEDS_REVIEW` 说明上下文或覆盖范围需重点检查。退出码 0 表示生成或检查成功，1 表示没有找到可用片段，2 表示错误。遇到 `OUTPUT_CONFLICT` 请先保留已有文件。工具不在 PATH 时可以指定 `LIVECUT_FFPROBE_PATH` 和 `LIVECUT_FFMPEG_PATH`。
+
+<a id="render-local"></a>
+
+## 在本机导出网页改好的版本
+
+适合成片超过 3 分钟、浏览器不支持编码或需要按原分辨率导出时使用。无需密钥。先按[准备步骤](#先做一次免费检查)下载项目并装好 FFmpeg，在项目根目录打开终端。把原始视频和**本次下载的 JSON** 放在一起，按实际文件名替换下方示例。
+
+```sh
+uv run --locked --no-dev python -m livecut render-draft "lecture.mp4" "livecut-browser-draft.json" --check
+uv run --locked --no-dev python -m livecut render-draft "lecture.mp4" "livecut-browser-draft.json" --out "finished"
+```
+
+- 第一条核对原片 SHA-256、时长、选段数和音轨，不编码。第二条生成 `finished/cut.mp4`。有对应字幕时还会写出 `finished/cut.srt`，不烧字。字幕显示开关只控制网页预览。已有输出目录会保留，重新导出请换新目录。
+- 以保存时的编辑模式为准。手动区间会保留停顿，字幕模式只保留已选字幕。相邻或重叠的区间合并，最多 12 个独立区间。更多区间可以下载 OTIO 交给剪辑软件。
+- 输入须为 H.264 MP4，可附带一条 AAC 音轨。关闭「保留音频」会导出静音成片。输出按视频帧和音频采样取整，可能与草稿的毫秒数略有差异。草稿里的初稿提示仍然保留，导出不改变工作台中的审批状态。
 
 <a id="english"></a>
 
@@ -104,6 +119,19 @@ uv run --locked --no-dev python -m livecut rough-cut frontend/preview/public/sam
 Use your H.264 MP4 with optional AAC and a matching UTF-8 SRT. The default is the same basename. Pass `--subtitles captions.srt` for a different name. Use up to 10,000 ordered, non-overlapping cues within the source duration, at most 1 MiB including normalization. [Transcribe first](quickstart.en.md#local-subtitles) if needed.
 
 Drop the **original video** and **livecut-draft/livecut-browser-draft.json** in the [editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en). Expand the initial review note, preview the joins, adjust ranges and save your edits. The editor checks the original file locally. Download MP4 (up to 3 minutes on supported devices), OTIO or retimed captions. The CLI's `draft.srt` and optional `preview.mp4` represent the initial cut before your edits.
+
+<a id="render-draft"></a>
+
+### Render a saved browser edit
+
+Use the **latest downloaded draft** and the **original MP4**. This works without model credentials or a server. Follow the setup at the [start of the English guide](#english). Run from the repository root, replacing both input paths.
+
+```sh
+uv run --locked --no-dev python -m livecut render-draft "lecture.mp4" "livecut-browser-draft.json" --check
+uv run --locked --no-dev python -m livecut render-draft "lecture.mp4" "livecut-browser-draft.json" --out "finished"
+```
+
+The check verifies the source hash, clock and selection without creating files. The second command writes `finished/cut.mp4` and a separate `cut.srt` for overlapping captions. Choose a fresh output directory. The active selection mode, manual pauses and audio toggle carry over. The renderer accepts H.264 MP4 with optional AAC and up to 12 disjoint intervals after merging. Use OTIO for larger timelines. Encoded durations can vary slightly due to frame and sample boundaries.
 
 Hosted models receive your brief and transcript excerpts, which can cover an entire short video. Media stays local. The default limit of two text calls includes format repair. You can choose `--max-calls 3` or `4` before starting. Keep the private `.livecut/` ledger and draft, which contain potentially sensitive text. Repeat the same command with the same files and flags to reuse a completed plan, optionally adding `--preview`. Check provider usage before restarting an uncertain call. A fresh `--out` creates a separately billed run.
 

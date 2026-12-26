@@ -553,6 +553,7 @@ def export_composed_clip(
     source: str | Path, output: str | Path, parts: list[dict], *,
     ffmpeg_path: str | Path = "ffmpeg", ffprobe_path: str | Path = "ffprobe",
     timeout_seconds: float = 300,
+    include_audio: bool = True,
     guard: Callable[[], None] | None = None,
 ) -> MediaInfo:
     """Accurately seek each ordered source interval and encode one continuous MP4.
@@ -562,6 +563,8 @@ def export_composed_clip(
     """
     if not isinstance(parts, list) or not 1 <= len(parts) <= 12:
         raise MediaError("INVALID_INTERVAL", "Expected 1 to 12 source intervals")
+    if type(include_audio) is not bool:
+        raise MediaError("INVALID_ARGUMENT", "Expected a boolean audio selection")
     previous = 0
     for index, part in enumerate(parts):
         if (not isinstance(part, dict) or set(part) != {"start_ms", "end_ms"}
@@ -578,6 +581,7 @@ def export_composed_clip(
     target = _output_file(info.path, output, ".mp4")
     temporary = _temporary_output(target)
     command = [str(ffmpeg_path), "-hide_banner", "-loglevel", "error", "-nostdin", "-y"]
+    audio = include_audio and info.audio_codec is not None
     filters, inputs = [], []
     for index, part in enumerate(parts):
         duration = (part["end_ms"] - part["start_ms"]) / 1000
@@ -585,10 +589,9 @@ def export_composed_clip(
                     "-t", f"{duration:.3f}", "-i", str(info.path)]
         filters.append(f"[{index}:v:0]trim=duration={duration:.3f},setpts=PTS-STARTPTS[v{index}]")
         inputs.append(f"[v{index}]")
-        if info.audio_codec is not None:
+        if audio:
             filters.append(f"[{index}:a:0]atrim=duration={duration:.3f},asetpts=PTS-STARTPTS[a{index}]")
             inputs.append(f"[a{index}]")
-    audio = info.audio_codec is not None
     filters.append("".join(inputs) + f"concat=n={len(parts)}:v=1:a={int(audio)}[v]" + ("[a]" if audio else ""))
     command += ["-filter_complex_threads", "1", "-filter_complex", ";".join(filters), "-map", "[v]"]
     if audio:
@@ -603,7 +606,7 @@ def export_composed_clip(
         expected = sum(part["end_ms"] - part["start_ms"] for part in parts)
         # Reuse the single-part bound while accounting for each edit's rounding.
         _check_duration(result.duration_ms, expected, result.frame_rate, interval_count=len(parts))
-        if (result.audio_codec is None) != (info.audio_codec is None):
+        if (result.audio_codec is not None) != audio:
             raise MediaError("OUTPUT_VALIDATION_FAILED", "Composed export changed audio stream presence")
         _publish(temporary, target, guard=guard)
         return replace(result, path=target)

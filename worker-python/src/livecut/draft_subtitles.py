@@ -8,6 +8,8 @@ from .srt_transcript import MAX_SRT_CUES, MAX_SRT_TEXT_BYTES, validate_srt_rows
 
 _CLOCK = r"([0-9]{2,}):([0-5][0-9]):([0-5][0-9])[,.]([0-9]{3})"
 _TIMING = re.compile(_CLOCK + r"[ \t]*-->[ \t]*" + _CLOCK)
+_BROWSER_TIMING = re.compile(r"(?:[0-9]+[ \t]+)?" + _TIMING.pattern +
+                             r"(?:[ \t]+X1:-?[0-9]+[ \t]+X2:-?[0-9]+[ \t]+Y1:-?[0-9]+[ \t]+Y2:-?[0-9]+)?")
 
 
 def _milliseconds(fields):
@@ -27,26 +29,45 @@ def read_draft_srt(path: Path, duration_ms: int) -> list[dict]:
         text = data.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n").strip()
     except UnicodeDecodeError:
         raise SegmentationError("SRT_ENCODING", "Convert your subtitles to UTF-8") from None
-    blocks = re.split(r"\n(?:[ \t]*\n)+", text, maxsplit=MAX_SRT_CUES)
-    if not text or len(blocks) > MAX_SRT_CUES:
-        raise SegmentationError("SRT_COUNT", "Expected 1 to 10,000 subtitles")
     rows = []
     previous = 0
-    for i, block in enumerate(blocks, 1):
-        lines = block.split("\n")
-        if re.fullmatch("[0-9]+", lines[0].strip()):
-            lines = lines[1:]
-        match = _TIMING.fullmatch(lines[0].strip()) if lines and len(lines[0]) <= 100 else None
-        caption = "\n".join(lines[1:]).strip()
-        if (not match or not caption or any("-->" in line and _TIMING.fullmatch(line.strip()) for line in lines[1:])):
-            raise SegmentationError("SRT_FORMAT", f"Check the timing, text and blank separator of cue {i}")
-        start, end = _milliseconds(match.groups()[:4]), _milliseconds(match.groups()[4:])
+    for i, start, end, caption in _blocks(text, _TIMING):
         if not previous <= start < end <= duration_ms:
             raise SegmentationError("SRT_TIMING", f"Check the order, overlap and source duration at cue {i}")
         rows.append({"utterance_id": f"srt_u{i:06d}", "source_chunk_id": "uploaded_srt",
                      "text": caption, "start_ms": start, "end_ms": end})
         previous = end
     return validate_srt_rows(rows, duration_ms)
+
+
+def _blocks(text, timing):
+    blocks = re.split(r"\n(?:[ \t]*\n)+", text, maxsplit=MAX_SRT_CUES)
+    if not text or len(blocks) > MAX_SRT_CUES:
+        raise SegmentationError("SRT_COUNT", "Expected 1 to 10,000 subtitles")
+    for i, block in enumerate(blocks, 1):
+        lines = block.split("\n")
+        if re.fullmatch("[0-9]+", lines[0].strip()):
+            lines = lines[1:]
+        limit = 100 if timing is _TIMING else 256
+        match = timing.fullmatch(lines[0].strip()) if lines and len(lines[0]) <= limit else None
+        caption = "\n".join(lines[1:]).strip()
+        if (not match or not caption or any("-->" in line and timing.fullmatch(line.strip()) for line in lines[1:])):
+            raise SegmentationError("SRT_FORMAT", f"Check the timing, text and blank separator of cue {i}")
+        start, end = _milliseconds(match.groups()[:4]), _milliseconds(match.groups()[4:])
+        yield i, start, end, caption
+
+
+def browser_cues(text: str) -> list[dict]:
+    """Match localCut.ts. Cue IDs follow file order, including overlapping speakers."""
+    if len(text.encode("utf8")) > MAX_SRT_TEXT_BYTES or "\0" in text:
+        raise SegmentationError("SRT_FORMAT", "Expected at most 1 MiB of UTF-8 browser captions")
+    normalized = text.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n").strip()
+    cues = []
+    for i, start, end, caption in _blocks(normalized, _BROWSER_TIMING):
+        if not start < end <= 2**53 - 1:
+            raise SegmentationError("SRT_TIMING", f"Invalid browser cue {i}")
+        cues.append({"id": i, "text": caption, "start_ms": start, "end_ms": end})
+    return sorted(cues, key=lambda c: c["start_ms"])
 
 
 def _stamp(milliseconds: int) -> str:
