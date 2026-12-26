@@ -28,6 +28,7 @@ from .model_budget import ModelBudgetError
 from .ocr import observe_video_ocr, ocr_model_id
 from .ocr_cache import cached_observe_video_ocr
 from .pipeline import PipelineError, analyze_video
+from .rough_cut_cli import add_command as add_rough_cut
 from .segmentation import SegmentationError, discover_products
 from .topic_contracts import validate_topic_result
 from .vision import VisionError, _write_json, observe_video
@@ -47,8 +48,9 @@ def _emit(value: dict) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="livecut", description="LiveCut AI development CLI")
+    parser = argparse.ArgumentParser(prog="livecut", description="LiveCut AI local video editing and pipeline tools")
     sub = parser.add_subparsers(dest="command", required=True)
+    add_rough_cut(sub)
     validate = sub.add_parser("validate-result", help="Validate automatic prediction and references")
     validate.add_argument("path", type=Path)
     validate.add_argument("--schema", type=Path)
@@ -182,6 +184,12 @@ def main(argv: list[str] | None = None) -> int:
             media.add_argument("--start-ms", type=int, required=True)
             media.add_argument("--end-ms", type=int, required=True)
     args = parser.parse_args(argv)
+    if args.command == "rough-cut":
+        from .rough_cut_cli import command as rough_cut
+
+        result = rough_cut(args)
+        _emit(result)
+        return 2 if result["status"] == "error" else 1 if result["status"] == "no_selection" else 0
     if args.command == "check-text":
         from .text_provider_check import check_text_provider
 

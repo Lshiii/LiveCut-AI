@@ -688,10 +688,10 @@ jobs:
           paths = []
           for entry in offline["files"]:
               path = entry["path"]
-              assert path in {"local.html", "THIRD-PARTY-NOTICES.md", speech[0]} or re.fullmatch(r"assets/[\w.-]+\.(js|css)", path), path
+              assert path in {"local.html", "THIRD-PARTY-NOTICES.md", "sample/lesson.jpg", speech[0]} or re.fullmatch(r"assets/[\w.-]+\.(js|css)", path), path
               assert hashlib.sha256((root / path).read_bytes()).hexdigest() == entry["sha256"], path
               paths.append(path)
-          assert {"local.html", "THIRD-PARTY-NOTICES.md", speech[0]} <= set(paths)
+          assert {"local.html", "THIRD-PARTY-NOTICES.md", "sample/lesson.jpg", speech[0]} <= set(paths)
           assert paths == sorted(set(paths)) and any(path.endswith(".js") for path in paths)
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
               expected = (

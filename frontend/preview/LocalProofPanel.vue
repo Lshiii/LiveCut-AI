@@ -191,7 +191,7 @@ function download() {
     <div class="proof-row">
       <div>
         <h2 id="proof-title">{{ t.title }}</h2>
-        <p role="status">{{ message ? t[message] : practice ? t.silent : t.intro }}</p>
+        <p role="status" :class="{ 'proof-intro': !message && !practice }">{{ message ? t[message] : practice ? t.silent : t.intro }}</p>
       </div>
       <div class="proof-actions">
         <button v-if="history.length" id="proof-undo" class="preview-button" :disabled="blocked || !!preview" @click="undo">{{ t.undo }}</button>

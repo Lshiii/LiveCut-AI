@@ -36,6 +36,10 @@ dist/
 coverage/
 
 # Local data and generated artifacts
+livecut-draft/
+.livecut/
+livecut-browser-draft.json
+draft.srt
 data/
 storage/
 !backend-java/src/main/java/io/livecut/storage/

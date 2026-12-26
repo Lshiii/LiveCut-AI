@@ -1,8 +1,11 @@
 import { localVideoMime } from '../src/localVideo.ts'
 import { WebVttError, webVttToSrt } from '../src/webVtt.ts'
+import { decodeLocalBrowserDraft, draftFitsDuration, maxLocalDraftBytes } from './localBrowserDraft.ts'
 import { LocalSrtError, maxSrtBytes, maxSrtCues, parseLocalSrt, type LocalCue } from './localCut.ts'
+import { hashLocalDraftSource } from './localDraftHash.ts'
 
-export type LocalMediaPair = { video: File; subtitle: File | null }
+export type LocalMediaPair = { video: File; subtitle: File | null; draft?: File }
+export type BrowserEdit = ReturnType<typeof decodeLocalBrowserDraft>
 export type LocalSubtitles = { filename: string; text: string; cues: readonly LocalCue[] }
 export type LocalSubtitleIssue = { code: LocalSrtError['code'] | 'SRT_WRONG_TYPE' | 'SRT_READ_ERROR'; block?: number }
 
@@ -16,13 +19,31 @@ function subtitleExtension(filename: string) {
 }
 
 export function selectLocalMediaPair(files: readonly File[]): LocalMediaPair | null {
-  let video: File | null = null, subtitle: File | null = null
+  let video: File | null = null, subtitle: File | null = null, draft: File | null = null
   for (const file of files) {
     if (file.size && !video && localVideoMime(file.name)) video = file
-    else if (!subtitle && subtitleExtension(file.name)) subtitle = file
+    else if (!subtitle && !draft && subtitleExtension(file.name)) subtitle = file
+    else if (!subtitle && !draft && /\.json$/i.test(file.name) && file.size && file.size <= maxLocalDraftBytes) draft = file
     else return null
   }
-  return video ? { video, subtitle } : null
+  if (!video) return null
+  return draft ? { video, subtitle: null, draft } : { video, subtitle }
+}
+
+/** Verify before replacing any open media. A matching filename alone is never sufficient. */
+export async function readPairedDraft(video: File, file: File, duration: number, signal: AbortSignal,
+  onProgress: (percent: number) => void): Promise<BrowserEdit | 'draftInvalid' | 'draftMismatch'> {
+  signal.throwIfAborted()
+  if (!file.size || file.size > maxLocalDraftBytes) return 'draftInvalid'
+  let parsed: BrowserEdit
+  try {
+    parsed = decodeLocalBrowserDraft(new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer()))
+  } catch { return 'draftInvalid' }
+  signal.throwIfAborted()
+  if (parsed.draft.source.sizeBytes !== video.size || !draftFitsDuration(parsed, duration)) return 'draftMismatch'
+  const hash = await hashLocalDraftSource(video, signal, bytes => onProgress(Math.floor(bytes * 100 / video.size)))
+  signal.throwIfAborted()
+  return hash === parsed.draft.source.sha256 ? parsed : 'draftMismatch'
 }
 
 export async function readLocalSubtitles(file: File): Promise<{ value: LocalSubtitles } | { issue: LocalSubtitleIssue }> {

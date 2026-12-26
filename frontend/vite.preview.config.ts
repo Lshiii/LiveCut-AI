@@ -42,6 +42,9 @@ function localOfflineWorker(): Plugin {
           }
         }
         for (const path of ['local.html', 'THIRD-PARTY-NOTICES.md', ...initialAssets]) visit(path)
+        files.set('sample/lesson.jpg', createHash('sha256').update(
+          readFileSync(new URL('./preview/public/sample/lesson.jpg', import.meta.url)),
+        ).digest('hex'))
         const speechWorkers = Object.keys(bundle).filter(path => speechWorkerName.test(path))
         if (speechWorkers.length !== 1) throw new Error('Missing standalone speech worker.')
         const worker = bundle[speechWorkers[0]!]!

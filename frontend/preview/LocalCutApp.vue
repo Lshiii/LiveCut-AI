@@ -14,7 +14,8 @@ import LocalOfflinePanel from './LocalOfflinePanel.vue'
 import LocalOtioPanel from './LocalOtioPanel.vue'
 import { localOtio } from './demoOtio'
 import { indexLocalCaptions, localCaptionTimeMs, localCutParts, localCutSrt, localSrtForParts, maxLocalCutRanges, type LocalCue } from './localCut'
-import { readLocalSubtitles, selectLocalMediaPair, type LocalSubtitleIssue, type LocalSubtitles } from './localMediaPair'
+import { readLocalSubtitles, readPairedDraft, selectLocalMediaPair, type BrowserEdit, type LocalMediaPair,
+  type LocalSubtitleIssue, type LocalSubtitles } from './localMediaPair'
 import { loadLocalDemoTransfer, localDemoDurationMs, readCs50Timeline, readLocalDemoTransfer } from './localDemoTransfer'
 import { maxLocalMp4Ms, prepareLocalMp4 } from '../src/localMp4'
 import { localVideoMime } from '../src/localVideo'
@@ -29,7 +30,12 @@ const copy = {
   'zh-CN': {
     local: '本地剪辑', title: '试剪自己的视频', language: '显示语言', back: '返回演示样例',
     notices: '第三方许可', mediabunny: 'Mediabunny 源码',
-    intro: '选择视频，导入字幕或在浏览器里转写原声，输入主题生成粗剪。',
+    intro: '按字幕选段，或拖动剪点。视频留在你的设备上。',
+    openMore: '分开导入素材、草稿或 OTIO', mediaTools: '素材与草稿', closeTools: '收起素材',
+    localOnly: '仅在浏览器内剪辑', tryLesson: '没有素材？', dropTitle: '拖入视频开始剪辑',
+    sourceOnly: '支持 MP4、MOV、WebM，可同时添加一份字幕或剪辑草稿',
+    draftFlag: '初稿待核对', draftFound: '初稿已选段', originalBrief: '初稿要求', reviewReason: '生成时的提示',
+    saveFile: '下载草稿',
     chatTry: '用 25 秒样片试试按主题粗剪', chatReady: '样片和 5 条英文字幕已就绪。试试下面的剪辑要求，或改写成自己的想法。',
     practice: '试试改错字找回漏剪片段',
     practiceTitle: '改两处错字，找回 11.5 秒',
@@ -45,9 +51,12 @@ const copy = {
     aiDownload: '下载快速启动 ZIP', aiSetup: '用 AI 粗剪自己的视频',
     aiSetupUrl: './start.html#own-video-ai',
     files: '本地素材', video: '视频（MP4、MOV、WebM）', srt: 'SRT 或 WebVTT 字幕（可选）', choose: '选择文件', replace: '更换文件',
-    pairChoose: '选择视频和字幕', pairHelp: '拖放或选择一个视频，可同时添加一份 SRT 或 WebVTT 字幕。',
+    pairChoose: '选择素材', pairHelp: '拖入原视频，可以一起放入 SRT、WebVTT 字幕或 LiveCut 草稿 JSON。',
     pairReplace: '导入新视频会替换当前素材和选段。',
-    pairInvalid: '请选择一个 MP4、MOV 或 WebM 视频，最多配一份 SRT 或 WebVTT 字幕。',
+    pairInvalid: '请选择一个视频，可配一份字幕或一份 LiveCut 草稿。',
+    draftInvalid: '无法读取这份草稿。请选择 LiveCut 导出的草稿 JSON。',
+    draftMismatch: '草稿与视频不匹配，请选择生成这份草稿时的原视频。',
+    checkingDraft: '正在核对草稿与原片',
     pairFailed: '未导入这批文件。', pairBusy: '请等当前读取、草稿操作或导出完成后再导入。',
     pairChanged: '素材或剪辑已变更，请重新选择要导入的文件。',
     noVideo: '请选择浏览器可播放的视频。', noSrt: 'UTF-8 编码，最多 10,000 条、1 MiB。WebVTT 在本机转为 SRT。',
@@ -120,7 +129,12 @@ const copy = {
   en: {
     local: 'Local editing', title: 'Cut your own video', language: 'Display language', back: 'Back to sample',
     notices: 'Third-party notices', mediabunny: 'Mediabunny source',
-    intro: 'Choose a video. Import subtitles or transcribe locally, then cut by topic.',
+    intro: 'Select lines or adjust cut points. Your video stays on your device.',
+    openMore: 'Import files separately, open a draft or OTIO', mediaTools: 'Media & drafts', closeTools: 'Close media',
+    localOnly: 'In-browser editing', tryLesson: 'No footage handy?', dropTitle: 'Drop a video to start',
+    sourceOnly: 'MP4, MOV or WebM. Optionally add a subtitle file or an edit draft.',
+    draftFlag: 'Review suggested', draftFound: 'Draft ready', originalBrief: 'Original brief', reviewReason: 'Note from the initial cut',
+    saveFile: 'Download draft',
     chatTry: 'Try a topic cut on the 25-second sample', chatReady: 'The sample and five English subtitles are ready. Try the brief below or write your own.',
     practice: 'Try fixing a missed match',
     practiceTitle: 'Fix two typos to recover 11.5 seconds',
@@ -136,9 +150,12 @@ const copy = {
     aiDownload: 'Download quick-start ZIP', aiSetup: 'Use AI to cut your own video',
     aiSetupUrl: './start.en.html#own-video-ai',
     files: 'Local media', video: 'Video (MP4, MOV, WebM)', srt: 'SRT or WebVTT subtitles (optional)', choose: 'Choose file', replace: 'Replace file',
-    pairChoose: 'Choose video and subtitles', pairHelp: 'Drop or choose one video and, optionally, one SRT or WebVTT subtitle file.',
+    pairChoose: 'Choose files', pairHelp: 'Drop a video here. Add an SRT, WebVTT or LiveCut draft JSON with it.',
     pairReplace: 'Importing a new video replaces the current media and cuts.',
-    pairInvalid: 'Choose one MP4, MOV, or WebM video, with at most one SRT or WebVTT file.',
+    pairInvalid: 'Choose one video with at most one subtitle file or one LiveCut draft.',
+    draftInvalid: 'Could not read the draft. Choose a LiveCut draft JSON.',
+    draftMismatch: 'The video does not match this draft. Choose the original video.',
+    checkingDraft: 'Verifying draft and source',
     pairFailed: 'These files were not imported.', pairBusy: 'Wait for the current file read, draft operation, or export to finish.',
     pairChanged: 'The media or edit changed. Choose the files again to import them.',
     noVideo: 'Choose a video your browser can play.', noSrt: 'UTF-8, up to 10,000 cues and 1 MiB. WebVTT converts to SRT in your browser.',
@@ -214,7 +231,7 @@ const copy = {
 
 type Locale = keyof typeof copy
 type Media = { file: File; url: string }
-type PairIssue = 'pairInvalid' | 'pairBusy' | 'pairChanged' | 'unreadableVideo' | LocalSubtitleIssue
+type PairIssue = 'pairInvalid' | 'pairBusy' | 'pairChanged' | 'unreadableVideo' | 'draftInvalid' | 'draftMismatch' | LocalSubtitleIssue
 type MonitorMode = 'source' | 'cut'
 type EditMode = 'manual' | 'subtitles'
 const requestedLocale = new URL(location.href).searchParams.get('lang')
@@ -223,6 +240,8 @@ const locale = ref<Locale>(requestedLocale === 'en' || requestedLocale === 'zh-C
 const t = computed(() => copy[locale.value])
 const sampleUrl = computed(() => './?' + new URLSearchParams({ lang: locale.value, case: 'short' }))
 const media = shallowRef<Media | null>(null)
+const draftReview = shallowRef<BrowserEdit['draft']['review']>()
+const expandedFiles = ref(false)
 const cs50Timeline = readCs50Timeline(location.href)
 const cs50Handoff = ref(cs50Timeline !== null)
 const demoSelection = readLocalDemoTransfer(location.href)
@@ -237,6 +256,8 @@ const pairInput = ref<HTMLInputElement | null>(null)
 const pairDragOver = ref(false)
 const pairIssue = shallowRef<PairIssue | null>(null)
 const pendingVideo = shallowRef<{ filename: string; controller: AbortController; paired: boolean } | null>(null)
+const pairProgress = ref<number | null>(null)
+let pendingEdit: { url: string; edit: BrowserEdit } | null = null
 const subtitles = shallowRef<LocalSubtitles | null>(null)
 const srtIssue = shallowRef<LocalSubtitleIssue | null>(null)
 function subtitleMessage(issue: LocalSubtitleIssue | null) {
@@ -335,7 +356,14 @@ const otioDisabled = computed(() => readingDraft.value || draftProgress.value !=
 const otioReady = computed(() => draftReady.value && !pendingVideo.value)
 const pairedOperationBlocked = computed(() => readingSrt.value || readingDraft.value || readingOtio.value
   || mp4Progress.value !== null || draftProgress.value !== null || otioProgress.value !== null)
-const chatUndo = shallowRef<{ mode: EditMode; ranges: readonly ManualCutEntry[] } | null>(null)
+const showImportOptions = computed(() => expandedFiles.value || !ready.value && !!pendingVideo.value)
+watch([videoIssue, srtIssue], ([video, srt]) => {
+  if (video || srt) expandedFiles.value = true
+})
+watch(draftFeedback, feedback => {
+  if (!postExportDraftActive.value && (feedback === 'hashFailed' || feedback === 'saveFailed')) expandedFiles.value = true
+})
+const chatUndo = shallowRef<{ mode: EditMode; ranges: readonly ManualCutEntry[]; review?: BrowserEdit['draft']['review'] } | null>(null)
 const chatSource = ref(0)
 const sourceSession = ref(0)
 const proofPanel = ref<InstanceType<typeof LocalProofPanel> | null>(null)
@@ -500,13 +528,15 @@ function applyChatCut(source: number, previous: readonly SequencePreviewPart[], 
   const mode = editMode.value, original = manualRanges.value
   replaceManualParts(ranges.map(({ start_ms, end_ms }) => ({ start_ms, end_ms })))
   positionMs.value = 0
-  chatUndo.value = { mode, ranges: original }
+  chatUndo.value = { mode, ranges: original, review: draftReview.value }
+  draftReview.value = undefined
 }
 function undoChatCut() {
   const previous = chatUndo.value
   if (!previous || chatBusy.value || !ready.value) return
   changeManualRanges([...previous.ranges])
   chooseEditMode(previous.mode)
+  draftReview.value = previous.review
 }
 function inspectChatCut(ms: number) {
   if (chatBusy.value) return
@@ -546,6 +576,8 @@ function changeManualRanges(ranges: ManualCutEntry[]) {
   manualRanges.value = [...ranges].sort((left, right) => left.start_ms - right.start_ms || left.id - right.id)
 }
 function removeVideo() {
+  pendingEdit = null
+  draftReview.value = undefined
   stopPlayback()
   if (player.value) {
     player.value.removeAttribute('src')
@@ -565,24 +597,24 @@ function videoDuration(video: HTMLVideoElement) {
   const ms = Math.floor(video.duration * 1000)
   return Number.isSafeInteger(ms) && ms > 0 && video.videoHeight > 0 && video.videoWidth > 0 ? ms : 0
 }
-function checkVideoPlayback(url: string, signal: AbortSignal): Promise<boolean> {
+function checkVideoPlayback(url: string, signal: AbortSignal): Promise<number> {
   return new Promise(resolve => {
     const probe = document.createElement('video')
     probe.preload = 'auto'
     probe.muted = true
     probe.playsInline = true
     const timeout = window.setTimeout(failed, 15_000)
-    function finish(playable: boolean) {
+    function finish(duration: number) {
       window.clearTimeout(timeout)
       probe.removeEventListener('loadeddata', decoded)
       probe.removeEventListener('error', failed)
       signal.removeEventListener('abort', failed)
       probe.removeAttribute('src')
       probe.load()
-      resolve(playable)
+      resolve(duration)
     }
-    function failed() { finish(false) }
-    function decoded() { finish(probe.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && videoDuration(probe) > 0) }
+    function failed() { finish(0) }
+    function decoded() { finish(probe.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA ? videoDuration(probe) : 0) }
     probe.addEventListener('loadeddata', decoded)
     probe.addEventListener('error', failed)
     signal.addEventListener('abort', failed, { once: true })
@@ -593,6 +625,7 @@ function checkVideoPlayback(url: string, signal: AbortSignal): Promise<boolean> 
 }
 function cancelVideoRead(restoreFocus = false) {
   const pending = pendingVideo.value
+  pairProgress.value = null
   pendingVideo.value = null
   pending?.controller.abort()
   if (restoreFocus) (pending?.paired ? pairInput : videoInput).value?.focus()
@@ -630,7 +663,7 @@ async function loadSelectedDemo() {
   }
 }
 function reloadSelectedDemo() { if (demoStatus.value === 'demoFailed' && !media.value) location.reload() }
-async function openVideo(file: File, pair?: { subtitle: File | null }) {
+async function openVideo(file: File, pair?: LocalMediaPair) {
   if (!pair) stopDemoTransfer()
   cancelVideoRead()
   pairIssue.value = null
@@ -658,6 +691,15 @@ async function openVideo(file: File, pair?: { subtitle: File | null }) {
       else videoIssue.value = 'unreadableVideo'
       return
     }
+    let edit: BrowserEdit | null = null
+    if (pair?.draft) {
+      pairProgress.value = 0
+      const result = await readPairedDraft(file, pair.draft, playable, pending.controller.signal,
+        percent => { if (pendingVideo.value === pending) pairProgress.value = percent })
+      if (pendingVideo.value !== pending) return
+      if (typeof result === 'string') { pairIssue.value = result; return }
+      edit = result
+    }
     if (pair && pairedOperationBlocked.value) { pairIssue.value = 'pairBusy'; return }
     if (pair && (previous.media !== media.value || previous.subtitles !== subtitles.value
       || previous.kept !== kept.value || previous.ranges !== manualRanges.value || previous.editMode !== editMode.value
@@ -679,16 +721,21 @@ async function openVideo(file: File, pair?: { subtitle: File | null }) {
       editMode.value = 'manual'
     }
     media.value = { file, url }
+    if (edit) {
+      dismissDraft()
+      sourceHashes.set(file, edit.draft.source.sha256)
+      pendingEdit = { url, edit }
+    }
     if (caption) installSubtitles(caption.value, true)
     url = ''
   } catch {
     if (pendingVideo.value === pending) {
-      if (pair) pairIssue.value = 'unreadableVideo'
+      if (pair) pairIssue.value = pair.draft ? 'draftInvalid' : 'unreadableVideo'
       else videoIssue.value = 'unreadableVideo'
     }
   } finally {
     if (url) URL.revokeObjectURL(url)
-    if (pendingVideo.value === pending) pendingVideo.value = null
+    if (pendingVideo.value === pending) { pendingVideo.value = null; pairProgress.value = null }
   }
 }
 function chooseVideo(event: Event) {
@@ -817,6 +864,12 @@ function videoMetadata(event: Event) {
   durationMs.value = ms
   sourceAspect.value = video.videoWidth / video.videoHeight
   readPosition(video)
+  if (pendingEdit && pendingEdit.url === media.value?.url) {
+    const { edit } = pendingEdit
+    pendingEdit = null
+    applyBrowserEdit(edit)
+  }
+  expandedFiles.value = !!pendingDraft.value || !!pendingOtio.value
 }
 function videoFailed(event: Event) {
   if (!currentMedia(event)) return
@@ -1059,35 +1112,38 @@ function saveDraft(postExport = false) {
     mode: editMode.value, ranges: manualRanges.value.map(({ start_ms, end_ms }) => ({ start_ms, end_ms })),
     kept: [...kept.value], subtitles: captions ? { filename: captions.filename, text: captions.text } : null,
     includeAudio: includeAudio.value, showSubtitles: showSubtitles.value, sourceMs: readPlayhead(),
-  })
+  }, draftReview.value)
 }
 function restoreDraft() {
   postExportDraftActive.value = false
   const file = media.value?.file
   if (!file || !draftReady.value) return
-  return restoreBrowserDraft(file, durationMs.value, ({ draft: { edit }, cues }) => {
-    ++fileRead
-    srtIssue.value = null
-    subtitles.value = edit.subtitles ? { ...edit.subtitles, cues } : null
-    kept.value = new Set(edit.kept)
-    manualRanges.value = edit.ranges.map((range, index) => ({ ...range, id: index + 1 }))
-      .sort((left, right) => left.start_ms - right.start_ms || left.id - right.id)
-    includeAudio.value = edit.includeAudio
-    showSubtitles.value = !!edit.subtitles && edit.showSubtitles
-    editMode.value = edit.mode
-    query.value = ''
-    page.value = 0
-    exportStatus.value = null
-    manualFormRevision.value++
-    seekSource(edit.sourceMs)
-    positionMs.value = 0
-  })
+  return restoreBrowserDraft(file, durationMs.value, applyBrowserEdit)
+}
+function applyBrowserEdit({ draft: { edit, review }, cues }: BrowserEdit) {
+  ++fileRead
+  draftReview.value = review
+  srtIssue.value = null
+  subtitles.value = edit.subtitles ? { ...edit.subtitles, cues } : null
+  kept.value = new Set(edit.kept)
+  manualRanges.value = edit.ranges.map((range, index) => ({ ...range, id: index + 1 }))
+    .sort((left, right) => left.start_ms - right.start_ms || left.id - right.id)
+  includeAudio.value = edit.includeAudio
+  showSubtitles.value = !!edit.subtitles && edit.showSubtitles
+  editMode.value = edit.mode
+  query.value = ''
+  page.value = 0
+  exportStatus.value = null
+  manualFormRevision.value++
+  seekSource(edit.sourceMs)
+  positionMs.value = 0
 }
 function applyImportedOtio() {
   const file = media.value?.file
   if (!file || !otioReady.value || otioDisabled.value) return
   return applyOtio(file, durationMs.value, timeline => {
     replaceManualParts(timeline.parts)
+    draftReview.value = undefined
     includeAudio.value = timeline.includeAudio
   })
 }
@@ -1141,7 +1197,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="preview-shell local-shell">
+  <div class="preview-shell local-shell" :class="{ 'is-editing': ready, 'is-starting': !ready && !demoSelection && !cs50Handoff }">
     <nav class="preview-header">
       <div class="preview-brand"><span class="preview-mark" aria-hidden="true">L</span><strong>LiveCut AI</strong><span class="preview-brand-note">{{ t.local }}</span></div>
       <div class="preview-header-actions">
@@ -1154,16 +1210,12 @@ onBeforeUnmount(() => {
     </nav>
 
     <main class="preview-main">
-      <header class="preview-intro local-intro">
+      <header v-if="!ready || practiceTopic" class="preview-intro local-intro">
         <div><h1>{{ practiceTopic ? t.practiceTitle : t.title }}</h1>
           <p class="preview-description">{{ practiceTopic ? t.practiceNote : t.intro }}</p>
-          <div v-if="!media && !demoSelection && !cs50Handoff" class="local-ai-links">
-            <a class="preview-link" :href="`./local.html?lang=${locale}&sample=lesson&chat=1`">{{ t.chatTry }}</a>
-            <a class="preview-link" :href="`./local.html?lang=${locale}&sample=lesson&proof=1`">{{ t.practice }}</a>
-          </div>
         </div>
         <a v-if="practiceTopic" class="preview-button" :href="`./local.html?lang=${locale}`">{{ t.title }}</a>
-        <p v-else class="local-privacy">{{ t.privacy }}</p>
+        <p v-else class="local-privacy"><strong>{{ t.localOnly }}</strong>{{ t.privacy }}</p>
       </header>
 
       <aside v-if="demoStatus && !practiceTopic" id="local-demo-transfer" class="local-ai-workbench" aria-label="LiveCut Demo">
@@ -1180,7 +1232,96 @@ onBeforeUnmount(() => {
         </div>
       </aside>
 
-      <aside v-else-if="!ready" id="local-ai-workbench" class="local-ai-workbench" aria-labelledby="local-ai-heading">
+      <div v-if="ready" class="local-session">
+        <h1 v-if="!practiceTopic" :title="media?.file.name">{{ media?.file.name }}</h1>
+        <span class="local-duration">{{ topicTime(durationMs) }}</span>
+        <button class="preview-button" type="button" :aria-expanded="expandedFiles" :disabled="pairedOperationBlocked || !!pendingVideo"
+          @click="expandedFiles = !expandedFiles">{{ expandedFiles ? t.closeTools : t.mediaTools }}</button>
+        <button v-if="!showImportOptions && hasDraftEdits" class="preview-button" type="button"
+          :disabled="!draftReady || readingDraft || !!pendingVideo || !!draftProgress" @click="saveDraft()">{{ t.saveFile }}</button>
+      </div>
+      <div v-if="ready && !showImportOptions && !postExportDraftActive" class="local-save-message" role="status" v-show="draftFeedback === 'saved' || draftProgress?.action === 'save'">
+        <template v-if="draftFeedback === 'saved'">{{ t.postExportDraftSaved }}</template>
+        <template v-if="draftProgress?.action === 'save'">
+          {{ t.postExportDraftSaving }} {{ draftProgress.percent }}%
+          <button class="preview-button" type="button" @click="cancelDraft()">{{ t.cancelRefine }}</button>
+        </template>
+      </div>
+      <div class="local-start-grid">
+        <section v-if="!practiceTopic" v-show="!ready || showImportOptions" class="preview-panel local-files" :class="{ 'local-files-drag-over': pairDragOver }" :aria-label="t.files"
+          @dragover="dragPair" @dragleave="leavePair" @drop="dropPair">
+          <div class="local-file local-file-pair">
+            <svg v-if="!ready" class="local-drop-icon" viewBox="0 0 58 48" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M10 7h31a4 4 0 0 1 4 4v20a4 4 0 0 1-4 4H10a4 4 0 0 1-4-4V11a4 4 0 0 1 4-4Z" />
+              <path d="M22 15v12l10-6Z" fill="currentColor" stroke-linejoin="round" />
+              <path d="M13 41h34a5 5 0 0 0 5-5V14" stroke-linecap="round" opacity=".5" />
+            </svg>
+            <h2 v-if="!ready">{{ t.dropTitle }}</h2>
+            <p id="local-paired-help" class="local-file-status">{{ ready ? t.pairHelp : t.sourceOnly }} <span v-if="media">{{ t.pairReplace }}</span></p>
+            <div class="local-picker">
+              <span class="preview-button preview-primary" aria-hidden="true">{{ t.pairChoose }}</span>
+              <input id="local-media-pair" ref="pairInput" class="local-file-input" type="file" multiple
+                accept=".mp4,.mov,.webm,.srt,.vtt,.json,video/mp4,video/quicktime,video/webm,application/x-subrip,text/vtt,application/json"
+                :aria-label="t.pairChoose" :aria-invalid="!!pairMessage || undefined"
+                :aria-describedby="pairMessage ? 'local-paired-help local-paired-error' : 'local-paired-help'" @change="choosePair">
+            </div>
+            <p v-if="!ready" class="local-formats">SRT · WebVTT · LiveCut JSON</p>
+            <p v-if="pairMessage" id="local-paired-error" class="local-error" role="alert">{{ t.pairFailed }} {{ pairMessage }}</p>
+          </div>
+          <div v-show="showImportOptions" class="local-file">
+            <label class="local-file-label" for="local-video">{{ t.video }}</label>
+            <div class="local-picker">
+              <span class="preview-button" aria-hidden="true">{{ media ? t.replace : t.choose }}</span>
+              <input id="local-video" ref="videoInput" class="local-file-input" type="file" accept=".mp4,.mov,.webm,video/mp4,video/quicktime,video/webm"
+                aria-describedby="local-video-status" @change="chooseVideo" @cancel="pendingVideo?.paired || cancelVideoRead()">
+            </div>
+            <p id="local-video-status" class="local-file-status" role="status">
+              <template v-if="media"><strong>{{ media.file.name }}</strong><span v-if="!ready">{{ t.loadingVideo }}</span></template>
+              <template v-else-if="!pendingVideo">{{ t.noVideo }}</template>
+              <span v-if="pairProgress !== null" class="local-video-check">{{ t.checkingDraft }} · {{ pairProgress }}%</span>
+              <span v-else-if="pendingVideo" class="local-video-check">{{ t.checkingVideo(pendingVideo.filename) }}</span>
+            </p>
+            <button v-if="pendingVideo" type="button" class="preview-button local-cancel-video" @click="cancelVideoRead(true)">{{ t.cancelVideo }}</button>
+            <p v-if="videoIssue" class="local-error" role="alert">{{ t[videoIssue] }} <template v-if="media">{{ t.keptVideo }}</template></p>
+          </div>
+          <div v-show="showImportOptions" class="local-file">
+            <label class="local-file-label" for="local-subtitles">{{ t.srt }}</label>
+            <div class="local-picker">
+              <span class="preview-button" aria-hidden="true">{{ subtitles ? t.replace : t.choose }}</span>
+              <input id="local-subtitles" class="local-file-input" type="file" accept=".srt,.vtt,application/x-subrip,text/vtt"
+                aria-describedby="local-subtitles-status" @change="chooseSrt">
+            </div>
+            <p id="local-subtitles-status" class="local-file-status" role="status">
+              <span v-if="readingSrt">{{ t.loadingSrt }}</span>
+              <strong v-else-if="subtitles">{{ subtitles.filename }}</strong>
+              <template v-else>{{ t.noSrt }}</template>
+            </p>
+            <p v-if="srtMessage" class="local-error" role="alert">{{ srtMessage }}</p>
+          </div>
+        </section>
+        <aside v-if="!media && !demoSelection && !cs50Handoff" class="local-lesson-card">
+          <a :href="`./local.html?lang=${locale}&sample=lesson&chat=1`" class="local-lesson-thumb" tabindex="-1" aria-hidden="true">
+            <img :src="'./sample/lesson.jpg'" alt="" width="960" height="540">
+            <span>00:25</span>
+          </a>
+          <h2>{{ t.tryLesson }}</h2>
+          <div class="local-ai-links">
+            <a class="preview-link" :href="`./local.html?lang=${locale}&sample=lesson&chat=1`">{{ t.chatTry }}</a>
+            <a class="preview-link" :href="`./local.html?lang=${locale}&sample=lesson&proof=1`">{{ t.practice }}</a>
+          </div>
+        </aside>
+      </div>
+      <button v-if="!ready" class="local-more preview-link" type="button" :aria-expanded="showImportOptions" :disabled="pairedOperationBlocked || !!pendingVideo"
+        @click="expandedFiles = !expandedFiles">{{ t.openMore }}</button>
+      <div v-show="showImportOptions">
+        <LocalDraftPanel :locale="locale" :can-save="draftReady && hasDraftEdits" :ready="draftReady"
+          :replacing="hasDraftEdits" :reading="readingDraft" :pending="pendingDraft" :progress="draftProgress" :feedback="draftFeedback"
+          @save="saveDraft" @open="chooseSavedDraft" @restore="restoreDraft" @dismiss="dismissDraft" @cancel="cancelDraft()" />
+        <LocalOtioPanel :locale="locale" :ready="otioReady" :replacing="manualRanges.length > 0"
+          :disabled="otioDisabled" :reading="readingOtio" :pending="pendingOtio" :progress="otioProgress" :feedback="otioFeedback"
+          @open="chooseSavedOtio" @apply="applyImportedOtio" @dismiss="dismissOtio" @cancel="cancelOtio()" />
+      </div>
+      <aside v-if="!ready && !cs50Handoff" id="local-ai-workbench" class="local-ai-workbench" aria-labelledby="local-ai-heading">
         <div><h2 id="local-ai-heading">{{ t.aiWorkbench }}</h2><p>{{ t.aiRequirements }}</p></div>
         <div class="local-ai-links">
           <a class="preview-link" href="./livecut-workbench-fast.zip" download="livecut-workbench-fast.zip">{{ t.aiDownload }}</a>
@@ -1188,68 +1329,28 @@ onBeforeUnmount(() => {
         </div>
       </aside>
 
-      <section v-if="!practiceTopic" class="preview-panel local-files" :class="{ 'local-files-drag-over': pairDragOver }" :aria-label="t.files"
-        @dragover="dragPair" @dragleave="leavePair" @drop="dropPair">
-        <div class="local-file local-file-pair">
-          <p id="local-paired-help" class="local-file-status">{{ t.pairHelp }} <span v-if="media">{{ t.pairReplace }}</span></p>
-          <div class="local-picker">
-            <span class="preview-button preview-primary" aria-hidden="true">{{ t.pairChoose }}</span>
-            <input id="local-media-pair" ref="pairInput" class="local-file-input" type="file" multiple
-              accept=".mp4,.mov,.webm,.srt,.vtt,video/mp4,video/quicktime,video/webm,application/x-subrip,text/vtt"
-              :aria-label="t.pairChoose" :aria-invalid="!!pairMessage || undefined"
-              :aria-describedby="pairMessage ? 'local-paired-help local-paired-error' : 'local-paired-help'" @change="choosePair">
-          </div>
-          <p v-if="pairMessage" id="local-paired-error" class="local-error" role="alert">{{ t.pairFailed }} {{ pairMessage }}</p>
-        </div>
-        <div class="local-file">
-          <label class="local-file-label" for="local-video">{{ t.video }}</label>
-          <div class="local-picker">
-            <span class="preview-button" aria-hidden="true">{{ media ? t.replace : t.choose }}</span>
-            <input id="local-video" ref="videoInput" class="local-file-input" type="file" accept=".mp4,.mov,.webm,video/mp4,video/quicktime,video/webm"
-              aria-describedby="local-video-status" @change="chooseVideo" @cancel="pendingVideo?.paired || cancelVideoRead()">
-          </div>
-          <p id="local-video-status" class="local-file-status" role="status">
-            <template v-if="media"><strong>{{ media.file.name }}</strong><span v-if="!ready">{{ t.loadingVideo }}</span></template>
-            <template v-else-if="!pendingVideo">{{ t.noVideo }}</template>
-            <span v-if="pendingVideo" class="local-video-check">{{ t.checkingVideo(pendingVideo.filename) }}</span>
-          </p>
-          <button v-if="pendingVideo" type="button" class="preview-button local-cancel-video" @click="cancelVideoRead(true)">{{ t.cancelVideo }}</button>
-          <p v-if="videoIssue" class="local-error" role="alert">{{ t[videoIssue] }} <template v-if="media">{{ t.keptVideo }}</template></p>
-        </div>
-        <div class="local-file">
-          <label class="local-file-label" for="local-subtitles">{{ t.srt }}</label>
-          <div class="local-picker">
-            <span class="preview-button" aria-hidden="true">{{ subtitles ? t.replace : t.choose }}</span>
-            <input id="local-subtitles" class="local-file-input" type="file" accept=".srt,.vtt,application/x-subrip,text/vtt"
-              aria-describedby="local-subtitles-status" @change="chooseSrt">
-          </div>
-          <p id="local-subtitles-status" class="local-file-status" role="status">
-            <span v-if="readingSrt">{{ t.loadingSrt }}</span>
-            <strong v-else-if="subtitles">{{ subtitles.filename }}</strong>
-            <template v-else>{{ t.noSrt }}</template>
-          </p>
-          <p v-if="srtMessage" class="local-error" role="alert">{{ srtMessage }}</p>
-        </div>
-      </section>
-      <LocalSpeechPanel v-if="media && ready && !subtitles" :key="chatSource" :source="chatSource"
-        :locale="locale" :file="media.file" :duration-ms="durationMs" :busy="chatBusy" :position="sourceMs"
-        :playing="sourcePlaying && !sequence" @apply="useSpeech" @listen="listenToSpeech" @pause="stopPlayback" />
-      <LocalChatCut v-if="media && ready && subtitles" :key="sourceSession" :source="chatSource"
-        :locale="locale" :duration-ms="durationMs" :cues="cues" :sample="chatLesson === subtitles"
-        :ranges="manualRanges" :busy="chatBusy" :can-undo="!!chatUndo"
-        can-correct :practice-topic="practiceTopic" @proof="reviewSpelling" @apply="applyChatCut" @undo="undoChatCut" @seek="inspectChatCut" />
-      <LocalProofPanel v-if="media && ready && subtitles" ref="proofPanel" :key="'proof-' + sourceSession"
-        :source="chatSource" :captions="subtitles" :locale="locale" :duration-ms="durationMs"
-        :busy="chatBusy" :playing="sourcePlaying && !sequence" :practice="!!practiceTopic"
-        @change="correctSubtitles" @listen="listenToSpeech" @pause="stopPlayback" />
-      <LocalDraftPanel :locale="locale" :can-save="draftReady && hasDraftEdits" :ready="draftReady"
-        :replacing="hasDraftEdits" :reading="readingDraft" :pending="pendingDraft" :progress="draftProgress" :feedback="draftFeedback"
-        @save="saveDraft" @open="chooseSavedDraft" @restore="restoreDraft" @dismiss="dismissDraft" @cancel="cancelDraft()" />
-      <LocalOtioPanel :locale="locale" :ready="otioReady" :replacing="manualRanges.length > 0"
-        :disabled="otioDisabled" :reading="readingOtio" :pending="pendingOtio" :progress="otioProgress" :feedback="otioFeedback"
-        @open="chooseSavedOtio" @apply="applyImportedOtio" @dismiss="dismissOtio" @cancel="cancelOtio()" />
-
-      <div class="local-workbench">
+      <details v-if="draftReview" class="local-review" :class="{ 'review-needed': draftReview.status === 'NEEDS_REVIEW' }">
+        <summary>
+          <strong>{{ draftReview.status === 'NEEDS_REVIEW' ? t.draftFlag : t.draftFound }}</strong>
+          <span>{{ draftReview.brief }}</span>
+        </summary>
+        <p><b>{{ t.originalBrief }}</b> {{ draftReview.brief }}</p>
+        <p><b>{{ t.reviewReason }}</b> {{ draftReview.reason }}</p>
+      </details>
+      <div v-if="ready" class="local-assist" :class="{ paired: !!subtitles && !practiceTopic }">
+        <LocalSpeechPanel v-if="media && ready && !subtitles" :key="chatSource" :source="chatSource"
+          :locale="locale" :file="media.file" :duration-ms="durationMs" :busy="chatBusy" :position="sourceMs"
+          :playing="sourcePlaying && !sequence" @apply="useSpeech" @listen="listenToSpeech" @pause="stopPlayback" />
+        <LocalChatCut v-if="media && ready && subtitles" :key="sourceSession" :source="chatSource"
+          :locale="locale" :duration-ms="durationMs" :cues="cues" :sample="chatLesson === subtitles"
+          :ranges="manualRanges" :busy="chatBusy" :can-undo="!!chatUndo"
+          can-correct :practice-topic="practiceTopic" @proof="reviewSpelling" @apply="applyChatCut" @undo="undoChatCut" @seek="inspectChatCut" />
+        <LocalProofPanel v-if="media && ready && subtitles" ref="proofPanel" :key="'proof-' + sourceSession"
+          :source="chatSource" :captions="subtitles" :locale="locale" :duration-ms="durationMs"
+          :busy="chatBusy" :playing="sourcePlaying && !sequence" :practice="!!practiceTopic"
+          @change="correctSubtitles" @listen="listenToSpeech" @pause="stopPlayback" />
+      </div>
+      <div v-show="ready" class="local-workbench">
         <section class="preview-panel preview-watch" aria-labelledby="local-monitor-heading">
           <header class="preview-panel-heading"><h2 id="local-monitor-heading">{{ t.monitor }}</h2><span class="preview-current-mode">{{ t[monitorMode] }}</span></header>
           <div class="preview-monitor local-monitor">

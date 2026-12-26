@@ -14,6 +14,7 @@ Open the lecture and choose **Suggest a cut**. The browser uses a course glossar
 
 - **Follow the GIF.** Open the [25-second sample](https://lshiii.github.io/LiveCut-AI/?lang=en&case=short). Select `00:13.500` and **Keep this sentence** to recover the missing condition.
 - **Edit on your device.** Open the [browser editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) with paired subtitles or [run Whisper locally](#browser-whisper). Your media stays on your device.
+- **Already have an MP4 and SRT?** [Generate an editable draft with one command](docs/rough-cut-cli.md#english). No Docker or database. Up to two text calls by default. Drop the draft and original into the browser editor.
 - **Have the Agent pick clips.** [Download the fast launcher](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip) and [set up Docker](#use-your-own-video) with a local or hosted text model. Upload a video or import a single public YouTube, Bilibili or Douyin link.
 
 [Setup guide](docs/quickstart.en.md) · [Key-free Docker demo](#run-with-docker) · [First Agent cut](docs/quickstart.en.md#first-agent-cut) · [Implementation](#implementation-and-verification) · [Preview release and checksums](https://github.com/Lshiii/LiveCut-AI/releases/tag/v0.1.0-preview.1)

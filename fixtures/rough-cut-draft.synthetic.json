@@ -1,0 +1,40 @@
+{
+  "edit": {
+    "includeAudio": false,
+    "kept": [
+      2,
+      4,
+      5
+    ],
+    "mode": "manual",
+    "ranges": [
+      {
+        "end_ms": 9000,
+        "start_ms": 4500
+      },
+      {
+        "end_ms": 25000,
+        "start_ms": 13500
+      }
+    ],
+    "showSubtitles": true,
+    "sourceMs": 4500,
+    "subtitles": {
+      "filename": "source.srt",
+      "text": "1\n00:00:00,000 --> 00:00:04,500\nA fresh cache hit returns immediately.\n\n2\n00:00:04,500 --> 00:00:09,000\nA stale hit can return while the cache refreshes.\n\n3\n00:00:09,000 --> 00:00:13,500\nA background refresh avoids blocking the request.\n\n4\n00:00:13,500 --> 00:00:18,500\nOnly reuse a stale value if its schema version still matches.\n\n5\n00:00:18,500 --> 00:00:25,000\nIf the version changed, fetch a fresh value before replying.\n"
+    }
+  },
+  "kind": "livecut-local-cut",
+  "review": {
+    "brief": "Explain stale cache reuse in under 20 seconds.",
+    "reason": "已定位「解决方法」 对应原句直接说明目标内容。",
+    "status": "FOUND"
+  },
+  "source": {
+    "durationMs": 25000,
+    "filename": "lesson.mp4",
+    "sha256": "1ae04ea82aed61bbc344195ba2264869ef17c0113ffaeb6d393df08235e5282e",
+    "sizeBytes": 251028
+  },
+  "version": 2
+}

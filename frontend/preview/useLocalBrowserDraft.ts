@@ -1,5 +1,5 @@
 import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
-import { decodeLocalBrowserDraft, draftFitsDuration, encodeLocalBrowserDraft, maxLocalDraftBytes, type LocalDraftEdit } from './localBrowserDraft'
+import { decodeLocalBrowserDraft, draftFitsDuration, encodeLocalBrowserDraft, maxLocalDraftBytes, type LocalDraftEdit, type DraftReview } from './localBrowserDraft'
 import { hashLocalDraftSource } from './localDraftHash'
 import { downloadBlob } from '../src/useMp4Export'
 
@@ -90,9 +90,9 @@ export function useLocalBrowserDraft(sourceHashes = new WeakMap<File, string>())
     }
   }
 
-  function save(file: File, durationMs: number, edit: LocalDraftEdit) {
+  function save(file: File, durationMs: number, edit: LocalDraftEdit, review?: DraftReview) {
     return verifySource('save', file, sha256 => {
-      const json = encodeLocalBrowserDraft({ filename: file.name, sizeBytes: file.size, durationMs, sha256 }, edit)
+      const json = encodeLocalBrowserDraft({ filename: file.name, sizeBytes: file.size, durationMs, sha256 }, edit, review)
       downloadBlob(new Blob([json], { type: 'application/json;charset=utf-8' }), 'livecut-browser-draft.json')
       return 'saved'
     })

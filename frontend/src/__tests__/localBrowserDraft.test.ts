@@ -25,6 +25,20 @@ function fixture() {
   return { kind: 'livecut-local-cut', version: 1, source: { ...source }, edit: structuredClone(edit) }
 }
 
+test('version two preserves the initial planning notes but never implies approval', () => {
+  const review = { status: 'NEEDS_REVIEW' as const, brief: '保留版本检查。', reason: '开头有剪点。' }
+  const text = encodeLocalBrowserDraft(source, edit, review)
+  const { draft } = decodeLocalBrowserDraft(text)
+  assert.equal(draft.version, 2)
+  assert.deepEqual(draft.review, review)
+  assert.equal(encodeLocalBrowserDraft(draft.source, draft.edit, draft.review), text)
+  for (const bad of [{ ...review, status: 'APPROVED' }, { ...review, reason: '' }, { ...review, brief: 'a'.repeat(2001) },
+    { ...review, approved: true }, { ...review, reason: '\0' }]) {
+    assert.throws(() => decodeLocalBrowserDraft(JSON.stringify({ ...draft, review: bad })))
+  }
+  assert.throws(() => decodeLocalBrowserDraft(JSON.stringify({ ...draft, version: 1 })))
+})
+
 test('portable local drafts preserve editable ranges, subtitle text and preferences without embedding media', () => {
   const entries = edit.ranges.map((part, id) => ({ ...part, id }))
   const text = encodeLocalBrowserDraft(source, { ...edit, ranges: entries })

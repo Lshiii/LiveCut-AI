@@ -15,7 +15,8 @@ if (!secureOrigin || self.registration.scope !== localPage.href || !digestPatter
   throw new Error('Invalid local editor offline configuration.')
 }
 for (const { path, sha256 } of config.files) {
-  if (path !== 'local.html' && path !== 'THIRD-PARTY-NOTICES.md' && !assetPattern.test(path) && !speechWorkerPattern.test(path)) {
+  if (path !== 'local.html' && path !== 'THIRD-PARTY-NOTICES.md' && path !== 'sample/lesson.jpg'
+    && !assetPattern.test(path) && !speechWorkerPattern.test(path)) {
     throw new Error('Unexpected local editor offline path.')
   }
   const url = new URL(path, directory).href

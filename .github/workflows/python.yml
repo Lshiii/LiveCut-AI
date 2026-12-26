@@ -4,6 +4,8 @@ on:
   push:
     paths:
       - 'worker-python/**'
+      - 'frontend/preview/public/sample/lesson.mp4'
+      - 'frontend/preview/public/sample/lesson.srt'
       - 'contracts/**'
       - 'fixtures/**'
       - 'backend-java/src/main/resources/agent-replay/**'
@@ -17,6 +19,8 @@ on:
   pull_request:
     paths:
       - 'worker-python/**'
+      - 'frontend/preview/public/sample/lesson.mp4'
+      - 'frontend/preview/public/sample/lesson.srt'
       - 'contracts/**'
       - 'fixtures/**'
       - 'backend-java/src/main/resources/agent-replay/**'

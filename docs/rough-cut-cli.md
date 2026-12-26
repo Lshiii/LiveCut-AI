@@ -1,0 +1,106 @@
+# 从一句话到可编辑的粗剪
+
+[English](#english) · [网页编辑器](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN) · [完整工作台](workbench-guide.md)
+
+已经有 MP4 和对应的 SRT？用 `rough-cut` 在本机生成一份能接着改的草稿。命令复用工作台的选段器，无需启动 Docker、Java、数据库或后台 Worker。模型负责理解要求、选择原句，FFmpeg 只在选择 `--preview` 时编码。
+
+## 先做一次免费检查
+
+准备 [uv](https://docs.astral.sh/uv/)、Git 和带有 `ffprobe` 的 FFmpeg。使用 Python 3.11–3.14，初次运行 uv 可能下载 Python 和依赖。下面的命令在 PowerShell、bash 和 zsh 中通用。
+
+```sh
+git clone --depth 1 https://github.com/Lshiii/LiveCut-AI.git
+cd LiveCut-AI
+uv run --locked --no-dev python -m livecut rough-cut frontend/preview/public/sample/lesson.mp4 --brief "讲清过期缓存什么时候可复用，版本变了怎么办，成片不超过 20 秒" --check
+```
+
+看到 `"status": "checked"`、`"subtitle_count": 5` 和 `"new_text_calls": 0`，说明 25 秒内置样片、字幕和本机检索可用。`--check` 不创建输出，不访问文本服务。`provider_configured` 仅检查配置形式，无法验证密钥、余额或模型能力。样片是无声合成课件。`requested_limit_ms` 是识别出的成片时长上限，20 秒对应 `20000`。如果为 `null`，请用「成片不超过 20 秒」这样的明确表述。
+
+想先看看打开后的样子？在 [网页编辑器](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN) 同时选择下面两个仓库文件，点击「预览成片」。这份固定选段是跨语言测试样例，全程无需模型。
+
+- [lesson.mp4](../frontend/preview/public/sample/lesson.mp4)
+- [rough-cut-draft.synthetic.json](../fixtures/rough-cut-draft.synthetic.json)
+
+## 选择一个文本服务
+
+使用当前终端的环境变量。命令不自动读取工作台的 `.env.workbench`。密钥只交给自己信任的服务。请勿把密钥写进仓库、命令参数或截图。
+
+| 已有服务 | 设置 |
+| --- | --- |
+| 阿里云百炼原生接口 | 设置 `DASHSCOPE_API_KEY` 或 `LIVECUT_TEXT_API_KEY`。新终端默认使用 `dashscope` 和 `qwen-plus` |
+| 兼容 OpenAI Chat Completions 的云端服务 | 设置 `LIVECUT_TEXT_API_STYLE=openai`、`LIVECUT_TEXT_BASE_URL`（服务商提供的 HTTPS 根地址，如带 `/v1`）、`LIVECUT_TEXT_MODEL` 和 `LIVECUT_TEXT_API_KEY`。不会转用百炼密钥 |
+| 已在本机运行的兼容服务 | 设置 `LIVECUT_TEXT_API_STYLE=local-openai`、`LIVECUT_TEXT_BASE_URL=http://127.0.0.1:端口/v1` 和 `LIVECUT_TEXT_MODEL`。不发送密钥，需支持结构化 JSON 回复 |
+
+PowerShell 7 在新终端里临时输入百炼密钥的方式如下。运行结束后可关闭这个终端。
+
+```powershell
+$env:DASHSCOPE_API_KEY = Read-Host 'DashScope API Key' -MaskInput
+```
+
+bash 可以用以下命令。
+
+```bash
+read -rs -p 'DashScope API Key: ' DASHSCOPE_API_KEY
+export DASHSCOPE_API_KEY
+```
+
+## 生成草稿，再回看
+
+```sh
+uv run --locked --no-dev python -m livecut rough-cut frontend/preview/public/sample/lesson.mp4 --brief "讲清过期缓存什么时候可复用，版本变了怎么办，成片不超过 20 秒" --out livecut-draft --preview
+```
+
+换成自己的视频时，把原片和字幕放在一起，如 `lecture.mp4` 与 `lecture.srt`，或者显式指定字幕路径。新要求用新的空目录。
+
+```sh
+uv run --locked --no-dev python -m livecut rough-cut "lecture.mp4" --subtitles "captions.srt" --brief "保留两种方法的适用条件和对比实验，跳过自我介绍，按原顺序，成片不超过两分钟" --out "cuts/compare"
+```
+
+1. 将**原片**和输出目录的 **livecut-browser-draft.json** 一起拖进[编辑器](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN)。页面在本机比对文件内容，重命名过的同一份原片也可以。别用新生成的 preview.mp4 代替原片。
+2. 展开「初稿待核对」或「初稿已选段」查看原要求和生成时的提示。点保留区间回原片检查，尤其留意指代、转折和前提。点「编辑」改入点、出点，再预览成片。
+3. 下载调整后的草稿、成片 SRT 或 OTIO。浏览器支持的 MP4 成片最长 3 分钟，受设备、编解码能力限制。修改后的草稿要另存，命令行重跑不会读取网页改动。
+
+| 输出 | 用途 |
+| --- | --- |
+| `livecut-browser-draft.json` | 原片指纹、选段、原片字幕全文、要求和初稿提示。不要公开私人草稿 |
+| `draft.srt` | 初稿时间线上的字幕。第一段从零开始，后续段跟随前一段 |
+| `preview.mp4` | 可选的本机预览。保留原声，不烧字幕，不自动视为确认 |
+| `.livecut/` | 模型输入、回复、检索记录和请求状态。留在本机以便复用 |
+
+**费用与恢复。** 云端模式会发送剪辑要求、用于查找和核对的字幕内容及相关时间信息，短视频可能覆盖全部字幕。音视频保留在本机。默认整次最多 2 个文本请求，包含格式修复，启动时可用 `--max-calls 3` 或 `4`。这条路径不做 ASR、视觉推理或模型章节分析。相同输入、模型、预算和输出目录可复用已有记录，补加 `--preview` 即可本地编码。回执不明时会停止，请先查服务商用量。换目录相当于开启新一轮，可能重新计费。
+
+**适用范围。** 输入为时间轴对齐的 H.264 MP4，可带 AAC 音频。字幕需 UTF-8 SRT，按时间排序、无重叠、在片长内，最多 10,000 条，标准化后也需在 1 MiB 内。缺字幕可[先在本机转写](../README.md#local-subtitles)。要处理链接导入、自动转写、画面核对或后台队列，请使用[完整工作台](workbench-guide.md)。
+
+**诊断。** 标准输出是一行 JSON，进度走标准错误。`status=draft` 表示生成了待人工回看的草稿，`selection=NEEDS_REVIEW` 说明上下文或覆盖范围需重点检查。退出码 0 表示生成或检查成功，1 表示没有找到可用片段，2 表示错误。遇到 `OUTPUT_CONFLICT` 请先保留已有文件。工具不在 PATH 时可以指定 `LIVECUT_FFPROBE_PATH` 和 `LIVECUT_FFMPEG_PATH`。
+
+<a id="english"></a>
+
+## Rough cut from a brief
+
+Start with Git, [uv](https://docs.astral.sh/uv/) and FFmpeg including ffprobe. Run from the repository root with Python 3.11–3.14. The first uv run may download Python and dependencies. No Docker, Java or database required.
+
+```sh
+git clone --depth 1 https://github.com/Lshiii/LiveCut-AI.git
+cd LiveCut-AI
+uv run --locked --no-dev python -m livecut rough-cut frontend/preview/public/sample/lesson.mp4 --brief "Explain when to reuse a stale cache value and how to handle a schema change in at most 20 seconds" --check
+```
+
+Expect `checked`, five captions and zero model calls. To try editing without a model, drop [lesson.mp4](../frontend/preview/public/sample/lesson.mp4) and the [synthetic test draft](../fixtures/rough-cut-draft.synthetic.json) together in the [browser editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en). The 25-second slide video is silent.
+
+For a real cut, set environment variables in this terminal. The CLI does not read `.env.workbench`. Choose one provider that can return structured JSON.
+
+- Set `DASHSCOPE_API_KEY` for the default native DashScope service and `qwen-plus`.
+- For a hosted Chat Completions endpoint set `LIVECUT_TEXT_API_STYLE=openai`, `LIVECUT_TEXT_BASE_URL` to the provider's HTTPS base URL, `LIVECUT_TEXT_MODEL` and `LIVECUT_TEXT_API_KEY`.
+- For an existing local server set `LIVECUT_TEXT_API_STYLE=local-openai`, `LIVECUT_TEXT_MODEL`, and `LIVECUT_TEXT_BASE_URL` to an explicit loopback URL such as `http://127.0.0.1:8089/v1`. This path sends no API key.
+
+```sh
+uv run --locked --no-dev python -m livecut rough-cut frontend/preview/public/sample/lesson.mp4 --brief "Make one clip under 20 seconds explaining when a stale cache value is safe to reuse and what to do if its schema version changed. Keep the complete explanation." --preview
+```
+
+Use your H.264 MP4 with optional AAC and a matching UTF-8 SRT. The default is the same basename. Pass `--subtitles captions.srt` for a different name. Use up to 10,000 ordered, non-overlapping cues within the source duration, at most 1 MiB including normalization. [Transcribe first](quickstart.en.md#local-subtitles) if needed.
+
+Drop the **original video** and **livecut-draft/livecut-browser-draft.json** in the [editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en). Expand the initial review note, preview the joins, adjust ranges and save your edits. The editor checks the original file locally. Download MP4 (up to 3 minutes on supported devices), OTIO or retimed captions. The CLI's `draft.srt` and optional `preview.mp4` represent the initial cut before your edits.
+
+Hosted models receive your brief and transcript excerpts, which can cover an entire short video. Media stays local. The default limit of two text calls includes format repair. You can choose `--max-calls 3` or `4` before starting. Keep the private `.livecut/` ledger and draft, which contain potentially sensitive text. Repeat the same command with the same files and flags to reuse a completed plan, optionally adding `--preview`. Check provider usage before restarting an uncertain call. A fresh `--out` creates a separately billed run.
+
+Progress goes to stderr, one JSON report to stdout. Exit 0 means a successful check or draft, 1 means no selection, 2 means an error. A draft is unapproved. Always check transitions, especially when `selection` is `NEEDS_REVIEW`.

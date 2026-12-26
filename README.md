@@ -14,6 +14,7 @@
 
 - **先试一下**　[打开动图里的 25 秒样片](https://lshiii.github.io/LiveCut-AI/?lang=zh-CN&case=short)。点 `00:13.500`，选择「保留这条原句」，让 9 秒的粗剪补回一个关键条件。
 - **剪本机视频**　[浏览器剪辑](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN)支持配套字幕或[本机 Whisper 转写](#browser-whisper)。找词、改字、导出都在本机完成。
+- **已有 MP4 和 SRT**　[一条命令生成可编辑初稿](docs/rough-cut-cli.md)。无需 Docker 和数据库，默认最多调用 2 次文本模型，随后把原片和草稿一起拖进网页。
 - **让 Agent 自己选段**　[下载快速启动包](https://lshiii.github.io/LiveCut-AI/livecut-workbench-fast.zip)，按 [Docker 启动指南](#用-docker-处理自己的视频)配置本地或云端模型。可上传文件，也可导入 B 站、抖音和 YouTube 的公开单条链接。
 
 [工作台图文指南](docs/workbench-guide.md) · [免密钥 Docker 演示](#用-docker-启动) · [第一次 Agent 粗剪](#first-agent-cut) · [技术实现](#技术实现) · [预览版与校验文件](https://github.com/Lshiii/LiveCut-AI/releases/tag/v0.1.0-preview.1)

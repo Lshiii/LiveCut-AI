@@ -1,8 +1,51 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import test from 'node:test'
-import { readLocalSubtitles, selectLocalMediaPair } from '../../preview/localMediaPair.ts'
+import { decodeLocalBrowserDraft, encodeLocalBrowserDraft } from '../../preview/localBrowserDraft.ts'
+import { readLocalSubtitles, readPairedDraft, selectLocalMediaPair } from '../../preview/localMediaPair.ts'
 
 const file = (name: string, content = 'content') => new File([content], name)
+
+test('the Python planner fixture opens on its real sample and retains the brief after a browser edit', async () => {
+  const video = new File([await readFile(new URL('../../preview/public/sample/lesson.mp4', import.meta.url))], 'lesson.mp4')
+  const cliOutput = await readFile(new URL('../../../fixtures/rough-cut-draft.synthetic.json', import.meta.url), 'utf8')
+  const result = await readPairedDraft(video, file('cut.json', cliOutput), 25000, new AbortController().signal, () => {})
+  if (typeof result === 'string') assert.fail(result)
+  const { draft, cues } = result
+  assert.deepEqual(draft, JSON.parse(cliOutput))
+  assert.equal(cues.length, 5)
+  assert.deepEqual(draft.edit.kept, [2, 4, 5])
+  const edit = { ...draft.edit, ranges: draft.edit.ranges.slice(1), sourceMs: 13500 }
+  const saved = decodeLocalBrowserDraft(encodeLocalBrowserDraft(draft.source, edit, draft.review))
+  assert.deepEqual(saved.draft, { ...draft, edit })
+})
+
+test('a local draft travels with one video, never with an additional caption file or draft', async () => {
+  const video = file('renamed.mp4'), draft = file('draft.JSON', JSON.stringify({
+    kind: 'livecut-local-cut', version: 1, source: { filename: 'source.mp4', sizeBytes: 7,
+      sha256: createHash('sha256').update('content').digest('hex'), durationMs: 6000 },
+    edit: { mode: 'manual', ranges: [{ start_ms: 250, end_ms: 5000 }], kept: [], subtitles: null,
+      includeAudio: true, showSubtitles: false, sourceMs: 250 },
+  }))
+  for (const files of [[draft, video], [video, draft]]) {
+    assert.deepEqual(selectLocalMediaPair(files), { video, draft, subtitle: null })
+  }
+  for (const files of [[draft], [video, draft, draft], [draft, file('extra.srt'), video], [video, file('empty.json', '')]]) {
+    assert.equal(selectLocalMediaPair(files), null)
+  }
+  const controller = new AbortController(), progress: number[] = []
+  const read = (source = video, json = draft, duration = 6000) =>
+    readPairedDraft(source, json, duration, controller.signal, p => progress.push(p))
+  const result = await read()
+  assert.ok(typeof result !== 'string' && result.draft.edit.sourceMs === 250)
+  assert.deepEqual(progress, [100])
+  assert.equal(await read(video, file('bad.json')), 'draftInvalid')
+  assert.equal(await read(file('source.mp4', 'changed')), 'draftMismatch')
+  assert.equal(await read(video, draft, 4000), 'draftMismatch')
+  controller.abort()
+  await assert.rejects(read(), { name: 'AbortError' })
+})
 
 test('the local picker accepts one playable file extension with an optional SRT or VTT in either order', () => {
   const caption = file('lecture.EN.VTT')

@@ -14,11 +14,18 @@ export interface LocalDraftEdit {
   sourceMs: number
 }
 
+export interface DraftReview {
+  status: 'FOUND' | 'NEEDS_REVIEW'
+  reason: string
+  brief: string
+}
+
 export interface LocalBrowserDraft {
   kind: 'livecut-local-cut'
-  version: 1
+  version: 1 | 2
   source: { filename: string; sizeBytes: number; sha256: string; durationMs: number }
   edit: LocalDraftEdit
+  review?: DraftReview
 }
 
 interface ParsedLocalBrowserDraft { draft: LocalBrowserDraft; cues: readonly LocalCue[] }
@@ -49,7 +56,19 @@ function checkDraftSize(text: string) {
 }
 
 function parseDraft(value: unknown): ParsedLocalBrowserDraft {
-  if (!exact(value, ['kind', 'version', 'source', 'edit']) || value.kind !== 'livecut-local-cut' || value.version !== 1) invalidDraft()
+  const base = ['kind', 'version', 'source', 'edit']
+  if (!(exact(value, base) && value.version === 1 || exact(value, [...base, 'review']) && value.version === 2)
+    || value.kind !== 'livecut-local-cut') invalidDraft()
+  let review: DraftReview | undefined
+  if (value.version === 2) {
+    const info = value.review
+    if (!exact(info, ['status', 'brief', 'reason']) || (info.status !== 'FOUND' && info.status !== 'NEEDS_REVIEW')
+      || typeof info.brief !== 'string' || typeof info.reason !== 'string'
+      || info.brief.length > 4000 || info.reason.length > 2000 || !info.brief.trim() || !info.reason.trim()
+      || [...info.brief].length > 2000 || [...info.reason].length > 1000
+      || /[\p{Surrogate}\u0000]/u.test(info.brief + info.reason)) invalidDraft()
+    review = { status: info.status, brief: info.brief, reason: info.reason }
+  }
   const { source, edit } = value
   if (!exact(source, ['filename', 'sizeBytes', 'sha256', 'durationMs']) || !filename(source.filename, 'video')
     || !integer(source.sizeBytes, 1) || !integer(source.durationMs, 1)
@@ -87,7 +106,7 @@ function parseDraft(value: unknown): ParsedLocalBrowserDraft {
 
   return {
     draft: {
-      kind: 'livecut-local-cut', version: 1,
+      kind: 'livecut-local-cut', version: value.version, ...(review && { review }),
       source: { filename: source.filename, sizeBytes: source.sizeBytes, sha256: source.sha256, durationMs: duration },
       edit: {
         mode: edit.mode, ranges, kept: [...kept].sort((left, right) => left - right), subtitles,
@@ -99,10 +118,11 @@ function parseDraft(value: unknown): ParsedLocalBrowserDraft {
 }
 
 /** Serialize the edit and source identity only. The original media stays with the user. */
-export function encodeLocalBrowserDraft(source: LocalBrowserDraft['source'], edit: LocalDraftEdit): string {
+export function encodeLocalBrowserDraft(source: LocalBrowserDraft['source'], edit: LocalDraftEdit, review?: DraftReview): string {
   if (edit.ranges.length > maxLocalDraftRanges) invalidDraft()
   const ranges = edit.ranges.map(({ start_ms, end_ms }) => ({ start_ms, end_ms }))
-  const { draft } = parseDraft({ kind: 'livecut-local-cut', version: 1, source, edit: { ...edit, ranges } })
+  const { draft } = parseDraft({ kind: 'livecut-local-cut', version: review ? 2 : 1,
+    source, edit: { ...edit, ranges }, ...(review && { review }) })
   const text = JSON.stringify(draft) + '\n'
   checkDraftSize(text)
   return text

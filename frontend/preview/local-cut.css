@@ -238,6 +238,105 @@
 .local-option:has(input:disabled) { cursor: default; color: var(--preview-muted); }
 .local-licenses { justify-content: flex-start; }
 
+/* Leave the workspace to the actual cut until the user asks to change media. */
+.local-shell .preview-header { padding: 9px max(3.5vw, calc((100vw - 1344px) / 2)); min-height: 56px; }
+.local-shell .preview-main { padding-top: 20px; }
+.is-starting .preview-main { max-width: 1160px; padding-top: clamp(26px, 7vh, 84px); }
+.is-starting .preview-intro { margin-bottom: 26px; align-items: center; }
+.is-starting h1 { margin-bottom: 6px; }
+.is-starting .local-privacy strong { display: block; color: var(--preview-green); margin-bottom: 4px; }
+.is-starting .local-start-grid { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(278px, 1fr); gap: 20px; }
+.is-starting .local-files {
+  margin: 0;
+  background: #fff;
+  border: 1px dashed #74a99b;
+  border-radius: 16px;
+  box-shadow: none;
+}
+.is-starting .local-files .local-file-pair {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 34px 20px;
+  text-align: center;
+  background: transparent;
+  border: 0;
+}
+.is-starting .local-files:focus-within, .is-starting .local-files-drag-over { background: #e4f4ed; }
+.local-drop-icon { width: 56px; color: var(--preview-green); margin: 0 0 12px; }
+.local-file-pair h2 { font-size: 21px; line-height: 1.35; }
+.is-starting .local-file-pair .local-file-status { font-size: 14px; }
+.is-starting .local-file-pair .local-picker { margin: 20px 0 8px; }
+.is-starting .local-file-pair .preview-button { padding: 12px 34px; font-size: 15px; }
+.local-formats { color: var(--preview-muted); font: 12px/1.4 var(--preview-mono); }
+.local-lesson-card { border-radius: 16px; padding: 16px; background: #14231f; color: #fff; }
+.local-lesson-thumb { display: block; position: relative; color: #fff; }
+.local-lesson-thumb img { display: block; border-radius: 9px; width: 100%; height: auto; }
+.local-lesson-thumb span {
+  position: absolute;
+  inset: auto 8px 8px auto;
+  background: #06120fdf;
+  padding: 2px 5px;
+  font: 12px/1.3 var(--preview-mono);
+}
+.local-lesson-card h2 { font-size: 17px; margin: 14px 2px 6px; }
+.local-lesson-card .local-ai-links { flex-direction: column; align-items: start; }
+.local-lesson-card .preview-link { color: #a2efcf; font-size: 14px; white-space: normal; padding-inline: 2px; }
+.local-lesson-card .preview-link::after { content: '→'; margin-left: 9px; }
+.local-lesson-card .preview-link:hover { color: #fff; text-decoration: underline; }
+.local-more { display: flex; align-items: center; gap: 8px; margin: 10px 0 19px; padding: 9px 0; border: 0; background: transparent; }
+.local-more::before { content: '+'; font-size: 18px; line-height: 1; }
+.local-more[aria-expanded=true]::before { content: '−'; }
+.is-starting #local-ai-workbench { background: transparent; border: 0; border-top: 1px solid var(--preview-line); padding: 18px 0; border-radius: 0; }
+.is-editing .preview-main { padding-top: 8px; }
+.local-session { display: flex; gap: 8px; align-items: center; padding-block: 0 8px; }
+.local-session h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; letter-spacing: 0; }
+.local-duration { margin-right: auto; color: var(--preview-muted); font: 12px/1.35 var(--preview-mono); white-space: nowrap; }
+.local-review { margin-bottom: 8px; background: #e2f3ea; color: #044535; padding: 7px 12px; border-radius: 7px; font-size: 13px; }
+.local-review.review-needed { background: #fff1d9; color: #6b4011; }
+.local-review summary { display: flex; align-items: baseline; gap: 12px; cursor: pointer; }
+.local-review summary::-webkit-details-marker { display: none; }
+.local-review summary strong { white-space: nowrap; }
+.local-review summary span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.local-review summary::after { content: ''; margin-left: auto; width: 7px; height: 7px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-3px) rotate(45deg); flex: none; }
+.local-review[open] summary::after { transform: rotate(225deg); }
+.local-review p { margin-top: 8px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.local-review b { margin-right: 8px; }
+.local-save-message { font-size: 13px; margin-bottom: 8px; color: var(--preview-green); }
+.local-assist.paired { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
+.local-assist.paired .preview-panel { margin: 0; padding: 6px 12px; box-shadow: none; }
+.local-assist.paired:has([aria-expanded=true]) { grid-template-columns: minmax(0, 1fr); }
+.local-assist.paired .chat-cut:has(#chat-cut-open[aria-expanded=false]):not(:has(#chat-cut-undo)) .chat-cut-row p,
+.local-assist.paired .proof-panel:has(#proof-open[aria-expanded=false]):not(:has(#proof-undo)) .proof-intro { display: none; }
+.local-assist.paired h2 { font-size: 14px; }
+.local-workbench .preview-panel-heading { min-height: 36px; padding-block: 5px; }
+.local-workbench { gap: 9px; }
+@media (min-width: 701px) {
+  .local-workbench .local-monitor, .local-workbench .local-monitor video { max-height: clamp(240px, 39vh, 440px); }
+  .local-workbench .local-transcript { max-height: calc(clamp(240px, 39vh, 440px) + 140px); overflow: auto; }
+}
+@media (max-width: 850px) {
+  .is-starting .local-start-grid, .local-assist.paired { grid-template-columns: minmax(0, 1fr); }
+  .local-lesson-card { display: grid; grid-template-columns: minmax(105px, 32%) 1fr; align-items: center; gap: 4px 16px; }
+  .local-lesson-thumb { grid-row: span 2; }
+  .local-lesson-card h2 { margin: 0; font-size: 15px; }
+  .local-lesson-card .preview-link { font-size: 13px; }
+}
+@media (max-width: 620px) {
+  .is-starting .preview-intro { align-items: start; margin-bottom: 16px; }
+  .is-starting .local-privacy strong { display: none; }
+  .is-starting .local-files .local-file-pair { padding: 20px 14px; }
+  .is-starting .local-start-grid { gap: 12px; }
+  .local-drop-icon { width: 40px; margin-bottom: 4px; }
+  .local-session { flex-wrap: wrap; }
+  .local-session h1 { max-width: 55%; }
+  .local-session .preview-button { padding-inline: 9px; }
+  .local-review { font-size: 12px; }
+  .local-more { margin-block: 6px 11px; white-space: normal; }
+  .local-lesson-card { gap: 2px 12px; padding: 12px; }
+  .local-lesson-card .preview-link::after { display: none; }
+}
+
 @media (max-width: 700px) {
   .local-workbench {
     grid-template-columns: minmax(0, 1fr);
