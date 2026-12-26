@@ -14,6 +14,17 @@ class JobCapabilityController {
         this.workers = workers;
     }
 
+    @GetMapping("/api/job-capabilities/transcript-index")
+    Map<String, Object> transcriptIndex() {
+        return Map.of("transcript_index_supported", true, "worker_protocol", TranscriptIndex.PROTOCOL);
+    }
+
+    @GetMapping("/api/job-capabilities/quick-cut")
+    ResponseEntity<Map<String, Object>> quickCut() {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(Map.of("topic_strategy", TranscriptIndex.STRATEGY, "worker_available", workers.transcriptIndexAvailable()));
+    }
+
     @GetMapping("/api/job-capabilities/local-whisper")
     ResponseEntity<Map<String, Object>> localWhisper() {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())

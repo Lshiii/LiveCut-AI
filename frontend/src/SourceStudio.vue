@@ -281,7 +281,12 @@ header svg { color:var(--workspace-muted); }
 .film-row input::-moz-range-thumb { width:1px; border:0; }
 .film-row:focus-within { outline:2px solid var(--workspace-accent); outline-offset:3px; }
 .empty-track { color:var(--workspace-muted); padding:14px 0; }
-@media(min-width:761px) { .monitor { min-height:clamp(360px,53dvh,620px); } .studio-inspector { contain:size; min-height:0; overflow:auto; } }
+@media(min-width:761px) {
+  .monitor { min-height:clamp(360px,53dvh,620px); }
+  .studio-inspector { contain:size; min-height:0; overflow:auto; }
+  .setup-first { grid-template-columns:minmax(0,1fr) clamp(330px,35%,446px); }
+  .setup-first:has(.analysis-rough-cut-setup) .monitor { min-height:clamp(478px,58dvh,720px); }
+}
 @media(max-width:760px) {
   .studio-desk { grid-template-columns:minmax(0,1fr); }
   .screen { min-height:0; aspect-ratio:16/9; }

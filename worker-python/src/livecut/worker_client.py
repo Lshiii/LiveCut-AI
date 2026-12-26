@@ -16,7 +16,13 @@ import httpx
 
 from .analysis_readiness import ANALYSIS_READINESS_KEYS, ANALYSIS_READINESS_STATES
 from .asr_chunk_protocol import CHUNKED_ASR_PROTOCOL
-from .clip_rough_cut_protocol import MAX_WORKER_PROTOCOL, ROUGH_CUT_PROTOCOL, ROUGH_CUT_UPGRADES
+from .clip_rough_cut_protocol import (
+    INDEXED_ROUGH_CUT_PROTOCOL,
+    MAX_WORKER_PROTOCOL,
+    ROUGH_CUT_PROTOCOL,
+    ROUGH_CUT_UPGRADES,
+    TRANSCRIPT_INDEX_PROTOCOL,
+)
 from .clip_vision_provider import (
     VISUAL_ROUGH_CUT_COMPARISON_PROTOCOL,
     VISUAL_ROUGH_CUT_DURATION_PROTOCOL,
@@ -266,7 +272,10 @@ class WorkerClient:
             versions = (*versions, VISUAL_ROUGH_CUT_DURATION_PROTOCOL)
             if VISUAL_ROUGH_CUT_SCREEN_PROTOCOL in versions and self.visual_rough_cut_screen_duration_supported():
                 versions = (*versions, VISUAL_ROUGH_CUT_SCREEN_DURATION_PROTOCOL)
-        return versions
+        if INDEXED_ROUGH_CUT_PROTOCOL in versions and self._context_capability(
+                "/api/job-capabilities/transcript-index", "transcript_index_supported", TRANSCRIPT_INDEX_PROTOCOL):
+            versions = (*versions, TRANSCRIPT_INDEX_PROTOCOL)
+        return tuple(sorted(versions))
 
     def visual_rough_cut_supported(self) -> bool:
         return self._visual_rough_cut_capability("/api/clip-capabilities/visual-rough-cut",

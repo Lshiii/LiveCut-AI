@@ -44,6 +44,10 @@ export function parseAnalysisSnapshot(raw: unknown, id: string): AnalysisJob {
       || !(actions.resume_from_asr_block_reason === undefined || [null, 'RESUME_REQUIRES_TOPICS', 'JOB_NOT_RESUMABLE', 'PREPARATION_NOT_READY', 'PREPARATION_SOURCE_INVALID'].includes(actions.resume_from_asr_block_reason as string | null))
       || !(raw.resumed_from_job_id === undefined || raw.resumed_from_job_id === null
         || (uuid(raw.resumed_from_job_id) && raw.resumed_from_job_id !== raw.id))) invalid()
+  if (object(raw.config) && raw.config.topic_strategy !== undefined
+    && (raw.config.topic_strategy !== 'transcript_index_v1' || raw.config.analysis_mode !== 'topics'
+      || raw.config.visual_provider !== 'none' || raw.config.max_text_calls !== 0 || raw.resumed_from_job_id != null
+      || budget.max_text_calls !== 0 || budget.text_calls_reserved !== 0)) invalid()
   if (object(raw.config) && (raw.config.transcript_source !== undefined || raw.config.subtitle_sha256 !== undefined)
     && (raw.config.transcript_source !== SRT_TRANSCRIPT_SOURCE || raw.config.asr_model !== SRT_ASR_MODEL
       || raw.config.analysis_mode !== 'topics' || typeof raw.config.subtitle_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(raw.config.subtitle_sha256)

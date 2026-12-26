@@ -4,6 +4,7 @@ import static io.livecut.topics.TopicModels.*;
 import java.util.*;
 import io.livecut.jobs.ArtifactVerifier;
 import io.livecut.jobs.JobException;
+import io.livecut.jobs.TranscriptIndex;
 import io.livecut.review.ReviewModels.Utterance;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -27,7 +28,7 @@ public class TopicReviewService {
     private final JdbcTemplate jdbc;
     private final ArtifactVerifier artifacts;
     private final TransactionTemplate tx;
-    private record Source(long duration, List<Segment> segments, List<Utterance> utterances) {}
+    private record Source(long duration, List<Segment> segments, List<Utterance> utterances, String kind) {}
     private record Document(String job, String video, int generation, String videoHash,
                             String sourceHash, Source source, long latest) {}
 
@@ -80,13 +81,15 @@ public class TopicReviewService {
     private Document document(String job) {
         var rows=jdbc.queryForList("SELECT id,video_id,generation,status,config_json FROM analysis_job WHERE id=? FOR UPDATE",job);
         if(rows.isEmpty())throw missing("JOB_NOT_FOUND");var row=rows.getFirst();
-        if(!"topics".equals(JSON.readTree(String.valueOf(row.get("config_json"))).path("analysis_mode").asText()))throw conflict("REVIEW_MODE_UNSUPPORTED","This task uses the legacy product review");
+        var config=JSON.readTree(String.valueOf(row.get("config_json")));
+        boolean indexed=TranscriptIndex.enabled(config);
+        if(!"topics".equals(config.path("analysis_mode").asText()))throw conflict("REVIEW_MODE_UNSUPPORTED","This task uses the legacy product review");
         if(!"REVIEW_READY".equals(row.get("status")))throw conflict("REVIEW_NOT_READY","Analysis must finish before topic review");
         String video=String.valueOf(row.get("video_id"));int generation=((Number)row.get("generation")).intValue();
         String videoHash=jdbc.queryForObject("SELECT content_hash FROM video_asset WHERE id=?",String.class,video);
         var stored=jdbc.queryForList("SELECT source_hash,source_json,latest_revision FROM review_document WHERE job_id=? FOR UPDATE",job);
         if(!stored.isEmpty()){
-            var value=stored.getFirst();var source=source(JSON.readTree(String.valueOf(value.get("source_json"))),job,video,generation);
+            var value=stored.getFirst();var source=source(JSON.readTree(String.valueOf(value.get("source_json"))),job,video,generation,indexed);
             return new Document(job,video,generation,videoHash,String.valueOf(value.get("source_hash")),source,((Number)value.get("latest_revision")).longValue());
         }
         var stages=jdbc.queryForList("SELECT id,attempt,run_token,manifest_key,manifest_hash FROM job_stage WHERE job_id=? AND owner_type='ANALYSIS' AND stage_type='TIMELINE' AND status='SUCCEEDED' FOR UPDATE",job);
@@ -95,7 +98,7 @@ public class TopicReviewService {
         var identity=new ArtifactVerifier.ManifestIdentity(job,video,generation,String.valueOf(stage.get("id")),"TIMELINE",((Number)stage.get("attempt")).intValue(),String.valueOf(stage.get("run_token")),videoHash);
         String key=String.valueOf(stage.get("manifest_key")),hash=String.valueOf(stage.get("manifest_hash"));
         var manifest=artifacts.verifyManifest(key,hash,identity);var raw=artifacts.readAnalysisResult(key,hash,identity);
-        var source=source(raw,job,video,generation);
+        var source=source(raw,job,video,generation,indexed);
         String sourceHash=manifest.artifacts().stream().filter(file->"analysis_result".equals(file.kind())).findFirst().orElseThrow().sha256();
         jdbc.update("INSERT INTO review_document (job_id,source_hash,source_json,duration_ms,latest_revision) VALUES (?,?,?,?,0)",job,sourceHash,JSON.writeValueAsString(raw),source.duration());
         jdbc.update("INSERT INTO review_revision (job_id,revision,snapshot_json) VALUES (?,0,?)",job,JSON.writeValueAsString(new Content(source.segments())));
@@ -104,7 +107,7 @@ public class TopicReviewService {
 
     private Snapshot snapshot(Document document,long revision) {
         var confirmed=jdbc.queryForList("SELECT revision FROM review_confirmation WHERE job_id=? ORDER BY revision",Long.class,document.job());
-        return new Snapshot(document.job(),document.video(),document.generation(),"topics","model_result",document.source().duration(),revision,confirmed.contains(revision)?"CONFIRMED":"DRAFT",document.sourceHash(),List.copyOf(confirmed),content(document.job(),revision).segments(),document.source().utterances());
+        return new Snapshot(document.job(),document.video(),document.generation(),"topics",document.source().kind(),document.source().duration(),revision,confirmed.contains(revision)?"CONFIRMED":"DRAFT",document.sourceHash(),List.copyOf(confirmed),content(document.job(),revision).segments(),document.source().utterances());
     }
     private Content content(String job,long revision) {
         var rows=jdbc.queryForList("SELECT snapshot_json FROM review_revision WHERE job_id=? AND revision=?",String.class,job,revision);
@@ -124,14 +127,16 @@ public class TopicReviewService {
             if(!row.path("enabled").isBoolean())throw bad("enabled must be Boolean");
             Segment old=originals.get(id);
             boolean sameContent=old!=null&&old.title().equals(title)&&old.summary().equals(summary)&&old.keywords().equals(keywords);
-            result.add(new Segment(id,start,end,title,summary,keywords,row.path("enabled").booleanValue(),old==null?"manual":"model",old!=null&&old.startMs()==start&&old.endMs()==end?"model":"manual",sameContent?"model":"manual",old==null?null:id));
+            result.add(new Segment(id,start,end,title,summary,keywords,row.path("enabled").booleanValue(),
+                    old==null?"manual":old.origin(),old!=null&&old.startMs()==start&&old.endMs()==end?old.origin():"manual",
+                    sameContent?old.origin():"manual",old==null?null:id));
         }
         noOverlap(result);return List.copyOf(result);
     }
 
-    private static Source source(JsonNode raw,String job,String video,int generation) {
+    private static Source source(JsonNode raw,String job,String video,int generation,boolean indexed) {
         try {
-            return parseSource(raw, job, video, generation);
+            return parseSource(raw, job, video, generation, indexed);
         } catch (JobException invalid) {
             if (invalid.getStatus().is4xxClientError()) {
                 throw conflict("REVIEW_SOURCE_INVALID", "The published topic result is invalid");
@@ -140,17 +145,20 @@ public class TopicReviewService {
         }
     }
 
-    private static Source parseSource(JsonNode raw,String job,String video,int generation) {
+    private static Source parseSource(JsonNode raw,String job,String video,int generation,boolean indexed) {
         fields(raw, SOURCE_FIELDS);
         if(!raw.path("schema_version").isString()||!"1.0".equals(raw.path("schema_version").asText())||!"topics".equals(raw.path("analysis_mode").asText())
-                ||!"model_result".equals(raw.path("data_kind").asText())||!"DRAFT".equals(raw.path("review_status").asText())
+                ||!TranscriptIndex.matches(raw,indexed)||!"DRAFT".equals(raw.path("review_status").asText())
                 ||!job.equals(raw.path("job_id").asText())||!video.equals(raw.path("video_id").asText())
                 ||number(raw,"analysis_generation")!=generation)throw conflict("REVIEW_SOURCE_INVALID","Topic result identity is invalid");
-        if (!"topics-text-v1".equals(raw.path("pipeline_version").asText())) throw bad("Invalid topic pipeline");
+        if (!indexed && !"topics-text-v1".equals(raw.path("pipeline_version").asText())) throw bad("Invalid topic pipeline");
+        String origin = indexed ? TranscriptIndex.KIND : "model";
         text(raw, "transcript_version", 128);
         JsonNode provenance = raw.path("provenance");
-        fields(provenance, Set.of("asr_model_id", "text_model_id", "prompt_version", "config_hash"));
-        for (String field : List.of("asr_model_id", "text_model_id", "prompt_version")) text(provenance, field, 128);
+        fields(provenance, indexed ? Set.of("asr_model_id", "config_hash")
+                : Set.of("asr_model_id", "text_model_id", "prompt_version", "config_hash"));
+        text(provenance, "asr_model_id", 128);
+        if (!indexed) for (String field : List.of("text_model_id", "prompt_version")) text(provenance, field, 128);
         if (!provenance.path("config_hash").isString() || !provenance.path("config_hash").stringValue().matches("[a-f0-9]{64}")) throw bad("Invalid topic configuration hash");
         long duration=number(raw,"duration_ms");if(duration<=0)throw bad("Invalid topic duration");
         Set<String> frameIds = new HashSet<>();
@@ -176,10 +184,10 @@ public class TopicReviewService {
             if(evidence.isEmpty()||!evidence.getFirst().equals(identifier(row,"start_utterance_id"))||!evidence.getLast().equals(identifier(row,"end_utterance_id")))throw bad("Invalid topic evidence boundaries");
             long start=number(row,"start_ms"),end=number(row,"end_ms");interval(start,end,duration);
             if(start!=byId.get(evidence.getFirst()).startMs()||end!=byId.get(evidence.getLast()).endMs())throw bad("Topic times must match source ASR");
-            coverage.addAll(evidence);segments.add(new Segment(id,start,end,text(row,"title",120),text(row,"summary",1000),keywords(row),false,"model","model","model",id));
+            coverage.addAll(evidence);segments.add(new Segment(id,start,end,text(row,"title",120),text(row,"summary",1000),keywords(row),false,origin,origin,origin,id));
         }
         if(!coverage.equals(utterances.stream().map(Utterance::utteranceId).toList()))throw bad("Topics must cover every source utterance once");
-        return new Source(duration,List.copyOf(segments),List.copyOf(utterances));
+        return new Source(duration,List.copyOf(segments),List.copyOf(utterances),raw.path("data_kind").asText());
     }
     private static void noOverlap(List<Segment> segments){
         long end=-1;for(var segment:segments.stream().filter(Segment::enabled).sorted(Comparator.comparingLong(Segment::startMs)).toList()){

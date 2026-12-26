@@ -7,6 +7,17 @@ import { srtAnalysisResponseMatches, type SrtAnalysisReceipt } from './srtAnalys
 import { waitingRoughCutSource } from './waitingRoughCutBrief.ts'
 
 export const ANALYSIS_WITH_ROUGH_CUT = '/api/jobs/with-rough-cut'
+export const QUICK_CUT_CAPABILITY = '/api/job-capabilities/quick-cut'
+export const TRANSCRIPT_INDEX = 'transcript_index_v1'
+
+export function quickCutAvailable(value: unknown) {
+  return record(value) && Object.keys(value).length === 2
+    && value.topic_strategy === TRANSCRIPT_INDEX && value.worker_available === true
+}
+
+export function quickCutConfig() {
+  return { ...newAnalysisConfig('none', 0), topic_strategy: TRANSCRIPT_INDEX } as const
+}
 type Source = Pick<VideoAsset, 'id' | 'content_hash'>
 type Analysis =
   | { mode: 'asr'; config: ReturnType<typeof cloudAnalysisSettings> }
@@ -45,10 +56,11 @@ export function parseAnalysisRoughCutReceipt(value: unknown, source: Source): An
   const { config, mode, subtitle_sha256, after_generation } = value.analysis
   if (!record(config) || (config.visual_provider !== 'ocr' && config.visual_provider !== 'none')
     || typeof config.max_text_calls !== 'number' || !Number.isInteger(config.max_text_calls)
-    || config.max_text_calls < 1 || config.max_text_calls > 100) return null
+    || config.max_text_calls < (config.topic_strategy === TRANSCRIPT_INDEX ? 0 : 1) || config.max_text_calls > 100) return null
   let analysis: Analysis
   try {
-    const base = newAnalysisConfig(config.visual_provider, config.max_text_calls, config.ocr_max_frames)
+    const base = config.topic_strategy === TRANSCRIPT_INDEX ? quickCutConfig()
+      : newAnalysisConfig(config.visual_provider, config.max_text_calls, config.ocr_max_frames)
     const fields = Object.keys(value.analysis).length
     if (mode === 'asr' && fields === 2) analysis = { mode, config: cloudAnalysisSettings(base, config.asr_strategy === CHUNKED_ASR_STRATEGY) }
     else if (mode === 'srt' && fields === 3 && typeof subtitle_sha256 === 'string' && sha256.test(subtitle_sha256)) {
@@ -71,6 +83,7 @@ export function analysisRoughCutSubmission(receipt: AnalysisRoughCutReceipt, sub
 
 export function analysisRoughCutSnapshotMatches(job: AnalysisJob, receipt: AnalysisRoughCutReceipt) {
   const { key, video_id, video_sha256, analysis } = receipt
+  if (job.config?.topic_strategy !== ('topic_strategy' in analysis.config ? analysis.config.topic_strategy : undefined)) return false
   if (analysis.mode === 'srt') return srtAnalysisResponseMatches(job, { key, video_id, video_sha256,
     config: analysis.config, subtitle_sha256: analysis.subtitle_sha256 })
   if (analysis.mode === 'local') return localWhisperResponseMatches(job, { key, video_id, video_sha256,

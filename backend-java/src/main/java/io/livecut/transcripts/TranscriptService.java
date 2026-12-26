@@ -3,6 +3,7 @@ package io.livecut.transcripts;
 import static io.livecut.transcripts.TranscriptModels.*;
 import io.livecut.jobs.ArtifactVerifier;
 import io.livecut.jobs.JobException;
+import io.livecut.jobs.TranscriptIndex;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -182,7 +183,8 @@ public class TranscriptService {
         var analysis=timelineManifest.artifacts().stream().filter(file->"analysis_result".equals(file.kind())).findFirst().orElseThrow();
         JsonNode result=artifacts.readJsonArtifact(analysis,timelineIdentity);
         if(!result.isObject()||!"1.0".equals(result.path("schema_version").asText())||!"topics".equals(result.path("analysis_mode").asText())
-                ||!"model_result".equals(result.path("data_kind").asText())||!"DRAFT".equals(result.path("review_status").asText())
+                ||!TranscriptIndex.matches(result,TranscriptIndex.enabled(JSON.readTree(String.valueOf(job.get("config_json")))))
+                ||!"DRAFT".equals(result.path("review_status").asText())
                 ||!jobId.equals(result.path("job_id").asText())||!videoId.equals(result.path("video_id").asText())
                 ||number(result,"analysis_generation")!=generation||!utterances.isArray()||utterances.isEmpty()||utterances.size()>100000
                 ||!utterances.equals(result.path("utterances")))throw sourceInvalid();

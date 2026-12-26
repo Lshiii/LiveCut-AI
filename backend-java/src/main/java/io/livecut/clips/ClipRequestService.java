@@ -11,6 +11,7 @@ import java.util.function.Consumer;
 import io.livecut.dispatch.StageWakeups;
 import io.livecut.jobs.ArtifactVerifier;
 import io.livecut.jobs.JobException;
+import io.livecut.jobs.TranscriptIndex;
 import io.livecut.jobs.JobModels.StageRow;
 import io.livecut.jobs.StageDiagnostics;
 import io.livecut.jobs.TextExecutionPolicy;
@@ -50,7 +51,7 @@ public class ClipRequestService {
     public boolean independentReviewConfigured(){
         return ClipIndependentReview.validModel(configuredReviewer) && !configuredReviewer.equalsIgnoreCase(preferredTextModel);
     }
-    private record FrozenSource(String video,String hash,String transcriptKey,String transcriptHash,long duration,JsonNode utterances,String model,JsonNode topicHints) {}
+    private record FrozenSource(String video,String hash,String transcriptKey,String transcriptHash,long duration,JsonNode utterances,String model,JsonNode topicHints,boolean indexed) {}
     public ClipRequestService(JdbcTemplate jdbc,ArtifactVerifier artifacts,PlatformTransactionManager manager,
             ClipManualReview manual,StageWakeups wakeups,WorkerCapacityService workers){
         this.wakeups=wakeups;this.jdbc=jdbc;this.artifacts=artifacts;this.manual=manual;this.workers=workers;
@@ -262,6 +263,7 @@ public class ClipRequestService {
         String reviewSuffix = reviewer == null ? "" : "\n" + ClipIndependentReview.MODE + "\n" + reviewer;
         int protocol = reviewer == null ? ClipOutputPolicy.requiredProtocol(outputPolicy,answer) : ClipIndependentReview.PROTOCOL;
         if(ClipOutputPolicy.WHOLE_VIDEO.equals(outputPolicy)&&resumedFrom!=null)protocol=transcriptRoughCutStageProtocol(resumedFrom);
+        else if(ClipOutputPolicy.WHOLE_VIDEO.equals(outputPolicy)&&source.indexed())protocol=ClipOutputPolicy.INDEXED_ROUGH_CUT_PROTOCOL;
         else if(visualModel!=null&&resumedFrom!=null)protocol=visualStageProtocol(resumedFrom);
         else if(screen!=null)protocol=ClipVisualReview.SCREEN_DURATION_PROTOCOL;
         String inputHash=stageInputHash(fingerprint,source.hash(),source.transcriptHash(),source.model(),fallbackModels,
@@ -578,11 +580,15 @@ public class ClipRequestService {
         long duration=number(result,"duration_ms");if(duration<=0||!utterances.isArray()||utterances.isEmpty()||utterances.size()>100000||!utterances.equals(result.path("utterances")))throw conflict("CLIP_SOURCE_INVALID","Frozen ASR and analysis must match");
         Set<String> ids=new HashSet<>();long previous=0;
         for(JsonNode row:utterances){String uid=id(row,"utterance_id");long start=number(row,"start_ms"),end=number(row,"end_ms");text(row,"text",100000);if(!ids.add(uid)||start<previous||end<=start||end>duration)throw conflict("CLIP_SOURCE_INVALID","Invalid source ASR chronology");previous=end;}
-        String model=JSON.readTree(String.valueOf(job.get("config_json"))).path("text_model").asText();
+        JsonNode config=JSON.readTree(String.valueOf(job.get("config_json")));
+        boolean indexed=TranscriptIndex.enabled(config);
+        if ((indexed || TranscriptIndex.KIND.equals(result.path("data_kind").asText())) && !TranscriptIndex.matches(result, indexed))
+            throw conflict("CLIP_SOURCE_INVALID","Index result must match the original analysis strategy");
+        String model=config.path("text_model").asText();
         if(!preferredTextModel.isBlank())model=preferredTextModel;
         if(!model.matches("[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}"))throw bad("INVALID_CLIP_REQUEST","Invalid configured text model");
         return new FrozenSource(video,hash,transcript.key(),transcript.sha256(),duration,utterances,model,
-            wholeVideo?RoughCutTopics.freeze(result,utterances,parent,video,((Number)job.get("generation")).intValue()):null);
+            wholeVideo?RoughCutTopics.freeze(result,utterances,parent,video,((Number)job.get("generation")).intValue()):null,indexed);
     }
     private Map<String,Object> completedStage(String parent,String type){return completedStage(parent,type,true);}
     private Map<String,Object> completedStage(String parent,String type,boolean lock){var rows=jdbc.queryForList("SELECT * FROM job_stage WHERE job_id=? AND owner_type='ANALYSIS' AND stage_type=? AND status='SUCCEEDED'"+(lock?" FOR UPDATE":""),parent,type);if(rows.size()!=1)throw conflict("CLIP_SOURCE_UNAVAILABLE","Completed source artifacts are required");return rows.getFirst();}

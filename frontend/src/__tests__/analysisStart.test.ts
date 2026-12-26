@@ -143,7 +143,7 @@ function coordinator(t: TestContext, capability?: (path: string) => Promise<unkn
     pendingResumeRoughCut: shallowRef(null), syncResumeRoughCutReceipt: () => {},
     absentSrtKey: ref(''), editorsDirty: ref(false), editorsPending: ref(false), pending: ref(''),
     localWhisperCapability: ref(null), localWhisperReceipt: ref(null), absentLocalWhisperKey: ref(''),
-    roughCutInstruction: ref(''), roughCutBudget: ref(2), analysisRoughCutReceipt: ref(null),
+    setupMode: ref('analysis'), quickStart: ref(false), roughCutInstruction: ref(''), roughCutBudget: ref(2), analysisRoughCutReceipt: ref(null),
     getAnalysisRoughCutReceipt: () => null, syncAnalysisRoughCutReceipt: () => {},
     errorMessage: ref(''), detailConnectionError: ref(''), notice: ref(''), pendingResumes: new Map(),
     detailRecovery: { cancel: () => {} }, cancelImportedSubtitleRead: () => {},

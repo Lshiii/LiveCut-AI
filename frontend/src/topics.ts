@@ -4,7 +4,7 @@ export interface TopicSegment {
 }
 export interface TopicUtterance { utterance_id: string; start_ms: number; end_ms: number; text: string; source_chunk_id: string }
 export interface TopicReview {
-  job_id: string; video_id: string; generation: number; analysis_mode: 'topics'; data_kind: 'model_result'
+  job_id: string; video_id: string; generation: number; analysis_mode: 'topics'; data_kind: 'model_result' | 'transcript_index'
   duration_ms: number; revision: number; status: 'DRAFT' | 'CONFIRMED'; source_hash: string; confirmed_revisions: number[]
   segments: TopicSegment[]; utterances: TopicUtterance[]
 }
@@ -39,7 +39,7 @@ export function topicValidation(segments: TopicSegment[], duration: number): str
 /** Validate the mode and resource before putting a network response into an editable review. */
 export function parseTopicReview(raw: unknown, jobId: string): TopicReview {
   if (!object(raw) || raw.job_id !== jobId || !uuid.test(jobId) || typeof raw.video_id !== 'string' || !uuid.test(raw.video_id)
-      || raw.analysis_mode !== 'topics' || raw.data_kind !== 'model_result' || !integer(raw.generation, 1) || !integer(raw.duration_ms, 1)
+      || raw.analysis_mode !== 'topics' || (raw.data_kind !== 'model_result' && raw.data_kind !== 'transcript_index') || !integer(raw.generation, 1) || !integer(raw.duration_ms, 1)
       || !integer(raw.revision) || !['DRAFT', 'CONFIRMED'].includes(raw.status as string)
       || typeof raw.source_hash !== 'string' || !/^[a-f0-9]{64}$/.test(raw.source_hash)
       || !Array.isArray(raw.confirmed_revisions) || raw.confirmed_revisions.some(value => !integer(value))

@@ -31,6 +31,7 @@ from .clip_rough_cut_protocol import (
     MAX_WORKER_PROTOCOL,
     ROUGH_CUT_CHAPTER_PROTOCOLS,
     ROUGH_CUT_PROTOCOLS,
+    TRANSCRIPT_INDEX_PROTOCOL,
     rough_cut_options,
     valid_rough_cut_chain,
 )
@@ -72,6 +73,7 @@ from .srt_transcript import (
 )
 from .topic_contracts import validate_topic_result
 from .topics import discover_topics
+from .transcript_index import build_transcript_index, index_claim_matches
 from .worker_client import WorkerClient, WorkerClientError
 
 STAGES = ("MEDIA", "ASR", "SEGMENT", "CAPTION_PROOFREAD", "ANCHOR_CLIP", "AGENT_VISUAL", "AGENT_VISUAL_FOCUS", "AGENT_EVIDENCE", "TIMELINE", "EXPORT_CLIP", VISUAL_ROUGH_CUT_STAGE)
@@ -238,6 +240,7 @@ class Lease:
         paper = isinstance(turn, dict) and turn.get("kind") == "PAPER_CUT"
         if (type(protocol) is not int or not 1 <= protocol <= MAX_WORKER_PROTOCOL
                 or "required_worker_protocol" in value and protocol == 1
+                or not index_claim_matches(value["config"], value["stage_type"], protocol)
                 or not chunked_asr_claim_matches(value["config"], value["stage_type"], protocol)
                 or not local_whisper_claim_matches(value["config"], value["stage_type"], protocol)
                 or protocol == LOCAL_WHISPER_PROTOCOL and (value.get("checkpoint_key") is not None or value.get("checkpoint_hash") is not None)
@@ -1139,6 +1142,7 @@ class StageWorker:
                                 or (protocol in VISUAL_ROUGH_CUT_PROTOCOLS) != (row.get("stage_type") == VISUAL_ROUGH_CUT_STAGE)
                                 or protocol in {UPLOADED_SRT_PROTOCOL, CHUNKED_ASR_PROTOCOL, *LOCAL_WHISPER_PROTOCOLS} and row.get("stage_type") != "ASR"
                                 or protocol == SILENT_SRT_PROTOCOL and row.get("stage_type") not in {"MEDIA", "ASR"}
+                                or protocol == TRANSCRIPT_INDEX_PROTOCOL and row.get("stage_type") not in {"SEGMENT", "TIMELINE"}
                                 or protocol in ROUGH_CUT_CHAPTER_PROTOCOLS and row.get("stage_type") != "SEGMENT"):
                             raise WorkerError("INVALID_WORKER_PROTOCOL")
                         if self.target_job_id is not None and row.get("job_id") != self.target_job_id:
@@ -1972,6 +1976,7 @@ class AnalysisStageExecutor:
         config = lease.config
         protocol = 1 if lease.required_worker_protocol is None else lease.required_worker_protocol
         if (not srt_claim_matches(config, lease.stage_type, protocol)
+                or not index_claim_matches(config, lease.stage_type, protocol)
                 or not chunked_asr_claim_matches(config, lease.stage_type, protocol)
                 or not local_whisper_claim_matches(config, lease.stage_type, protocol)):
             raise WorkerError("INVALID_WORKER_PROTOCOL")
@@ -2066,6 +2071,15 @@ class AnalysisStageExecutor:
                                 request_timeout_seconds=min(30, context.guard.remaining_seconds()),
                                 base_url=os.environ.get("LIVECUT_ASR_BASE_URL"))
                 artifacts = [context.artifact("transcript", directory / "asr" / "transcript.json")]
+        elif lease.stage_type == "SEGMENT" and protocol == TRANSCRIPT_INDEX_PROTOCOL:
+            media = _read(context.predecessor("MEDIA", "media_info"))
+            transcript = json.loads(_native_path(context.predecessor("ASR", "transcript")).read_text(encoding="utf-8"))
+            result = build_transcript_index(
+                transcript, media["duration_ms"], job_id=lease.job_id, video_id=lease.video_id,
+                generation=lease.generation, asr_model_id=config.get("asr_model", "paraformer-v2"))
+            context.guard.check()
+            _write(directory / "analysis-result.json", result)
+            artifacts = [context.artifact("analysis_result", directory / "analysis-result.json")]
         elif lease.stage_type == "SEGMENT":
             media = _read(context.predecessor("MEDIA", "media_info"))
             transcript = json.loads(_native_path(context.predecessor("ASR", "transcript")).read_text(encoding="utf-8"))
@@ -2157,7 +2171,8 @@ class AnalysisStageExecutor:
                 validate_analysis_result(result)
             else:
                 raise WorkerError("UNSUPPORTED_ANALYSIS_MODE")
-            if (result.get("data_kind") != "model_result" or result.get("job_id") != lease.job_id
+            expected_kind = "transcript_index" if protocol == TRANSCRIPT_INDEX_PROTOCOL else "model_result"
+            if (result.get("data_kind") != expected_kind or result.get("job_id") != lease.job_id
                     or result.get("video_id") != lease.video_id
                     or result.get("analysis_generation") != lease.generation
                     or result.get("review_status") != "DRAFT"):

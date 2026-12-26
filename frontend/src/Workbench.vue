@@ -28,7 +28,8 @@ import { SnapshotError, SnapshotStream, isAnalysisTerminal, parseAnalysisSnapsho
 import { analysisCanResume, analysisResumeInput, analysisResumeReceipt, analysisRetryExplanation, analysisSubtitleRecovery,
   matchingAnalysisReceipt, newestAnalysisSnapshot, parseResumedAnalysisSnapshot, type AnalysisResumeReceipt } from './analysisResume'
 import { analysisStartIssues, type AnalysisStartReview } from './analysisStart'
-import { ANALYSIS_WITH_ROUGH_CUT, analysisRoughCutReservation, analysisRoughCutSnapshotMatches, analysisRoughCutStorageKey,
+import { ANALYSIS_WITH_ROUGH_CUT, QUICK_CUT_CAPABILITY, quickCutAvailable, quickCutConfig, TRANSCRIPT_INDEX,
+  analysisRoughCutReservation, analysisRoughCutSnapshotMatches, analysisRoughCutStorageKey,
   analysisRoughCutSubmission, parseAnalysisRoughCutReceipt, type AnalysisRoughCutReceipt } from './analysisRoughCut'
 import { DEFERRED_ROUGH_CUT_MIN_CALLS, type AssetRoughCut, type DeferredRoughCut } from './deferredRoughCut'
 import { parseResumeRoughCutReceipt, parseResumedRoughCutAnalysis, resumeRoughCutBody, resumeRoughCutReceipt,
@@ -83,6 +84,13 @@ const localWhisperCapability = shallowRef<ReturnType<typeof parseLocalWhisperCap
 let localWhisperProbe: AbortController | null = null
 const localWhisperReceipt = shallowRef<LocalWhisperReceipt | null>(null), absentLocalWhisperKey = ref('')
 const roughCutInstruction = ref(''), roughCutBudget = ref<number | ''>(DEFERRED_ROUGH_CUT_MIN_CALLS)
+const setupMode = ref<'cut' | 'analysis'>('cut')
+const quickAvailable = ref(false), quickChecked = ref(false), useChapters = ref(false)
+const indexedStart = computed(() => quickAvailable.value && !useChapters.value && visualProvider.value === 'none')
+const quickStart = computed(() => indexedStart.value && setupMode.value === 'cut')
+const editingSetup = computed(() => fullWorkbench.value && !!currentVideo.value && !selectedJob.value
+  && (!continuation.value || newRunSettings.value) && !srtReceipt.value && !localWhisperReceipt.value && !analysisRoughCutReceipt.value)
+let quickProbe: AbortController | null = null
 const analysisRoughCutReceipt = shallowRef<AnalysisRoughCutReceipt | null>(null), absentAnalysisRoughCutKey = ref('')
 const importedSubtitle = shallowRef<ImportedSubtitle | null>(null)
 const importedSubtitleRead = shallowRef<AbortController | null>(null), importedSubtitleFailed = ref(false)
@@ -95,6 +103,7 @@ watch(transcriptMode, () => {
 watch([selectedVideoId, () => selectedSourceVideo.value?.content_hash], (_current, _previous, onCleanup) => {
   srtReadVersion++; selectedSrt.value = null; srtError.value = ''; srtReading.value = false; transcriptMode.value = 'asr'
   splitAsr.value = false
+  setupMode.value = 'cut'; useChapters.value = false
   syncSrtReceipt()
   syncLocalWhisperReceipt()
   roughCutInstruction.value = ''; roughCutBudget.value = DEFERRED_ROUGH_CUT_MIN_CALLS
@@ -250,7 +259,7 @@ let analysisSetupVersion = 0
 watch([selectedVideoId, () => currentVideo.value?.content_hash, () => selectedJob.value?.id,
   () => selectedJob.value?.state_version, activeTab, fullWorkbench, online, transcriptMode, splitAsr, visualProvider,
   maxOcrFrames, maxTextCalls, recoveryBudget, () => selectedSrt.value, srtReading, () => srtReceipt.value, editorsDirty, editorsPending,
-  roughCutInstruction, roughCutBudget, analysisRoughCutReceipt,
+  setupMode, quickStart, roughCutInstruction, roughCutBudget, analysisRoughCutReceipt,
   () => transcriptMode.value === 'local' ? localWhisperReady.value : true,
   () => JSON.stringify(analysisIssues.value)], () => {
   analysisSetupVersion++
@@ -303,6 +312,16 @@ const localWhisperAlternative = computed(() => {
 })
 const canProbeLocalWhisper = computed(() => fullWorkbench.value && online.value && activeTab.value === 'task'
   && !!currentVideo.value && !selectedJob.value)
+function checkQuickCut() {
+  if (!canProbeLocalWhisper.value || document.hidden || quickProbe || quickAvailable.value) return
+  const probe = new AbortController()
+  quickProbe = probe
+  void api<unknown>(QUICK_CUT_CAPABILITY, { signal: probe.signal }).then(raw => {
+    if (quickProbe === probe && canProbeLocalWhisper.value && !document.hidden)
+      quickAvailable.value = quickCutAvailable(raw)
+  }).catch(() => { /* Older servers still support analysis with a reservation. */ })
+    .finally(() => { if (quickProbe === probe) { quickChecked.value = true; quickProbe = null } })
+}
 function probeLocalWhisper() {
   if (!canProbeLocalWhisper.value || document.hidden || localWhisperProbe) return
   const probe = new AbortController()
@@ -315,7 +334,10 @@ function probeLocalWhisper() {
   }).finally(() => { if (localWhisperProbe === probe) localWhisperProbe = null })
 }
 function syncLocalWhisperProbe() {
-  if (canProbeLocalWhisper.value && !document.hidden) { probeLocalWhisper(); return }
+  if (canProbeLocalWhisper.value && !document.hidden) { probeLocalWhisper(); checkQuickCut(); return }
+  quickProbe?.abort(); quickProbe = null
+  // Losing connectivity must not turn a quick cut into a paid chapter run.
+  if (!currentVideo.value || selectedJob.value) { quickAvailable.value = false; quickChecked.value = false }
   localWhisperProbe?.abort()
   localWhisperProbe = null
   localWhisperCapability.value = null
@@ -591,6 +613,10 @@ function videoName(id: string) { return videoAliases.names.get(id) || originalVi
 const importVideoTitles = computed(() => new Map(videos.value.map(video => [video.id, videoName(video.id)])))
 function videoSearchText(id: string) { return videoSearchName(originalVideoName(id), videoAliases.names.get(id)) }
 function stageLabel(type: string) {
+  if (selectedJob.value?.config?.topic_strategy === TRANSCRIPT_INDEX) {
+    if (type === 'SEGMENT') return '建立原句索引'
+    if (type === 'TIMELINE') return '核对原句时间线'
+  }
   if (selectedJob.value?.resumed_from_job_id && type === 'MEDIA') return srtAnalysisJob.value ? '复用媒体准备' : '复用音频'
   if (type === 'ASR' && srtAnalysisJob.value) return selectedJob.value?.resumed_from_job_id ? '复用已导入字幕' : '导入已有字幕'
   if (selectedJob.value?.resumed_from_job_id && type === 'ASR') return '复用语音转写'
@@ -821,15 +847,15 @@ async function uploaded(video: VideoAsset, subtitle?: AnalysisSrt) {
     && !(subtitle && (selectedSrt.value || srtReceipt.value || srtReading.value))) {
     selectedVideoId.value = video.id; selectVideo()
     activeTab.value = 'task'
-    notice.value = '已选用该视频，可以继续已有分析或创建分析。'
+    notice.value = '视频已保存。'
     const reservation = analysisRoughCutReceipt.value
     if (subtitle && !srtReceipt.value && (!reservation || reservation.analysis.mode === 'srt' && subtitle.sha256 === reservation.analysis.subtitle_sha256)) {
       srtReadVersion++; cancelImportedSubtitleRead(); importedSubtitleFailed.value = false
       selectedSrt.value = subtitle; srtError.value = ''; transcriptMode.value = 'srt'; newRunSettings.value = true
-      notice.value = '视频与配套字幕已选用。请核对设置后创建分析，ASR 调用为 0 次。'
-      void nextTick(() => document.getElementById('analysis-srt-picker')?.focus())
+      notice.value = '已配对视频与字幕，跳过语音转写。'
+      void nextTick(() => document.getElementById('analysis-rough-cut-instruction')?.focus())
     } else if (subtitle) notice.value = '视频已保存。这条视频的分析提交待核对，配套字幕未替换原提交。'
-    else void nextTick(() => document.getElementById('source-video')?.focus())
+    else void nextTick(() => (document.getElementById('analysis-rough-cut-instruction') ?? document.getElementById('source-video'))?.focus())
   } else notice.value = '视频已保存。当前审核和任务选择保持不变，可在视频来源中选择新视频。'
   await refresh()
 }
@@ -1246,11 +1272,11 @@ async function reserveWithAnalysis(reviewed?: AnalysisStartReview, replay = fals
   if (!receipt) {
     const mode = transcriptMode.value
     if (mode === 'srt' && (!subtitle || srtReading.value) || mode === 'local' && !localWhisperReady.value) return
-    if (!Number.isInteger(maxTextCalls.value) || maxTextCalls.value < 1 || maxTextCalls.value > 100) {
+    if (!quickStart.value && (!Number.isInteger(maxTextCalls.value) || maxTextCalls.value < 1 || maxTextCalls.value > 100)) {
       errorMessage.value = '文本请求上限须为 1～100 的整数。'; return
     }
     try {
-      const config = newAnalysisConfig(visualProvider.value, maxTextCalls.value, maxOcrFrames.value)
+      const config = quickStart.value ? quickCutConfig() : newAnalysisConfig(visualProvider.value, maxTextCalls.value, maxOcrFrames.value)
       const analysis = mode === 'srt' ? { mode, config: { ...config, max_asr_submissions: 0 }, subtitle_sha256: subtitle?.sha256 }
         : mode === 'local' ? { mode, config: localWhisperSettings(config),
           after_generation: jobs.value.reduce((latest, job) => job.video_id === video.id ? Math.max(latest, job.generation) : latest, 0) }
@@ -1286,6 +1312,8 @@ async function reserveWithAnalysis(reviewed?: AnalysisStartReview, replay = fals
     if (!combinedAnalysisScope(video, version)) return
     if (error instanceof ApiError && error.status === 404 && ['HTTP_404', 'RESOURCE_NOT_FOUND'].includes(error.code)) {
       errorMessage.value = '当前服务暂未提供联动预约。可核对原提交，再更新服务或只创建分析。'
+    } else if (error instanceof ApiError && error.code === 'QUICK_CUT_UNAVAILABLE') {
+      errorMessage.value = '快速粗剪执行器已离线。核对原提交后可重试，或放弃原提交并选择完整分析。'
     } else showError(error instanceof Error && error.message === 'INVALID_ANALYSIS_ROUGH_CUT_RECEIPT'
       ? new ApiError(error.message) : error)
   } finally { if (version === selectionVersion) pending.value = '' }
@@ -1579,9 +1607,10 @@ onMounted(async () => {
   const id = new URL(location.href).searchParams.get('job'), initialVersion = selectionVersion
   await refresh()
   if (!stopped && selectionVersion === initialVersion && id && /^[0-9a-f-]{36}$/i.test(id)) await loadDetail(id)
-  if (!stopped) timer = window.setInterval(() => { if (!document.hidden) { void refresh(); probeLocalWhisper() } }, 15000)
+  if (!stopped) timer = window.setInterval(() => { if (!document.hidden) { void refresh(); probeLocalWhisper(); checkQuickCut() } }, 15000)
 })
 onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); localWhisperProbe?.abort(); localWhisperProbe = null
+  quickProbe?.abort(); quickProbe = null
   cancelSampleRead(); cancelImportedSubtitleRead(); window.removeEventListener('storage', videoStorageChanged)
   document.removeEventListener('visibilitychange', syncLocalWhisperProbe)
   compactQuery.removeEventListener('change', updateCompactLayout); detailRecovery.cancel(); selectionVersion++; window.clearInterval(timer); taskStream.dispose() })
@@ -1636,7 +1665,7 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); localWhisperPr
         <button id="workbench-tab-clips" role="tab" aria-controls="workbench-pane-clips" :aria-selected="activeTab === 'clips'" :tabindex="activeTab === 'clips' ? 0 : -1" :disabled="!topicToolsAvailable" @click="setTab('clips')"><svg class="workspace-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="m8.5 7.5 12 13m-12-4 12-13"/></svg>按需剪辑<span v-if="intentEditor?.dirty" class="draft-dot" aria-label="有未提交修改"></span></button>
         <button v-if="fullWorkbench" id="workbench-tab-agent" role="tab" aria-controls="workbench-pane-agent" :aria-selected="activeTab === 'agent'" :tabindex="activeTab === 'agent' ? 0 : -1" :disabled="!topicToolsAvailable" @click="setTab('agent')"><svg class="workspace-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 3V6a2 2 0 0 1 2-2Z"/><path d="M7 9h10M7 13h6"/></svg>视频对话<span v-if="agentEditor?.dirty" class="draft-dot" aria-label="有未提交输入"></span></button>
         <button id="workbench-tab-transcript" role="tab" aria-controls="workbench-pane-transcript" :aria-selected="activeTab === 'transcript'" :tabindex="activeTab === 'transcript' ? 0 : -1" :disabled="!topicToolsAvailable" @click="setTab('transcript')"><svg class="workspace-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5M7 9h7M7 12h5"/></svg>原句搜索</button>
-        <button id="workbench-tab-topics" role="tab" aria-controls="workbench-pane-topics" :aria-selected="activeTab === 'topics'" :tabindex="activeTab === 'topics' ? 0 : -1" :disabled="!toolsAvailable" @click="setTab('topics')"><svg class="workspace-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 4v16M15 4v16"/></svg>{{ toolsAvailable && !topicToolsAvailable ? '片段审核' : '话题切分' }}<span v-if="reviewEditor?.dirty" class="draft-dot" aria-label="有未保存修改"></span></button>
+        <button id="workbench-tab-topics" role="tab" aria-controls="workbench-pane-topics" :aria-selected="activeTab === 'topics'" :tabindex="activeTab === 'topics' ? 0 : -1" :disabled="!toolsAvailable" @click="setTab('topics')"><svg class="workspace-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 4v16M15 4v16"/></svg>{{ toolsAvailable && !topicToolsAvailable ? '片段审核' : selectedJob?.config?.topic_strategy === TRANSCRIPT_INDEX ? '原句分段' : '话题切分' }}<span v-if="reviewEditor?.dirty" class="draft-dot" aria-label="有未保存修改"></span></button>
         <button id="workbench-tab-task" role="tab" aria-controls="workbench-pane-task" :aria-selected="activeTab === 'task'" :tabindex="activeTab === 'task' ? 0 : -1" @click="setTab('task')"><svg class="workspace-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/></svg>{{ selectedJob ? '任务详情' : currentVideo ? '素材工作区' : '导入素材' }}</button>
       </div>
       <div v-if="fullWorkbench" id="workbench-material-actions" class="workspace-material-actions" role="group" aria-label="视频素材操作"><button class="header-upload secondary" aria-label="上传视频" title="上传视频" :disabled="!!pending" @click="chooseUpload"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 16V4m-4 4 4-4 4 4M5 15v4a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4"/></svg><span class="header-upload-label">上传视频</span><span class="header-upload-short">上传</span></button></div>
@@ -1647,14 +1676,14 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); localWhisperPr
         <div v-if="notice" class="message notice" role="status"><span>{{ notice }}</span><button aria-label="关闭操作提示" @click="notice = ''">×</button></div>
         <p v-if="sampleLoading" class="message notice" role="status">正在读取并核对内置样片。也可改选自己的视频。</p>
       </div>
-      <div class="upload-host">
+      <div class="upload-host" :class="{ 'has-video': !!currentVideo }">
         <section v-if="demoMode" class="workbench-demo-guide" aria-labelledby="workbench-demo-title">
           <div><h2 id="workbench-demo-title">免密钥演示</h2><p>用内置合成视频和预置候选试剪，可导出真实 MP4。</p></div>
           <button id="demo-open-review" type="button" class="secondary" :disabled="!topicToolsAvailable || !!pending" @click="setTab('clips', 'review')">查看示例剪辑</button>
           <ol><li>回看候选，勾选要保留的目标</li><li>保存方案，再确认所选目标</li><li>生成独立 MP4，完成后下载</li></ol>
         </section>
         <template v-else-if="fullWorkbench">
-          <UploadPanel ref="uploadPanel" :can-start="canStartUpload" @busy="uploadBusy" @started="uploadStarted" @complete="uploaded" />
+          <UploadPanel ref="uploadPanel" :compact="!!currentVideo" :can-start="canStartUpload" @busy="uploadBusy" @started="uploadStarted" @complete="uploaded" />
           <SourceImportPanel ref="sourceImportPanel" toggle-target="#workbench-material-actions" :can-start="canStartSourceImport" :video-titles="importVideoTitles" @busy="sourceImportBusy" @started="uploadStarted" @complete="uploaded" />
         </template>
       </div>
@@ -1695,11 +1724,15 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); localWhisperPr
               @rough-cut="setTab('clips', 'rough-cut')" @describe="setTab('clips', 'compose')" @range="setTab('transcript', 'range')" @resume="setTab('clips')" />
           </template>
           <section class="panel setup-panel">
-            <div v-if="selectedJob || videos.length" class="panel-heading"><h2>{{ selectedJob ? '任务详情' : '素材属性' }}</h2><span v-if="selectedJob" class="subtle-number">{{ streamLabels[streamMode] }} · #{{ selectedJob.id.slice(0, 8) }}</span></div>
+            <div v-if="selectedJob || videos.length" class="panel-heading"><h2>{{ selectedJob ? '任务详情' : editingSetup ? '开始剪辑' : '素材属性' }}</h2><span v-if="selectedJob" class="subtle-number">{{ streamLabels[streamMode] }} · #{{ selectedJob.id.slice(0, 8) }}</span></div>
             <div class="setup-body">
-                <label class="field-label" for="source-video">视频来源</label><select id="source-video" v-model="selectedVideoId" :disabled="!!pending" @change="selectVideo"><option value="" disabled>选择视频素材</option><option v-for="video in videos" :key="video.id" :value="video.id">{{ videoSearchName(video.original_filename, videoAliases.names.get(video.id)) }}</option></select>
-                <dl v-if="currentVideo && !selectedJob" class="asset-facts"><dt>文件大小</dt><dd>{{ (currentVideo.size_bytes / 1024 / 1024).toFixed(1) }} MB</dd><dt>入库时间</dt><dd>{{ date(currentVideo.created_at) }}</dd></dl>
+                <component :is="editingSetup ? 'details' : 'div'" :class="{ 'source-picker': editingSetup }">
+                  <summary v-if="editingSetup">更换素材与查看属性</summary>
+                  <label class="field-label" for="source-video">视频来源</label><select id="source-video" v-model="selectedVideoId" :disabled="!!pending" @change="selectVideo"><option value="" disabled>选择视频素材</option><option v-for="video in videos" :key="video.id" :value="video.id">{{ videoSearchName(video.original_filename, videoAliases.names.get(video.id)) }}</option></select>
+                  <dl v-if="currentVideo && !selectedJob" class="asset-facts"><dt>文件大小</dt><dd>{{ (currentVideo.size_bytes / 1024 / 1024).toFixed(1) }} MB</dd><dt>入库时间</dt><dd>{{ date(currentVideo.created_at) }}</dd></dl>
+                </component>
               <template v-if="selectedJob">
+                <p v-if="selectedJob.config?.topic_strategy === TRANSCRIPT_INDEX" class="help">快速粗剪使用全片原句索引。需要章节摘要时，可复用本次转写重新分析。</p>
                 <p class="help" aria-label="画面取证策略">{{ samplingLabel(selectedJob.config) }}</p>
                 <p v-if="splitAsrJob" class="help">分段转写 · 每段最长 15 分钟 · 共 {{ CHUNKED_ASR_MAX_SUBMISSIONS }} 次提交额度，含重试</p>
                 <p v-if="localWhisperJob" class="help">本地 Whisper 转写 · 由 Worker 处理音频 · 云端 ASR 0 次</p>
@@ -1784,7 +1817,18 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); localWhisperPr
                 </div>
                 <button v-if="fullWorkbench && continuation" class="text-button new-run-toggle" :aria-expanded="newRunSettings" aria-controls="analysis-new-settings" @click="newRunSettings = !newRunSettings">{{ newRunSettings ? '收起新分析设置' : '重新分析此视频' }}</button>
                 <div v-if="fullWorkbench && (!continuation || newRunSettings || srtReceipt || localWhisperReceipt || analysisRoughCutReceipt)" id="analysis-new-settings">
-                <p class="help">分析完成后，可从原句选片、调整剪点并导出。</p>
+                <div v-if="editingSetup" class="setup-toggle" role="group" aria-label="选择工作方式">
+                  <button type="button" :aria-pressed="setupMode === 'cut'" :disabled="!!pending" @click="setupMode = 'cut'">按要求粗剪</button>
+                  <button type="button" :aria-pressed="setupMode === 'analysis'" :disabled="!!pending" @click="setupMode = 'analysis'">只分析章节</button>
+                </div>
+                <AnalysisRoughCutSetup v-if="editingSetup && setupMode === 'cut'" :key="selectedVideoId"
+                  v-model:instruction="roughCutInstruction" v-model:budget="roughCutBudget" :disabled="!!pending"
+                  :submitting="pending === 'rough-cut-create'" :quick="quickStart" :chapter-budget="maxTextCalls"
+                  :source="transcriptMode" :needs-subtitle="transcriptMode === 'srt' && !selectedSrt" :split="splitAsr"
+                  :checking="!quickChecked" :submit-disabled="!canCreateAnalysis || !quickChecked" @submit="reserveWithAnalysis()" @subtitle="srtFileInput?.click()" />
+                <p v-if="editingSetup && setupMode === 'analysis'" class="help">生成带摘要的完整章节。完成后可以问答、选句或按要求剪辑。</p>
+                <AnalysisStartReviewPanel v-if="analysisStartReview?.operation === 'rough-cut'" :review="analysisStartReview" :busy="!!pending"
+                  @confirm="confirmAnalysisStart" @dismiss="dismissAnalysisStart" />
                 <div v-if="srtReceipt" class="analysis-srt-receipt" role="status">
                   <b>字幕分析原提交待核对</b>
                   <p class="help">原设置：文本上限 {{ srtReceipt.config.max_text_calls }} 次 · {{ 'ocr_max_frames' in srtReceipt.config ? `画面取样最多 ${srtReceipt.config.ocr_max_frames} 帧` : '使用已有字幕' }}</p>
@@ -1826,13 +1870,13 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); localWhisperPr
                 </div>
                 <fieldset class="analysis-transcript-mode" :disabled="!!pending || !!srtReceipt || !!localWhisperReceipt || !!analysisRoughCutReceipt">
                   <legend>转写来源</legend>
-                  <label><input v-model="transcriptMode" type="radio" name="analysis-transcript-mode" value="asr">云端自动语音转写</label>
-                  <label v-if="localWhisperCapability || transcriptMode === 'local' || localWhisperReceipt"><input id="analysis-local-whisper" v-model="transcriptMode" type="radio" name="analysis-transcript-mode" value="local" :disabled="!localWhisperReady" aria-describedby="analysis-local-whisper-help">本地 Whisper 转写</label>
+                  <label><input v-model="transcriptMode" type="radio" name="analysis-transcript-mode" value="asr">云端转写</label>
+                  <label v-if="localWhisperReady || transcriptMode === 'local' || localWhisperReceipt"><input id="analysis-local-whisper" v-model="transcriptMode" type="radio" name="analysis-transcript-mode" value="local" :disabled="!localWhisperReady" aria-describedby="analysis-local-whisper-help">本地 Whisper</label>
                   <label><input v-model="transcriptMode" type="radio" name="analysis-transcript-mode" value="srt">已有字幕</label>
                 </fieldset>
-                <p v-if="localWhisperCapability || transcriptMode === 'local' || localWhisperReceipt" id="analysis-local-whisper-help" class="help">
+                <p v-if="transcriptMode === 'local' || localWhisperReceipt" id="analysis-local-whisper-help" class="help">
                   {{ localWhisperReady
-                    ? '支持最多 150 分钟的有声视频。Worker 本地转写，云端 ASR 调用为 0 次；话题分析仍使用所配置的文本模型。'
+                    ? '最长 150 分钟。音频在本机转写，选段或章节分析使用已配置的文本模型。'
                     : '当前没有可执行本地 Whisper 的 Worker。' }}
                 </p>
                 <div v-if="transcriptMode === 'asr' && !srtReceipt && !localWhisperReceipt && !analysisRoughCutReceipt" class="analysis-srt-file">
@@ -1869,7 +1913,7 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); localWhisperPr
                   </div>
                   <input id="analysis-srt-file" ref="srtFileInput" :key="selectedVideoId" type="file" accept=".srt,.vtt,application/x-subrip,text/vtt"
                     :disabled="!!pending" hidden @change="selectSrtFile">
-                  <p id="analysis-srt-help" class="help">选择与原片时间对应的 UTF-8 字幕，最大 1 MiB。WebVTT 会在本机转为 SRT，分析用的字幕需按时间顺序排列且互不重叠。有音轨和无音轨的 MP4 都可以使用，ASR 调用为 0 次。</p>
+                  <p id="analysis-srt-help" class="help">{{ selectedSrt ? '请确认字幕时间与原片一致。' : '选择与原片时间对应的 UTF-8 SRT 或 WebVTT 文件。上限 1 MiB，时间需有序且不重叠。' }}</p>
                   <p v-if="srtError" class="help" role="alert">{{ srtError }}</p>
                 </div>
                 <LocalSubtitleGuide v-if="canChangeAnalysisSetup && !selectedSrt && !srtReading
@@ -1877,25 +1921,29 @@ onUnmounted(() => { stopped = true; workbenchModeRequest.abort(); localWhisperPr
                   :key="selectedVideoId + ':' + selectedSourceVideo?.content_hash"
                   :original-url="`/api/videos/${encodeURIComponent(selectedVideoId)}/content?download=original`"
                   @choose-subtitles="focusSubtitlePicker" />
-                <details v-if="!srtReceipt && !localWhisperReceipt && !analysisRoughCutReceipt" class="analysis-options"><summary id="analysis-options-toggle">分析选项 <span>{{ transcriptMode === 'srt' ? '已有字幕' : transcriptMode === 'local' ? '本地 Whisper' : '语音转写' }}{{ visualProvider === 'ocr' ? ' + 画面文字' : '' }} · 文本上限 {{ maxTextCalls }} 次</span></summary>
+                <details v-if="editingSetup" class="analysis-options"><summary id="analysis-options-toggle">分析选项 <span>{{ quickStart ? '全片原句索引 · 0 次文本请求' : (visualProvider === 'ocr' ? 'OCR + ' : '') + '完整章节 · 最多 ' + maxTextCalls + ' 次' }}</span></summary>
+                <label v-if="quickAvailable && setupMode === 'cut'" class="chapter-upgrade">
+                  <input v-model="useChapters" type="checkbox" :disabled="!!pending || visualProvider === 'ocr'"> 粗剪前生成完整章节
+                </label>
+                <p v-if="quickStart" class="help">只为全片建立原句索引，省去逐段生成章节的等待。稍后可复用转写补做章节分析。</p>
+                <p v-else-if="visualProvider === 'ocr' && setupMode === 'cut'" class="help">画面文字需配合完整章节分析。改用纯文本后可快速粗剪。</p>
                 <label class="field-label" for="visual-provider">画面证据</label><select id="visual-provider" v-model="visualProvider" :disabled="!!pending || !!srtReceipt"><option value="ocr">本地 OCR · 识别画面文字</option><option value="none">仅使用{{ transcriptMode === 'srt' || srtReceipt ? '已有字幕' : '语音转写' }}</option></select>
                 <template v-if="visualProvider === 'ocr'">
                   <label class="field-label" for="ocr-frame-budget">画面取样上限</label><div class="number-field"><input id="ocr-frame-budget" v-model.number="maxOcrFrames" type="number" min="1" max="120" step="1" :disabled="!!pending || !!srtReceipt"><span>帧 / 本次分析</span></div>
                   <p class="help">按视频时长在整段取样，用画面文字辅助内容判断。提高上限会增加本地识别耗时，也可能增加模型输入。</p>
                 </template>
+                <template v-if="!quickStart">
                 <label class="field-label" for="text-budget">文本请求上限</label><div class="number-field"><input id="text-budget" v-model.number="maxTextCalls" type="number" min="1" max="100" step="1" :disabled="!!pending || !!srtReceipt"><span>次 / 本次分析</span></div><p class="help">每 10 分钟转写窗口通常需要 1 次文本请求，自动恢复和格式修复计入上限。默认 24 次。{{ transcriptMode !== 'asr' ? '本次云端 ASR 上限为 0 次。' : splitAsr ? `分段 ASR 最多提交 ${CHUNKED_ASR_MAX_SUBMISSIONS} 次，含重试。` : '整段 ASR 最多提交 1 次。' }}</p>
+                </template>
                 </details>
                 <AnalysisReadiness v-if="currentVideo && online" :state="setupExecutorState"
                   :use-ocr="(analysisRoughCutReceipt?.analysis.config.visual_provider ?? srtReceipt?.config.visual_provider ?? localWhisperReceipt?.config.visual_provider ?? visualProvider) === 'ocr'" :reuse-asr="transcriptMode !== 'asr' || !!srtReceipt || !!localWhisperReceipt"
                   :can-use-subtitles="canChangeAnalysisSetup" :local-whisper="localWhisperAlternative" :can-skip-ocr="canChangeAnalysisSetup"
                   @use-subtitles="useExistingSubtitles" @use-local-whisper="useLocalWhisper" @skip-ocr="skipAnalysisOcr" />
-                <button id="analysis-create-button" class="primary create-button" :disabled="!canCreateAnalysis" @click="createJob()">{{ pending === 'create' ? '正在创建…' : '创建分析任务' }} <span>→</span></button>
-                <AnalysisRoughCutSetup v-if="!srtReceipt && !localWhisperReceipt && !analysisRoughCutReceipt" :key="selectedVideoId"
-                  v-model:instruction="roughCutInstruction" v-model:budget="roughCutBudget" :disabled="!!pending"
-                  :submit-disabled="!canCreateAnalysis" @submit="reserveWithAnalysis()" />
-                <AnalysisStartReviewPanel v-if="analysisStartReview?.operation === 'create' || analysisStartReview?.operation === 'rough-cut'" :review="analysisStartReview" :busy="!!pending"
+                <button v-if="editingSetup && setupMode === 'analysis'" id="analysis-create-button" class="primary create-button" :disabled="!canCreateAnalysis" @click="createJob()">{{ pending === 'create' ? '正在创建…' : '生成完整章节' }} <span>→</span></button>
+                <AnalysisStartReviewPanel v-if="analysisStartReview?.operation === 'create'" :review="analysisStartReview" :busy="!!pending"
                   @confirm="confirmAnalysisStart" @dismiss="dismissAnalysisStart" />
-                <p class="footnote">关闭页面后，任务仍在后台运行。</p>
+                <p class="footnote">提交成功后可关闭网页。请保持工作台和执行器运行。</p>
                 </div>
               </template>
             </div>

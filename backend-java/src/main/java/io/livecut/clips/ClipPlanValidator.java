@@ -58,7 +58,8 @@ public final class ClipPlanValidator {
         equal(provenance,"prompt_version",anchored?AnswerClipSource.prompt(answer.source()):ordinaryPrompt);String mode=text(provenance,"retrieval_mode",64);
         boolean mergeTouchingParts = initial && (ClipOutputPolicy.ROUGH_CUT_CONTIGUOUS_PROMPT.equals(ordinaryPrompt)
             || ClipOutputPolicy.ROUGH_CUT_SOURCE_TRIM_PROMPT.equals(ordinaryPrompt)
-            || ClipOutputPolicy.ROUGH_CUT_COVERAGE_PROMPT.equals(ordinaryPrompt));
+            || ClipOutputPolicy.ROUGH_CUT_COVERAGE_PROMPT.equals(ordinaryPrompt)
+            || ClipOutputPolicy.INDEXED_ROUGH_CUT_PROMPT.equals(ordinaryPrompt));
         if(!(anchored?Set.of("anchor_context"):Set.of("bm25","bm25_dense_rrf")).contains(mode))throw bad("Invalid retrieval mode");hash(text(provenance,"index_hash",64));
         Set<String> outputIds=new HashSet<>(),seenGoals=new HashSet<>();
         for(JsonNode output:array(plan,"outputs",1,6)){

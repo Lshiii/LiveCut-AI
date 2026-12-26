@@ -20,6 +20,23 @@
     "frames",
     "segments"
   ],
+  "if": {"properties": {"data_kind": {"const": "transcript_index"}}},
+  "then": {
+    "properties": {
+      "pipeline_version": {"const": "transcript_index_v1"},
+      "provenance": {"maxProperties": 2},
+      "frames": {"maxItems": 0},
+      "segments": {"maxItems": 48, "items": {"properties": {
+        "title": {"maxLength": 76}, "summary": {"maxLength": 320}, "keywords": {"maxItems": 0}
+      }}}
+    }
+  },
+  "else": {
+    "properties": {
+      "pipeline_version": {"const": "topics-text-v1"},
+      "provenance": {"required": ["text_model_id", "prompt_version"]}
+    }
+  },
   "properties": {
     "schema_version": {
       "const": "1.0"
@@ -30,6 +47,7 @@
     "data_kind": {
       "enum": [
         "model_result",
+        "transcript_index",
         "synthetic_fixture"
       ]
     },
@@ -54,7 +72,7 @@
       "pattern": "\\S"
     },
     "pipeline_version": {
-      "const": "topics-text-v1"
+      "enum": ["topics-text-v1", "transcript_index_v1"]
     },
     "review_status": {
       "const": "DRAFT"
@@ -64,8 +82,6 @@
       "additionalProperties": false,
       "required": [
         "asr_model_id",
-        "text_model_id",
-        "prompt_version",
         "config_hash"
       ],
       "properties": {

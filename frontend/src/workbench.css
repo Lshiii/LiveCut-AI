@@ -105,7 +105,7 @@
 .workspace-messages { padding: 0 16px; background: var(--workspace-surface); max-height: 88px; overflow: auto; }
 .workspace-messages:empty { padding: 0; }
 .workbench-shell .workspace-messages .message { margin: 0 0 8px; font-size: 13px; padding: 8px 12px; }
-.upload-host { background: var(--workspace-surface); padding: 0 20px; max-height: 140px; overflow: auto; }
+.upload-host { background: var(--workspace-surface); padding: 0 20px; max-height: min(300px,42dvh); overflow: auto; }
 .upload-host:has(.source-import-expanded, .upload-incompatible) { max-height: min(420px, 40dvh); }
 .upload-host:has(.workbench-demo-guide) { max-height: min(210px, 40dvh); }
 .workbench-demo-guide { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 12px; align-items: center; margin: 9px 0; padding: 9px 12px; border: 1px solid var(--workspace-border); border-radius: 7px; background: var(--workspace-accent-soft); }
@@ -324,6 +324,17 @@
 .workbench-shell .studio-inspector .panel-heading { padding:11px 15px; min-height:45px; border-bottom:1px solid var(--workspace-border); }
 .workbench-shell .studio-inspector .panel-heading h2 { font-size:14px; }
 .workbench-shell .studio-inspector .setup-body { padding:13px 15px; }
+.setup-toggle { display:flex; gap:3px; margin:0 0 15px; padding:3px; border-radius:7px; background:var(--studio-well); }
+.setup-toggle button { flex:1; border:0; border-radius:5px; background:transparent; color:var(--workspace-muted); min-height:32px; font-size:13px; cursor:pointer; }
+.setup-toggle button[aria-pressed="true"] { color:var(--workspace-text); background:var(--studio-raised); font-weight:650; }
+.workbench-shell .studio-inspector .setup-body:has(.source-picker) { display:flex; flex-direction:column; }
+.source-picker { order:2; border-top:1px solid var(--workspace-border); margin-top:8px; padding-top:10px; }
+.source-picker summary { font-size:13px; color:var(--workspace-muted); cursor:pointer; }
+.source-picker[open] summary { margin-bottom:12px; }
+.workbench-shell .setup-body .analysis-srt-file .help { margin:4px 0 8px; font-size:12px; }
+.workbench-shell .setup-body .analysis-transcript-mode { padding:8px 10px; gap:8px 14px; }
+.chapter-upgrade { display:flex; align-items:center; gap:7px; margin-top:10px; font-size:13px; }
+.chapter-upgrade input { accent-color:var(--workspace-accent); }
 .workbench-shell .studio-inspector .setup-panel select { border-color:var(--workspace-border); background:var(--studio-well); min-height:36px; border-radius:5px; }
 .studio-inspector .executor-status { border-top:1px solid var(--workspace-border); padding:14px 15px; }
 .studio-inspector .asset-facts { display:grid; grid-template-columns:1fr auto; gap:6px 8px; margin:13px 0; font-size:12px; color:var(--workspace-muted); }

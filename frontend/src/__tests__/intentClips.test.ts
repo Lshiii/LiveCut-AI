@@ -136,7 +136,7 @@ test('whole-video rough cuts bind one source-grounded output and preserve the or
     (bad: IntentSnapshot) => { bad.review_mode = 'independent_v1' },
     (bad: IntentSnapshot) => { bad.budget = { max_text_calls: 1, text_calls_reserved: 1 } },
     (bad: IntentSnapshot) => { bad.plan!.provenance.prompt_version = 'montage-clips-v1' },
-    (bad: IntentSnapshot) => { bad.plan!.provenance.prompt_version = 'rough-cut-clips-v6' },
+    (bad: IntentSnapshot) => { bad.plan!.provenance.prompt_version = 'rough-cut-clips-v7' },
     (bad: IntentSnapshot) => { bad.plan!.provenance.prompt_version = 'rough-cut-visual-v2' },
     (bad: IntentSnapshot) => { bad.plan!.goals.push(snapshot().plan!.goals[1]!); bad.plan!.outputs.push(snapshot().plan!.outputs[1]!) },
     (bad: IntentSnapshot) => { bad.plan!.constraints.max_duration_ms = 2999 },
@@ -168,7 +168,7 @@ test('whole-video rough-cut provenance remains readable across versions and boun
   plan.goals.pop(); plan.outputs.pop()
   plan.provenance.prompt_version = 'rough-cut-clips-v1'
   const parsedLegacy = parseIntentSnapshot(legacy, JOB)
-  for (const version of ['rough-cut-clips-v2', 'rough-cut-clips-v3', 'rough-cut-clips-v4', 'rough-cut-clips-v5']) {
+  for (const version of ['rough-cut-clips-v2', 'rough-cut-clips-v3', 'rough-cut-clips-v4', 'rough-cut-clips-v5', 'rough-cut-clips-v6']) {
     const current = structuredClone(legacy)
     current.plan!.provenance.prompt_version = version
     const parsed = parseIntentSnapshot(current, JOB)

@@ -66,6 +66,38 @@ class ClipRequestIntegrationTests {
     @AfterEach void cleanup(){for(String id:ownWorkers){jdbc.update("DELETE FROM worker_instance WHERE worker_id=?",id);jdbc.update("DELETE FROM worker_session_history WHERE worker_id=?",id);}ownWorkers.clear();for(String id:ownJobs)jdbc.update("DELETE FROM analysis_job WHERE id=?",id);for(String id:ownVideos)jdbc.update("DELETE FROM video_asset WHERE id=?",id);ownJobs.clear();ownVideos.clear();}
     @AfterAll void stop(){if(app!=null)app.close();}
 
+    @Test void indexedRoughCutRequiresAnExplicitBriefAndACompatibleWorkerAndPreservesReceipts() throws Exception {
+        var source = fixture();
+        var input = JSON.createObjectNode().put("video_id", source.video());
+        var config = input.putObject("config").put("analysis_mode", "topics").put("visual_provider", "none")
+                .put("topic_strategy", "transcript_index_v1").put("max_text_calls", 0);
+        String key = "index-" + UUID.randomUUID(), path = "/api/jobs/with-rough-cut";
+        assertEquals(400, send("POST", "/api/jobs", input, key, false).statusCode());
+        input.putObject("rough_cut").put("instruction", "保留两个结论").put("max_text_calls", 2);
+        input.put("subtitle_srt", "1\n00:00:00,000 --> 00:00:01,000\nSynthetic cue\n");
+        config.put("max_text_calls", 1);
+        assertEquals(400, send("POST", path, input, key, false).statusCode());
+        config.put("max_text_calls", 0).put("visual_provider", "ocr");
+        assertEquals(400, send("POST", path, input, key, false).statusCode());
+        config.put("visual_provider", "none");
+        assertEquals("QUICK_CUT_UNAVAILABLE", responseJson(send("POST", path, input, key, false),409).path("error_code").asText());
+        String worker = "index-worker-" + UUID.randomUUID();
+        ownWorkers.add(worker);
+        app.getBean(WorkerCapacityService.class).register(new WorkerModels.Registration(worker, UUID.randomUUID().toString(),
+                List.of("SEGMENT","TIMELINE"), 1, null, List.of(1,34,37,38)));
+        var created = responseJson(send("POST", path, input, key, false), 201);
+        String job = created.path("id").asText();
+        ownJobs.add(job);
+        assertEquals("transcript_index_v1", created.at("/config/topic_strategy").asText());
+        assertEquals(0, created.at("/budget/max_text_calls").intValue());
+        assertEquals(List.of(12,13,38,38), jdbc.queryForList(
+                "SELECT required_worker_protocol FROM job_stage WHERE job_id=? ORDER BY required_worker_protocol", Integer.class, job));
+        jdbc.update("UPDATE worker_instance SET accepting=FALSE WHERE worker_id=?",worker);
+        assertEquals(job, responseJson(send("POST", path, input, key, false), 201).path("id").asText());
+        config.remove("topic_strategy");
+        assertEquals(409, send("POST", path, input, key, false).statusCode());
+    }
+
     @Test void oneSubmissionCreatesAnAnalysisAndAnExactDurableReservation() throws Exception {
         var source = fixture();
         String path = "/api/jobs/with-rough-cut";

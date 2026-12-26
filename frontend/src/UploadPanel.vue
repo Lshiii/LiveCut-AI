@@ -9,7 +9,7 @@ import { readUploadSubtitle, uploadSelection } from './pairedUpload'
 import type { AnalysisSrt } from './srtAnalysis'
 import { formatUploadLimit, ResumableUploader, uploadErrorText, validateUploadFile, type UploadState } from './upload'
 
-const props = defineProps<{ canStart: () => boolean }>()
+const props = defineProps<{ canStart: () => boolean; compact?: boolean }>()
 const emit = defineEmits<{ busy: [value: boolean]; started: []; complete: [video: VideoAsset, subtitle?: AnalysisSrt] }>()
 const input = ref<HTMLInputElement | null>(null), localError = ref('')
 const completedDismissed = ref(false)
@@ -101,10 +101,10 @@ onBeforeUnmount(() => { stopped = true; runVersion++; subtitles = new WeakMap();
 <template>
   <input ref="input" class="visually-hidden" type="file" accept=".mp4,.srt,.vtt,video/mp4,application/x-subrip,text/vtt" multiple :disabled="busy"
     aria-label="上传 MP4 视频" aria-describedby="upload-files-help" @change="change">
-  <p id="upload-files-help" class="upload-hint">上传 H.264 MP4。可同时选择一份 SRT 或 WebVTT 字幕，上传后再创建分析。</p>
+  <p id="upload-files-help" class="visually-hidden">可同时上传 H.264 MP4 和一份 SRT 或 WebVTT 字幕。</p>
   <p v-if="checkingMedia" class="upload-hint" role="status">正在本机核对视频编码…</p>
   <p v-else-if="readingSubtitle" class="upload-hint" role="status">正在校验配套字幕…</p>
-  <p v-if="view.phase === 'idle' && !localError && !incompatibleMedia && view.maxVideoBytes !== null" class="upload-hint">
+  <p v-if="!compact && view.phase === 'idle' && !localError && !incompatibleMedia && view.maxVideoBytes !== null" class="upload-hint">
     <template v-if="view.maxVideoBytes === 0">当前配置不接受新的视频上传。</template>
     <template v-else>新上传单个 MP4 上限 {{ formatUploadLimit(view.maxVideoBytes) }}。</template>
     重新选择同一原文件可续传。
@@ -120,7 +120,7 @@ onBeforeUnmount(() => { stopped = true; runVersion++; subtitles = new WeakMap();
     </details>
     <button class="text-button" type="button" @click="chooseFile">重新选择视频</button>
   </div>
-  <section v-if="view.phase === 'completed' && !completedDismissed" class="upload-completed" role="status" aria-label="视频上传完成">
+  <section v-if="!compact && view.phase === 'completed' && !completedDismissed" class="upload-completed" role="status" aria-label="视频上传完成">
     <span class="upload-completed-label">✓ 视频已保存</span>
     <strong :title="view.filename">{{ view.filename }}</strong>
     <button class="text-button" @click="chooseFile">上传其他视频</button>

@@ -12,7 +12,6 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import io.livecut.clips.ClipVisualReview;
 import io.livecut.video.VideoApiException;
 import tools.jackson.databind.ObjectMapper;
 import static io.livecut.jobs.WorkerModels.*;
@@ -20,7 +19,7 @@ import static io.livecut.jobs.WorkerModels.*;
 /** Instance liveness and conservative stage capacity; not a provider-side concurrency guarantee. */
 @Service
 public class WorkerCapacityService {
-    static final int MAX_WORKER_PROTOCOL = ClipVisualReview.SCREEN_DURATION_PROTOCOL;
+    static final int MAX_WORKER_PROTOCOL = TranscriptIndex.PROTOCOL;
     static final List<String> TYPES = List.of("MEDIA", "ASR", "SEGMENT", "TIMELINE", "EXPORT_CLIP", "CAPTION_PROOFREAD","ANCHOR_CLIP","AGENT_VISUAL","AGENT_VISUAL_FOCUS","AGENT_EVIDENCE","VISUAL_ROUGH_CUT");
     private static final ObjectMapper JSON = new ObjectMapper();
     private final JdbcTemplate jdbc;
@@ -183,6 +182,16 @@ public class WorkerCapacityService {
     }
 
     private boolean online(Instance worker, Instant now) { return worker.accepting() && worker.seen().plusSeconds(timeout).isAfter(now); }
+
+    boolean transcriptIndexAvailable() {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM worker_instance
+                    WHERE accepting=TRUE AND target_job_id IS NULL
+                    AND last_seen_at > TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP(6))
+                    AND JSON_CONTAINS(stage_types, JSON_ARRAY('SEGMENT', 'TIMELINE'))
+                    AND JSON_CONTAINS(supported_protocol_versions, JSON_ARRAY(?, ?)))
+                """, Boolean.class, -timeout, TranscriptIndex.CUT_PROTOCOL, TranscriptIndex.PROTOCOL));
+    }
 
     int availableLocalWhisperProtocol() {
         return jdbc.queryForObject("""

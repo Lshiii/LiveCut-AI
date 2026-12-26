@@ -22,7 +22,8 @@ from test_worker_presence import PresenceClient, worker
                                            (10, 20, 21, 22, 23, 24, 25, 26, 27, 28),
                                            (10, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29),
                                            (10, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30),
-                                           (10, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 34)])
+                                           (10, *range(20, 31), 34), (10, *range(20, 31), 34, 37),
+                                           (10, *range(20, 31), 34, 37, 38)])
 def test_context_bootstrap_advertises_only_exact_supported_versions(new_protocols):
     paths = []
     def receive(request):
@@ -44,7 +45,9 @@ def test_context_bootstrap_advertises_only_exact_supported_versions(new_protocol
                   "/api/clip-capabilities/whole-video-rough-cut-duration-phrases": ("whole_video_rough_cut_duration_phrases_supported", 28),
                   "/api/clip-capabilities/whole-video-rough-cut-contiguous": ("whole_video_rough_cut_contiguous_supported", 29),
                   "/api/clip-capabilities/whole-video-rough-cut-source-trim": ("whole_video_rough_cut_source_trim_supported", 30),
-                  "/api/clip-capabilities/whole-video-rough-cut-coverage": ("whole_video_rough_cut_coverage_supported", 34)}
+                  "/api/clip-capabilities/whole-video-rough-cut-coverage": ("whole_video_rough_cut_coverage_supported", 34),
+                  "/api/clip-capabilities/whole-video-rough-cut-indexed": ("whole_video_rough_cut_indexed_supported", 37),
+                  "/api/job-capabilities/transcript-index": ("transcript_index_supported", 38)}
         entry = routes.get(request.url.path)
         if entry and entry[1] in (2, *new_protocols):
             return httpx.Response(200, json={entry[0]: True, "worker_protocol": entry[1]})
@@ -64,6 +67,8 @@ def test_context_bootstrap_advertises_only_exact_supported_versions(new_protocol
     assert ("/api/clip-capabilities/whole-video-rough-cut-contiguous" in paths) == (28 in new_protocols)
     assert ("/api/clip-capabilities/whole-video-rough-cut-source-trim" in paths) == (29 in new_protocols)
     assert ("/api/clip-capabilities/whole-video-rough-cut-coverage" in paths) == (30 in new_protocols)
+    assert ("/api/clip-capabilities/whole-video-rough-cut-indexed" in paths) == (34 in new_protocols)
+    assert ("/api/job-capabilities/transcript-index" in paths) == (37 in new_protocols)
 
 
 @pytest.mark.parametrize("status,body,accepted", [

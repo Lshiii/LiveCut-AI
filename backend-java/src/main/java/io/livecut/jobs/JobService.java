@@ -45,7 +45,7 @@ import tools.jackson.databind.ObjectMapper;
 @EnableScheduling
 public class JobService {
     private static final List<String> FLOW = List.of("MEDIA", "ASR", "SEGMENT", "TIMELINE");
-    private static final Set<String> CONFIG_FIELDS = Set.of("asr_model", "text_model", "text_fallback_models", "visual_provider", "max_text_calls", "max_asr_submissions", "ocr_sampling", "ocr_max_frames", "analysis_mode", ChunkedAsr.CONFIG_KEY);
+    private static final Set<String> CONFIG_FIELDS = Set.of("asr_model", "text_model", "text_fallback_models", "visual_provider", "max_text_calls", "max_asr_submissions", "ocr_sampling", "ocr_max_frames", "analysis_mode", ChunkedAsr.CONFIG_KEY, TranscriptIndex.CONFIG_KEY);
     private static final Set<String> TOPIC_PROGRESS_FIELDS = Set.of("attempt", "run_token", "completed_windows", "total_windows");
     private static final int MAX_TOPIC_WINDOWS = 40;
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -124,6 +124,8 @@ public class JobService {
         String videoId = uuid(request.videoId(), "INVALID_VIDEO_ID");
         String key = identifier(idempotencyKey, "idempotency key");
         Map<String, Object> config = config(request.config());
+        boolean quickCut = TranscriptIndex.enabled(config);
+        if (quickCut && roughCut == null) throw bad("INVALID_ARGUMENT", "The transcript index requires a rough-cut brief");
         UploadedSubtitles subtitles = request.subtitleSrt() == null ? null : UploadedSubtitles.parse(request.subtitleSrt());
         boolean chunkedAsr = ChunkedAsr.STRATEGY.equals(config.get(ChunkedAsr.CONFIG_KEY));
         boolean localWhisper = LocalWhisperAsr.enabled(config);
@@ -148,6 +150,9 @@ public class JobService {
                 List<String> existing = jdbc.queryForList("SELECT id FROM analysis_job WHERE idempotency_key=?", String.class, key);
                 if (!existing.isEmpty()) { return existingCreate(existing.getFirst(), videoId, config, suppliedFields, requestHash, roughCut); }
                 int localProtocol = localWhisper ? workers.availableLocalWhisperProtocol() : 0;
+                if (quickCut && !workers.transcriptIndexAvailable()) {
+                    throw conflict("QUICK_CUT_UNAVAILABLE", "No unscoped transcript index worker is online");
+                }
                 if (localWhisper && localProtocol == 0) {
                     throw conflict("LOCAL_WHISPER_UNAVAILABLE", "No unscoped local Whisper worker is online");
                 }
@@ -162,6 +167,7 @@ public class JobService {
                 }
                 for (String type : FLOW) {
                     int protocol = analysisProtocol(type, subtitles != null, chunkedAsr, localProtocol);
+                    if (quickCut && Set.of("SEGMENT", "TIMELINE").contains(type)) protocol = TranscriptIndex.PROTOCOL;
                     jdbc.update("INSERT INTO job_stage (id,job_id,owner_id,stage_type,shard_key,status,input_hash,required_worker_protocol) VALUES (?,?,?,?,'0',?,?,?)",
                             UUID.randomUUID().toString(), id, id, type, type.equals("MEDIA") ? "READY" : "BLOCKED",
                             sha256(sourceHash + "\n" + configHash + "\n" + type + "\n0"), protocol);
@@ -272,6 +278,8 @@ public class JobService {
                 nextConfig.put("max_text_calls", budget);
                 nextConfig.put("max_asr_submissions", 0);
                 nextConfig.remove(ChunkedAsr.CONFIG_KEY);
+                // A new text budget is an explicit upgrade from excerpts to semantic chapters.
+                nextConfig.remove(TranscriptIndex.CONFIG_KEY);
                 // Preserve published transcript identity when the new attempt copies preparation.
                 Object transcriptSource = nextConfig.remove("transcript_source");
                 Object subtitleHash = nextConfig.remove("subtitle_sha256");
@@ -961,6 +969,7 @@ public class JobService {
 
     private Map<String, Object> analysisClaimConfig(StageRow stage, Map<String, Object> job, String sourceHash) {
         Map<String, Object> config = new TreeMap<>(readConfig(job));
+        TranscriptIndex.checkStage(config, stage.stageType(), stage.requiredWorkerProtocol());
         Object preparation = job.get("preparation_source_json");
         requireSilentMediaContext(stage, config, preparation);
         if (LocalWhisperAsr.protocol(stage.requiredWorkerProtocol())) {
@@ -1045,6 +1054,22 @@ public class JobService {
         if (isAgentTurn(stage)) return agents.verifyResult(stage, job, request.manifestKey(), request.manifestHash());
         var identity = artifactIdentity(stage, job);
         var manifest = verifyAnalysisManifest(stage, identity, request.manifestKey(), request.manifestHash());
+        var config = readConfig(job);
+        TranscriptIndex.checkStage(config, stage.stageType(), stage.requiredWorkerProtocol());
+        if (stage.requiredWorkerProtocol() == TranscriptIndex.PROTOCOL) {
+            if (manifest.artifacts().size() != 1) throw TranscriptIndex.invalid();
+            var artifact = manifest.artifacts().getFirst();
+            var prior = stages(stage.jobId(), true);
+            if ("TIMELINE".equals(stage.stageType())) {
+                var source = predecessorArtifact(prior, job, "SEGMENT", "analysis_result");
+                if (!artifact.sha256().equals(source.sha256())) throw TranscriptIndex.invalid();
+            } else {
+                var transcript = predecessorJson(prior, job, "ASR", "transcript");
+                var duration = predecessorJson(prior, job, "MEDIA", "media_info").path("duration_ms");
+                TranscriptIndex.verify(artifactVerifier.readJsonArtifact(artifact, identity), identity,
+                        (String)config.get("asr_model"), transcript, duration);
+            }
+        }
         if (LocalWhisperAsr.protocol(stage.requiredWorkerProtocol())) {
             requireLocalWhisperContext(stage, readConfig(job), job.get("preparation_source_json"));
             var source = whisperMedia(stage, job, false);
@@ -1078,6 +1103,23 @@ public class JobService {
             }
         }
         return manifest;
+    }
+
+    private static StageRow predecessor(List<StageRow> stages, String type) {
+        return stages.stream().filter(s -> type.equals(s.stageType()) && "SUCCEEDED".equals(s.status())
+                        && "ANALYSIS".equals(s.ownerType()) && "0".equals(s.shardKey()))
+                .findFirst().orElseThrow(TranscriptIndex::invalid);
+    }
+
+    private ArtifactVerifier.VerifiedArtifact predecessorArtifact(List<StageRow> stages, Map<String, Object> job,
+                                                                  String type, String kind) {
+        var stage = predecessor(stages, type);
+        var manifest = verifyAnalysisManifest(stage, artifactIdentity(stage, job), stage.manifestKey(), stage.manifestHash());
+        return manifest.artifacts().stream().filter(a -> kind.equals(a.kind())).findFirst().orElseThrow(TranscriptIndex::invalid);
+    }
+
+    private JsonNode predecessorJson(List<StageRow> stages, Map<String, Object> job, String type, String kind) {
+        return artifactVerifier.readJsonArtifact(predecessorArtifact(stages, job, type, kind), artifactIdentity(predecessor(stages, type), job));
     }
 
     private ArtifactVerifier.VerifiedManifest verifyAnalysisManifest(StageRow stage, ArtifactVerifier.ManifestIdentity identity,
@@ -1145,6 +1187,10 @@ public class JobService {
         if (!(frames instanceof Integer || frames instanceof Long) || ((Number) frames).longValue() < 1 || ((Number) frames).longValue() > 120) { throw bad("INVALID_ARGUMENT", "ocr_max_frames must be an integer from 1 to 120"); }
         result.put("ocr_max_frames", ((Number) frames).intValue());
         result.put("max_text_calls", quota(result.get("max_text_calls"), 100));
+        if (result.containsKey(TranscriptIndex.CONFIG_KEY) && (!TranscriptIndex.enabled(result)
+                || !"topics".equals(mode) || !"none".equals(provider) || !Integer.valueOf(0).equals(result.get("max_text_calls")))) {
+            throw bad("INVALID_ARGUMENT", "The transcript index requires topics mode, no OCR and zero analysis text calls");
+        }
         result.put("max_asr_submissions", quota(result.get("max_asr_submissions"), 10));
         if (result.containsKey(ChunkedAsr.CONFIG_KEY)) {
             if (localWhisper && !"topics".equals(mode)) {

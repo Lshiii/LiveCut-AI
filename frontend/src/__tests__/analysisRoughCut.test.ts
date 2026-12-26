@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   analysisRoughCutReservation, analysisRoughCutSnapshotMatches, analysisRoughCutStorageKey, analysisRoughCutSubmission,
-  parseAnalysisRoughCutReceipt, type AnalysisRoughCutReceipt,
+  parseAnalysisRoughCutReceipt, quickCutAvailable, quickCutConfig, type AnalysisRoughCutReceipt,
 } from '../analysisRoughCut.ts'
 import type { AnalysisJob } from '../api.ts'
 import { CHUNKED_ASR_MAX_SUBMISSIONS, cloudAnalysisSettings } from '../chunkedAsr.ts'
@@ -21,7 +21,25 @@ const modes: AnalysisRoughCutReceipt['analysis'][] = [
   { mode: 'asr', config: cloudAnalysisSettings(base, true) },
   { mode: 'local', config: localWhisperSettings(base), after_generation: 1 },
   { mode: 'srt', config: { ...base, max_asr_submissions: 0 }, subtitle_sha256: subtitle.sha256 },
+  { mode: 'asr', config: quickCutConfig() },
+  { mode: 'asr', config: cloudAnalysisSettings(quickCutConfig(), true) },
+  { mode: 'local', config: localWhisperSettings(quickCutConfig()), after_generation: 1 },
+  { mode: 'srt', config: { ...quickCutConfig(), max_asr_submissions: 0 }, subtitle_sha256: subtitle.sha256 },
 ]
+
+test('a quick cut cannot be upgraded to paid chapters by a response or restored as an OCR job', () => {
+  const config = quickCutConfig()
+  const analysis = { mode: 'asr' as const, config }
+  const receipt = { ...input, analysis }
+  assert.equal(quickCutAvailable({ topic_strategy: config.topic_strategy, worker_available: true }), true)
+  assert.equal(quickCutAvailable({ topic_strategy: config.topic_strategy, worker_available: false }), false)
+  assert.equal(quickCutAvailable({ topic_strategy: 'other', worker_available: true }), false)
+  for (const override of [{ max_text_calls: 1 }, { topic_strategy: 'other' }, { visual_provider: 'ocr' }]) {
+    const changed = { ...config, ...override }
+    assert.equal(parseAnalysisRoughCutReceipt({ ...receipt, analysis: { ...analysis, config: changed } }, video), null)
+    assert.equal(analysisRoughCutSnapshotMatches({ ...snapshot(analysis), config: changed }, receipt), false)
+  }
+})
 
 function snapshot(analysis: AnalysisRoughCutReceipt['analysis']): AnalysisJob {
   const config = { ...analysis.config, text_model: 'server-model', asr_model: 'server-asr',

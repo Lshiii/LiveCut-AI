@@ -1,5 +1,6 @@
 package io.livecut.clips;
 
+import io.livecut.jobs.TranscriptIndex;
 import java.util.regex.Pattern;
 
 /** New ordinary requests can explicitly ask for several subjects in one exported clip. */
@@ -13,6 +14,7 @@ final class ClipOutputPolicy {
     static final String ROUGH_CUT_CONTIGUOUS_PROMPT = "rough-cut-clips-v3";
     static final String ROUGH_CUT_SOURCE_TRIM_PROMPT = "rough-cut-clips-v4";
     static final String ROUGH_CUT_COVERAGE_PROMPT = "rough-cut-clips-v5";
+    static final String INDEXED_ROUGH_CUT_PROMPT = "rough-cut-clips-v6";
     static final String STAGE_PROTOCOL = "frozen_transcript_rough_cut_protocol";
     static final int ROUGH_CUT_PROTOCOL = 10;
     static final int ROUGH_CUT_CONTEXT_PROTOCOL = 20;
@@ -27,6 +29,7 @@ final class ClipOutputPolicy {
     static final int ROUGH_CUT_CONTIGUOUS_PROTOCOL = 29;
     static final int ROUGH_CUT_SOURCE_TRIM_PROTOCOL = 30;
     static final int ROUGH_CUT_COVERAGE_PROTOCOL = 34;
+    static final int INDEXED_ROUGH_CUT_PROTOCOL = TranscriptIndex.CUT_PROTOCOL;
 
     private static final Pattern JOIN = Pattern.compile(
         "(?:剪辑?|拼接?|合并)(?:到|在|成)一起|(?:合成|拼成|拼接成|合并成|剪成)(?:一条|一个)(?:视频|短片|成片)?");
@@ -66,7 +69,7 @@ final class ClipOutputPolicy {
 
     static boolean transcriptContextProtocol(int protocol) {
         // Protocols 31–33 belong to ASR, not to transcript rough cuts.
-        return protocol == ROUGH_CUT_COVERAGE_PROTOCOL
+        return protocol == ROUGH_CUT_COVERAGE_PROTOCOL || protocol == INDEXED_ROUGH_CUT_PROTOCOL
             || (protocol >= ROUGH_CUT_CONTEXT_PROTOCOL && protocol <= ROUGH_CUT_SOURCE_TRIM_PROTOCOL);
     }
 
@@ -74,6 +77,7 @@ final class ClipOutputPolicy {
         if (!(protocol instanceof Number value)) return ROUGH_CUT_PROMPT;
         return switch (value.intValue()) {
             case ROUGH_CUT_COVERAGE_PROTOCOL -> ROUGH_CUT_COVERAGE_PROMPT;
+            case INDEXED_ROUGH_CUT_PROTOCOL -> INDEXED_ROUGH_CUT_PROMPT;
             case ROUGH_CUT_SOURCE_TRIM_PROTOCOL -> ROUGH_CUT_SOURCE_TRIM_PROMPT;
             case ROUGH_CUT_CONTIGUOUS_PROTOCOL -> ROUGH_CUT_CONTIGUOUS_PROMPT;
             case ROUGH_CUT_DURATION_PHRASES_PROTOCOL -> ROUGH_CUT_DURATION_PHRASES_PROMPT;

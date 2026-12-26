@@ -273,7 +273,7 @@ test('registration stages subtitles for a new analysis without a pre-flush reset
   assert.deepEqual(ui.state.selectedSrt.value, subtitle)
   assert.equal(ui.state.transcriptMode.value, 'srt')
   assert.equal(ui.state.newRunSettings.value, true)
-  assert.match(ui.state.notice.value, /核对设置后创建分析/)
+  assert.match(ui.state.notice.value, /已配对视频与字幕，跳过语音转写/)
 })
 
 test('an original subtitle receipt discovered on the uploaded video prevents staging a new body', async () => {
