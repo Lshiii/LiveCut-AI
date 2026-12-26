@@ -39,7 +39,11 @@ from .intent_visual_windows import (
 )
 from .model_budget import ModelBudgetError
 from .montage_candidates import component_candidates
-from .rough_cut_compaction import compact_cited_intervals, trim_blanket_citations
+from .rough_cut_compaction import (
+    compact_cited_intervals,
+    editorial_intervals,
+    trim_blanket_citations,
+)
 from .rough_cut_coverage import (
     check_citations,
     exclude_from_selection,
@@ -47,7 +51,7 @@ from .rough_cut_coverage import (
     overlaps_exclusion,
     repair_citations,
 )
-from .rough_cut_duration_limit import rough_cut_max_duration_v2
+from .rough_cut_duration_limit import rough_cut_edit_limit, rough_cut_max_duration_v2
 from .rough_cut_duration_repair import (
     DURATION_REPAIR_SYSTEM,
     SOURCE_TRIM_SYSTEM,
@@ -86,6 +90,7 @@ ROUGH_CUT_CONTIGUOUS_VERSION = "rough-cut-clips-v3"
 ROUGH_CUT_SOURCE_TRIM_VERSION = "rough-cut-clips-v4"
 ROUGH_CUT_COVERAGE_VERSION = "rough-cut-clips-v5"
 ROUGH_CUT_INDEX_VERSION = "rough-cut-clips-v6"
+ROUGH_CUT_EDITORIAL_VERSION = "rough-cut-clips-v7"
 ROUGH_CUT_POLICY = "whole_video_rough_cut_v1"
 VISUAL_ROUGH_CUT_VERSION = "rough-cut-visual-v1"
 VISUAL_ROUGH_CUT_DURATION_VERSION = "rough-cut-visual-v2"
@@ -173,6 +178,13 @@ _LOCAL_ROUGH_DURATION_SUFFIX = """
 按保留段的末句 end_ms 减首句 start_ms 算长度，重叠覆盖只算一次。优先选最短的完整解释，不删必要条件。
 若 outputs 已完整且满足上限，只输出这一套。只有需要更短的一套时加 shorter_outputs；字段相同，每个目标最多一段。
 解释放不下时用 NEEDS_REVIEW，不能把残缺解释写成 FOUND。"""
+_EDITORIAL_GUIDE = """
+把片段按原片顺序接起来读一遍。第一次看的观众要听得懂开头、问题和答案。先交代比较对象，再讲差异和结果。
+避免孤立的转折句、悬空的序号和重复报幕。宁可少一个重复例子，也要保留前提、否定词、适用范围和关键结论。
+已经说明主题就跳过下一段的寒暄、自我介绍、预告和重复总结，除非用户点名需要。优先选相邻且完整的原句，避免几秒一次的跳切。
+有总时长上限时，先为每个目标留足时间。逐段计算后求和，超长就先去掉旁枝和同义复述，不能牺牲另一个目标。证据只列直接支撑用户问题的原句，必要的衔接句保留在区间内即可。
+说明理由时，直接指出讲了什么、从这里起剪的原因和缺失内容。不要把组合编号、原句 ID 或内部字段名写进面向用户的理由。
+"""
 _ROUGH_PLAN_SUFFIX = """
 这些目标共同构成一条整片粗剪。阅读各目标从不同时段检索到的原句，为同一条成片保留互补而非重复的片段。
 按原片顺序组织上下文，保留必要的开头、前提和收束，查不到的内容逐项目说明。不要为覆盖某一时段剪入无关内容。
@@ -349,7 +361,7 @@ def _rough_cut_topics(topic_hints: list[dict] | None, items: list[dict]) -> list
 
 
 def _goals(raw: dict, *, overview_ids: frozenset[str] | None = None, allow_screen_queries: bool = False,
-           normalize_query_list: bool = False, indexed: bool = False) -> dict:
+           normalize_query_list: bool = False, indexed: bool = False, normalize_hints: bool = False) -> dict:
     value = _object(raw)
     # Some JSON-mode replies echo their response-format marker inside the body.
     # Ignore only this exact decoration in the decoded copy, never in the receipt.
@@ -384,11 +396,13 @@ def _goals(raw: dict, *, overview_ids: frozenset[str] | None = None, allow_scree
             goal["screen_queries"] = screen
         if "section_ids" in row:
             section_ids = row["section_ids"]
-            if (not isinstance(section_ids, list) or len(section_ids) > 3
+            if (not isinstance(section_ids, list) or len(section_ids) > (6 if normalize_hints else 3)
                     or any(not isinstance(sid, str) or sid not in overview_ids for sid in section_ids)
-                    or len(section_ids) != len(set(section_ids))):
+                    or not normalize_hints and len(section_ids) != len(set(section_ids))):
                 raise _InvalidOutput("ROUGH_CUT_SECTION_IDS")
-            goal["section_ids"] = section_ids
+            # Navigation hints do not grant evidence access. Validate every id
+            # before bounding to the original retrieval budget, including extras.
+            goal["section_ids"] = list(dict.fromkeys(section_ids))[:3] if normalize_hints else section_ids
         goals.append(goal)
     constraints = value["constraints"]
     constraint_fields = {"keep_explanation_complete", "exclude"}
@@ -646,7 +660,8 @@ def _shorter_rough_rows(value, goals, rows, items, visible, *, compare_union=Fal
 
 def _bounded_rough_cut(rows, shorter, goals, items, instruction, maximum, soft_shares, *,
                        allow_visual_partial=False, prefer_shorter_union=False, join_touching_parts=False,
-                       primary_citations=None, keep_cited_passages=False, protected_ids=frozenset()):
+                       primary_citations=None, keep_cited_passages=False, protected_ids=frozenset(),
+                       review_dense_citations=False):
     """Choose complete model-proposed options under the exact union budget without cutting inside them."""
     variants, omitted = [], {}
     order = {item["utterance_id"]: i for i, item in enumerate(items)}
@@ -716,16 +731,20 @@ def _bounded_rough_cut(rows, shorter, goals, items, instruction, maximum, soft_s
             primary = _montage_output(rows, items, instruction, order=order, join_touching_parts=True)
             original_ids = set(primary["evidence_utterance_ids"])
             if all(set(ids) <= original_ids for ids in primary_citations.values()):
-                spans = compact_cited_intervals(primary, items, order, maximum)
+                if review_dense_citations:
+                    spans = editorial_intervals(primary, rows, goals, items, order, maximum, protected_ids)
+                else:
+                    spans = compact_cited_intervals(primary, items, order, maximum)
+                    if not spans:
+                        spans = trim_blanket_citations(rows, goals, items, order, maximum, protected_ids)
                 reason = "初稿超时，已保留各目标引用的原句并缩短上下文。请回看剪点，核对前提和衔接。"
-                if not spans:
-                    spans = trim_blanket_citations(rows, goals, items, order, maximum, protected_ids)
                 if spans:
                     retained = [uid for uid in primary["evidence_utterance_ids"]
                                 if any(a <= order[uid] <= b for a, b in spans)]
                     missing = len(original_ids) - len(retained)
                     if missing:
-                        reason = (f"初稿超时。模型把选段内每条字幕都列为依据，已按句收短，去掉 {missing} 条。"
+                        detail = "模型引用的原句过多" if review_dense_citations else "模型把选段内每条字幕都列为依据"
+                        reason = (f"初稿超时。{detail}，已按句收短，去掉 {missing} 条。"
                                   "各目标均保留了片段，请逐段核对条件、结论与衔接。")
                     compact = {**primary, "parts": _source_parts(spans, items), "status": "NEEDS_REVIEW",
                                "title": _rough_cut_title(rows), "evidence_utterance_ids": retained,
@@ -1290,7 +1309,8 @@ def validate_clip_plan(plan: dict, utterances: list[dict], *, expected: dict | N
                 or not isinstance(provenance["text_model_id"], str) or not _ID.fullmatch(provenance["text_model_id"])
                 or provenance["prompt_version"] not in {PROMPT_VERSION, MONTAGE_VERSION, ROUGH_CUT_VERSION,
                                                        ROUGH_CUT_DURATION_VERSION, ROUGH_CUT_CONTIGUOUS_VERSION,
-                                                       ROUGH_CUT_SOURCE_TRIM_VERSION, ROUGH_CUT_COVERAGE_VERSION, ROUGH_CUT_INDEX_VERSION,
+                                                       ROUGH_CUT_SOURCE_TRIM_VERSION, ROUGH_CUT_COVERAGE_VERSION,
+                                                       ROUGH_CUT_INDEX_VERSION, ROUGH_CUT_EDITORIAL_VERSION,
                                                        VISUAL_ROUGH_CUT_VERSION, VISUAL_ROUGH_CUT_DURATION_VERSION,
                                                        "anchor-clips-v1", "anchor-clips-v2"}
                 or provenance["retrieval_mode"] not in ({"anchor_context"} if provenance["prompt_version"] in {"anchor-clips-v1", "anchor-clips-v2"} else {"bm25", "bm25_dense_rrf"})
@@ -1299,7 +1319,7 @@ def validate_clip_plan(plan: dict, utterances: list[dict], *, expected: dict | N
         version = provenance["prompt_version"]
         visual = version in {VISUAL_ROUGH_CUT_VERSION, VISUAL_ROUGH_CUT_DURATION_VERSION}
         join_touching_parts = version in {ROUGH_CUT_CONTIGUOUS_VERSION, ROUGH_CUT_SOURCE_TRIM_VERSION,
-                                          ROUGH_CUT_COVERAGE_VERSION, ROUGH_CUT_INDEX_VERSION}
+                                          ROUGH_CUT_COVERAGE_VERSION, ROUGH_CUT_INDEX_VERSION, ROUGH_CUT_EDITORIAL_VERSION}
         compound_duration = join_touching_parts or version in {ROUGH_CUT_DURATION_VERSION, VISUAL_ROUGH_CUT_DURATION_VERSION}
         rough = visual or compound_duration or provenance["prompt_version"] == ROUGH_CUT_VERSION
         if visual != ("visual_review" in provenance):
@@ -1336,13 +1356,16 @@ def validate_clip_plan(plan: dict, utterances: list[dict], *, expected: dict | N
                 raise _InvalidOutput("ROUGH_CUT_GOAL")
             cap = checked["constraints"].get("max_duration_ms")
             read_limit = rough_cut_max_duration_v2 if compound_duration else _rough_cut_max_duration
+            if version == ROUGH_CUT_EDITORIAL_VERSION:
+                read_limit = rough_cut_edit_limit
             if (cap != read_limit(plan["instruction"])
                     or cap is None and "max_duration_ms" in plan["constraints"]):
                 raise _InvalidOutput("ROUGH_CUT_DURATION_FROM_BRIEF")
             if not allow_enabled:
                 _check_rough_cut_duration(normalized[0], cap)
                 parts = normalized[0]["parts"]
-                if version in {ROUGH_CUT_COVERAGE_VERSION, ROUGH_CUT_INDEX_VERSION, VISUAL_ROUGH_CUT_DURATION_VERSION}:
+                if version in {ROUGH_CUT_COVERAGE_VERSION, ROUGH_CUT_INDEX_VERSION, ROUGH_CUT_EDITORIAL_VERSION,
+                               VISUAL_ROUGH_CUT_DURATION_VERSION}:
                     blocked = literal_exclusions(plan["instruction"], items)
                     if blocked and overlaps_exclusion(parts, blocked, items):
                         raise _InvalidOutput("ROUGH_CUT_EXCLUSION_CONFLICT")
@@ -1421,7 +1444,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                     offer_opening_context: bool = False, preserve_duration_exclusions: bool = False,
                     parse_compound_duration: bool = False, join_touching_parts: bool = False,
                     trim_duration_source: bool = False, preserve_rough_cut_coverage: bool = False,
-                    visual_duration_phrases: bool = False, indexed_rough_cut: bool = False) -> dict:
+                    visual_duration_phrases: bool = False, indexed_rough_cut: bool = False,
+                    editorial_rough_cut: bool = False) -> dict:
     items = _inputs(utterances, duration_ms)
     if (not isinstance(instruction, str) or not 1 <= len(instruction.strip()) <= 2000
             or any(not isinstance(v, str) or not _ID.fullmatch(v) for v in (request_id, job_id, video_id, model))
@@ -1458,6 +1482,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
             or type(trim_duration_source) is not bool or trim_duration_source and not join_touching_parts
             or type(preserve_rough_cut_coverage) is not bool or preserve_rough_cut_coverage and not trim_duration_source
             or type(indexed_rough_cut) is not bool or indexed_rough_cut and not preserve_rough_cut_coverage
+            or type(editorial_rough_cut) is not bool or editorial_rough_cut and not indexed_rough_cut
             or type(visual_duration_phrases) is not bool or visual_duration_phrases and not (visual and focus_candidates)
             or visual_tool is not None and (not visual or not callable(visual_tool)) or visual and max_calls < 3
             or type(visual_guidance_version) is not int or visual_guidance_version not in (2, 3, 4, 5, 6, 7, 8)
@@ -1470,6 +1495,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
     topics = _rough_cut_topics(topic_hints, items) if rough else []
     topic_by_id = {topic["segment_id"]: topic for topic in topics}
     read_limit = rough_cut_max_duration_v2 if parse_compound_duration or visual_duration_phrases else _rough_cut_max_duration
+    if editorial_rough_cut:
+        read_limit = rough_cut_edit_limit
     explicit_cap = read_limit(instruction) if rough else None
     preserve_coverage = preserve_rough_cut_coverage or visual_duration_phrases
     blocked_ids = literal_exclusions(instruction, items) if preserve_coverage else set()
@@ -1494,6 +1521,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
     version = VISUAL_ROUGH_CUT_VERSION if visual else ROUGH_CUT_VERSION if rough else MONTAGE_VERSION if montage else PROMPT_VERSION
     if visual_duration_phrases:
         version = VISUAL_ROUGH_CUT_DURATION_VERSION
+    elif editorial_rough_cut:
+        version = ROUGH_CUT_EDITORIAL_VERSION
     elif indexed_rough_cut:
         version = ROUGH_CUT_INDEX_VERSION
     elif preserve_rough_cut_coverage:
@@ -1739,7 +1768,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
 
             def parse_rough_goals(raw):
                 parsed = _goals(raw, overview_ids=frozenset(topic_by_id), allow_screen_queries=with_screen,
-                                normalize_query_list=joint_duration_plan, indexed=indexed_rough_cut)
+                                normalize_query_list=joint_duration_plan or editorial_rough_cut,
+                                indexed=indexed_rough_cut, normalize_hints=editorial_rough_cut)
                 proposed_cap = parsed["constraints"].get("max_duration_ms")
                 if proposed_cap is not None and proposed_cap != explicit_cap:
                     raise _InvalidOutput("ROUGH_CUT_DURATION_FROM_BRIEF")
@@ -1766,6 +1796,8 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                 plan_system += ("\nconstraints.exclude 为空，意味着没有指定需明确记录的排除项。"
                                 "每个 outputs 和 shorter_outputs 条目均使用 \"excluded\":[]。"
                                 "若 outputs 已完整且满足时长上限，可省略 shorter_outputs。")
+            if editorial_rough_cut:
+                plan_system += _EDITORIAL_GUIDE
             index = build_index(items, source_hash=source_hash, transcript_hash=transcript_hash,
                 cache_dir=index_cache_dir or directory / "indexes", dense_embedder=dense_embedder,
                 embedding_model_id=embedding_model_id)
@@ -1957,6 +1989,7 @@ def build_clip_plan(utterances: list[dict], duration_ms: int, instruction: str, 
                                                                prefer_shorter_union=joint_duration_plan,
                                                                primary_citations=primary_citations,
                                                                keep_cited_passages=indexed_rough_cut,
+                                                               review_dense_citations=editorial_rough_cut,
                                                                protected_ids=frozenset().union(*prior.values())
                                                                if indexed_rough_cut else frozenset(),
                                                                join_touching_parts=join_touching_parts)

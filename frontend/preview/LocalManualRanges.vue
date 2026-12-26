@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef, useId, watch } from 'vue'
 import { parseTopicTime, topicTime } from '../src/topics'
-import { maxLocalCutRanges } from './localCut'
+import { type LocalCue, maxLocalCutRanges } from './localCut'
+import { rangeOpenings } from '../src/clipReviewHints'
 import { manualCutRange, type ManualCutEntry } from './manualCut'
 import './local-manual-ranges.css'
 
@@ -11,6 +12,7 @@ const props = defineProps<{
   sourceMs: number
   readPlayhead?: () => number
   ranges: readonly ManualCutEntry[]
+  cues?: readonly LocalCue[]
   disabled?: boolean
 }>()
 const emit = defineEmits<{
@@ -32,6 +34,7 @@ const labels = {
     edit: (number: number) => `编辑第 ${number} 段`,
     remove: (number: number) => `删除第 ${number} 段`,
     editText: '编辑', removeText: '删除',
+    intro: '这段像开场介绍，听听是否重复', undo: '撤销删除',
     added: '已添加区间。', saved: '已保存区间。', deleted: '已删除区间。',
     marked: (field: string, time: string) => `${field}已设为 ${time}。`,
     issues: {
@@ -54,6 +57,7 @@ const labels = {
     edit: (number: number) => `Edit range ${number}`,
     remove: (number: number) => `Delete range ${number}`,
     editText: 'Edit', removeText: 'Delete',
+    intro: 'Check for a repeated introduction', undo: 'Undo delete',
     added: 'Range added.', saved: 'Range saved.', deleted: 'Range deleted.',
     marked: (field: string, time: string) => `${field} set to ${time}.`,
     issues: {
@@ -69,6 +73,9 @@ type Field = 'in' | 'out'
 type Issue = NonNullable<ReturnType<typeof manualCutRange>['issue']>
 type Notice = 'added' | 'saved' | 'deleted' | { field: Field; ms: number }
 const t = computed(() => labels[props.locale])
+const openings = computed(() => rangeOpenings(props.cues ?? [], props.ranges))
+const deletion = shallowRef<{ before: ManualCutEntry[]; after: string } | null>(null)
+const canUndo = computed(() => deletion.value?.after === JSON.stringify(props.ranges))
 const ready = computed(() => !props.disabled && Number.isSafeInteger(props.durationMs) && props.durationMs > 0)
 const uid = useId()
 const start = ref(''), end = ref('')
@@ -157,7 +164,9 @@ function removeRange(id: number) {
   const index = props.ranges.findIndex(range => range.id === id)
   if (index < 0) return
   const next = props.ranges[index + 1] ?? props.ranges[index - 1]
-  emit('update:ranges', props.ranges.filter(range => range.id !== id))
+  const remaining = props.ranges.filter(range => range.id !== id)
+  deletion.value = { before: props.ranges.map(r => ({ ...r })), after: JSON.stringify(remaining) }
+  emit('update:ranges', remaining)
   if (editing.value === id) clearForm()
   notice.value = 'deleted'
   void nextTick(() => {
@@ -165,7 +174,14 @@ function removeRange(id: number) {
     else startInput.value?.focus()
   })
 }
+function undoRemoval() {
+  if (!ready.value || !canUndo.value || !deletion.value) return
+  emit('update:ranges', deletion.value.before)
+  deletion.value = null
+  notice.value = null
+}
 watch(() => props.ranges, ranges => {
+  if (!canUndo.value) deletion.value = null
   if (editing.value !== null && !ranges.some(range => range.id === editing.value)) clearForm()
 })
 </script>
@@ -202,7 +218,9 @@ watch(() => props.ranges, ranges => {
       <p class="local-manual-notice" :class="{ 'preview-screen-reader': !noticeText }" role="status">{{ noticeText }}</p>
     </form>
 
-    <h3 class="local-manual-list-title">{{ t.retained }}</h3>
+    <h3 class="local-manual-list-title">{{ t.retained }}
+      <button v-if="canUndo" type="button" class="preview-button" :disabled="!ready" @click="undoRemoval">{{ t.undo }}</button>
+    </h3>
     <ol v-if="ranges.length" ref="list" class="local-manual-list">
       <li v-for="(range, index) in ranges" :key="range.id" class="local-manual-range" :class="{ 'is-editing': editing === range.id }">
         <div class="local-manual-range-clock">
@@ -219,6 +237,11 @@ watch(() => props.ranges, ranges => {
           <button type="button" class="preview-button" :aria-label="t.remove(index + 1)"
             :data-range-delete="range.id" :disabled="!ready" @click="removeRange(range.id)">{{ t.removeText }}</button>
         </div>
+        <button v-if="openings[index]" type="button" class="local-manual-opening"
+          :disabled="!ready" :title="openings[index]?.text" @click="emit('seek', range.start_ms)">
+          <strong v-if="openings[index]?.intro">{{ t.intro }}</strong>
+          <span>{{ openings[index]?.text }}</span>
+        </button>
       </li>
     </ol>
     <p v-else class="local-manual-hint">{{ t.empty }}</p>

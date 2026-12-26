@@ -19,9 +19,9 @@ const instruction = defineModel<string>('instruction', { required: true })
 const budget = defineModel<number | ''>('budget', { required: true })
 const input = ref<HTMLTextAreaElement | null>(null)
 const examples = [
-  { title: '教程', text: '剪成一条 90 秒的入门教程。先说解决什么问题，再保留一个完整的操作示例和结果。跳过开场和重复演示。' },
-  { title: '访谈', text: '保留一个有争议的问题、嘉宾的回答和支撑观点的例子。跳过寒暄和广告，控制在 2 分钟内。' },
-  { title: '直播', text: '剪一条 60 秒的商品介绍。保留商品名称、适用人群和实际使用方法，去掉闲聊和重复报价。' },
+  { title: '教程', text: '剪一条入门教程，成片不超过 90 秒。先说解决什么问题，再保留一个完整的操作示例和结果。跳过开场和重复演示。' },
+  { title: '访谈', text: '保留一个有争议的问题、嘉宾的回答和支撑观点的例子。跳过寒暄和广告，成片不超过 2 分钟。' },
+  { title: '直播', text: '剪一条商品介绍，成片不超过 60 秒。保留商品名称、适用人群和实际使用方法，去掉闲聊和重复报价。' },
 ]
 const validBudget = computed(() => validDeferredRoughCut('x', budget.value))
 const canSubmit = computed(() => !props.disabled && !props.submitDisabled && validDeferredRoughCut(instruction.value, budget.value))

@@ -286,6 +286,16 @@ function windowFocused() {
 const singleCut = computed(() => snapshot.value?.output_policy && outputs.value.length === 1 ? outputs.value[0] : undefined)
 const playableCut = computed(() => singleCut.value && partsForPreview(singleCut.value) ? singleCut.value : undefined)
 const cutEntries = computed(() => playableCut.value && snapshot.value ? reviewEntries(playableCut.value, snapshot.value.utterances) : [])
+const removedIntro = shallowRef<{
+  output: IntentOutput; before: IntentOutput; after: string
+} | null>(null)
+const undoableIntro = computed(() => {
+  const edit = removedIntro.value
+  return !!edit && edit.output === playableCut.value && edit.after === JSON.stringify(intentPayload([edit.output]))
+})
+watch([selectedId, draftRevision, () => snapshot.value?.revision, () => snapshot.value?.plan_hash, () => props.videoUrl],
+  () => { removedIntro.value = null }, { flush: 'sync' })
+watch(undoableIntro, valid => { if (!valid) removedIntro.value = null })
 const needsSingleReview = computed(() => !!singleCut.value && singleCut.value.status === 'NEEDS_REVIEW')
 const hasCurrentMovie = computed(() => !!singleCut.value && confirmed.value && batches.value.some(batch =>
   batch.approved_revision === snapshot.value?.revision && batch.clips.length === 1 && batch.clips[0]?.status === 'SUCCEEDED'))
@@ -1042,6 +1052,22 @@ function addPart(output: IntentOutput) {
   output.parts.push({ start_utterance_id: '', end_utterance_id: '', start_ms: -1, end_ms: -1 })
 }
 function removePart(output: IntentOutput, index: number) { if (pending.value || manualReviewProtected.value) return; output.parts.splice(index, 1); refreshIntentEvidence(output, snapshot.value?.utterances ?? []) }
+function removeIntro(entry: RoughCutEntry) {
+  const output = playableCut.value
+  if (!output || !canAdjustRange(output) || cutEntries.value[entry.index] !== entry || !entry.intro || output.parts.length <= 1) return
+  stopSequencePreview()
+  const before = intentPayload([output]).outputs[0]!
+  removePart(output, entry.index)
+  removedIntro.value = { output, before, after: JSON.stringify(intentPayload([output])) }
+}
+function undoIntroRemoval() {
+  const edit = removedIntro.value
+  if (!edit || !undoableIntro.value || !canAdjustRange(edit.output)) return
+  stopSequencePreview()
+  removedIntro.value = null
+  edit.output.parts = edit.before.parts
+  edit.output.evidence_utterance_ids = edit.before.evidence_utterance_ids
+}
 function unexclude(output: IntentOutput, index: number) { if (!pending.value && !manualReviewProtected.value) output.excluded.splice(index, 1) }
 const sourceLines = computed(() => new Map(snapshot.value?.utterances.map(cue => [cue.utterance_id, cue])))
 function sourceText(id: string) { return sourceLines.value.get(id)?.text ?? '原句不可用' }
@@ -1610,6 +1636,7 @@ onBeforeUnmount(() => { stopped = true; keepQueueReasonFor(0); historyVersion++;
               <RoughCutNavigator v-if="playableCut && cutEntries.length && !compactContext"
                 :entries="cutEntries" :position="timelinePosition(playableCut)" :disabled="!canPreviewSequence(playableCut)"
                 :editable="canAdjustRange(playableCut)" :audition="sequenceState?.id || preparingSequence"
+                :undoable="undoableIntro" @remove="removeIntro" @undo="undoIntroRemoval"
                 @jump="scrubTo(playableCut, $event.offset)" @context="previewContext"
                 @adjust="(index, field, event) => openRangePicker(playableCut!, index, field, event)" />
               <details v-if="snapshot.source_answer" :key="snapshot.id" class="intent-answer-anchor intent-source-citations">
@@ -1702,6 +1729,7 @@ onBeforeUnmount(() => { stopped = true; keepQueueReasonFor(0); historyVersion++;
             <RoughCutNavigator v-if="compactContext && playableCut && cutEntries.length"
               :entries="cutEntries" :position="timelinePosition(output)" :disabled="!canPreviewSequence(output)"
               :editable="canAdjustRange(output)" :audition="sequenceState?.id || preparingSequence"
+              :undoable="undoableIntro" @remove="removeIntro" @undo="undoIntroRemoval"
               @jump="scrubTo(output, $event.offset)" @context="previewContext"
               @adjust="(index, field, event) => openRangePicker(output, index, field, event)" />
             <details class="intent-reason-details" :open="!playableCut && output.status !== 'FOUND'">

@@ -85,6 +85,7 @@ class ClipRequestIntegrationTests {
         ownWorkers.add(worker);
         app.getBean(WorkerCapacityService.class).register(new WorkerModels.Registration(worker, UUID.randomUUID().toString(),
                 List.of("SEGMENT","TIMELINE"), 1, null, List.of(1,34,37,38)));
+        assertEquals(37, app.getBean(WorkerCapacityService.class).indexedCutProtocol());
         var created = responseJson(send("POST", path, input, key, false), 201);
         String job = created.path("id").asText();
         ownJobs.add(job);
@@ -93,6 +94,14 @@ class ClipRequestIntegrationTests {
         assertEquals(List.of(12,13,38,38), jdbc.queryForList(
                 "SELECT required_worker_protocol FROM job_stage WHERE job_id=? ORDER BY required_worker_protocol", Integer.class, job));
         jdbc.update("UPDATE worker_instance SET accepting=FALSE WHERE worker_id=?",worker);
+        var capacity = app.getBean(WorkerCapacityService.class);
+        assertEquals(0, capacity.indexedCutProtocol());
+        String current = "editorial-worker-" + UUID.randomUUID();
+        ownWorkers.add(current);
+        capacity.register(new WorkerModels.Registration(current, UUID.randomUUID().toString(),
+                List.of("SEGMENT","TIMELINE"), 1, null, List.of(1,34,37,38,39)));
+        assertEquals(39, capacity.indexedCutProtocol());
+        jdbc.update("UPDATE worker_instance SET accepting=FALSE WHERE worker_id=?",current);
         assertEquals(job, responseJson(send("POST", path, input, key, false), 201).path("id").asText());
         config.remove("topic_strategy");
         assertEquals(409, send("POST", path, input, key, false).statusCode());

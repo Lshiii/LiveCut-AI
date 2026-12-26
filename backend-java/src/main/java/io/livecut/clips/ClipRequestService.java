@@ -263,7 +263,10 @@ public class ClipRequestService {
         String reviewSuffix = reviewer == null ? "" : "\n" + ClipIndependentReview.MODE + "\n" + reviewer;
         int protocol = reviewer == null ? ClipOutputPolicy.requiredProtocol(outputPolicy,answer) : ClipIndependentReview.PROTOCOL;
         if(ClipOutputPolicy.WHOLE_VIDEO.equals(outputPolicy)&&resumedFrom!=null)protocol=transcriptRoughCutStageProtocol(resumedFrom);
-        else if(ClipOutputPolicy.WHOLE_VIDEO.equals(outputPolicy)&&source.indexed())protocol=ClipOutputPolicy.INDEXED_ROUGH_CUT_PROTOCOL;
+        else if(ClipOutputPolicy.WHOLE_VIDEO.equals(outputPolicy)&&source.indexed()) {
+            protocol=workers.indexedCutProtocol()==ClipOutputPolicy.EDITORIAL_ROUGH_CUT_PROTOCOL
+                ? ClipOutputPolicy.EDITORIAL_ROUGH_CUT_PROTOCOL : ClipOutputPolicy.INDEXED_ROUGH_CUT_PROTOCOL;
+        }
         else if(visualModel!=null&&resumedFrom!=null)protocol=visualStageProtocol(resumedFrom);
         else if(screen!=null)protocol=ClipVisualReview.SCREEN_DURATION_PROTOCOL;
         String inputHash=stageInputHash(fingerprint,source.hash(),source.transcriptHash(),source.model(),fallbackModels,

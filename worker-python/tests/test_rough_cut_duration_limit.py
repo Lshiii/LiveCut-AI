@@ -1,7 +1,7 @@
 """Explicit limits are complete duration expressions, never interior substrings."""
 
 import pytest
-from livecut.rough_cut_duration_limit import rough_cut_max_duration_v2
+from livecut.rough_cut_duration_limit import rough_cut_edit_limit, rough_cut_max_duration_v2
 
 
 @pytest.mark.parametrize(("brief", "expected"), [
@@ -65,6 +65,34 @@ def test_complete_explicit_caps(brief, expected):
 ])
 def test_unsupported_or_non_cap_runs_never_fall_back_to_an_inner_unit(brief):
     assert rough_cut_max_duration_v2(brief) is None
+    assert rough_cut_edit_limit(brief) is None
+
+
+@pytest.mark.parametrize(("brief", "seconds"), [
+    ("剪成一条 90 秒的入门教程。先说解决什么问题，再保留一个完整的操作示例和结果。", 90),
+    ("跳过寒暄和广告，控制在 2 分钟内。", 120), ("剪一条 60 秒的商品介绍。", 60),
+    ("成片90秒", 90), ("剪成一分半。", 90), ("用两分钟讲清如何检索。", 120),
+    ("20秒内讲清原理。", 20), ("请在两分钟内介绍。", 120), ("剪成 1 分 30 秒。", 90),
+    ("总时长 １２０ 秒，开场不要超过5秒。", 120), ("60秒讲清楚", 60), ("剪个三分钟的干货。", 180),
+    ("成片 2 分钟，最多 90 秒。", 90), ("原片前20秒是广告，成片1分30秒。", 90),
+    ("Make a 90-second recap.", 90), ("Explain CSS in two minutes.", 120),
+    ("Make a two-minute video.", 120), ("A 30-second recap.", 30), ("Trim to 45 seconds.", 45),
+    ("Make a twenty-five-second summary.", 25), ("Keep it to 30 seconds.", 30),
+])
+def test_editorial_duration_is_part_of_an_edit_request(brief, seconds):
+    assert rough_cut_edit_limit(brief) == seconds * 1000
+
+
+@pytest.mark.parametrize("brief", [
+    "保留原片前20秒", "原片第20秒内开始", "每段剪成12秒", "30秒到60秒", "剪一段30秒到60秒的介绍",
+    "他用20秒讲清", "会议里说「剪成一分钟」", "标题是《三分钟看懂》", "按钮在 30 秒内失效",
+    "删除30秒以内的片段", "保留最后20秒", "不要剪成30秒", "剪成大约90秒", "剪成2分钟左右",
+    "Skip a 30-second clip of ads.", "Skip a two-minute video.", "Cut 20 seconds.", "Keep 20 seconds.",
+    "I watched a 2-minute video.", "Remove the first 20 seconds.", "The drug works in 30 seconds.",
+    "A minute ago", "Trim by 20 seconds.", "Make a 10-20 second video.", "Make a 45-minute recap.",
+])
+def test_editorial_duration_does_not_capture_source_ranges_searches_and_quoted_content(brief):
+    assert rough_cut_edit_limit(brief) is None
 
 
 def test_separate_valid_limits_survive_an_unsupported_expression():

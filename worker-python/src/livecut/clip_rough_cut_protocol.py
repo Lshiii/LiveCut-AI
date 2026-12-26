@@ -15,6 +15,7 @@ ROUGH_CUT_SOURCE_TRIM_PROTOCOL = 30
 ROUGH_CUT_COVERAGE_PROTOCOL = 34
 INDEXED_ROUGH_CUT_PROTOCOL = 37
 TRANSCRIPT_INDEX_PROTOCOL = 38
+EDITORIAL_ROUGH_CUT_PROTOCOL = 39
 
 # Each transcript protocol adds one capability and one planning option.
 # Use the chain order rather than numeric ranges: 31 to 33 belong to ASR.
@@ -32,10 +33,11 @@ ROUGH_CUT_UPGRADES = (
     (ROUGH_CUT_SOURCE_TRIM_PROTOCOL, "source-trim", "trim_duration_source"),
     (ROUGH_CUT_COVERAGE_PROTOCOL, "coverage", "preserve_rough_cut_coverage"),
     (INDEXED_ROUGH_CUT_PROTOCOL, "indexed", "indexed_rough_cut"),
+    (EDITORIAL_ROUGH_CUT_PROTOCOL, "editorial", "editorial_rough_cut"),
 )
 ROUGH_CUT_CHAPTER_PROTOCOLS = frozenset(version for version, _, _ in ROUGH_CUT_UPGRADES)
 ROUGH_CUT_PROTOCOLS = frozenset({ROUGH_CUT_PROTOCOL, *ROUGH_CUT_CHAPTER_PROTOCOLS})
-MAX_WORKER_PROTOCOL = TRANSCRIPT_INDEX_PROTOCOL
+MAX_WORKER_PROTOCOL = EDITORIAL_ROUGH_CUT_PROTOCOL
 
 
 def valid_rough_cut_chain(versions: tuple[int, ...]) -> bool:

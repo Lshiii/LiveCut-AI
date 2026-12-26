@@ -9,14 +9,14 @@ from livecut.worker import AnalysisStageExecutor, Lease, LeaseGuard, StageContex
 from test_worker import claim
 
 
-@pytest.mark.parametrize("protocol", [18, 19, 31, 32, 33, 35, 36, 38, 39])
+@pytest.mark.parametrize("protocol", [18, 19, 31, 32, 33, 35, 36, 38, 40])
 def test_transcript_planning_rejects_non_transcript_protocols(protocol):
     assert protocol not in ROUGH_CUT_PROTOCOLS
     with pytest.raises(ValueError, match="Unknown transcript rough-cut protocol"):
         rough_cut_options(protocol)
 
 
-@pytest.mark.parametrize("protocol", [10, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 34, 37])
+@pytest.mark.parametrize("protocol", [10, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 34, 37, 39])
 def test_executor_enables_exclusion_preservation_only_for_its_frozen_protocol(tmp_path, monkeypatch, protocol):
     source = tmp_path / "videos/video.mp4"
     source.parent.mkdir()
@@ -44,7 +44,7 @@ def test_executor_enables_exclusion_preservation_only_for_its_frozen_protocol(tm
              "offer_shared_duration_ranges": 23, "select_duration_option": 24,
              "focus_duration_repair": 25, "offer_opening_context": 26, "preserve_duration_exclusions": 27,
              "parse_compound_duration": 28, "join_touching_parts": 29, "trim_duration_source": 30,
-             "preserve_rough_cut_coverage": 34, "indexed_rough_cut": 37}
+             "preserve_rough_cut_coverage": 34, "indexed_rough_cut": 37, "editorial_rough_cut": 39}
 
     def plan(_transcript, _duration, _brief, output_dir, **options):
         assert _transcript == [] and _duration == 20000

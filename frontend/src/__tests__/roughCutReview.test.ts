@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { canCueFirstFrame, reviewEntries } from '../roughCutReview.ts'
+import { rangeOpenings } from '../clipReviewHints.ts'
 import type { IntentOutput, IntentUtterance } from '../intentClips.ts'
 
 function timeline(lines: string[], keep: number[]) {
@@ -58,4 +59,30 @@ test('avoid long silent jumps, out-of-order or stale draft ranges', () => {
   output.parts.reverse()
   output.parts[0]!.end_ms += 1
   assert.deepEqual(reviewEntries(output, cues), [])
+})
+
+test('suggest listening to a short isolated re-introduction without deleting the first introduction', () => {
+  const line = '很荣幸今天能有机会和大家一起分享我们最新发布的模型。'
+  const { output, cues } = timeline(['大家好，欢迎收看。', '广告。', line, 'Hello everyone, I am back.', '成果。'], [0, 2, 3])
+  const saved = structuredClone(output)
+  const entries = reviewEntries(output, cues)
+  assert.deepEqual(entries.map(e => e.intro), [false, true, true])
+  assert.ok(entries[1]?.warning.includes('开场介绍'))
+  assert.equal(entries[1]?.firstLine, line)
+  assert.deepEqual(output, saved)
+  assert.deepEqual(rangeOpenings(cues, output.parts).map(e => e?.intro), [false, true, true])
+  output.parts[2]!.end_ms = cues[4]!.end_ms
+  output.parts[2]!.end_utterance_id = cues[4]!.utterance_id
+  assert.equal(reviewEntries(output, cues)[2]?.intro, false)
+  assert.equal(rangeOpenings(cues, output.parts)[2]?.intro, false)
+})
+
+test('local range snippets skip silent gaps and handle overlapping cues, partial edits and exact ends', () => {
+  const { cues } = timeline(['First\nspeaker.', 'Second.', 'Hello everyone, welcome.', 'End.'], [])
+  cues[0]!.end_ms = 21500
+  const ranges = [[0, 1000], [20500, 21000], [21500, 30500], [31000, 31500], [42000, 45000]]
+    .map(([a, b]) => ({ start_ms: a!, end_ms: b! }))
+  const captions = rangeOpenings(cues, ranges)
+  assert.deepEqual(captions.map(e => e?.text), [undefined, 'First speaker.', 'Hello everyone, welcome.', 'End.', undefined])
+  assert.equal(captions.filter(e => e?.intro).length, 0)
 })

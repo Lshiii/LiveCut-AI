@@ -7,11 +7,14 @@ defineProps<{
   position: number | null
   disabled: boolean
   editable: boolean
+  undoable?: boolean
   audition?: string
 }>()
 defineEmits<{
   jump: [entry: RoughCutEntry]
   context: [entry: RoughCutEntry]
+  remove: [entry: RoughCutEntry]
+  undo: []
   adjust: [index: number, field: 'start' | 'end', event: Event]
 }>()
 </script>
@@ -19,6 +22,10 @@ defineEmits<{
 <template>
   <section class="cut-navigator" aria-label="按成片顺序回看">
     <header><strong>保留片段</strong><span>点原句定位到成片</span></header>
+    <div v-if="undoable" class="hint" role="status">
+      <span>已从草稿移除一段</span>
+      <button :disabled="!editable" type="button" @click="$emit('undo')">撤销移除</button>
+    </div>
     <ol>
       <li v-for="(entry, i) in entries" :key="entry.index"
         :class="{ current: position !== null && position >= entry.offset && position < (entries[i+1]?.offset ?? Infinity) }">
@@ -33,6 +40,8 @@ defineEmits<{
               audition === 'context:' + i ? '停止回听' : entry.excludedBefore ? '回听已排除的前文' : '回听前文'
             }}</button>
           <button v-if="editable" type="button" @click="$emit('adjust', i, entry.edge, $event)">调整剪点</button>
+          <button v-if="editable && entry.intro && entries.length > 1" type="button"
+            :aria-label="'移除第 ' + (i + 1) + ' 段开场介绍'" @click="$emit('remove', entry)">移除这一段</button>
         </div>
       </li>
     </ol>

@@ -1403,6 +1403,7 @@ onBeforeUnmount(() => {
           </div>
           <p class="local-refine-status" :class="{ 'preview-screen-reader': !timeRefinementComplete }" role="status">{{ timeRefinementComplete ? t.rangesCopied : '' }}</p>
           <LocalManualRanges v-show="editMode === 'manual'" :key="(media?.url ?? '') + ':' + manualFormRevision" id="local-manual-editor" :locale="locale" :source-ms="sourceMs"
+            :cues="cues"
             :read-playhead="readPlayhead" :duration-ms="durationMs" :ranges="manualRanges" :disabled="!ready" @update:ranges="changeManualRanges" @seek="seekSource" />
           <div v-show="editMode === 'subtitles'" id="local-subtitle-editor" @keydown.esc="rangeAnchor && cancelCueRange()">
             <header class="preview-panel-heading"><h2 id="local-transcript-heading">{{ t.transcript }}</h2><span class="preview-panel-count">{{ t.count(kept.size, cues.length) }}</span></header>

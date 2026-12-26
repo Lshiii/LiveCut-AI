@@ -34,6 +34,7 @@ _PREFIX = re.compile(r"(?:不超过|不要超过|不得超过|最多|至多|最�
                      r"\b(?:at most|no (?:more|longer) than|not (?:more|longer) than|up to|under|within|maximum(?: of)?|less than)\b|<=|≤)\s*$", re.I)
 _SUFFIX = re.compile(r"^\s*(?:以内|之内|以下|或更短|max(?:imum)?\b|or less\b)", re.I)
 _QUOTED = re.compile(r'“[^”]*”|‘[^’]*’|"[^"\n]*"|(?<![a-z0-9])\x27[^\x27\n]*\x27(?![a-z0-9])', re.I)
+_EDIT_QUOTED = re.compile(_QUOTED.pattern + r"|「[^」]*」|『[^』]*』|《[^》]*》", re.I)
 _APPROXIMATE = r"约|大约|大概|左右|大致|差不多|大致上|about|around|roughly|approximately|approx\.?|or so\b"
 _BEFORE = re.compile(rf"(?:从|到|至|第|前|后|原片|源视频|视频位置|时间点|比[^，。;；\n]{{0,16}}(?:短|长|少|多)|"
                      rf"说|提到|(?:{_APPROXIMATE})|\b(?:from|to|at|after|before|first|last|by|"
@@ -127,7 +128,78 @@ def _duration(expression: str) -> int | None:
     return int(duration) if 1 <= duration <= _MAXIMUM and duration == int(duration) else None
 
 
+_CUT_PREFIX = re.compile(
+    r"(?:剪成|剪为|剪出|剪辑成|剪|做成|做|生成|制作|输出|整理成|浓缩成|压缩到|压缩至|缩到|缩至|控制在|限制在|别超过)"
+    r"\s*(?:一?(?:个|条|段|支|份|部)\s*)?$|"
+    r"(?:成片|整片|总时长|总长|全片|整支|成片时长)\s*(?:[：:]|为|是|控制在)?\s*$|"
+    r"\b(?:do not exceed|don't exceed|no longer than)\s+$|"
+    r"\b(?:keep|cut|trim|limit)\s+(?:(?:it|(?:the\s+)?(?:whole\s+|full\s+)?(?:clip|cut|edit|video|recap|summary))\s+)?to\s+$|"
+    r"\b(?:make|create|produce|give me|generate|cut|edit|trim)"
+    r"(?:\s+(?:it|(?:the\s+)?(?:whole\s+|full\s+)?(?:clip|cut|edit|video|recap|summary)))?"
+    r"(?:\s+(?:in|to|a|an))?\s+$", re.I)
+_EXPLAIN_PREFIX = re.compile(r"(?<![使作选应采花不利])(?:请)?用\s*$|\bin\s+$", re.I)
+_TITLE_PREFIX = re.compile(r"\b(?:a|an)\s+$", re.I)
+_CUT_TITLE = re.compile(r"^\s+(?:clip|cut|recap|montage|summary|edit|video|explainer)\b", re.I)
+_CUT_SCOPE = re.compile(
+    r"^(\s*(?:内|以内|之内))?\s*(?:$|[,.，、;；。!?！？]|讲|说明|交代|说清|保留|介绍|概括|解释|展示|跳过|剪|回答|总结|回顾|做|区分|突出|完成|带你|演示|说完|看懂|讲解|讲清|"
+    r"的?(?:成片|样片|视频|短片|粗剪|片子|入门|介绍|教程|讲解|精华|花絮|预告|总结|回顾|演示|解说|集锦|科普)|"
+    r"\b(?:and|but|keep|explain|include|show|skip|summarize|cover|explaining|showing|covering)\b)", re.I)
+_NON_EDIT = re.compile(
+    r"(?:不|别|不要|别把|无需|不用|不用把|避免|不能|没有|禁止|不能把|不想|不用再|不用去|不必|拒绝|去掉|排除|删掉|跳过|忽略|删除|"
+    r"前|后|原片|源视频|保留|提到|说|从|第|位置|每|各|倒数|"
+    r"\b(?:skip|exclude|delete|remove|ignore|of|from|in|not|don't|never|without|source|original))\s*$", re.I)
+_ACTION = re.compile(r"^(?:请|麻烦|帮我|给我|能否|希望|想要|我想|能不能|在|\s)*$")
+_ABOUT_CUT = re.compile(r"^\s*的[^，。！？,\n]{0,18}(?:视频|剪辑|介绍|简介|讲解|短片|说课|成片|短视频|教程|精华|回顾|预告|集锦|总结|片子|演示|解说|科普|干货)")
+_DIRECT = re.compile(r"^\s*(?:讲清|说清|解释|介绍|讲完|总结|讲懂|回顾|看懂|概括|展示)")
+
+
+def _edit_marker(before, after):
+    """A time in a brief can describe the source, a clip, or a fact being quoted.
+
+    Require an editing verb, a clear output noun, or a time-budgeted explanation.
+    Do not treat an arbitrary 'in 20 seconds' or '20 秒内' in the middle of a
+    transcript search as an edit directive.
+    """
+    context = _CLAUSE_BREAK.split(before)[-1].strip()
+    prefix = _CUT_PREFIX.search(before)
+    scope = _CUT_SCOPE.match(after)
+    title = _CUT_TITLE.match(after)
+    if prefix and not title and re.fullmatch(r"(?:cut|trim)\s+", prefix.group(), re.I):
+        return None
+    if title:
+        if not context:
+            return len(before), title.end()
+        if not prefix and _TITLE_PREFIX.fullmatch(context + " "):
+            prefix = _TITLE_PREFIX.search(before)
+    if not prefix and scope:
+        explain = _EXPLAIN_PREFIX.search(before)
+        if explain:
+            left = _CLAUSE_BREAK.split(before[:explain.start()])[-1].strip()
+            if (not left or _ACTION.fullmatch(left)
+                    or re.search(r"\b(?:explain|recap|summarize|cover|present|show|outline|condense|teach)\b", context, re.I)
+                    or re.search(r"(?:剪|做成|讲解|成片|视频|可以|要求|需要|想|只|要|尽量)$", left)):
+                prefix = explain
+    if prefix and (title or scope or _ABOUT_CUT.match(after)):
+        first = prefix.start()
+        if _NON_EDIT.search(before[max(0, first - 44):first]):
+            return None
+        return first, (title.end() if title else len(scope[1] or "") if scope else 0)
+    if scope and (scope[1] or _DIRECT.match(after)) and _ACTION.fullmatch(context):
+        return len(before), len(scope[1] or "")
+    return None
+
+
 def rough_cut_max_duration_v2(instruction: str) -> int | None:
+    """Legacy grammar for previously frozen rough-cut plans."""
+    return _read_limit(instruction, editing=False)
+
+
+def rough_cut_edit_limit(instruction: str) -> int | None:
+    """Explicit limits plus ordinary editing phrases for the current planner."""
+    return _read_limit(instruction, editing=True)
+
+
+def _read_limit(instruction: str, *, editing: bool) -> int | None:
     """Return the tightest supported explicit cap in integer ms, at most 30 min.
 
     Only complete marked duration runs are considered. Quotes, source locations,
@@ -136,15 +208,27 @@ def rough_cut_max_duration_v2(instruction: str) -> int | None:
     if not isinstance(instruction, str) or not 1 <= len(instruction) <= 2000:
         return None
     text = unicodedata.normalize("NFKC", instruction)
-    quotes = [match.span() for match in _QUOTED.finditer(text)]
+    quotes = [match.span() for match in (_EDIT_QUOTED if editing else _QUOTED).finditer(text)]
+    if editing:
+        # Hyphenated English output titles, with no change to offsets or ranges.
+        text = re.sub(r"(?<=[a-z0-9])-(?=(?:minute|second|sec|min)s?\b)", " ", text, flags=re.I)
+        # Keep 'a' in the title, outside the number in 'a two-minute recap'.
+        # Preserve string lengths so quote positions stay valid.
+        text = re.sub(rf"\b(?:a|an)(?=\s+(?:{_NUMBER_WORDS})\b(?:[ -]+(?:{_NUMBER_WORDS})\b)?\s+(?:minutes?|seconds?)\b)",
+                      lambda m: " " * len(m[0]), text, flags=re.I)
     caps, runs = [], list(_RUN.finditer(text))
     for index, run in enumerate(runs):
         before, after = text[:run.start()], text[run.end():]
         prefix, suffix = _PREFIX.search(before), _SUFFIX.match(after)
         if prefix is None and suffix is None:
-            continue
-        first = prefix.start() if prefix is not None else run.start()
-        last = run.end() + (suffix.end() if suffix is not None else 0)
+            mark = _edit_marker(before, after) if editing else None
+            if mark is None or re.fullmatch(rf"{_AMOUNT}\s*(?:m|分)", run.group(), re.I):
+                continue
+            first, tail = mark
+            last = run.end() + tail
+        else:
+            first = prefix.start() if prefix is not None else run.start()
+            last = run.end() + (suffix.end() if suffix is not None else 0)
         # A run is deliberately capped at four atoms. Any adjacent continuation
         # makes the whole expression unsupported, including its final suffix.
         if (index and re.fullmatch(_JOIN, text[runs[index - 1].end():run.start()], re.I)
@@ -154,6 +238,9 @@ def rough_cut_max_duration_v2(instruction: str) -> int | None:
         context = text[max(clause_start, first - 160):first]
         local = list(_LOCAL_SCOPE.finditer(context))
         whole = list(_GLOBAL_SCOPE.finditer(context))
+        if editing and (re.search(r"(?:跳过|删除|删掉|排除|去掉|忽略|不要选|过滤|\b(?:skip|exclude|remove|delete))\s*$", context, re.I)
+                        or re.match(r"^\s*(?:的(?:原文|原话|素材|内容|例子|部分|广告|片段)|出现|左右|附近|发生)", text[last:])):
+            continue
         if ((local and (not whole or local[-1].start() > whole[-1].start()))
                 or _LOCAL_AFTER.match(text[last:])):
             continue

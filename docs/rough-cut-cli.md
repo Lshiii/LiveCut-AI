@@ -16,6 +16,8 @@ uv run --locked --no-dev python -m livecut rough-cut frontend/preview/public/sam
 
 看到 `"status": "checked"`、`"subtitle_count": 5` 和 `"new_text_calls": 0`，说明 25 秒内置样片、字幕和本机检索可用。`--check` 不创建输出，不访问文本服务。`provider_configured` 仅检查配置形式，无法验证密钥、余额或模型能力。样片是无声合成课件。`requested_limit_ms` 是识别出的成片时长上限，20 秒对应 `20000`。如果为 `null`，请用「成片不超过 20 秒」这样的明确表述。
 
+新版也能解析「用两分钟讲清」和「剪一条 60 秒的商品介绍」。原片位置、分段要求或近似时长容易有歧义，建议先用 `--check` 核对。旧目录重跑沿用原版规则和已记录的调用，另起需求时请指定新目录。
+
 想先看看打开后的样子？在 [网页编辑器](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN) 同时选择下面两个仓库文件，点击「预览成片」。这份固定选段是跨语言测试样例，全程无需模型。
 
 - [lesson.mp4](../frontend/preview/public/sample/lesson.mp4)
@@ -86,6 +88,8 @@ uv run --locked --no-dev python -m livecut rough-cut frontend/preview/public/sam
 ```
 
 Expect `checked`, five captions and zero model calls. To try editing without a model, drop [lesson.mp4](../frontend/preview/public/sample/lesson.mp4) and the [synthetic test draft](../fixtures/rough-cut-draft.synthetic.json) together in the [browser editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en). The 25-second slide video is silent.
+
+Use `--check` to verify `requested_limit_ms` first. The planner recognizes phrases such as `make a 90-second recap` or `explain CSS in two minutes`. Reopening a run preserves its original planning rules. Use a new output directory for a new brief.
 
 For a real cut, set environment variables in this terminal. The CLI does not read `.env.workbench`. Choose one provider that can return structured JSON.
 

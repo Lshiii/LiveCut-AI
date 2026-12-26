@@ -70,7 +70,7 @@ const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 const identifier = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/
 const hash = /^[a-f0-9]{64}$/
 const stageStates = new Set(['READY', 'BLOCKED', 'RUNNING', 'RETRY_WAIT', 'SUCCEEDED', 'FAILED', 'CANCELLED', 'SKIPPED'])
-const transcriptRoughCutPrompts = new Set(['rough-cut-clips-v1', 'rough-cut-clips-v2', 'rough-cut-clips-v3', 'rough-cut-clips-v4', 'rough-cut-clips-v5', 'rough-cut-clips-v6'])
+const transcriptRoughCutPrompts = new Set(['rough-cut-clips-v1', 'rough-cut-clips-v2', 'rough-cut-clips-v3', 'rough-cut-clips-v4', 'rough-cut-clips-v5', 'rough-cut-clips-v6', 'rough-cut-clips-v7'])
 const visualRoughCutPrompts = new Set(['rough-cut-visual-v1', 'rough-cut-visual-v2'])
 const ordinaryPrompts = new Set(['intent-clips-v1', 'montage-clips-v1'])
 function row(value: unknown): value is Row { return value !== null && typeof value === 'object' && !Array.isArray(value) }

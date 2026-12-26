@@ -11,11 +11,15 @@ import unicodedata
 from pathlib import Path
 
 from .analysis_readiness import _configured_text_model, _key_state
-from .clip_rough_cut_protocol import INDEXED_ROUGH_CUT_PROTOCOL, rough_cut_options
+from .clip_rough_cut_protocol import (
+    EDITORIAL_ROUGH_CUT_PROTOCOL,
+    INDEXED_ROUGH_CUT_PROTOCOL,
+    rough_cut_options,
+)
 from .draft_subtitles import draft_edit, read_draft_srt, render_srt
 from .intent import ROUGH_CUT_POLICY, build_clip_plan
 from .media import MediaError, _require_aligned_timeline, export_composed_clip, probe_media
-from .rough_cut_duration_limit import rough_cut_max_duration_v2
+from .rough_cut_duration_limit import rough_cut_edit_limit, rough_cut_max_duration_v2
 from .segmentation import (
     SegmentationError,
     _configured_text_endpoint,
@@ -83,26 +87,30 @@ def _check_directory(out: Path) -> None:
                     pending.append(path)
 
 
-def _private_run(out: Path, binding: dict) -> Path:
+def _private_run(out: Path, binding: dict) -> tuple[Path, int]:
     state = out / ".livecut"
     marker = state / "run.json"
     if not state.exists():
         if any(p.name != ".discovery.lock" for p in out.iterdir()):
             raise SegmentationError("OUTPUT_CONFLICT", "Use a new --out directory for the draft")
         state.mkdir(mode=0o700)
-        _save(marker, binding)
-        return state
+        _save(marker, {**binding, "protocol": EDITORIAL_ROUGH_CUT_PROTOCOL})
+        return state, EDITORIAL_ROUGH_CUT_PROTOCOL
     if state.is_symlink() or not state.is_dir():
         raise SegmentationError("OUTPUT_CONFLICT", "Choose a fresh output directory")
     # Only use a run we created. Never interpret a missing ledger as a fresh request.
     try:
         saved = json.loads(marker.read_bytes())
-        if saved != binding or not (state / "intent/state.json").is_file():
+        if not isinstance(saved, dict):
+            raise ValueError
+        protocol = saved.pop("protocol", INDEXED_ROUGH_CUT_PROTOCOL)
+        if (type(protocol) is not int or protocol not in {INDEXED_ROUGH_CUT_PROTOCOL, EDITORIAL_ROUGH_CUT_PROTOCOL}
+                or saved != binding or not (state / "intent/state.json").is_file()):
             raise ValueError
     except (OSError, ValueError):
         raise SegmentationError("INVALID_CHECKPOINT",
                                 "A different or incomplete run exists. Check the prior run before choosing a new --out") from None
-    return state
+    return state, protocol
 
 
 def _write_once(path: Path, text: str):
@@ -133,7 +141,7 @@ def _read_calls(state: Path) -> list[dict]:
         return []
 
 
-def _plan(state, identity, source, instruction, items, hints, settings, max_calls):
+def _plan(state, identity, source, instruction, items, hints, settings, max_calls, protocol):
     model, endpoint, _ = settings
     profile = "direct-local-v3" if endpoint.startswith("http://") and _MANAGED_LOCAL_MODEL.fullmatch(model) else None
     before = len(_read_calls(state))
@@ -145,7 +153,7 @@ def _plan(state, identity, source, instruction, items, hints, settings, max_call
             source_hash=source["sha256"], transcript_hash=_digest(_json(items).encode()),
             output_policy=ROUGH_CUT_POLICY, topic_hints=hints, model=model,
             max_calls=max_calls, timeout_seconds=90, local_prompt_profile=profile,
-            **rough_cut_options(INDEXED_ROUGH_CUT_PROTOCOL),
+            **rough_cut_options(protocol),
         )
     except SegmentationError as exc:
         calls = _read_calls(state)
@@ -224,7 +232,7 @@ def run(args) -> dict:
     hints = [{key: v for key, v in row.items() if key not in {"keywords", "audio_evidence_utterance_ids"}}
              for row in index_segments(items)]
     report = {"duration_ms": info.duration_ms, "subtitle_count": len(items), "passages": len(hints),
-              "requested_limit_ms": rough_cut_max_duration_v2(instruction), "max_text_calls": args.max_calls}
+              "requested_limit_ms": rough_cut_edit_limit(instruction), "max_text_calls": args.max_calls}
     if args.check:
         try:
             configured = _provider()[2]
@@ -245,9 +253,11 @@ def run(args) -> dict:
     _check_video(video, stamp)
     _check_directory(out)
     with _discovery_directory_lock(out):
-        state = _private_run(out, binding)
+        state, protocol = _private_run(out, binding)
+        if protocol == INDEXED_ROUGH_CUT_PROTOCOL:
+            report["requested_limit_ms"] = rough_cut_max_duration_v2(instruction)
         output, counts = _plan(state, _digest(_json(binding).encode()), source, instruction,
-                               items, hints, settings, args.max_calls)
+                               items, hints, settings, args.max_calls, protocol)
         report.update(counts, output_directory=str(out), selection=output["status"], approved=False)
         if not output["parts"]:
             return {**report, "status": "no_selection", "parts": 0, "next": "Review .livecut/clip-plan.json"}

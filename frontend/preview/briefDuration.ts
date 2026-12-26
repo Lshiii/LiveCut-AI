@@ -9,6 +9,8 @@ const subject = /(?:请?(?:(?:成片|总长|整片|全片|输出)(?:时长)?|总
 const suffix = /^ *(?:以内|之内|内|max(?:imum)?\b|or less\b)/iu
 const cutOf = /^ +(?:cut|clip|recap|edit|summary)\b(?: +of\b)?/iu
 const article = /\b(?:make +)?(?:a|an) +$/iu
+const cutTitle = /(?:请)?(?:剪辑成|剪成|剪出|做成|剪|做) *(?:一?[条支段个] *)?$/u
+const description = /^ *的(?=[^，。！？,\n]{0,18}(?:教程|视频|短片|回顾|总结|预告|介绍|讲解|演示|合集|集锦|解说|科普))/u
 const localScope = /原片|源视频|视频[的中里内]|片头|片尾|开头|结尾|开场|主体|每(?:个)?(?:段|例子|片段)|第[一二三四五六七八九十0-9]{1,3}段|\b(?:each|per|opening|intro|outro|source|first|last)\b/iu
 const nonEdit = /(?:从|至|到|第|前|后|各|提到|说|约|超过|小时|比原片短|跳过|删掉|排除|\b(?:from|after|before|skip|remove|exclude|says?|said|mentions?|by|not|about|around|roughly|approximately|hours?|hrs?)) *$/iu
 const followsTarget = /^ *(?:$|[,.，、;；。!?！？]|讲|保留|介绍|说|概括|解释|展示|跳过|剪|回答|总结|回顾|做|区分|分成|的(?:成片|短片|粗剪)|\b(?:and|but|keep|explain|include|show|skip|summarize|cover)\b)/iu
@@ -73,19 +75,21 @@ export function readBriefDuration(input: string): { text: string; seconds: numbe
       const left = scan.slice(0, first.index)
       const right = scan.slice(end)
       const title = article.exec(left) && cutOf.exec(right)
-      const mark = (title ? article : prefix).exec(left)?.[0] ?? ''
+      const zhTitle = cutTitle.exec(left) && description.exec(right)
+      const mark = (title ? article : zhTitle ? cutTitle : prefix).exec(left)?.[0] ?? ''
       const scope = subject.exec(left.slice(0, left.length - mark.length))?.[0] ?? ''
-      const tail = title?.[0] ?? suffix.exec(right)?.[0] ?? ''
+      const tail = title?.[0] ?? zhTitle?.[0] ?? suffix.exec(right)?.[0] ?? ''
       if (!mark && !scope && !tail) continue
       let from = first.index - mark.length - scope.length
       const context = scan.slice(0, from).split(/[,，;；。!?！？]/).at(-1)!
       if (nonEdit.test(context) || localScope.test(context)) continue
+      if (zhTitle && /(?:不要|不|别|不用|无需|他|她|说要|提到要) *$/u.test(context)) continue
       if (!scope && !mark && (/[0-9:/–—~+-] *$/u.test(context) || /\d,$/u.test(left))) continue
       if (/在 *$/u.test(context)) {
         if (!/^ *请?在 *$/u.test(context) || !tail) continue
         from -= context.length
       }
-      if (!title && !followsTarget.test(right.slice(tail.length))) continue
+      if (!title && !zhTitle && !followsTarget.test(right.slice(tail.length))) continue
       const limit = readSpan(parts, i, lastIndex)
       if (!Number.isFinite(limit)) continue
       caps.add(limit)

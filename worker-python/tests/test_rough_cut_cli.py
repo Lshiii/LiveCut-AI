@@ -91,6 +91,32 @@ def test_browser_draft_and_shifted_captions_preserve_gaps_and_reuse_one_ledger(c
     assert len(requests) == 2
 
 
+def test_previous_unversioned_run_replays_original_grammar_without_new_requests(cli, monkeypatch):
+    invoke, requests, _, out = cli
+    brief = "用两分钟讲清缓存的更新方式。"
+    with monkeypatch.context() as legacy:
+        legacy.setattr("livecut.rough_cut_cli.EDITORIAL_ROUGH_CUT_PROTOCOL", 37)
+        assert invoke(brief=brief)["requested_limit_ms"] is None
+    marker = out / ".livecut/run.json"
+    receipt = json.loads(marker.read_bytes())
+    assert receipt.pop("protocol") == 37
+    marker.write_text(json.dumps(receipt), encoding="utf8")
+    result = invoke(brief=brief)
+    assert result["requested_limit_ms"] is None
+    assert result["new_text_calls"] == 0 and len(requests) == 2
+
+
+def test_rough_cut_persists_editorial_protocol_and_refuses_an_unknown_version(cli):
+    invoke, requests, _, out = cli
+    assert invoke(brief="剪成一条 60 秒的介绍。")["requested_limit_ms"] == 60_000
+    marker = out / ".livecut/run.json"
+    receipt = json.loads(marker.read_bytes())
+    assert receipt["protocol"] == 39
+    marker.write_text(json.dumps({**receipt, "protocol": 40}), encoding="utf8")
+    assert invoke(brief="剪成一条 60 秒的介绍。", status=2)["error_code"] == "INVALID_CHECKPOINT"
+    assert len(requests) == 2
+
+
 def test_network_failure_is_recorded_without_repeating_an_uncertain_call(cli):
     invoke, requests, replies, _ = cli
     replies[1] = httpx.ReadTimeout("private-unit-test-token")

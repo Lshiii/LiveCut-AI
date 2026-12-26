@@ -87,8 +87,12 @@
 | 场景 | 协议及前置能力 | `provenance.prompt_version` | 路径后缀 | 布尔字段 |
 | --- | --- | --- | --- | --- |
 | 仅用转写 | 34 依赖 30 | `rough-cut-clips-v5` | `whole-video-rough-cut-coverage` | `whole_video_rough_cut_coverage_supported` |
+| 本地索引粗剪，上一版 | 37 依赖 34 | `rough-cut-clips-v6` | `whole-video-rough-cut-indexed` | `whole_video_rough_cut_indexed_supported` |
+| 本地索引粗剪，支持自然时长要求 | 39 依赖 37 | `rough-cut-clips-v7` | `whole-video-rough-cut-editorial` | `whole_video_rough_cut_editorial_supported` |
 | 视觉核对，无可用 OCR 文字 | 35 依赖 18 | `rough-cut-visual-v2` | `visual-rough-cut-duration` | `visual_rough_cut_duration_supported` |
 | 视觉核对，有同源 OCR 文字 | 36 依赖 19 和 35 | `rough-cut-visual-v2` | `visual-rough-cut-screen-duration` | `visual_rough_cut_screen_duration_supported` |
+
+快速粗剪的索引构建和时间线使用分析协议 38，不消耗章节模型预算。`GET /api/job-capabilities/quick-cut` 检查是否有同时支持 37、38 的在线通用执行器。Java 为新剪辑请求优先选择还支持 39 的执行器。V69 和 V70 分别限制索引分析阶段与文本剪辑阶段，37 和 39 只能用于 `CLIP_REQUEST` 的 `SEGMENT`。详见[快速粗剪](../docs/37-按需求检索与剪辑方案.md#quick-cut)。
 
 数据库迁移 V68 和 [阶段通知](./stage-wakeup.schema.json) 将协议 34 限定于 `SEGMENT`，35、36 限定于 `VISUAL_ROUGH_CUT`。协议 31 至 33 仍只用于 ASR。Java 按原阶段协议校验提示版本，旧请求重试和显式继续均不自动升级。
 

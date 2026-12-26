@@ -13,6 +13,7 @@ public final class TranscriptIndex {
     public static final String KIND = "transcript_index";
     public static final int CUT_PROTOCOL = 37;
     static final int PROTOCOL = 38;
+    public static final int EDITORIAL_PROTOCOL = 39;
 
     private TranscriptIndex() {}
 
