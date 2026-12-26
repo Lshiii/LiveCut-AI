@@ -26,6 +26,7 @@ uv run --locked --no-dev python -m livecut render-draft frontend/preview/public/
 
 ## 换成自己的视频
 
+- 没有字幕时，可用[本机 CPU 转写](rough-cut-cli.md#local-speech)。把 `--subtitles livecut-transcript/source.srt` 传给后续每一条 `inspect` 和 `assemble` 命令。
 - 使用时间轴从零开始的 H.264 MP4，可含 AAC。旁边放同名 UTF-8 SRT，也能用 `--subtitles 文件名.srt` 指定。字幕需有序、不重叠、不超出片长，最多 10,000 条，规范化后不超过 1 MiB。缺字幕可使用[浏览器 Whisper](handbook.md#browser-whisper)。
 - `inspect` 对短视频直接返回字幕。长视频先给最多 48 个段落的原文摘录和编号范围。`--query` 每次最多 3 个搜索词，各自做 BM25 检索。命中窗口带邻句，可能不连续。查不到时换用字幕里的近义说法，或按目录 `--read 40-75`。每页最多 60 句、8,000 个文本字符，按 `next_read` 续读。
 - 需要看画面时，用 `inspect 原片.mp4 --source-id HASH --frames 42 63 --out livecut-frames`，每次最多 4 句。核对实际帧时间落在对应句内才输出 JPEG。静态截图无法证明连续动作，请播放样片核对。
@@ -60,6 +61,6 @@ Open the checkout in an assistant that can run local commands. Install Git, [uv]
 
 The included sample is silent. Cues 4–5 cover both conditions in 11.5 seconds. The [skill file](../skills/livecut/SKILL.md) contains the commands. No separate LiveCut provider key or server is required. The CLI operates locally. Your assistant sees any text or images it reads, and its own usage charges and data policies apply. Drafts contain the full transcript.
 
-For your own H.264 MP4 with optional AAC, supply a matching UTF-8 SRT. [Browser Whisper](handbook.en.md#browser-whisper) can make one. Use the returned cue IDs and source hash. Inspect a passage before selecting it, especially when search results skip lines. With `--check`, assembly reports the joins, total duration and any overrun without writing a file. Remove that flag to write a draft to a fresh directory. Drop the original video and JSON together in the [local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en), or [render locally](rough-cut-cli.md#render-draft).
+For your own H.264 MP4 with optional AAC, supply a matching UTF-8 SRT. [Local CPU transcription](rough-cut-cli.md#speech-en) or [browser Whisper](handbook.en.md#browser-whisper) can make one. Use `--subtitles livecut-transcript/source.srt` on every `inspect` and `assemble` command for CLI-generated captions. Use the returned cue IDs and source hash. Inspect a passage before selecting it, especially when search results skip lines. With `--check`, assembly reports the joins, total duration and any overrun without writing a file. Remove that flag to write a draft to a fresh directory. Drop the original video and JSON together in the [local editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en), or [render locally](rough-cut-cli.md#render-draft).
 
 In the [CS50 example](https://cs50.harvard.edu/web/weeks/0/), Codex searched the official captions, read cues 1685–1721 and checked a continuous 86.36-second selection against a 60-second limit. It kept 1690–1691, 1696–1704 and 1709–1712. Two frames, from cues 1709 and 1712, show a red and then a blue page. The edit lasts 56.850 seconds. The local H.264/AAC export lasts 56.875 seconds and passed a complete decode. The online player replays saved ranges.

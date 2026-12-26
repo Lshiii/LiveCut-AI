@@ -40,6 +40,12 @@ coverage/
 livecut-draft/
 livecut-render/
 livecut-frames/
+livecut-transcript/
+.livecut-asr.json
+.asr.lock
+source.srt
+.livecut-local-*.tmp
+model.int8.onnx
 .livecut/
 livecut-browser-draft.json
 draft.srt

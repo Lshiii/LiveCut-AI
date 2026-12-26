@@ -2,7 +2,7 @@
 
 [English](#english) · [网页编辑器](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN) · [完整工作台](workbench-guide.md)
 
-已经有 MP4 和对应的 SRT？用 `rough-cut` 在本机生成一份能接着改的草稿。命令复用工作台的选段器，无需启动 Docker、Java、数据库或后台 Worker。模型负责理解要求、选择原句，FFmpeg 只在选择 `--preview` 时编码。
+有 MP4 就可以试剪。有 SRT 就直接用，只有视频也能[在本机转写](#local-speech)。用 `rough-cut` 在本机生成一份能接着改的草稿。命令复用工作台的选段器，无需启动 Docker、Java、数据库或后台 Worker。模型负责理解要求、选择原句，FFmpeg 只在选择 `--preview` 时编码。
 
 已经在用 Codex 等能运行本机命令的助手？也可[让现有助手查字幕、核对画面和组装草稿](assistant-cut.md)，无需在项目中配置文本模型。
 
@@ -61,6 +61,29 @@ read -rs -p 'DashScope API Key: ' DASHSCOPE_API_KEY
 export DASHSCOPE_API_KEY
 ```
 
+<a id="local-speech"></a>
+
+## 只有视频，先生成字幕或直接试剪
+
+本机 CPU 可以处理有 AAC 原声、时间从零开始的 H.264 MP4，最长 150 分钟。建议先试一小段。第一条检查运行环境，第二条只生成字幕，两条都无需文本模型或云端 ASR。先装好 FFmpeg 与 ffprobe。Windows 遇到 DLL 加载限制时，查看[解释器选择](#windows-python)。
+
+```sh
+uv run --locked --no-dev --extra speech python -m livecut captions "lecture.mp4" --check
+uv run --locked --no-dev --extra speech python -m livecut captions "lecture.mp4" --download-model
+```
+
+- `--check` 仅检查媒体、依赖和模型文件。在新的 uv 环境中，uv 仍需获取 Python 和依赖。`runtime_ready` 和 `ffmpeg_ready` 应为 true。首次 `model_ready` 可为 false。
+- `--download-model` 首次从 GitHub 获取约 156 MiB 压缩包，核对包和两个文件的 SHA-256。以后可省略。默认目录为 `~/.cache/livecut-ai/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17`。离线安装可解压[相同版本](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2)，用 `--model-dir` 指向同时包含 `model.int8.onnx` 与 `tokens.txt` 的目录。模型和 16 kHz 临时音频会占用磁盘空间。
+- 输出是 `livecut-transcript/source.srt`，可直接送入浏览器或命令行。保留原件，另存校对版。用 `--subtitles livecut-transcript/source.srt` 可以用同一份字幕试多条要求，每个要求换一个 `--out` 目录。
+- 默认自动识别语言，也可用 `--language zh`、`en`、`ja`、`ko` 或 `yue`。中断后原样重跑。程序重新检查原片并解码音轨，沿用已完成的识别结果。每处理一段就原子保存到 `.livecut-asr.json`，包括静音段。通常每段 10–20 秒，末段可更短。修改原片、语言或遇到进度损坏时请保留旧目录并换新目录。
+- 专有名词、中英混说、数字和句首时间可能有误，重要内容请回听。这里使用阿里巴巴集团 FunAudioLLM / FunASR 团队的 [SenseVoiceSmall](https://huggingface.co/FunAudioLLM/SenseVoiceSmall) 及 [sherpa-onnx 的 int8 转换包](https://k2-fsa.github.io/sherpa/onnx/sense-voice/pretrained.html)。权重单独获取，使用前请阅读[模型许可](https://github.com/QwenAudio/SenseVoice/blob/995f3f014d60436dd3f0272b1cad4daa6a46d35c/MODEL_LICENSE.md)。
+
+**想从原片一步到样片？** 配好[文本服务](#选择一个文本服务)后直接运行下面这条，无需先运行 `captions`。程序把字幕保存在 `draft/transcript/source.srt`，把要求和相关文本交给你配置的模型选段。选段失败也能继续用这份字幕。原片、音轨和检查点保留在本机。
+
+```sh
+uv run --locked --no-dev --extra speech python -m livecut rough-cut "lecture.mp4" --transcribe --download-model --brief "保留实验的两个条件和结果，成片不超过两分钟" --out draft --preview
+```
+
 ## 生成草稿，再回看
 
 ```sh
@@ -86,9 +109,9 @@ uv run --locked --no-dev python -m livecut rough-cut "lecture.mp4" --subtitles "
 | `preview.mp4` | 可选的本机预览。保留原声，不烧字幕，不自动视为确认 |
 | `.livecut/` | 模型输入、回复、检索记录和请求状态。留在本机以便复用 |
 
-**费用与恢复。** 云端模式会发送剪辑要求、用于查找和核对的字幕内容及相关时间信息，短视频可能覆盖全部字幕。音视频保留在本机。默认整次最多 2 个文本请求，包含格式修复，启动时可用 `--max-calls 3` 或 `4`。这条路径不做 ASR、视觉推理或模型章节分析。相同输入、模型、预算和输出目录可复用已有记录，补加 `--preview` 即可本地编码。回执不明时会停止，请先查服务商用量。换目录相当于开启新一轮，可能重新计费。
+**费用与恢复。** 云端模式会发送剪辑要求、用于查找和核对的字幕内容及相关时间信息，短视频可能覆盖全部字幕。音视频保留在本机。默认整次最多 2 个文本请求，包含格式修复，启动时可用 `--max-calls 3` 或 `4`。有 SRT 时跳过 ASR。选段不调用视觉模型，也不调用模型做章节分析。相同输入、模型、预算和输出目录可复用已有记录，补加 `--preview` 即可本地编码。回执不明时会停止，请先查服务商用量。换目录相当于开启新一轮，可能重新计费。
 
-**适用范围。** 输入为时间轴对齐的 H.264 MP4，可带 AAC 音频。字幕需 UTF-8 SRT，按时间排序、无重叠、在片长内，最多 10,000 条，标准化后也需在 1 MiB 内。缺字幕可[先在本机转写](../README.md#local-subtitles)。要处理链接导入、自动转写、画面核对或后台队列，请使用[完整工作台](workbench-guide.md)。
+**适用范围。** 输入为时间轴对齐的 H.264 MP4，可带 AAC 音频。字幕需 UTF-8 SRT，按时间排序、无重叠、在片长内，最多 10,000 条，标准化后也需在 1 MiB 内。缺字幕可用[本机 CPU](#local-speech) 或[浏览器 Whisper](handbook.md#local-subtitles)。要处理链接导入、云端转写、画面核对或后台队列，请使用[完整工作台](workbench-guide.md)。
 
 **诊断。** 标准输出是一行 JSON，进度走标准错误。`status=draft` 表示生成了待人工回看的草稿，`selection=NEEDS_REVIEW` 说明上下文或覆盖范围需重点检查。退出码 0 表示生成或检查成功，1 表示没有找到可用片段，2 表示错误。遇到 `OUTPUT_CONFLICT` 请先保留已有文件。工具不在 PATH 时可以指定 `LIVECUT_FFPROBE_PATH` 和 `LIVECUT_FFMPEG_PATH`。
 
@@ -135,11 +158,33 @@ For a real cut, set environment variables in this terminal. The CLI does not rea
 uv run --locked --no-dev python -m livecut rough-cut frontend/preview/public/sample/lesson.mp4 --brief "Make one clip under 20 seconds explaining when a stale cache value is safe to reuse and what to do if its schema version changed. Keep the complete explanation." --preview
 ```
 
-Use your H.264 MP4 with optional AAC and a matching UTF-8 SRT. The default is the same basename. Pass `--subtitles captions.srt` for a different name. Use up to 10,000 ordered, non-overlapping cues within the source duration, at most 1 MiB including normalization. [Transcribe first](quickstart.en.md#local-subtitles) if needed.
+Use your H.264 MP4 with optional AAC and a matching UTF-8 SRT. The default is the same basename. Pass `--subtitles captions.srt` for a different name. Use up to 10,000 ordered, non-overlapping cues within the source duration, at most 1 MiB including normalization. If needed, [transcribe locally](#speech-en) or [use the browser](quickstart.en.md#local-subtitles).
 
 Drop the **original video** and **livecut-draft/livecut-browser-draft.json** in the [editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en). Expand the initial review note, preview the joins, adjust ranges and save your edits. The editor checks the original file locally. Download MP4 (up to 10 minutes on supported devices), OTIO or retimed captions. The CLI's `draft.srt` and optional `preview.mp4` represent the initial cut before your edits.
 
 For cuts over three minutes the local editor encodes in chunks, up to 512 MiB. Save the draft first and keep the tab open. Memory usage depends on the browser, device and source. The online CS50 demo and local topic picker still cap their automatic selections at three minutes. You can extend the cut manually in the local editor.
+
+<a id="speech-en"></a>
+
+### Starting with just a video
+
+Use a zero-based H.264 MP4 with AAC audio up to 150 minutes. Install FFmpeg and ffprobe. These first two commands use no text service and no cloud ASR. The first only checks readiness. uv may install dependencies.
+
+```sh
+uv run --locked --no-dev --extra speech python -m livecut captions "lecture.mp4" --check
+uv run --locked --no-dev --extra speech python -m livecut captions "lecture.mp4" --download-model
+```
+
+- Look for `runtime_ready` and `ffmpeg_ready`. On first use `model_ready` may be false. On Windows see [interpreter selection](#windows-install) if native extensions fail to load.
+- The optional first download (~156 MiB) verifies the archive and both files by SHA-256. Default cache is `~/.cache/livecut-ai/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17`. For offline setup, extract [that release](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2) elsewhere and use `--model-dir` pointing at the folder with `model.int8.onnx` and `tokens.txt`. Allow space for the weights and a temporary 16 kHz audio file.
+- Add `--language` for `zh`, `en`, `ja`, `ko` or `yue` if auto detection struggles. Rerun the same command after interruption. The audio is decoded again, then recognition resumes from the last saved window (typically 10–20 seconds, including silence). Keep `.livecut-asr.json` private. Use a fresh `--out` if the source or settings change.
+- Copy `livecut-transcript/source.srt` before editing it. Pass it as `--subtitles livecut-transcript/source.srt` to try different briefs with fresh output directories. Check names, mixed languages, numbers and cuts against the recording. The recognizer uses Alibaba Group FunAudioLLM / FunASR's [SenseVoiceSmall](https://huggingface.co/FunAudioLLM/SenseVoiceSmall) via [sherpa-onnx int8](https://k2-fsa.github.io/sherpa/onnx/sense-voice/pretrained.html). Weights are separate and subject to the [model license](https://github.com/QwenAudio/SenseVoice/blob/995f3f014d60436dd3f0272b1cad4daa6a46d35c/MODEL_LICENSE.md).
+
+For a single command, configure a text model and run the following directly. It saves `draft/transcript/source.srt` locally before sending the brief and relevant text to the configured planner. Reuse those captions even if planning fails.
+
+```sh
+uv run --locked --no-dev --extra speech python -m livecut rough-cut "lecture.mp4" --transcribe --download-model --brief "Explain both test conditions and show the result in under two minutes" --out draft --preview
+```
 
 <a id="windows-install"></a>
 

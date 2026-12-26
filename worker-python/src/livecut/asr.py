@@ -45,13 +45,14 @@ class ASRError(Exception):
         self.retryable = retryable
 
 
-def _atomic_json(path: Path, data: Any, *, secret: str | None = None) -> None:
+def _atomic_json(path: Path, data: Any, *, secret: str | None = None, prefix: str | None = None) -> None:
     text = json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
     if secret:
         text = text.replace(secret, "[REDACTED]")
     temporary: Path | None = None
     try:
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, suffix=".tmp", delete=False) as handle:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent,
+                                         prefix=prefix, suffix=".tmp", delete=False) as handle:
             temporary = Path(handle.name)
             handle.write(text)
             handle.flush()

@@ -21,7 +21,7 @@
 | 想先试试 | [打开 25 秒无声例子](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN&sample=lesson&keep=same-schema%2Cnew-schema) | 已选好最后两句，点「预览成片」，再改剪点或导出 |
 | 本机视频 | [打开浏览器编辑器](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN) | 拖入视频与字幕，或用[本机 Whisper](docs/handbook.md#browser-whisper) 转写。按词找片段、按句剪，可[接入自己的 AI 对话](docs/handbook.md#用自己的-ai-对话剪辑) |
 | 已有 Codex 等能运行命令的助手 | [复制一句提示试剪](docs/assistant-cut.md) | 助手读字幕、按需取帧、输出草稿。[看它怎么剪出 57 秒的网页变色演示](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=5309760-5315590%2C5328340-5366460%2C5375800-5388700)，无需另配模型密钥 |
-| MP4、SRT 和文本模型 | [命令行生成初稿](#一句要求生成初稿) | 不用启动数据库，直接得到可编辑的选段和成片字幕 |
+| MP4 和文本模型 | [命令行生成初稿](#一句要求生成初稿) | 不用启动数据库，直接得到可编辑的选段和成片字幕 |
 | 视频链接或多次剪辑任务 | [本地工作台](#本地启动) | 链接导入、自动转写、Agent 粗剪、视频问答、画面核验、成片管理 |
 
 浏览器编辑器在本机处理文件。课程回放从 CS50 官网取视频和字幕。选择云端模型时，相关文本、音频或选中的画面会发给所配置的服务，可能产生费用。草稿包含原片字幕，请留意分享范围。
@@ -38,10 +38,16 @@ cd LiveCut-AI
 uv run --locked --no-dev python -m livecut rough-cut frontend/preview/public/sample/lesson.mp4 --brief "讲清缓存复用的条件，控制在 20 秒内" --check
 ```
 
-Windows 如果提示应用控制策略拦截，请选用[电脑上已获准的 Python](docs/rough-cut-cli.md#windows-python)。看到 `checked` 后，[选一个本地或云端文本模型](docs/rough-cut-cli.md#选择一个文本服务)。将自己的 `lecture.mp4` 和 `lecture.srt` 放在一起，运行下面这条命令。没有字幕可以[先生成 SRT](docs/handbook.md#local-subtitles)。
+Windows 如果提示应用控制策略拦截，请选用[电脑上已获准的 Python](docs/rough-cut-cli.md#windows-python)。看到 `checked` 后，[选一个本地或云端文本模型](docs/rough-cut-cli.md#选择一个文本服务)。如果已有字幕，把 `lecture.mp4` 和 `lecture.srt` 放在一起。
 
 ```sh
 uv run --locked --no-dev python -m livecut rough-cut "lecture.mp4" --brief "剪出两种方法各自的适用条件和对比实验，跳过开场，控制在两分钟内" --out draft --preview
+```
+
+**只有视频？** 改用下面这条命令。首次下载约 156 MiB 的[本机转写模型](docs/rough-cut-cli.md#local-speech)，之后在 CPU 上生成字幕，可中断续跑。选段仍会调用你配置的文本模型。
+
+```sh
+uv run --locked --no-dev --extra speech python -m livecut rough-cut "lecture.mp4" --transcribe --download-model --brief "保留实验的两个条件和结果，成片不超过两分钟" --out draft --preview
 ```
 
 打开 `draft/preview.mp4` 看初剪。想改时，把**原片**和 `draft/livecut-browser-draft.json` 一起拖进[编辑器](https://lshiii.github.io/LiveCut-AI/local.html?lang=zh-CN)。保存修改后，可以[用 FFmpeg 在本机导出](docs/rough-cut-cli.md#render-local)，无需重新调用模型。

@@ -4,20 +4,30 @@ import hashlib
 import json
 import os
 import shutil
-import stat
 import sys
 import tempfile
 import unicodedata
+import wave
 from pathlib import Path
 
 from .analysis_readiness import _configured_text_model, _key_state
+from .asr import ASRError
 from .clip_rough_cut_protocol import (
     EDITORIAL_ROUGH_CUT_PROTOCOL,
     INDEXED_ROUGH_CUT_PROTOCOL,
     rough_cut_options,
 )
 from .intent import ROUGH_CUT_POLICY, build_clip_plan
-from .local_draft import EDITOR, check_video, read_source, source_identity, video_id, write_draft
+from .local_draft import (
+    EDITOR,
+    check_video,
+    private_entry,
+    read_source,
+    source_identity,
+    video_id,
+    write_draft,
+)
+from .local_speech import add_options, make_captions
 from .media import MediaError, export_composed_clip
 from .rough_cut_duration_limit import rough_cut_edit_limit, rough_cut_max_duration_v2
 from .segmentation import (
@@ -33,12 +43,16 @@ from .transcript_index import index_segments
 
 
 def add_command(sub):
-    cut = sub.add_parser("rough-cut", help="Turn an MP4, SRT and brief into an editable local draft",
+    cut = sub.add_parser("rough-cut", help="Turn an MP4 and brief into an editable draft from SRT or local speech",
                          description="Send the brief and selected text to your configured text model. "
                                      "Video stays on this computer. Use --check first for an offline input check.")
     cut.add_argument("video", type=Path, help="H.264 MP4, optionally with AAC audio")
     cut.add_argument("--brief", required=True, help="What to keep, what to skip and a duration target")
-    cut.add_argument("--subtitles", type=Path, help="UTF-8 SRT, defaults to the video name with .srt")
+    source = cut.add_mutually_exclusive_group()
+    source.add_argument("--subtitles", type=Path, help="UTF-8 SRT, defaults to the video name with .srt")
+    source.add_argument("--transcribe", action="store_true",
+                        help="Generate local subtitles in OUT/transcript, then send text to your configured planner")
+    add_options(cut, optional=True)
     cut.add_argument("--out", type=Path, default=Path("livecut-draft"),
                      help="New private directory or the same run for safe reuse (default: livecut-draft)")
     cut.add_argument("--max-calls", type=int, default=2, metavar="N",
@@ -55,35 +69,29 @@ def _say(message: str) -> None:
     print(message, file=sys.stderr, flush=True)
 
 
-def _private_entry(path: Path) -> bool:
-    """Writable run files must not alias unrelated files or Windows junctions."""
-    entry = path.lstat()
-    return (not getattr(entry, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
-            and (stat.S_ISDIR(entry.st_mode) or (stat.S_ISREG(entry.st_mode) and entry.st_nlink == 1)))
-
-
-def _check_directory(out: Path) -> None:
-    if not _private_entry(out) or not out.is_dir():
+def _check_directory(out: Path, transcribe=False) -> None:
+    if not private_entry(out) or not out.is_dir():
         raise SegmentationError("OUTPUT_CONFLICT", "Use a private --out directory")
     state = out / ".livecut"
     for path in out.iterdir():
-        if not _private_entry(path) or (path.name != ".discovery.lock" and not state.is_dir()):
+        if not private_entry(path) or (path.name != ".discovery.lock" and not state.is_dir()
+                                      and not (transcribe and path.name == "transcript" and path.is_dir())):
             raise SegmentationError("OUTPUT_CONFLICT", "Choose a fresh directory or reuse your original run")
     if state.is_dir():
         pending = [state]
         while pending:
             for path in pending.pop().iterdir():
-                if not _private_entry(path):
+                if not private_entry(path):
                     raise SegmentationError("OUTPUT_CONFLICT", "Unexpected link or special file in .livecut")
                 if path.is_dir():
                     pending.append(path)
 
 
-def _private_run(out: Path, binding: dict) -> tuple[Path, int]:
+def _private_run(out: Path, binding: dict, transcribe=False) -> tuple[Path, int]:
     state = out / ".livecut"
     marker = state / "run.json"
     if not state.exists():
-        if any(p.name != ".discovery.lock" for p in out.iterdir()):
+        if any(p.name != ".discovery.lock" and not (transcribe and p.name == "transcript") for p in out.iterdir()):
             raise SegmentationError("OUTPUT_CONFLICT", "Use a new --out directory for the draft")
         state.mkdir(mode=0o700)
         _save(marker, {**binding, "protocol": EDITORIAL_ROUGH_CUT_PROTOCOL})
@@ -191,11 +199,28 @@ def run(args) -> dict:
     if args.preview and not shutil.which(ffmpeg):
         raise SegmentationError("FFMPEG_REQUIRED", "Install FFmpeg, set LIVECUT_FFMPEG_PATH or omit --preview")
     video = args.video.expanduser()
-    stamp, info, items = read_source(video, args.subtitles, probe)
-    hints = [{key: v for key, v in row.items() if key not in {"keywords", "audio_evidence_utterance_ids"}}
-             for row in index_segments(items)]
-    report = {"duration_ms": info.duration_ms, "subtitle_count": len(items), "passages": len(hints),
-              "requested_limit_ms": rough_cut_edit_limit(instruction), "max_text_calls": args.max_calls}
+    out = args.out.expanduser().absolute()
+    if not args.transcribe and (args.model_dir or args.language or args.download_model):
+        raise SegmentationError("INVALID_INPUT", "Use --transcribe to enable local speech options")
+    report = {"requested_limit_ms": rough_cut_edit_limit(instruction), "max_text_calls": args.max_calls}
+    speech = None
+    settings = None
+    if args.transcribe:
+        if not args.check:
+            settings = _provider()
+            if not settings[2]:
+                raise SegmentationError("MISSING_API_KEY", "Configure a text provider or run captions for just the SRT")
+            if out.exists() or out.is_symlink():
+                _check_directory(out, True)
+                if (out / ".livecut").exists() and not (out / "transcript/.livecut-asr.json").is_file():
+                    raise SegmentationError("OUTPUT_CONFLICT", "This run has no local speech checkpoint. Choose a new --out")
+        speech = make_captions(args, out / "transcript")
+        report.update(duration_ms=speech["duration_ms"], speech=speech)
+    if not (speech and args.check):
+        stamp, info, items = read_source(video, Path(speech["subtitles"]) if speech else args.subtitles, probe)
+        hints = [{key: v for key, v in row.items() if key not in {"keywords", "audio_evidence_utterance_ids"}}
+                 for row in index_segments(items)]
+        report.update(duration_ms=info.duration_ms, subtitle_count=len(items), passages=len(hints))
     if args.check:
         try:
             configured = _provider()[2]
@@ -203,19 +228,21 @@ def run(args) -> dict:
             configured = False
         return {**report, "status": "checked", "new_text_calls": 0,
                 "provider_configured": configured, "provider_verified": False}
-    settings = _provider()
+    settings = settings or _provider()
     if not settings[2]:
         raise SegmentationError("MISSING_API_KEY", "Configure a text provider or use --check for an offline check")
     source = source_identity(video, info)
+    if speech and (source["sha256"] != speech["source_sha256"]
+                   or _digest(_json(items).encode()) != speech["transcript_sha256"]):
+        raise SegmentationError("SOURCE_CHANGED", "The video or local transcript changed before planning")
     binding = {"schema": 1, "source": source, "instruction_sha256": _digest(instruction.encode()),
                "model": settings[0], "endpoint_sha256": _digest(settings[1].encode()),
                "transcript_sha256": _digest(_json(items).encode()), "max_calls": args.max_calls}
-    out = args.out.expanduser().absolute()
     out.mkdir(mode=0o700, parents=True, exist_ok=True)
     check_video(video, stamp)
-    _check_directory(out)
+    _check_directory(out, args.transcribe)
     with _discovery_directory_lock(out):
-        state, protocol = _private_run(out, binding)
+        state, protocol = _private_run(out, binding, args.transcribe)
         if protocol == INDEXED_ROUGH_CUT_PROTOCOL:
             report["requested_limit_ms"] = rough_cut_max_duration_v2(instruction)
         output, counts = _plan(state, _digest(_json(binding).encode()), source, instruction,
@@ -236,11 +263,11 @@ def run(args) -> dict:
 def command(args) -> dict:
     try:
         return run(args)
-    except (SegmentationError, MediaError) as exc:
+    except (ASRError, SegmentationError, MediaError) as exc:
         result = {"status": "error", "error_code": exc.code, "message": str(exc)}
         if hasattr(exc, "diagnostic") and "recorded_calls" in exc.diagnostic:
             result["recorded_calls"] = exc.diagnostic["recorded_calls"]
         return result
-    except (ValueError, OSError, UnicodeError, RecursionError):
+    except (ValueError, OSError, UnicodeError, RecursionError, wave.Error, EOFError):
         return {"status": "error", "error_code": "LOCAL_DRAFT_ERROR",
                 "message": "Check local files, media tools and the output directory"}

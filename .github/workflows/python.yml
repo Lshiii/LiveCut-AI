@@ -94,6 +94,24 @@ jobs:
           uv run --locked --no-dev python -m livecut render-draft "$sample" fixtures/rough-cut-draft.synthetic.json --out "$RUNNER_TEMP/first-cut"
           test -s "$RUNNER_TEMP/first-cut/cut.srt"
           ffmpeg -nostdin -xerror -v error -i "$RUNNER_TEMP/first-cut/cut.mp4" -f null -
+      - name: Check optional CPU speech runtime without downloading weights
+        run: |
+          set -o pipefail
+          ffmpeg -nostdin -v error -i frontend/preview/public/sample/lesson.mp4 -f lavfi -i anullsrc=r=16000:cl=mono \
+            -t 25 -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac "$RUNNER_TEMP/spoken.mp4"
+          uv run --locked --no-dev --extra speech python -m livecut captions "$RUNNER_TEMP/spoken.mp4" \
+            --model-dir "$RUNNER_TEMP/weights" --download-model --out "$RUNNER_TEMP/captions" --check |
+            python -c 'import json,sys; r=json.load(sys.stdin); assert r["runtime_ready"] and r["ffmpeg_ready"] and not r["model_ready"] and r["cloud_asr_calls"] == 0'
+          test ! -e "$RUNNER_TEMP/weights"
+          test ! -e "$RUNNER_TEMP/captions"
+          uv run --locked --no-dev --extra speech python - <<'PY'
+          import numpy as np
+          from livecut.speech_timing import SAMPLE_RATE, window_ms, recognize
+          pcm = np.full(SAMPLE_RATE * 20, 5000, dtype="<i2")
+          pcm[SAMPLE_RATE * 13:SAMPLE_RATE * 14] = 0
+          assert window_ms(pcm.tobytes(), 25000, np) == 13500
+          assert recognize(None, bytes(SAMPLE_RATE * 20 * 2), 0, 20000, np) == []
+          PY
       - name: Install locked dependencies including video imports
         run: uv sync --locked --dev --extra source-import --python 3.11
       - name: Install pinned caption font

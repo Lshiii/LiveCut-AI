@@ -20,7 +20,7 @@ def _milliseconds(fields):
 def read_draft_srt(path: Path, duration_ms: int) -> list[dict]:
     """Accept ordered UTF-8 SubRip. No sorting, clipping or implicit text repair."""
     if not path.is_file() or path.suffix.lower() != ".srt":
-        raise SegmentationError("SRT_REQUIRED", "Provide a matching UTF-8 .srt with --subtitles")
+        raise SegmentationError("SRT_REQUIRED", "Use --subtitles with UTF-8 SRT, or run livecut captions to transcribe locally")
     with path.open("rb") as stream:
         data = stream.read(MAX_SRT_TEXT_BYTES + 1)
     if len(data) > MAX_SRT_TEXT_BYTES:

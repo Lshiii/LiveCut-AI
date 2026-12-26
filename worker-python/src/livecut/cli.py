@@ -24,6 +24,7 @@ from .evaluation_runner import annotation_template, audit_files, evaluate_files
 from .evidence_audit import audit_timestamps
 from .inputs import DatasetValidationError, validate_dataset_manifest
 from .kafka_wakeup import KafkaWakeup, KafkaWakeupError
+from .local_speech import add_command as add_captions
 from .media import MediaError, export_clip, extract_audio, probe_media
 from .model_budget import ModelBudgetError
 from .ocr import observe_video_ocr, ocr_model_id
@@ -52,6 +53,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="livecut", description="LiveCut AI local video editing and pipeline tools")
     sub = parser.add_subparsers(dest="command", required=True)
     add_rough_cut(sub)
+    add_captions(sub)
     add_assistant_commands(sub)
     render = sub.add_parser("render-draft", help="Render a local editor draft to MP4 and SRT without a model")
     render.add_argument("video", type=Path, help="Original H.264 MP4, optionally with AAC audio")
@@ -192,6 +194,12 @@ def main(argv: list[str] | None = None) -> int:
             media.add_argument("--start-ms", type=int, required=True)
             media.add_argument("--end-ms", type=int, required=True)
     args = parser.parse_args(argv)
+    if args.command == "captions":
+        from .local_speech import command as captions
+
+        result = captions(args)
+        _emit(result)
+        return 2 if result["status"] == "error" else 0
     if args.command in {"inspect", "assemble"}:
         from .assistant_cut import command as assistant_cut
 

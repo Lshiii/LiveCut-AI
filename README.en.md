@@ -21,7 +21,7 @@ This run used 2,350 existing English captions and two text model calls. The firs
 | A minute to explore | [Open a 25-second silent sample](https://lshiii.github.io/LiveCut-AI/local.html?lang=en&sample=lesson&keep=same-schema%2Cnew-schema) | Preview the last two sentences, move a cut point and export |
 | A local video | [Open the browser editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en) | Bring captions or [transcribe locally](docs/handbook.en.md#browser-whisper). Find lines, edit by sentence or [use your AI chat](docs/handbook.en.md#edit-with-your-own-ai-chat) |
 | Codex or another assistant with terminal access | [Try a prompt](docs/assistant-cut.md#english) | Search captions, check selected frames and draft a cut without a separate key. [Watch the 57-second result](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en&cut=5309760-5315590%2C5328340-5366460%2C5375800-5388700) |
-| An MP4, SRT and a text model | [Generate a draft](#cut-from-a-brief) | Get an editable timeline and retimed captions without running a server |
+| An MP4 and a text model | [Generate a draft](#cut-from-a-brief) | Get an editable timeline and retimed captions without running a server |
 | A public video link or recurring projects | [Run the workbench](#run-with-docker) | Import a video, transcribe, generate drafts, ask questions, check frames and manage exports |
 
 The browser editor processes local files on your device. The lecture player streams from CS50. If you choose a hosted model, the configured provider receives the relevant text, audio or selected frames and may charge for requests. A saved edit can include your full transcript. Check it before sharing.
@@ -36,10 +36,16 @@ cd LiveCut-AI
 uv run --locked --no-dev python -m livecut rough-cut frontend/preview/public/sample/lesson.mp4 --brief "Show when the cache is safe to reuse in under 20 seconds" --check
 ```
 
-If Windows blocks the interpreter, [select an approved Python install](docs/rough-cut-cli.md#windows-install). Once you see `checked`, [configure a local or hosted model](docs/rough-cut-cli.md#english). Put your own `lecture.mp4` and `lecture.srt` together and run the command below. You can [make an SRT locally](docs/quickstart.en.md#local-subtitles) if needed.
+If Windows blocks the interpreter, [select an approved Python install](docs/rough-cut-cli.md#windows-install). Once you see `checked`, [configure a local or hosted model](docs/rough-cut-cli.md#english). If you have subtitles, put your `lecture.mp4` and `lecture.srt` together.
 
 ```sh
 uv run --locked --no-dev python -m livecut rough-cut "lecture.mp4" --brief "Keep the conditions for each method and the comparison. Skip the introduction. Stay under two minutes." --out draft --preview
+```
+
+**Only have a video?** Use this command. It downloads a [local speech model](docs/rough-cut-cli.md#speech-en) once (~156 MiB), then transcribes on your CPU with checkpoints. Your configured text model still selects the cuts.
+
+```sh
+uv run --locked --no-dev --extra speech python -m livecut rough-cut "lecture.mp4" --transcribe --download-model --brief "Explain both test conditions and show the result in under two minutes" --out draft --preview
 ```
 
 Watch `draft/preview.mp4`. To edit, drop the **original video** and `draft/livecut-browser-draft.json` into the [editor](https://lshiii.github.io/LiveCut-AI/local.html?lang=en). Save the new draft and [render it locally with FFmpeg](docs/rough-cut-cli.md#render-draft) without calling the model again.

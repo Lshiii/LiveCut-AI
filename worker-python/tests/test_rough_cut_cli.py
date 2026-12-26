@@ -9,6 +9,8 @@ import httpx
 import pytest
 from livecut.cli import main
 from livecut.draft_subtitles import read_draft_srt
+from livecut.local_draft import video_id
+from livecut.local_speech import _signature
 from livecut.segmentation import SegmentationError
 from test_intent import output, raw
 
@@ -58,6 +60,56 @@ def test_preflight_checks_input_offline_with_no_output_or_config(cli, monkeypatc
     assert invoke(status=2)["error_code"] == "MISSING_API_KEY"
     assert invoke("--max-calls", "1", status=2)["error_code"] == "INVALID_INPUT"
     assert not requests and not out.exists()
+
+
+def test_local_transcription_preflight_and_draft_reuse(cli, monkeypatch):
+    invoke, requests, _, out = cli
+    runs = []
+
+    def transcribe(args, directory):
+        assert directory == out / "transcript" and args.language == "en"
+        runs.append(args.check)
+        report = {"duration_ms": 25000, "cloud_asr_calls": 0, "new_text_calls": 0}
+        if args.check:
+            return report
+        directory.mkdir(exist_ok=True, parents=True)
+        captions = directory / "source.srt"
+        captions.write_bytes(SAMPLE.with_suffix(".srt").read_bytes())
+        (directory / ".livecut-asr.json").touch()
+        return {**report, "subtitles": str(captions), "source_sha256": video_id(SAMPLE),
+                "transcript_sha256": _signature(read_draft_srt(captions, 25000))}
+
+    monkeypatch.setattr("livecut.rough_cut_cli.make_captions", transcribe)
+    flags = ("--transcribe", "--language", "en")
+    assert invoke(*flags, "--check")["speech"]["cloud_asr_calls"] == 0
+    assert runs == [True] and not out.exists() and not requests
+    assert invoke(*flags)["edit_duration_ms"] == 16000
+    assert invoke(*flags)["new_text_calls"] == 0 and len(requests) == 2
+    assert runs == [True, False, False]
+
+
+def test_transcribe_checks_for_a_provider_and_protects_existing_srt_run(cli, monkeypatch):
+    invoke, requests, _, out = cli
+    monkeypatch.setattr("livecut.rough_cut_cli.make_captions", lambda *_: pytest.fail("unexpected ASR"))
+    assert invoke("--download-model", status=2)["error_code"] == "INVALID_INPUT"
+    with monkeypatch.context() as patch:
+        patch.delenv("LIVECUT_TEXT_API_KEY")
+        assert invoke("--transcribe", status=2)["error_code"] == "MISSING_API_KEY"
+    assert not out.exists() and not requests
+    assert invoke()["new_text_calls"] == 2
+    assert invoke("--transcribe", status=2)["error_code"] == "OUTPUT_CONFLICT"
+
+
+@pytest.mark.parametrize("key", ["source_sha256", "transcript_sha256"])
+def test_transcribe_rechecks_both_hashes_before_the_first_request(cli, monkeypatch, key):
+    invoke, requests, _, out = cli
+    captions = SAMPLE.with_suffix(".srt")
+    report = {"duration_ms": 25000, "subtitles": str(captions), "source_sha256": video_id(SAMPLE),
+              "transcript_sha256": _signature(read_draft_srt(captions, 25000))}
+    report[key] = "0" * 64
+    monkeypatch.setattr("livecut.rough_cut_cli.make_captions", lambda *_: report)
+    assert invoke("--transcribe", status=2)["error_code"] == "SOURCE_CHANGED"
+    assert not out.exists() and not requests
 
 
 def test_browser_draft_and_shifted_captions_preserve_gaps_and_reuse_one_ledger(cli, monkeypatch):

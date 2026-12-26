@@ -14,6 +14,7 @@ livecut = "livecut.cli:main"
 livecut-import-worker = "livecut.source_import:main"
 
 [project.optional-dependencies]
+speech = ["sherpa-onnx==2.0.4", "numpy>=1.26,<3"]
 ocr = [
     "onnxruntime>=1.20,<2",
     "rapidocr>=3,<4",
