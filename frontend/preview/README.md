@@ -22,7 +22,11 @@
 
 只有 30 秒以内的间隔提供整段补回。超过剪辑要求会显示差额，超过网页的 3 分钟上限只能试听。有尚未应用的手动剪点时先处理该修改。刷新后按链接打开最后应用的时间线，不保留撤销记录。
 
+当原要求中的时长上限已知，课程回放和本机编辑器的导出区会持续提示已应用成片的超出时长。比如[完整操作](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=5328150-5396200)超出 8.05 秒，可在新标签页打开[59.03 秒人工版](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=5328150-5364870%2C5366240-5388550)对照。也可以继续调剪点或按当前长度导出。自定义链接只分享剪点，重新打开后仅已知样片能还原原定时长。
+
 Open the [one-minute cut](https://lshiii.github.io/LiveCut-AI/minute.en.html) and choose **Compare cuts**. Switch between three seconds on each side of the join and a continuous preview that includes the missing 8.4 seconds. **Restore footage** merges both clips into a 68.05-second interval. You can undo each restore until you leave or apply a different edit. Gaps up to 30 seconds can be compared. The player flags time over the brief and prevents restores that exceed the three-minute export limit.
+
+Both editors flag the extra time near export when the brief has a known duration. The [continuous take](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en&cut=5328150-5396200) runs 8.05 seconds over. Open the [59.03-second manual edit](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en&cut=5328150-5364870%2C5366240-5388550) in a separate tab to compare. Custom links only carry the edit, so only recognized examples can recover the original time limit on reload.
 
 ### 剪点旁的字幕 / Captions at cut points
 

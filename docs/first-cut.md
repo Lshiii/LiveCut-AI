@@ -80,6 +80,8 @@
 
 网页按上述剪点播放 [CS50 官方原课](https://cs50.harvard.edu/web/weeks/0/)，展示和导出的是课程官方字幕。它的编号、文字和边界会与本机识别略有差异。参见[课程署名与许可](https://cs50.harvard.edu/web/license/)。区间配对使用[文本规则](37-按需求检索与剪辑方案.md)，实际画面在剪辑后另行核对。
 
+**既想保留操作，又要控制在一分钟内怎么办？** [补回后连续播放 68.05 秒](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=5328150-5396200)，导出区会提醒超出原要求 8.05 秒。[打开 59.03 秒的人工精剪](https://lshiii.github.io/LiveCut-AI/replay.html?lang=zh-CN&cut=5328150-5364870%2C5366240-5388550)，听听从蓝色规则到打开文件是否顺畅。这版手动去掉 1.37 秒插入语和停顿，再去掉结尾 7.65 秒重复演示。原片区间为 01:28:48.150–01:29:24.870 和 01:29:26.240–01:29:48.550。两个版本可以分别打开，互不覆盖。
+
 官方字幕与这两段共相交 18 条，其中首尾只剩 190 和 80 毫秒。网页播放和 SRT 默认保留 16 条，点「看选段原句」仍可查到全部 18 条，也可勾选保留这两条残句。补回打开文件的过程后，默认保留 19 条。视频和时间线不受字幕显示选项影响。
 
 <a id="english"></a>
@@ -115,3 +117,5 @@ The first and last CS50 captions overlap the cut by only 190 ms and 80 ms. The p
 SenseVoiceSmall ran locally over 477 windows, producing 2,079 cues. The planner indexed 48 passages and made two live text requests. Its selections totaled 78.06 seconds. The old fallback dropped the demonstration. We revised the timing logic and **replayed the saved replies offline**. The CLI and workbench both retained 37.99 seconds of explanation and all 21.66 seconds of the demonstration. Source times are [above](#video-only).
 
 The result needs review. The edit drops some syntax at the start, skips opening the file and keeps repeated changes at the end. We checked the red and blue frames in the rendered MP4 separately. The planner only saw text. A fresh model run may select different excerpts.
+
+Compare the [continuous 68.05s take](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en&cut=5328150-5396200) with a [59.03s manual edit](https://lshiii.github.io/LiveCut-AI/replay.html?lang=en&cut=5328150-5364870%2C5366240-5388550). Both show the instructor opening the file. To fit the one-minute brief, a human editor can remove the 1.37s aside and pause, then end after the first change to blue, saving another 7.65s. The export area flags any excess over a known limit. It leaves your selection intact.

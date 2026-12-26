@@ -1,7 +1,7 @@
 // Describe only the exact, published timelines. Edited URLs do not carry
 // user-supplied copy, model names, or source links.
 type Summary = { title: string; names: string[]; intro?: string; reasons?: string[]; review?: number[] }
-type Example = { cut: string; kind: 'model' | 'quick' | 'assistant' | 'speech' | 'local' | 'manual'; 'zh-CN': Summary; en: Summary }
+type Example = { cut: string; kind: 'model' | 'quick' | 'assistant' | 'speech' | 'continuous' | 'refined' | 'local' | 'manual'; 'zh-CN': Summary; en: Summary }
 
 export const sassBrief = 'Show how Sass inheritance works, how the shared message style is defined, and how the success message gets a green background. Skip Bootstrap. Keep the whole edit under 1 minute 30 seconds.'
 export const sassDoc = 'https://github.com/Lshiii/LiveCut-AI/blob/main/docs/85-剪辑候选离线对照评测.md#sass-coverage'
@@ -10,6 +10,8 @@ export const quickCut = '4730610-4751050,4773860-4807910,4812280-4823690,7217360
 export const quickDoc = 'https://github.com/Lshiii/LiveCut-AI/blob/main/docs/first-cut.md'
 export const responsiveCut = '5309760-5315590,5328340-5366460,5375800-5388700'
 export const speechCut = '5328150-5366140,5374540-5396200'
+export const continuousCut = '5328150-5396200'
+export const refinedCut = '5328150-5364870,5366240-5388550'
 export const responsiveBrief = '用不超过 60 秒讲清网页缩窄为什么会从红色变成蓝色，保留 600 和 599 像素两个条件，再展示页面变化。'
 export const assistantDoc = 'https://github.com/Lshiii/LiveCut-AI/blob/main/docs/assistant-cut.md'
 export const selectorBrief = { 'zh-CN': '一分钟讲清 CSS 选择器', en: 'Explain CSS selectors in one minute' }
@@ -42,6 +44,36 @@ export function replayPath(cut: string, lang: 'zh-CN' | 'en') {
 }
 
 const examples: Example[] = [
+  {
+    cut: continuousCut, kind: 'continuous',
+    'zh-CN': {
+      title: '保留打开文件的完整操作',
+      intro: '从 600 和 599 像素的规则到打开文件、缩窄窗口，连续播放原声。结尾重复演示了一次颜色变化。',
+      names: ['讲解、打开 responsive.html、演示变色'],
+    },
+    en: {
+      title: 'Keep the step where the file opens',
+      intro: 'Watch the 600 and 599 px rules, opening the file and resizing the window in one take. The color change repeats at the end.',
+      names: ['Explain the rules, open responsive.html and resize the window'],
+    },
+  },
+  {
+    cut: refinedCut, kind: 'refined',
+    'zh-CN': {
+      title: '一分钟内保留打开文件的操作',
+      intro: '这版手动去掉了插入语和结尾重复的演示。老师说完蓝色规则，接着打开文件，第一次变蓝后收尾。',
+      names: ['讲清 600 和 599 像素两个条件', '打开 responsive.html，拉窄窗口'],
+      reasons: ['去掉了 “for example” 和一段停顿。', '保留第一次变蓝后的完整一句。'],
+      review: [1],
+    },
+    en: {
+      title: 'Keep the file-opening step in under a minute',
+      intro: 'A manual edit removes a short aside and the repeated demo. The instructor opens the file after explaining the blue rule and finishes with the first color change.',
+      names: ['The 600 and 599 px rules', 'Open responsive.html and narrow the window'],
+      reasons: ['Cuts “for example” and a pause.', 'Ends after the first change to blue, at a sentence break.'],
+      review: [1],
+    },
+  },
   {
     cut: speechCut, kind: 'speech',
     'zh-CN': {

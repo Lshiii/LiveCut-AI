@@ -107,6 +107,7 @@ const copy = {
     audio: '保留音频', download: '下载 OTIO', defaultTimeline: '本地剪辑时间线',
     renderMp4: '生成 MP4', cancelMp4: '取消导出', mp4Progress: 'MP4 导出进度',
     mp4Hint: (minutes: number) => `在浏览器内生成最长 ${minutes} 分钟的成片。`,
+    overTime: (seconds: number, excess: number) => `超出原要求 ${excess} 秒（上限 ${seconds} 秒）`,
     mp4Long: '较长的成片将分块编码，上限 512 MiB。导出时请保持本页打开。',
     mp4Alternative: '设备内存不足时，可下载草稿，用原始 MP4 在本机导出。',
     mp4TooLong: '成片超过浏览器的时长上限。可下载时间线，保留全部选段。',
@@ -213,6 +214,7 @@ const copy = {
     audio: 'Keep audio', download: 'Download OTIO', defaultTimeline: 'Local cut timeline',
     renderMp4: 'Render MP4', cancelMp4: 'Cancel export', mp4Progress: 'MP4 export progress',
     mp4Hint: (minutes: number) => `Render up to ${minutes} minutes of selected footage in this browser.`,
+    overTime: (seconds: number, excess: number) => `The applied cut exceeds the ${seconds}s brief by ${excess}s`,
     mp4Long: 'Longer cuts are encoded in chunks, up to 512 MiB. Keep this tab open until the file is ready.',
     mp4Alternative: 'Low on memory? Download a draft and render it locally with the original MP4.',
     mp4TooLong: 'This cut exceeds the browser limit. Download the timeline to keep all your selections.',
@@ -394,6 +396,8 @@ const spans = computed(() => editSpans(parts.value))
 const total = computed(() => spans.value.at(-1)?.editEndMs ?? 0)
 const joins = computed(() => reviewJoins(cues.value, parts.value))
 const cutLimit = computed(() => appliedLimitMs.value ?? cutLimitMs(draftReview.value?.brief))
+const overTime = computed(() => cutLimit.value && total.value > cutLimit.value
+  ? t.value.overTime(cutLimit.value / 1000, (total.value - cutLimit.value) / 1000) : '')
 const joinUndo = shallowRef<{
   ranges: readonly ManualCutEntry[]; added: number; cursorMs: number; sourceMs: number
   previousChat: typeof chatUndo.value
@@ -1589,6 +1593,7 @@ onBeforeUnmount(() => {
           </div>
           <div class="local-mp4">
             <div class="local-mp4-copy">
+              <p v-if="overTime" id="local-cut-over" role="status">{{ overTime }}</p>
               <p id="local-mp4-hint">{{ t.mp4Hint(mp4Minutes) }}</p>
               <p v-if="!mp4Supported" class="local-transcript-notice">{{ t.mp4Unavailable }}</p>
               <p v-else-if="total > maxLocalMp4Ms" class="local-transcript-notice">{{ t.mp4TooLong }}</p>
@@ -1627,7 +1632,8 @@ onBeforeUnmount(() => {
               <button v-if="offerLocalRender && !canRenderMp4" type="button" class="preview-button preview-primary"
                 :disabled="!draftReady || readingDraft || !!pendingVideo || !!draftProgress" @click="saveDraft()">{{ t.saveForRender }}</button>
               <button v-else type="button" class="preview-button preview-primary" :disabled="!canRenderMp4 || !!pendingVideo?.paired"
-                :aria-disabled="mp4Progress !== null || undefined" aria-describedby="local-mp4-hint" @click="downloadMp4">{{ t.renderMp4 }}</button>
+                :aria-disabled="mp4Progress !== null || undefined"
+                :aria-describedby="overTime ? 'local-cut-over local-mp4-hint' : 'local-mp4-hint'" @click="downloadMp4">{{ t.renderMp4 }}</button>
             </div>
           </div>
           <div class="preview-handoff">

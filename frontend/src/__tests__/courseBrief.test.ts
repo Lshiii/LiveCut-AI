@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { parseCourseBrief, matchCutTopics, readBriefDuration, selectQuickRanges } from '../../preview/quickCut.ts'
-import { quickCut, replayPath, replayQuery, responsiveCut, selectorBrief, speechCut } from '../../preview/courseExamples.ts'
+import { continuousCut, quickCut, refinedCut, replayPath, replayQuery, responsiveCut, selectorBrief, speechCut } from '../../preview/courseExamples.ts'
 import { replayPages } from '../../scripts/replayPages.ts'
 
 test('the landing page gives the same actionable one-minute example in both languages', () => {
@@ -45,6 +45,18 @@ test('both READMEs, the playback guide and landing pages open the same measured 
     assert.ok(guide.includes(url))
     assert.ok(read('frontend/preview/start' + suffix + '.html').includes('href="./' + url + '"'))
     assert.ok(readme.includes('https://lshiii.github.io/LiveCut-AI/minute' + suffix + '.html'))
+  }
+})
+
+test('both published comparisons link to the same continuous and human-edited intervals in each language', () => {
+  for (const name of ['docs/first-cut.md', 'frontend/preview/README.md']) {
+    const guide = readFileSync(new URL('../../../' + name, import.meta.url), 'utf8')
+    for (const lang of ['zh-CN', 'en'] as const) {
+      for (const cut of [continuousCut, refinedCut]) {
+        const url = new URL(replayPath(cut, lang), 'https://lshiii.github.io/LiveCut-AI/')
+        assert.ok(guide.includes('](' + url.href + ')'))
+      }
+    }
   }
 })
 

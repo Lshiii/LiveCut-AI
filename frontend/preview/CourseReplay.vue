@@ -7,7 +7,7 @@ import { transcriptTime } from '../src/transcriptSearch'
 import { downloadBlob, useMp4Export } from '../src/useMp4Export'
 import { createCs50RangeSource, cs50VideoSha256, cs50VideoUrl } from './cs50RangeSource'
 import { courseCaptions, courseCutOtio, courseTranscript, maxCourseParts, readCourseCut, readCourseMoment, validCourseCut } from './cs50Cut'
-import { assistantDoc, courseExample, cssCut, quickDoc, replayPath, replayQuery, responsiveBrief, responsiveCut, sassBrief, sassDoc, selectorBrief, speechCut } from './courseExamples'
+import { assistantDoc, continuousCut, courseExample, cssCut, quickDoc, refinedCut, replayPath, replayQuery, responsiveBrief, responsiveCut, sassBrief, sassDoc, selectorBrief, speechCut } from './courseExamples'
 import CourseLines from './CourseLines.vue'
 import CourseJoinCompare from './CourseJoinCompare.vue'
 import { courseJoins, type CourseJoin, type JoinPlayback } from './courseJoins'
@@ -38,6 +38,9 @@ const copy = {
     compareGap: '试听补回', joinA: '当前接点', joinB: '补回试听', exitJoin: '返回成片', replayJoin: '再听一次',
     compareAt: '接点', compareBoth: '对比两种剪法', skippedTime: '剪掉了',
     gapSaved: '已补回', undoGap: '撤销补回',
+    overTime: (seconds: number, excess: number) => `超出原要求 ${excess} 秒（上限 ${seconds} 秒）`,
+    continuous: '连续原声', refined: '人工精剪', seeRefined: '看保留操作的 59.03 秒人工版',
+    compareOriginal: '对照 59.65 秒初剪', compareContinuous: '对照 68.05 秒连续原声',
     edges: (n: number) => `画面与 SRT 保留 ${n} 条不足 0.25 秒的边界残句`,
     quickTopics: 'CSS 选择器与 Sass 继承', quickRestore: '恢复这条样片',
     assistantLabel: '助手选段 · 待核对', responsiveTopics: '窗口宽度与背景色',
@@ -105,6 +108,9 @@ const copy = {
     compareGap: 'Preview with', joinA: 'Current join', joinB: 'With context', exitJoin: 'Back to cut', replayJoin: 'Play again',
     compareAt: 'Join at', compareBoth: 'Compare cuts', skippedTime: 'Skipped',
     gapSaved: 'Restored', undoGap: 'Undo restoration',
+    overTime: (seconds: number, excess: number) => `The applied cut exceeds the ${seconds}s brief by ${excess}s`,
+    continuous: 'Continuous take', refined: 'Manual edit', seeRefined: '59.03s manual edit with the file-opening step',
+    compareOriginal: 'Compare the 59.65s rough cut', compareContinuous: 'Compare the 68.05s continuous take',
     edges: (n: number) => `Include ${n} clipped caption${n === 1 ? '' : 's'} under 0.25 s in playback and SRT`,
     quickTopics: 'CSS selectors and Sass inheritance', quickRestore: 'Restore this example',
     assistantLabel: 'Assistant cut · Needs review', responsiveTopics: 'Window width and color',
@@ -198,15 +204,24 @@ const example = computed(() => courseExample(cutParam.value))
 const summary = computed(() => example.value?.[locale.value])
 const sassExample = computed(() => example.value?.kind === 'model')
 const speechExample = computed(() => example.value?.kind === 'speech')
-const colorExample = computed(() => example.value?.kind === 'assistant' || speechExample.value)
+const continuousExample = computed(() => example.value?.kind === 'continuous')
+const refinedExample = computed(() => example.value?.kind === 'refined')
+const colorExample = computed(() => example.value?.kind === 'assistant' || speechExample.value || continuousExample.value || refinedExample.value)
 const comparison = computed(() => replayPath(speechExample.value ? responsiveCut : speechCut, locale.value))
-const colorRecord = computed(() => speechExample.value
+const comparisonLabel = computed(() => {
+  if (speechExample.value) return t.value.compareAssistant
+  return continuousExample.value || refinedExample.value ? t.value.compareOriginal : t.value.compareSpeech
+})
+const colorRecord = computed(() => example.value?.kind !== 'assistant'
   ? quickDoc + (locale.value === 'en' ? '#video-only-en' : '#video-only')
   : assistantDoc + (locale.value === 'en' ? '#english' : ''))
 const quickExample = computed(() => example.value?.kind === 'quick' || colorExample.value)
 const originalQuickCut = quickExample.value ? sharedParts : null
 const exampleLimit = computed(() => colorExample.value ? 60_000 : quickExample.value ? 120_000 : sassExample.value ? 90_000 : null)
 const limitMs = ref(exampleLimit.value)
+// Only the applied edit counts. The monitor may instead show a short audition.
+const overTime = computed(() => limitMs.value && total.value > limitMs.value
+  ? t.value.overTime(limitMs.value / 1000, (total.value - limitMs.value) / 1000) : '')
 const gapOptions = computed(() => courseJoins(parts.value, timeline?.source.durationMs ?? 0, limitMs.value))
 const featuredGap = computed(() => {
   const index = summary.value?.review?.find(i => gapOptions.value.has(i))
@@ -223,6 +238,8 @@ const intro = computed(() => {
 })
 const cutLabel = computed(() => {
   if (speechExample.value) return t.value.speechLabel
+  if (continuousExample.value) return t.value.continuous
+  if (refinedExample.value) return t.value.refined
   if (colorExample.value) return t.value.assistantLabel
   if (quickExample.value) return t.value.quickResult
   if (sassExample.value) return t.value.modelResult
@@ -806,7 +823,7 @@ onBeforeUnmount(() => {
               <div v-if="!pendingSelection">
                 <button id="course-replay-share" ref="shareButton" type="button" @click="copyShareLink()">{{ t.share }}</button>
                 <button v-if="mp4.supported" id="course-replay-mp4" type="button" class="replay-primary"
-                  :disabled="!deliveryReady" @click="exportMp4">{{ t.mp4 }}</button>
+                  :disabled="!deliveryReady" :aria-describedby="overTime ? 'course-cut-over' : undefined" @click="exportMp4">{{ t.mp4 }}</button>
                 <button v-else type="button" class="replay-primary" :disabled="!deliveryReady" @click="exportOtio">{{ t.otio }}</button>
               </div>
             </div>
@@ -820,6 +837,10 @@ onBeforeUnmount(() => {
               <span>{{ t.gapSaved }} {{ gapUndo.row.added / 1000 }} s</span>
               <button id="course-join-undo" type="button" :disabled="exportBusy" @click="undoGap">{{ t.undoGap }}</button>
             </div>
+            <p v-if="overTime && !candidate" id="course-cut-over" role="status">
+              <strong>{{ overTime }}</strong>
+              <a v-if="continuousExample" :href="replayPath(refinedCut, locale)" target="_blank" rel="noopener noreferrer">{{ t.seeRefined }} ↗</a>
+            </p>
             <div v-if="exportBusy" class="replay-delivery-row replay-export-progress">
               <progress max="100" :value="mp4.progress.value ?? 0" :aria-label="t.mp4Working"></progress>
               <b>{{ mp4.progress.value }}%</b>
@@ -927,7 +948,9 @@ onBeforeUnmount(() => {
               <p>{{ t.colorBrief }}</p>
               <div class="color-links">
                 <a :href="colorRecord">{{ t.runDoc }}</a>
-                <a :href="comparison">{{ speechExample ? t.compareAssistant : t.compareSpeech }}</a>
+                <a :href="comparison" target="_blank" rel="noopener noreferrer">{{ comparisonLabel }}</a>
+                <a v-if="speechExample" :href="replayPath(refinedCut, locale)" target="_blank" rel="noopener noreferrer">{{ t.seeRefined }} ↗</a>
+                <a v-if="refinedExample" :href="replayPath(continuousCut, locale)" target="_blank" rel="noopener noreferrer">{{ t.compareContinuous }} ↗</a>
               </div>
             </div>
             <div v-else-if="!adjusted || sassExample || quickExample" class="replay-brief">

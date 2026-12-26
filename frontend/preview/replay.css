@@ -61,7 +61,8 @@ h1 { font-size: clamp(24px, 3.2vw, 35px); line-height: 1.25; margin: 20px 0 6px;
 .course-join-actions, .course-gap-undo { margin-top: 8px; gap: 6px; }
 .course-join-actions button, .course-gap-undo button { font-size: 13px; padding: 7px 11px; }
 .course-join-actions button[aria-pressed="true"] { background: #d7f1e8; border-color: #276451; color: #0a4a39; }
-#course-join-impact strong { color: #984321; }
+#course-join-impact strong, #course-cut-over strong { color: #984321; }
+#course-cut-over { display: flex; flex-wrap: wrap; gap: 2px 12px; font-variant-numeric: tabular-nums; }
 .course-gap-undo { justify-content: space-between; color: #155e4d; font-weight: 600; }
 .course-featured-gap {
   grid-area: 9 / 1 / 10 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
