@@ -436,8 +436,13 @@ jobs:
               assert stamps_in("visual-comparison", "figcaption") == ("01:29:45.333", "01:29:56.625"), (name, "Missing poster timestamps")
               assert "#focused-vision" in page.links, (name, "Missing focused review navigation")
               lang = "en" if name == "start.en.html" else "zh-CN"
-              assert page.hero_primary_links == [f"./?lang={lang}&case=short"], (name, "Make the localized sample the primary action")
-              assert page.hero_replay_links == [f"./replay.html?lang={lang}"], (name, "Keep a direct link to the localized course replay")
+              quick_cut = "4730610-4751050,4773860-4807910,4812280-4823690,7217360-7226210,7238090-7280330"
+              assert f"export const quickCut = '{quick_cut}'" in Path("preview/courseExamples.ts").read_text(encoding="utf-8")
+              assert sum(int(b) - int(a) for a,b in (pair.split("-") for pair in quick_cut.split(","))) == 116990
+              hero_replay = f"./replay.html?lang={lang}&cut=" + quick_cut.replace(",", "%2C")
+              assert page.hero_primary_links == [hero_replay], (name, "Play the published five-clip edit in the visitor's language")
+              assert page.hero_replay_links == [hero_replay], (name, "Keep the card and primary action on the same cut")
+              assert "1:56.990" in html, (name, "Keep the displayed duration in sync with the published cut")
               assert page.commerce_ids == page.commerce_hero_jumps == page.links.count("#commerce-replay") == 1, (name, "Expected one commerce proof and one hero jump")
               assert page.commerce_steps == [("commerce-replay-sources", True)] and page.commerce_summaries == page.commerce_lists == 1, (name, "Open the single commerce source list by default")
               assert page.references["commerce-replay"] == commerce_sources, (name, "Preserve both exact original Bilibili start positions")

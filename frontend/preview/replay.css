@@ -175,3 +175,66 @@ h1 { font-size: clamp(24px, 3.2vw, 35px); line-height: 1.25; margin: 20px 0 6px;
 @media (max-width: 640px) { .replay-editor-ranges { grid-template-columns: 1fr; } }
 @media (max-width: 850px) { .course-lines-scroll { max-height: 46vh; } }
 @media (max-width: 850px) { .replay-intervals .replay-many:not(:has(li:nth-child(5))) { max-height: none; } }
+
+/* Recorded cut. The rest of the player, including alternate cuts, stays usable
+   when the example's exact source ranges no longer apply. */
+.quick-replay .replay-header .replay-own { color: #145548; font-weight: 600; text-decoration: none; }
+.quick-replay .replay-header .replay-own:hover { text-decoration: underline; }
+.quick-replay .replay-screen { background: #101e21; container-type: inline-size; }
+.quick-poster {
+  position: absolute; inset: 0; padding: 9% 7% 0; text-align: center; color: #f6f5eb;
+  background:
+    radial-gradient(ellipse at top right, #195a5255, transparent 66%),
+    linear-gradient(100deg, transparent 72%, #54877b10 72.2%, transparent 100%),
+    repeating-linear-gradient(90deg, #8fcdc309 0 1px, transparent 1px 5%),
+    repeating-linear-gradient(0deg, #8fcdc309 0 1px, transparent 1px 5cqw);
+}
+.quick-poster span { color: #9acac0; font: 600 max(10px, 1.72cqw)/1.4 ui-monospace, Consolas, monospace; letter-spacing: .14em; }
+.quick-poster i { color: #efab73; font-style: normal; padding: 0 .35em; }
+.quick-poster b { display: block; margin: 1.3cqw 0 2.3cqw; font: inherit; font-size: 5.1cqw; line-height: 1.28; font-weight: 650; letter-spacing: -.03em; }
+.quick-poster div { display: flex; align-items: center; justify-content: center; gap: 3cqw; }
+.quick-poster code { color: #d3dfd9; font: max(11px, 2.4cqw)/1.4 ui-monospace, Consolas, monospace; }
+.quick-poster code + code { border-left: 1px solid #d9ece24f; padding-left: 3cqw; }
+.quick-poster em { color: #f6b67b; font-style: normal; }
+.quick-replay .replay-monitor[data-cover="true"] .replay-cta {
+  margin-top: 18%; border: 0; background: #a7f0d4; color: #102c2c; padding: 10px 22px; font-weight: 650;
+}
+.quick-replay .replay-monitor[data-cover="true"] .replay-cta:hover { background: #d4ffec; }
+.quick-replay .replay-cover-track { bottom: 7.5%; }
+.quick-replay .replay-cover-track span { color: #b4d6cb; border-color: #7ad5b6; }
+.quick-replay .replay-cover-track span:nth-child(n+4) { color: #ffddc1; border-color: #f3b279; }
+.quick-replay .replay-brief { display: flex; flex-wrap: wrap; gap: 5px 14px; align-items: baseline; margin-bottom: 13px; }
+.quick-replay .replay-brief h2, .quick-replay .replay-brief p, .quick-replay .replay-brief > a { margin: 0; }
+.quick-replay .replay-brief details[open] { flex-basis: 100%; }
+.quick-replay .replay-brief details[open] p { margin-top: 6px; }
+.quick-replay .replay-intervals .replay-many { gap: 0; background: #fff; border: 1px solid #dedbd3; border-radius: 10px; max-height: none; }
+.quick-replay .replay-many li { padding: 12px 14px; border: none; border-radius: 0; border-top: 1px solid #e9e7e0; }
+.quick-replay .replay-many li:first-child { border: none; }
+.quick-replay .replay-many li.replay-selected { background: #e4f3ed; box-shadow: inset 3px 0 #206354; }
+.quick-number { color: #246456; margin-right: .65em; font: 600 13px ui-monospace, Consolas, monospace; }
+.quick-replay .replay-timecode { margin: 3px 0; color: #676359; }
+.quick-replay .replay-reason { margin-bottom: 4px; }
+.quick-replay .replay-many button { padding: 5px 0; font-size: 13px; line-height: 1.5; font-weight: 600; width: auto; border: none; color: #155e4d; background: transparent; margin-right: 16px; }
+.quick-replay .replay-many .quick-join { color: #984321; }
+.quick-replay .replay-many button:hover { text-decoration: underline; }
+.quick-replay .replay-many a { margin: 0; color: #675f56; }
+@media (max-width: 850px) {
+  .quick-replay .replay-many li { padding: 14px; }
+  .quick-replay .replay-many button { min-height: 36px; }
+  .quick-replay .replay-many li:nth-child(2n) { border-left: 1px solid #e9e7e0; }
+}
+@media (max-width: 520px) {
+  .quick-replay .replay-header { flex-wrap: wrap; }
+  .quick-replay .replay-header-actions { gap: 5px 10px; }
+  .quick-replay .replay-brand { font-size: 16px; }
+  .quick-replay .replay-header .replay-github { display: none; }
+  .quick-replay .replay-header-actions { font-size: 12px; gap: 7px; }
+  .quick-replay .replay-languages button { padding: 7px 6px; }
+  .quick-replay .replay-delivery-row button { padding: 7px 6px; font-size: 13px; }
+  .quick-replay .replay-intro { margin-bottom: 8px; }
+  .quick-replay .course-chat-intro { margin-bottom: 10px; }
+  .quick-replay .replay-monitor[data-cover="true"] .replay-cta { font-size: 13px; margin-top: 16%; padding: 7px 16px; }
+  .quick-poster { padding-top: 4%; }
+  .quick-replay .replay-cover-track { bottom: 5%; }
+  .quick-replay .replay-many li:nth-child(2n) { border-left: none; }
+}

@@ -1,13 +1,32 @@
 // Describe only the exact, published timelines. Edited URLs do not carry
 // user-supplied copy, model names, or source links.
-type Summary = { title: string; names: string[]; intro?: string; reasons?: string[] }
-type Example = { cut: string; kind: 'model' | 'local' | 'manual'; 'zh-CN': Summary; en: Summary }
+type Summary = { title: string; names: string[]; intro?: string; reasons?: string[]; review?: number[] }
+type Example = { cut: string; kind: 'model' | 'quick' | 'local' | 'manual'; 'zh-CN': Summary; en: Summary }
 
 export const sassBrief = 'Show how Sass inheritance works, how the shared message style is defined, and how the success message gets a green background. Skip Bootstrap. Keep the whole edit under 1 minute 30 seconds.'
 export const sassDoc = 'https://github.com/Lshiii/LiveCut-AI/blob/main/docs/85-剪辑候选离线对照评测.md#sass-coverage'
 export const cssCut = '4518980-4524510,4533930-4548320,4553270-4561670,4570580-4597380'
+export const quickCut = '4730610-4751050,4773860-4807910,4812280-4823690,7217360-7226210,7238090-7280330'
+export const quickDoc = 'https://github.com/Lshiii/LiveCut-AI/blob/main/docs/first-cut.md'
 
 const examples: Example[] = [
+  {
+    cut: quickCut, kind: 'quick',
+    'zh-CN': {
+      title: '把两小时的 CS50 剪成两分钟',
+      intro: '两次模型调用选出 5 段，程序按原句缩短到 1 分 57 秒。第 2、5 段以转折开头，建议听一听衔接。',
+      names: ['嵌套列表长什么样', 'ul > li 只选直接子项', 'ul li 会选所有后代', '用 % 定义公共样式', '成功提示为什么是绿色'],
+      reasons: ['有序列表里嵌了一层无序列表。', '从 “But I could instead…” 开始。', '去掉大于号，比较两种写法。', 'Sass 占位符让多种提示复用样式。', '从 “But each…” 跳到成功提示的例子。'],
+      review: [1, 4],
+    },
+    en: {
+      title: 'Two hours of CS50 in under two minutes',
+      intro: 'Two model calls chose five clips. LiveCut trimmed the draft to 1m 57s along caption boundaries. Clips 2 and 5 start with “But”. Listen to those joins before exporting.',
+      names: ['The nested list', 'ul > li selects direct children', 'ul li selects descendants', 'Define a shared style with %', 'Why the success message is green'],
+      reasons: ['An unordered list inside an ordered list.', 'Listen for “But I could instead…”.', 'Compare the result without the > sign.', 'A Sass placeholder for shared styles.', '“But each…” introduces the differences.'],
+      review: [1, 4],
+    },
+  },
   {
     cut: '7205610-7233950,7245950-7271730', kind: 'model',
     'zh-CN': {

@@ -100,7 +100,7 @@ h3 { font-size: 1.3rem; }
 .button-secondary { border-color: #7e9b8a; color: #edf6ef; }
 .button-secondary:hover { border-color: var(--mint); background: #1c3126; }
 .hero-note { margin-top: 1rem; max-width: 32rem; color: var(--muted); font-size: .9375rem; }
-.hero-note a { color: var(--mint); text-underline-offset: .2em; }
+.hero-note a { color: var(--mint); text-underline-offset: .2em; white-space: nowrap; }
 .hero-proof-links {
   grid-column: 1 / -1;
   display: flex;
@@ -146,13 +146,13 @@ h3 { font-size: 1.3rem; }
 .hero-length span { color: #81a48d; }
 .hero-length strong, .hero-try { color: var(--mint); }
 .hero-request { color: #e0ede6; margin-top: 1rem; font-size: 1.05rem; max-width: 32rem; text-wrap: pretty; }
-.hero-segments { display: grid; grid-template-columns: 5089fr 6297fr; gap: 4px; margin: 1.25rem 0 .5rem; }
+.hero-segments { display: grid; grid-template-columns: 2044fr 3405fr 1141fr 885fr 4224fr; gap: 4px; margin: 1.25rem 0 .5rem; }
 .hero-segments i { min-height: .4rem; background: var(--mint); border-radius: 2px; }
-.hero-segments i + i { background: #abd6ed; }
+.hero-segments i:nth-child(n+4) { background: #f3b279; }
 .hero-clip { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; gap: .85rem; font-size: .9375rem; padding-block: .38rem; }
 .hero-clip b, .hero-clip time { font: 500 .875rem/1.25 var(--mono); color: var(--muted); }
 .hero-clip b { color: var(--mint); }
-.hero-clip + .hero-clip b { color: #abd6ed; }
+.hero-clip + .hero-clip b { color: #f3b279; }
 .hero-try { margin-top: 1rem; padding-top: .85rem; border-top: 1px solid #3c5448; font-weight: 650; }
 .hero-try b { font-size: 1.4rem; line-height: 1; }
 .timecode { color: var(--mint); font-family: var(--mono); font-variant-numeric: tabular-nums; }
@@ -579,6 +579,7 @@ h3 { font-size: 1.3rem; }
   .hero-actions { display: grid; grid-template-columns: 1fr 1fr; gap: .45rem; margin-top: 1rem; }
   .hero-actions .button { font-size: .9375rem; padding: .5rem; }
   .hero-note { font-size: .875rem; margin-top: .75rem; }
+  .hero-note:lang(zh-CN) { text-wrap: balance; }
   .hero-course { padding: .8rem 1rem; }
   .hero-length, .hero-try { margin-top: .6rem; }
   .hero-clip { gap: .5rem; font-size: .875rem; }

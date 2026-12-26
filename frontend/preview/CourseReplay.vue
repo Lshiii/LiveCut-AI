@@ -7,7 +7,7 @@ import { transcriptTime } from '../src/transcriptSearch'
 import { downloadBlob, useMp4Export } from '../src/useMp4Export'
 import { createCs50RangeSource, cs50VideoSha256, cs50VideoUrl } from './cs50RangeSource'
 import { courseCutOtio, courseTranscript, maxCourseParts, readCourseCut, readCourseMoment, validCourseCut } from './cs50Cut'
-import { courseExample, cssCut, sassBrief, sassDoc } from './courseExamples'
+import { courseExample, cssCut, quickDoc, sassBrief, sassDoc } from './courseExamples'
 import CourseLines from './CourseLines.vue'
 import { parseLocalOtio } from './localOtio'
 import { localSrtForParts, type LocalCue } from './localCut'
@@ -31,6 +31,9 @@ const copy = {
     customTitle: 'CS50 课程选段', manualIntro: '这份手动精简版保留了选择器对比和成功提示的实现。',
     localIntro: '这组剪点与浏览器按英文字幕匹配的示例一致。点「看选段原句」可以逐句回看。',
     localResult: '字幕匹配示例', manualResult: '手动精简版', modelResult: 'Agent 实测',
+    quickResult: 'Agent 初剪 · 待核对', quickPlay: '播放样片', quickTry: '换成我的视频', quickJoin: '从接点前 3 秒听',
+    quickTopics: 'CSS 选择器与 Sass 继承', quickRestore: '恢复这条样片', quickParts: '5 个选段 · 原片时间',
+    quickPreview: '播放时从 CS50 官网读取原片和英文字幕，无需密钥。', quickCaptionError: '未能读取英文字幕，可继续播放，或点「看选段原句」重试。',
     sassSummary: '90 秒内讲清 Sass 公共样式的定义、继承和成功提示的绿色背景，跳过 Bootstrap。',
     lines: '看选段原句', hideLines: '返回选段', linesTitle: '成片原句', tryAgain: '重试读取字幕',
     fromHere: '从分享处播放', fromStart: '从头播放', positionCopied: '已复制带播放位置的链接',
@@ -84,6 +87,9 @@ const copy = {
     customTitle: 'CS50 lecture excerpts', manualIntro: 'This shorter manual cut keeps the selector comparison and the success message.',
     localIntro: 'These clips match a preset cut made by searching the English captions in the browser. Open the transcript to play any line.',
     localResult: 'Caption match', manualResult: 'Manual edit', modelResult: 'Agent selection',
+    quickResult: 'Agent cut · Needs review', quickPlay: 'Play the cut', quickTry: 'Use my own video', quickJoin: 'Play from 3s before the join',
+    quickTopics: 'CSS selectors and Sass inheritance', quickRestore: 'Restore this example', quickParts: '5 clips · Source times',
+    quickPreview: 'Play to stream video and English captions from CS50. No key needed.', quickCaptionError: 'Captions unavailable. Keep watching or open the transcript to retry.',
     sassSummary: 'Explain the shared Sass style, inheritance and the green success message in 90 seconds or less. Skip Bootstrap.',
     lines: 'Read transcript', hideLines: 'Back to clips', linesTitle: 'Cut transcript', tryAgain: 'Retry captions',
     fromHere: 'Play from', fromStart: 'Play from start', positionCopied: 'Copied link to',
@@ -164,6 +170,9 @@ const cssExample = computed(() => cutParam.value === cssCut)
 const example = computed(() => courseExample(cutParam.value))
 const summary = computed(() => example.value?.[locale.value])
 const sassExample = computed(() => example.value?.kind === 'model')
+const quickExample = computed(() => example.value?.kind === 'quick')
+const originalQuickCut = quickExample.value ? sharedParts : null
+const ownVideo = computed(() => `./local.html?lang=${locale.value}`)
 const heading = computed(() => cssExample.value ? t.value.cssTitle : summary.value?.title
   ?? (adjusted.value ? t.value.customTitle : t.value.title))
 const intro = computed(() => {
@@ -173,6 +182,7 @@ const intro = computed(() => {
   return adjusted.value ? t.value.adjustedIntro : t.value.intro
 })
 const cutLabel = computed(() => {
+  if (quickExample.value) return t.value.quickResult
   if (sassExample.value) return t.value.modelResult
   if (example.value) return example.value.kind === 'manual' ? t.value.manualResult : t.value.localResult
   return adjusted.value ? t.value.sourceCut : t.value.savedCut
@@ -206,9 +216,9 @@ const fields = ref(timeFields(parts.value))
 const cues = shallowRef<readonly LocalCue[] | null>(null)
 const subtitlesLoading = shallowRef<AbortController | null>(null)
 const subtitlesFailed = ref(false)
-type CaptionUse = 'trial' | 'chat' | 'lines' | 'brief'
+type CaptionUse = 'trial' | 'chat' | 'lines' | 'brief' | 'watch'
 const readingFor = ref<CaptionUse | null>(null)
-const chatMode = ref<Exclude<CaptionUse, 'lines'> | null>(null)
+const chatMode = ref<Exclude<CaptionUse, 'lines' | 'watch'> | null>(null)
 const inputBrief = ref<string | null>(null)
 const typedBrief = computed({
   get: () => inputBrief.value ?? t.value.briefExample,
@@ -240,7 +250,7 @@ const srt = computed(() => cues.value ? localSrtForParts(cues.value, parts.value
 const editStatus = ref<'invalidCut' | 'appliedCut' | null>(null)
 const mp4 = useMp4Export()
 const exportBusy = computed(() => mp4.progress.value !== null)
-const deliveryReady = computed(() => !subtitlesLoading.value && !candidate.value && !pendingSelection.value && !exportBusy.value)
+const deliveryReady = computed(() => (!subtitlesLoading.value || readingFor.value === 'watch') && !candidate.value && !pendingSelection.value && !exportBusy.value)
 const exportMessage = computed(() => {
   if (exportBusy.value && !mp4.stopping.value) return t.value.mp4Working
   const feedback = mp4.feedback.value
@@ -347,7 +357,7 @@ function applyCut() {
   }
   setParts(next)
 }
-function resetCut() { if (!exportBusy.value) setParts(recordedParts) }
+function resetCut() { if (!exportBusy.value) setParts(originalQuickCut ?? recordedParts) }
 function showCandidates() {
   chatPanel.value?.focus({ preventScroll: true })
   chatPanel.value?.scrollIntoView({ block: 'start' })
@@ -385,6 +395,7 @@ async function loadSubtitles(mode: CaptionUse) {
     if (!controller.signal.aborted && !stopped) {
       const reveal = !document.hidden && document.activeElement === focus && selection === parts.value
       cues.value = verified
+      if (mode === 'watch') return
       if (mode === 'lines') {
         linesOpen.value = true
         if (reveal) void nextTick(revealLines)
@@ -475,6 +486,8 @@ function play(partIndex: number | null = null, inspect: Audition | null = null, 
   rangeEnd = partIndex === null ? monitorTotal.value : spans.value[partIndex]!.editEndMs
   cutMs.value = rangeBase + offset; sourceMs.value = target.sourceMs
   status.value = 'loading'; video.muted = muted.value; armTimeout()
+  // The sample promises captions on play. Never delay or restart video to fetch them.
+  if (quickExample.value && !cues.value && !subtitlesLoading.value && !subtitlesFailed.value) void loadSubtitles('watch')
   if (video.readyState >= 1 && video.getAttribute('src') === cs50VideoUrl) begin(token, selected, offset)
   else {
     waiting = { token, parts: selected, offset }
@@ -597,11 +610,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="course-replay">
+  <div class="course-replay" :class="{ 'quick-replay': quickExample }">
     <header class="replay-header">
       <a class="replay-brand" :href="overview">LiveCut AI</a>
       <div class="replay-header-actions">
-        <a href="https://github.com/Lshiii/LiveCut-AI">{{ t.repository }}</a>
+        <a v-if="quickExample" class="replay-own" :href="ownVideo">{{ t.quickTry }}</a>
+        <a class="replay-github" href="https://github.com/Lshiii/LiveCut-AI">{{ t.repository }}</a>
         <div class="replay-languages" role="group" :aria-label="t.language">
           <button type="button" lang="zh-CN" :aria-pressed="locale === 'zh-CN'" @click="locale = 'zh-CN'">中文</button>
           <button type="button" lang="en" :aria-pressed="locale === 'en'" @click="locale = 'en'">English</button>
@@ -622,13 +636,13 @@ onBeforeUnmount(() => {
             <button id="course-brief-submit" class="replay-primary" type="submit"
               :disabled="exportBusy || !typedBrief.trim() || (!!subtitlesLoading && readingFor !== 'brief')">{{ subtitlesLoading && readingFor === 'brief' ? t.chatCancel : t.suggest }}</button>
           </form>
-          <button v-if="!cssExample" id="course-topic-start" type="button" :class="{ 'replay-primary': adjusted || linkedMoment !== null }"
+          <button v-if="!cssExample && !quickExample" id="course-topic-start" type="button" :class="{ 'replay-primary': adjusted || linkedMoment !== null }"
             :disabled="exportBusy" :aria-disabled="!!subtitlesLoading" @click="!subtitlesLoading && loadSubtitles('trial')">{{ t.trial }}</button>
-          <button id="course-chat-load" type="button" :disabled="exportBusy || (!!subtitlesLoading && (readingFor === 'lines' || readingFor === 'brief'))" @click="loadSubtitles('chat')">{{ subtitlesLoading && (readingFor === 'chat' || readingFor === 'trial') ? t.chatCancel : t.chat }}</button>
+          <button id="course-chat-load" type="button" :disabled="exportBusy || (!!subtitlesLoading && (readingFor === 'lines' || readingFor === 'brief' || readingFor === 'watch'))" @click="loadSubtitles('chat')">{{ subtitlesLoading && (readingFor === 'chat' || readingFor === 'trial') ? t.chatCancel : t.chat }}</button>
           <button id="course-lines-open" ref="lineButton" type="button" aria-controls="course-intervals" :aria-expanded="visibleLines"
             :disabled="exportBusy || (!!subtitlesLoading && readingFor !== 'lines')" @click="toggleLines">{{ lineToggleLabel }}</button>
-          <p v-if="subtitlesFailed" role="alert">{{ t.chatError }}</p>
-          <p v-else-if="!cues" role="status">{{ subtitlesLoading ? t.reading : t.chatHint }}</p>
+          <p v-if="subtitlesFailed" role="alert">{{ readingFor === 'watch' ? t.quickCaptionError : t.chatError }}</p>
+          <p v-else-if="!cues" role="status">{{ subtitlesLoading ? t.reading : quickExample ? t.quickPreview : t.chatHint }}</p>
         </div>
         <LocalChatCut v-else-if="cues" :source="0" sample="course" :locale="locale" :duration-ms="timeline!.source.durationMs"
           :cues="cues" :ranges="parts" :busy="exportBusy" :can-undo="!!beforeChat"
@@ -670,7 +684,12 @@ onBeforeUnmount(() => {
             <video id="course-replay-video" ref="player" preload="none" playsinline :aria-label="t.video"
               @loadedmetadata="onMedia" @loadeddata="onMedia" @playing="onMedia" @timeupdate="onMedia"
               @seeking="onMedia" @seeked="onMedia" @pause="onMedia" @ended="onMedia" @ratechange="onMedia" @waiting="onMedia" @error="onMedia" />
-            <div v-if="showCover" class="replay-placeholder" aria-hidden="true">
+            <div v-if="showCover && quickExample && !candidate" class="quick-poster" aria-hidden="true">
+              <span>CS50 WEB <i>/</i> HTML &amp; CSS</span>
+              <b>{{ t.quickTopics }}</b>
+              <div><code>ul <em>&gt;</em> li</code><code>ul li</code><code><em>@extend</em> %message</code></div>
+            </div>
+            <div v-else-if="showCover" class="replay-placeholder" aria-hidden="true">
               <strong>CS50 Web <small>/ Week 0</small></strong>
               <span>{{ transcriptTime(timeline!.source.durationMs, true) }} → {{ topicTime(monitorTotal) }}</span>
             </div>
@@ -681,7 +700,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <button id="course-replay-play" type="button" class="replay-primary replay-cta" @click="play(null, candidate, candidate ? 0 : linkedMoment ?? 0)">
-            <span v-if="showCover" aria-hidden="true">▶</span> {{ candidate?.skipped ? t.replaySkipped : candidate ? t.replayCandidate : linkedMoment !== null ? t.fromHere + ' ' + topicTime(linkedMoment) : t.play }}
+            <span v-if="showCover" aria-hidden="true">▶</span> {{ candidate?.skipped ? t.replaySkipped : candidate ? t.replayCandidate : linkedMoment !== null ? t.fromHere + ' ' + topicTime(linkedMoment) : quickExample && showCover ? t.quickPlay : t.play }}
           </button>
           <div class="replay-clocks">
             <span>{{ candidate ? auditionLabel : t.cut }} <b id="course-replay-cut-time">{{ topicTime(cursor) }}</b> / {{ topicTime(monitorTotal) }}</span>
@@ -729,21 +748,24 @@ onBeforeUnmount(() => {
             </CourseLines>
           </template>
           <template v-else>
-            <div v-if="!adjusted || sassExample" class="replay-brief">
+            <div v-if="!adjusted || sassExample || quickExample" class="replay-brief">
               <h2>{{ t.request }}</h2>
               <p>{{ sassExample ? t.sassSummary : t.requestSummary }}</p>
               <details>
                 <summary>{{ t.exactBrief }}</summary>
                 <p lang="en">{{ sassExample ? sassBrief : exactBrief }}</p>
               </details>
-              <a :href="sassExample ? sassDoc : runRecord">{{ t.runDoc }}</a>
+              <a :href="quickExample ? quickDoc + (locale === 'en' ? '#english' : '') : sassExample ? sassDoc : runRecord">{{ t.runDoc }}</a>
             </div>
-            <h2 id="replay-intervals-heading">{{ adjusted ? t.adjustedParts : t.parts }}</h2>
+            <h2 id="replay-intervals-heading">{{ quickExample ? t.quickParts : adjusted ? t.adjustedParts : t.parts }}</h2>
             <ol :class="{ 'replay-many': parts.length > 3 }">
               <li v-for="(part, index) in parts" :key="part.start_ms" :class="{ 'replay-selected': sequence && !candidate && (selectedPart === index || selectedPart === null && sequence.part_index === index) }">
-                <h3>{{ names[index] }}</h3>
+                <h3><span v-if="quickExample" class="quick-number">{{ String(index + 1).padStart(2, '0') }}</span>{{ names[index] }}</h3>
                 <p class="replay-timecode">{{ transcriptTime(part.start_ms, true) }}–{{ transcriptTime(part.end_ms, true) }}</p>
                 <p v-if="reasons[index]" class="replay-reason">{{ reasons[index] }}</p>
+                <button v-if="summary?.review?.includes(index)" type="button" class="quick-join"
+                  aria-controls="course-replay-video" :data-review-join="index"
+                  @click="playInterval(null, null, Math.max(0, spans[index]!.editStartMs - 3000))">{{ t.quickJoin }}</button>
                 <button type="button" aria-controls="course-replay-video" :data-replay-part="index" :aria-pressed="selectedPart === index && !!sequence" @click="playInterval(index)">{{ t.part }}</button>
                 <a :href="fallback(part)" target="_blank" rel="noopener noreferrer">{{ t.original }}</a>
               </li>
@@ -771,7 +793,7 @@ onBeforeUnmount(() => {
           <div class="replay-editor-actions">
             <button id="course-replay-add" type="button" :disabled="exportBusy || fields.length >= maxCourseParts" @click="changeFields()">{{ t.add }}</button>
             <button id="course-replay-apply" type="submit" :disabled="exportBusy">{{ t.apply }}</button>
-            <button id="course-replay-reset" type="button" :disabled="exportBusy" @click="resetCut">{{ t.reset }}</button>
+            <button id="course-replay-reset" type="button" :disabled="exportBusy" @click="resetCut">{{ originalQuickCut ? t.quickRestore : t.reset }}</button>
             <button v-if="mp4.supported && !pendingSelection" type="button" @click="showPlayer">{{ t.delivery }}</button>
             <button type="button" :disabled="!deliveryReady" @click="exportOtio">{{ t.otio }}</button>
             <button v-if="cues" id="course-replay-srt" type="button" :disabled="!deliveryReady || !srt" @click="exportSrt">{{ t.srt }}</button>
@@ -785,7 +807,8 @@ onBeforeUnmount(() => {
       <nav class="replay-next" :aria-label="t.back">
         <a :href="overview">{{ t.back }}</a>
         <a :href="localEditor">{{ t.edit }}</a>
-        <a href="./sample/cs50-rough-cut.otio" download="cs50-rough-cut.otio">{{ t.timeline }}</a>
+        <button v-if="originalQuickCut || quickExample" type="button" :disabled="!deliveryReady" @click="exportOtio">{{ t.otio }}</button>
+        <a v-else href="./sample/cs50-rough-cut.otio" download="cs50-rough-cut.otio">{{ t.timeline }}</a>
         <a :href="sample">{{ t.sample }}</a>
         <a :href="`${landing}#own-video-ai`">{{ t.ownVideo }}</a>
       </nav>

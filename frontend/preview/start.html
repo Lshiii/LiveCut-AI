@@ -40,24 +40,24 @@
       <section class="hero page-width" aria-labelledby="headline">
         <div class="hero-copy">
           <h1 id="headline">一句话，<br />粗剪长视频。</h1>
-          <p class="lead">告诉 Agent 想保留什么。它从整段视频找出候选，标出原句，按需核对画面。你可以回看、改剪点，再导出 MP4 或可编辑的时间线。</p>
+          <p class="lead">说说想保留什么、要剪多长。Agent 从整场课程、访谈或直播里选出原句。听一遍衔接，改好剪点，导出有声 MP4，或把时间线交给剪辑师。</p>
           <div class="hero-actions">
-            <a class="button button-primary" href="./?lang=zh-CN&amp;case=short">试剪 25 秒样片</a>
+            <a class="button button-primary" href="./replay.html?lang=zh-CN&amp;cut=4730610-4751050%2C4773860-4807910%2C4812280-4823690%2C7217360-7226210%2C7238090-7280330">播放课程样片</a>
             <a class="button button-secondary" href="./local.html?lang=zh-CN">剪自己的视频</a>
           </div>
-          <p class="hero-note">浏览器试剪免安装、免密钥。<a href="#own-video-ai">配置 AI 工作台</a></p>
+          <p class="hero-note">在线试用无需密钥。<a href="./?lang=zh-CN&amp;case=short">试剪 25 秒短片</a> · <a href="https://github.com/Lshiii/LiveCut-AI/blob/main/docs/rough-cut-cli.md">命令行粗剪</a> · <a href="#own-video-ai">下载工作台</a></p>
         </div>
-        <a class="hero-course" id="hero-course-replay" href="./replay.html?lang=zh-CN">
-          <span class="hero-project"><b>CS50 WEB</b><span>Agent 实测回放</span></span>
-          <span class="hero-length">2:03:31 <span aria-hidden="true">→</span> <strong>1:53.860</strong></span>
+        <a class="hero-course" id="hero-course-replay" href="./replay.html?lang=zh-CN&amp;cut=4730610-4751050%2C4773860-4807910%2C4812280-4823690%2C7217360-7226210%2C7238090-7280330">
+          <span class="hero-project"><b>CS50 WEB</b><span>2 次模型调用 · 5 个选段</span></span>
+          <span class="hero-length">2:03:31 <span aria-hidden="true">→</span> <strong>1:56.990</strong></span>
           <span class="hero-request">保留嵌套列表选择器和 Sass 成功提示的讲解，两分钟以内。</span>
-          <span class="hero-segments" aria-hidden="true"><i></i><i></i></span>
-          <span class="hero-clip"><b>01</b> 直接子元素和后代选择器<time datetime="PT1H19M41S">01:19:41</time></span>
-          <span class="hero-clip"><b>02</b> Sass 继承公共样式<time datetime="PT2H0M17.36S">02:00:17</time></span>
-          <span class="hero-try">试剪两小时课程 <b aria-hidden="true">↗</b></span>
+          <span class="hero-segments" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+          <span class="hero-clip"><b>1–3</b> 嵌套列表与两种选择器<time datetime="PT1H18M50.610S">01:18:50</time></span>
+          <span class="hero-clip"><b>4–5</b> Sass 继承与绿色背景<time datetime="PT2H0M17.36S">02:00:17</time></span>
+          <span class="hero-try">回听第 2、5 段的接点 <b aria-hidden="true">↗</b></span>
         </a>
         <nav class="hero-proof-links" aria-label="实测记录">
-          <a class="hero-proof-link" href="#whole-course-cut">核对课程原片</a>
+          <a class="hero-proof-link" href="#whole-course-cut">对照同一要求的两段版</a>
           <a class="hero-proof-link" href="#commerce-replay">47 分钟带货直播</a>
           <a class="hero-proof-link" href="#focused-vision">字幕漏掉的画面</a>
           <a class="hero-proof-link" href="#visual-comparison">比较两种剪法</a>
@@ -67,7 +67,7 @@
       <section class="proof focused-proof" id="whole-course-cut" aria-labelledby="whole-course-cut-title">
         <div class="page-width focused-layout">
           <div class="proof-context focused-context">
-            <h2 id="whole-course-cut-title">从两小时课程找到两段完整讲解</h2>
+            <h2 id="whole-course-cut-title">同一场课，同一个要求，另一版只剪了两段</h2>
             <p class="example-request">按原片顺序讲清嵌套列表的选择器和 Sass 成功提示，成片不超过两分钟。提交时未指定原片位置。</p>
             <ul class="comparison-budget" aria-label="本次整片粗剪实测">
               <li><span>CS50 原片</span><strong class="timecode">2:03:31.625</strong></li>
